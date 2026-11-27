@@ -182,8 +182,11 @@ complement, then the bytes as they are. -}
 stored : Int -> Bytes -> (taken st : State) -> Result String State
 stored most data st =
     let
+        -- the next whole byte, `(pos + 7) // 8` written so that it cannot
+        -- wrap: `pushBytes`'s inferred `from <= to` owes every sum `len`
+        -- and `from` are made of, and the size test's below
         byte =
-            (st.pos + 7) // 8
+            st.pos // 8 + (modBy 8 st.pos + 7) // 8
 
         len =
             Bitwise.or (byteAt data byte) (Bitwise.shiftLeftBy 8 (byteAt data (byte + 1)))
@@ -200,7 +203,7 @@ stored most data st =
     else if Bitwise.xor len 0xFFFF /= nlen then
         Err "stored length"
 
-    else if Bytes.Builder.length st.out + len > most then
+    else if most < len || Bytes.Builder.length st.out > most - len then
         Err "too large"
 
     else

@@ -183,7 +183,12 @@ highMask =
     Bitwise.complement 0xFFFFFFFF
 
 
-byteAt : Bytes -> Int -> Int
+{-| The byte at `i`, or -1 past the end. Saying so lets a caller's
+arithmetic on what it read be checked: a count read from a header is at most
+255, so `6 + 3 * i` over its range cannot wrap (geng-lang
+`m4-refine-wrap.md` §WR98, where an unrefined result left `Vt.Jpeg.frameOf`'s
+loops without an invariant). -}
+byteAt : Bytes -> Int -> (r : Int where -1 <= r && r <= 255)
 byteAt bytes i =
     when Bytes.get i bytes is
         Just b ->

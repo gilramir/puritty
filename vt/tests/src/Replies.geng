@@ -138,6 +138,36 @@ suite =
                         ]
                         (replies fed)
           }
+        , { name = "a raw zlib load in stored blocks is taken, and held to its declared size as a deflated one is"
+          , test =
+                \_ ->
+                    let
+                        load params payload =
+                            "\u{001B}_G" ++ params ++ ";" ++ payload ++ "\u{001B}\\"
+
+                        -- Python's zlib at level 0: bytes as they are,
+                        -- each block after its header's three bits, its
+                        -- length and the length's complement
+                        fed =
+                            feed
+                                (String.join ""
+                                    [ -- 12 bytes, one block
+                                      load "a=T,f=24,s=2,v=2,o=z,i=1" "eAEBDADz/wAAAAAAAAAAAAAAAAAMAAE="
+                                    , -- 100 bytes for a 2 by 2 RGB's 12
+                                      load "a=T,f=24,s=2,v=2,o=z,i=2" "eAEBZACb/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZAAB"
+                                    , -- 12 bytes in two blocks of 6, a full flush between
+                                      load "a=T,f=24,s=2,v=2,o=z,i=3" "eAEABgD5/wAAAAAAAAAAAP//AQYA+f8AAAAAAAAADAAB"
+                                    ]
+                                )
+                                (Vt.withImageLimit 1000 (term 10 5))
+                    in
+                    Expect.equal
+                        [ "\u{001B}_Gi=1;OK\u{001B}\\"
+                        , "\u{001B}_Gi=2;EINVAL: invalid data\u{001B}\\"
+                        , "\u{001B}_Gi=3;OK\u{001B}\\"
+                        ]
+                        (replies fed)
+          }
         , { name = "a dynamic block whose code-length code is incomplete is refused, as zlib refuses it; its complete twin is taken (review VI16)"
           , test =
                 \_ ->
