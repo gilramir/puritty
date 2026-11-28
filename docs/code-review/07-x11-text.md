@@ -276,6 +276,7 @@ not by a run.
 - Confidence: confirmed
 - What: `NIX_HARDENING_ENABLE=` (empty) removes every flag Nix's compiler wrapper adds (`-D_FORTIFY_SOURCE`, stack protector, PIE, RELRO/BIND_NOW, `-fstack-clash-protection`), and nothing in `docs/` says why or adds them back; this is a program that parses bytes from remote hosts in C (the renderer, the X event code, the vendored PuTTY crypto). `R=/home/gram/prj/geng-lang` is absolute, so the script runs on one machine. `pkg-config ... || true` makes a missing libpulse silent: the build then has no `PURITTY_PULSE_SIMPLE` and, with Nix's loader, no sound and no message. `release.sh` adds only the profile.
 - Fix: say in the script why hardening is off, or pass at least `-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -Wl,-z,relro,-z,now` through `GENG_CFLAGS` for release builds; take `R` from the environment with the current value as default; print a line when libpulse-simple is not found.
+- Fixed: 2026-11-27, `docs/renderer.md` R34. `app/build.sh` and `app/distro/build.sh` harden (canaries, `_FORTIFY_SOURCE=2`, stack clash, RELRO and `now`; PIE in the distribution images), at most 0.1% instructions and 1% cycles on the core's bench; `R` is `${GENG_LANG:-…}` in all 50 scripts; a missing libpulse-simple is said. Windows is not hardened yet.
 
 ### X28 · A notification's body is given to `notify-send` as markup
 - Where: app/linux/src/Notify.geng:23

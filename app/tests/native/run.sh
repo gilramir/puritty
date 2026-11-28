@@ -7,7 +7,7 @@
 # to run.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 ../../../packages/x11/build-imdkit.sh >/dev/null
 I=$(realpath ../../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
 C=$R/vendor/gren-lang/compiler

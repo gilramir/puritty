@@ -6,7 +6,7 @@
 # --windows it builds tests.exe instead, to run on Windows.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 if [ "$1" = "--windows" ]; then
   # tests.exe for Windows, cross-compiled by geng-lang's toolchain; run it there

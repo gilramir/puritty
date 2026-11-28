@@ -11,7 +11,7 @@
 # Extra arguments are clang's, e.g. -fsanitize=address.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 CC=$R/.devbox/nix/profile/default/bin/clang
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \

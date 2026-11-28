@@ -4,7 +4,7 @@
 # arguments are the runner's, e.g. a glob of the tests to run.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 PATH=$R/.devbox/nix/profile/default/bin:$PATH
 export PATH

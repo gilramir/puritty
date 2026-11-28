@@ -6,7 +6,7 @@
 # build.sh's. Run from puritty's devbox.
 set -e
 cd "$(dirname "$0")/windows"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 T=$(realpath ../../../vendor/win-text/lib/pkgconfig)
 [ -d "$T" ] || ../../../packages/win32/build-text-libs.sh

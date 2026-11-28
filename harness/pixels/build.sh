@@ -6,7 +6,7 @@
 # which has the C libraries packages/x11 links.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 # xcb-imdkit with puritty's patches (V44), linked by its own name
 ../../packages/x11/build-imdkit.sh
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)

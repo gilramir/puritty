@@ -1286,3 +1286,39 @@ the bottom blinks again at once.
 the requests puritty sends): a program asking for a blinking cursor and
 printing a hundred lines, 3 s with the view at the bottom and 3 s
 scrolled back a page. Before: 12 and 312 requests. Now 12 and 0.
+
+## R34. The build hardened, its geng-lang taken from the environment (2026-11-27, the code review's X27)
+
+`app/build.sh` set `NIX_HARDENING_ENABLE=` without saying why, so a
+program that parses remote bytes in C had no canaries, no checked copies
+and no read-only relocations. It is off on purpose: geng-lang D500 turns
+off Nix's wrapper because its `-fwrapv` hides a signed overflow from the
+UBSan gate. That decision left whether a release wants the rest to be
+measured on a program, and this is the program.
+
+- `app/build.sh` and `app/distro/build.sh`, which builds the releases,
+  pass `-fstack-protector-strong -D_FORTIFY_SOURCE=2
+  -fstack-clash-protection` in `GENG_CFLAGS` and `-Wl,-z,relro,-z,now` in
+  `GENG_LDFLAGS`, which reaches the link alone. `-fwrapv` and
+  `-fzero-call-used-regs` are not asked for. The distribution images'
+  clang does not make PIE by default, as devbox's does, so their build
+  asks for `-fPIE` and `-pie` too.
+- **Measured** on the core's bench, built with and without the flags
+  (`harness/bench/build.sh`, `GENG_CFLAGS`): cup, gitlog, ls,
+  vte-dense_cells, vte-unicode, vte-scrolling_fullscreen. Instructions
+  moved by -0.1% to +0.1%, cycles by at most +1.1%, and the best of five
+  times were the same within a millisecond.
+- **Checked**: devbox's build has `BIND_NOW`, `PIE` and `__stack_chk_fail`
+  with the checked calls. The RHEL 8, Noble and RHEL 10 builds now say
+  `NOW PIE`, where RHEL 8's said `NOW` without `PIE` before `-fPIE`. Each
+  passes `app/distro/smoke.sh`: RHEL 8 and Noble draw the line, and RHEL
+  10's frames are the check under Xwayland.
+- `app/build.sh` says when pkg-config has no libpulse-simple, since that
+  build then has no sound. It was silent (`|| true`).
+- Every script's `R=` is `${GENG_LANG:-/home/gram/prj/geng-lang}`, 50
+  files, so another checkout of geng-lang is named once in the
+  environment.
+
+Not hardened: the Windows build (`build-windows.sh`, mingw), whose stack
+protector needs `libssp`. The bench and the test builds, which keep D500's
+flags alone.

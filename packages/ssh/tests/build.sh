@@ -5,7 +5,7 @@
 # Windows toolchain. Run from puritty's devbox, or anywhere for Linux.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends
 if [ "$1" = "--windows" ]; then

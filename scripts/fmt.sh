@@ -8,7 +8,7 @@
 # usage: scripts/fmt.sh [--check] [PATH...]
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 check=
 if [ "$1" = "--check" ]; then

@@ -7,7 +7,7 @@
 # Windows, where its arguments are the runner's.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 T=$(realpath ../../../vendor/win-text/lib/pkgconfig 2>/dev/null || true)
 [ -d "$T" ] || { ../../../packages/win32/build-text-libs.sh; T=$(realpath ../../../vendor/win-text/lib/pkgconfig); }

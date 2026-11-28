@@ -12,7 +12,7 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT/app/linux"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \

@@ -462,7 +462,7 @@ covered" sections. The larger gaps:
 | [X24](07-x11-text.md) | bug | plausible | **fixed** A glyph centered once keeps that centering for every later box width |
 | [X25](07-x11-text.md) | bug | confirmed | **fixed** `upload` does not check `FT_Load_Glyph`/`FT_Render_Glyph`, and allocation results are unchecked throughout |
 | [X26](07-x11-text.md) | bug | confirmed | **fixed** `draw_run` can hand `draw_glyphs` a run longer than the bytes that remain |
-| [X27](07-x11-text.md) | design | confirmed | The build turns Nix's hardening off and names one machine's paths |
+| [X27](07-x11-text.md) | design | confirmed | **fixed** The build turns Nix's hardening off and names one machine's paths |
 | [X28](07-x11-text.md) | security | plausible | **fixed** A notification's body is given to `notify-send` as markup |
 | [X29](07-x11-text.md) | inaccuracy | confirmed | **fixed** Comments that no longer say what the code does |
 | [W7](08-win32.md) | bug | plausible | **fixed** `refit` changes the text layer and the window's size state outside the locks the window thread uses for them |

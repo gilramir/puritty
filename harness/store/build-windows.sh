@@ -5,7 +5,7 @@
 # Run from puritty's devbox.
 set -e
 cd "$(dirname "$0")"
-R=/home/gram/prj/geng-lang
+R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 eval "$("$R/scripts/windows-toolchain.sh")"
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
