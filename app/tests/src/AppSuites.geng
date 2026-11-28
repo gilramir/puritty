@@ -10,6 +10,7 @@ in that build, so a test of a platform's default reads it from there.
 -}
 
 import Bytes
+import Cells
 import Chord
 import ClipQueue
 import Clock
@@ -52,7 +53,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2404,6 +2405,21 @@ diagnostics =
 
 
 {-| tmux's copy-mode matches as puritty marks them (`docs/tmux.md` TM41). -}
+cells : U.Suite
+cells =
+    run "Cells"
+        [ { name = "a wide character takes two cells, a control character none, the rest one (review TB19)"
+          , test = \_ -> Expect.equal [ 2, 0, 0, 1, 5 ] [ Cells.char '\u{D55C}', Cells.char '\u{0007}', Cells.char '\u{007F}', Cells.char 'a', Cells.count "a\u{D55C}\u{0007}\u{D55C}" ]
+          }
+        , { name = "a wide character that does not fit at the edge is left out whole, and clip pads to the width"
+          , test = \_ -> Expect.equal [ "ab", "ab ", "ab\u{D55C}" ] [ Cells.take 3 "ab\u{D55C}c", Cells.clip 3 "ab\u{D55C}c", Cells.clip 4 "ab\u{D55C}c" ]
+          }
+        , { name = "nothing past the first character that does not fit, even one that would"
+          , test = \_ -> Expect.equal "a" (Cells.take 2 "a\u{D55C}b")
+          }
+        ]
+
+
 searching : U.Suite
 searching =
     let

@@ -6,9 +6,9 @@ ignoring case. A match is found within one row; its columns count each
 character's cells, so a match after wide characters is where it shows.
 -}
 
+import Cells
 import Reason
 import Vt
-import Vt.Width as Width
 
 
 type alias State =
@@ -158,10 +158,10 @@ findFrom q older row oldest newest t =
                     Just i ->
                         let
                             before =
-                                cells (String.takeFirst i text)
+                                Cells.count (String.takeFirst i text)
 
                             within =
-                                cells (String.slice i (i + String.count q) text)
+                                Cells.count (String.slice i (i + String.count q) text)
 
                             at =
                                 read.from + found.value
@@ -184,28 +184,6 @@ findFrom q older row oldest newest t =
                         oldest
                         newest
                         t
-
-
-{-| The cells a piece of text takes. -}
-cells : String -> Int
-cells text =
-    String.foldl
-        (\c n ->
-            let
-                cp =
-                    Char.toCode c
-            in
-            -- the table answers from 0x80 up; below, a character is a cell
-            n
-                + (if cp < 0x80 then
-                    1
-
-                   else
-                    Width.width cp
-                  )
-        )
-        0
-        text
 
 
 {-| How far back the view goes to show a row near its middle, or not at
@@ -268,10 +246,10 @@ matchesFrom query n row text hay from found =
         Just i ->
             let
                 before =
-                    cells (String.takeFirst i text)
+                    Cells.count (String.takeFirst i text)
 
                 within =
-                    cells (String.slice i (i + n) text)
+                    Cells.count (String.slice i (i + n) text)
             in
             if n < 1 then
                 found

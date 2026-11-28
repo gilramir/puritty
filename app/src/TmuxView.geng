@@ -1,0 +1,373 @@
+module TmuxView exposing (View, aboutCells, boxView, filtered, inert, moveView, shownLine, tmuxView, viewEdgeColor, viewKey, viewOf, viewText, viewTextColor)
+
+{-| What tmux printed for this client, shown in a view puritty draws (TM26):
+the lines, a filter typed after `/`, the keys that move it, and its box
+either over a pane in tmux's own look or in puritty's. Moved out of
+`TmuxMode` (the code review's TB19): none of it reads the mode's state. -}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Cells
+import Reason
+import Tmux.Layout as Layout
+
+
+{-| What tmux printed for this client (TM26): its lines, the first shown,
+and how many rows the view had when it was last drawn, a page. -}
+type alias View =
+    { lines : Array String
+    , top : Int
+    , rows : Int
+    , all : Array String
+    , filter : String
+    , filtering : Bool
+    }
+
+
+{-| A view of lines tmux printed, at its first line: tabs to the next
+column of eight, other control characters as spaces, so that nothing
+printed is read as a terminal's sequence when it is drawn. -}
+viewOf : Array Bytes -> View
+viewOf lines =
+    let
+        all =
+            Array.map (\line -> shownLine (Bytes.toStringLossy line)) lines
+    in
+    { lines = all, top = 0, rows = 1, all = all, filter = "", filtering = False }
+
+
+{-| The view's lines with `filter` in them, its case aside (TM36), from
+the top. -}
+filtered : String -> View -> View
+filtered text v =
+    let
+        lower =
+            String.toLower text
+    in
+    { v
+        | filter = text
+        , lines =
+            if text == "" then
+                v.all
+
+            else
+                Array.keepIf (\line -> String.contains lower (String.toLower line)) v.all
+        , top = 0
+    }
+
+
+{-| Text with its control characters (C0, DEL, C1) as spaces, one for
+one, so that its width is as drawn (TM118). -}
+inert : String -> String
+inert text =
+    if String.any (\c -> Char.toCode c < 0x20 || Char.toCode c == 0x7F || (Char.toCode c >= 0x80 && Char.toCode c < 0xA0)) text then
+        String.map
+            (\c ->
+                if Char.toCode c < 0x20 || Char.toCode c == 0x7F || (Char.toCode c >= 0x80 && Char.toCode c < 0xA0) then
+                    ' '
+
+                else
+                    c
+            )
+            text
+
+    else
+        text
+
+
+{-| A line's start, enough of it for `n` cells (review TB10): a tab is
+eight at most, and a character no cell only where most are combining
+marks, so `4 n + 64` characters, cut before a long line, a buffer's
+copied minified file, is walked whole at every frame. -}
+aboutCells : Int -> String -> String
+aboutCells n text =
+    String.takeFirst (4 * max 0 n + 64) text
+
+
+shownLine : String -> String
+shownLine text =
+    String.toArray text
+        |> Array.foldl
+            (\c acc ->
+                if c == '\t' then
+                    acc ++ String.toArray (String.repeat (8 - modBy 8 (Array.length acc)) " ")
+
+                else if Char.toCode c < 0x20 || Char.toCode c == 0x7F || (Char.toCode c >= 0x80 && Char.toCode c < 0xA0) then
+                    Array.pushLast ' ' acc
+
+                else
+                    Array.pushLast c acc
+            )
+            []
+        |> String.fromArray
+
+
+{-| A key while a view is open: q, Escape or C-c closes it; the rest move
+it as copy mode's keys do, vi's and emacs's both: a line (Up, Down, k, j,
+C-p, C-n, C-y, C-e, Enter), a page (PPage, NPage, C-b, C-f, Space), half
+a page (C-u, C-d), the top (g, Home, M-<) and the bottom (G, End, M->).
+`/` filters it (TM36): what is typed keeps the lines with it in them,
+Backspace takes a character back and C-u all of them, Enter keeps the
+filter and gives the keys back to moving, Escape clears it; Escape with a
+filter kept clears it before it closes the view. -}
+viewKey : String -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> View -> Maybe View
+viewKey name k v =
+    if v.filtering then
+        if name == "Escape" || name == "C-c" then
+            Just (filtered "" { v | filtering = False })
+
+        else if name == "Enter" || name == "KPEnter" || name == "C-m" then
+            Just { v | filtering = False }
+
+        else if name == "BSpace" || name == "C-h" then
+            Just (filtered (String.dropLast 1 v.filter) v)
+
+        else if name == "C-u" then
+            Just (filtered "" v)
+
+        else
+            let
+                added =
+                    viewText (Bytes.toStringLossy k.text)
+            in
+            if added /= "" && Bitwise.and k.mods 6 == 0 then
+                Just (filtered (v.filter ++ added) v)
+
+            else
+                Just v
+
+    else if name == "/" then
+        Just { v | filtering = True }
+
+    else if name == "Escape" && v.filter /= "" then
+        Just (filtered "" v)
+
+    else
+        moveView name v
+
+
+{-| Text for the filter: printable characters only. -}
+viewText : String -> String
+viewText text =
+    String.toArray text
+        |> Array.keepIf (\c -> Char.toCode c >= 0x20 && Char.toCode c /= 0x7F)
+        |> String.fromArray
+
+
+moveView : String -> View -> Maybe View
+moveView name v =
+    let
+        page =
+            max 1 (v.rows - 2)
+
+        half =
+            max 1 (v.rows // 2)
+
+        last =
+            max 0 (Array.length v.lines - v.rows)
+
+        to n =
+            Just { v | top = max 0 (min last n) }
+    in
+    if name == "q" || name == "Escape" || name == "C-c" then
+        Nothing
+
+    else if Array.member name [ "Up", "k", "C-p", "C-y" ] then
+        to (v.top - 1)
+
+    else if Array.member name [ "Down", "j", "C-n", "C-e", "Enter" ] then
+        to (v.top + 1)
+
+    else if Array.member name [ "PPage", "C-b", "b" ] then
+        to (v.top - page)
+
+    else if Array.member name [ "NPage", "C-f", "Space", "f" ] then
+        to (v.top + page)
+
+    else if name == "C-u" then
+        to (v.top - half)
+
+    else if name == "C-d" then
+        to (v.top + half)
+
+    else if Array.member name [ "g", "Home", "M-<" ] then
+        to 0
+
+    else if Array.member name [ "G", "End", "M->" ] then
+        to last
+
+    else
+        Just v
+
+
+{-| The view in tmux's look: over the active pane, its lines from the
+pane's top and tmux's position, `[N/M]` in `mode-style` at the top right,
+N the lines below the view and M those that do not fit, as tmux counts
+them (measured on 3.8: `prefix ?` opens at `[70/70]` in a pane of 23 rows
+over 93 lines). -}
+tmuxView : { c | mode : String } -> Layout.Pane -> View -> { rows : Int, pieces : Array { row : Int, col : Int, color : String, text : String } }
+tmuxView colors p v =
+    let
+        hidden =
+            max 0 (Array.length v.lines - p.h)
+
+        top =
+            clamp 0 hidden v.top
+
+        -- the lines in view, taken without adding to `top`
+        inView =
+            Array.dropFirst top v.lines
+
+        position =
+            "[" ++ String.fromInt (hidden - top) ++ "/" ++ String.fromInt hidden ++ "]"
+
+        rowsOf =
+            Array.range 0 (p.h - 1)
+                |> Array.mapAndFlatten
+                    (\r ->
+                        [ { row = p.y + r, col = p.x, color = "\u{001B}[0m", text = String.repeat p.w " " }
+                        , { row = p.y + r, col = p.x, color = "\u{001B}[0m", text = Cells.clip p.w (Maybe.withDefault (meant Reason.OutOfRange "") (Array.get r inView)) }
+                        ]
+                    )
+    in
+    { rows = p.h
+    , pieces =
+        rowsOf
+            ++ (if String.count position <= p.w then
+                    [ { row = p.y, col = p.x + p.w - String.count position, color = colors.mode, text = position } ]
+
+                else
+                    []
+               )
+            ++ (if v.filtering || v.filter /= "" then
+                    [ { row = p.y + p.h - 1, col = p.x, color = colors.mode, text = Cells.clip p.w (filterLine v) } ]
+
+                else
+                    []
+               )
+    }
+
+
+{-| The filter as the view shows it: what is typed, and how many lines
+have it. -}
+filterLine : View -> String
+filterLine v =
+    "/"
+        ++ v.filter
+        ++ (if v.filtering then
+                "▏"
+
+            else
+                ""
+           )
+        ++ "  "
+        ++ String.fromInt (Array.length v.lines)
+        ++ " of "
+        ++ String.fromInt (Array.length v.all)
+        ++ (if v.filtering then
+                "  Enter: keep  Esc: clear"
+
+            else
+                "  Esc: clear"
+           )
+
+
+{-| The view in puritty's look: a box over the panes, as wide as its
+longest line allows, its keys and where it is on the bottom edge; `bar`
+is the tab bar's rows, at the top when `barTop`. -}
+boxView : (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> (bar : Int where 0 <= bar && bar <= 1000) -> Bool -> View -> { rows : Int, pieces : Array { row : Int, col : Int, color : String, text : String } }
+boxView cols rows bar barTop v =
+    let
+        areaTop =
+            if barTop then
+                bar
+
+            else
+                0
+
+        areaH =
+            rows - bar
+
+        -- sized by every line, so that the box stays where it is as the
+        -- filter keeps fewer
+        longest =
+            Array.foldl (\line m -> max m (String.count line)) 0 v.all
+
+        w =
+            max 4 (min cols (max 40 (longest + 4)))
+
+        h =
+            max 3 (min areaH (min 1000 (Array.length v.all) + 2))
+
+        inner =
+            h - 2
+
+        x0 =
+            (cols - w) // 2
+
+        y0 =
+            areaTop + (areaH - h) // 2
+
+        last =
+            max 0 (Array.length v.lines - inner)
+
+        top =
+            clamp 0 last v.top
+
+        -- the lines in view, taken without adding to `top`
+        inView =
+            Array.dropFirst top v.lines
+
+        shown =
+            if Array.length v.lines > inner then
+                " " ++ String.fromInt (top + 1) ++ "-" ++ String.fromInt (top + inner) ++ " of " ++ String.fromInt (Array.length v.lines) ++ " "
+
+            else
+                ""
+
+        foot =
+            String.takeFirst (w - 2)
+                (if v.filtering || v.filter /= "" then
+                    " " ++ filterLine v ++ " "
+
+                 else
+                    " q: close  /: filter "
+                        ++ (if shown == "" then
+                                ""
+
+                            else
+                                "─" ++ shown
+                           )
+                )
+
+        edge left mid right label =
+            left ++ label ++ String.repeat (max 0 (w - 2 - String.count label)) mid ++ right
+
+        body =
+            Array.range 0 (inner - 1)
+                |> Array.mapAndFlatten
+                    (\r ->
+                        [ { row = y0 + 1 + r, col = x0, color = viewEdgeColor, text = "│" ++ String.repeat (w - 2) " " }
+                        , { row = y0 + 1 + r, col = x0 + 2, color = viewTextColor, text = Cells.clip (w - 4) (Maybe.withDefault (meant Reason.OutOfRange "") (Array.get r inView)) }
+                        , { row = y0 + 1 + r, col = x0 + w - 1, color = viewEdgeColor, text = "│" }
+                        ]
+                    )
+    in
+    { rows = inner
+    , pieces =
+        [ { row = y0, col = x0, color = viewEdgeColor, text = edge "╭" "─" "╮" " tmux " } ]
+            ++ body
+            ++ [ { row = y0 + h - 1, col = x0, color = viewEdgeColor, text = edge "╰" "─" "╯" foot } ]
+    }
+
+
+{-| A view's box in puritty's look: amber edges, on the tab bar's dark
+band. -}
+viewEdgeColor : String
+viewEdgeColor =
+    "\u{001B}[0;38;5;214;48;5;236m"
+
+
+viewTextColor : String
+viewTextColor =
+    "\u{001B}[0;38;5;252;48;5;236m"

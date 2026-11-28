@@ -5209,3 +5209,32 @@ by characters; TM29 lists the status line's.
 
 **Tested**: nothing fails on the code before; no test draws wide text in
 a mode beside another pane. The app builds and its suites pass.
+
+## TM150 · The views and the cell measure out of TmuxMode (2026-11-28)
+
+The code review's TB19, its first step: the pure parts move out first,
+without touching `State`. Two modules:
+
+- **`Cells`** measures text in a terminal's cells: a wide character two,
+  a control character none, the rest one. TmuxMode had four copies:
+  `clipCells` (TM149), `cellCount`, `textCells` and `takeCells` built on
+  it. `Search` had a fifth, which counted a control character as a cell.
+  A search query is typed through `printableText` and a row's text has no
+  control characters, so that difference never showed. All five now call
+  `Cells.char`, `count`, `take` and `clip`.
+- **`TmuxView`** holds what tmux printed for this client, shown as a view
+  (TM26): `View`, `viewOf`, `filtered`, the keys that move it and its two
+  boxes, tmux's look and puritty's. It read nothing of `State`, only two
+  names besides: `lookupName`, which `viewKey` now takes as its first
+  argument from its one caller, and the tab bar's rows, which `boxView`
+  now takes. `tmuxView` takes any record with a `mode` color, not the
+  whole `Colors`.
+
+TmuxMode is 18,042 lines from 18,509. Next, as TB19 orders them: the
+status line, the borders and the menus, then the tree.
+
+**Tested.** Three new app tests for `Cells` (688): a wide character
+against a control character, a wide character that does not fit at the
+edge left out whole, and nothing taken past the first character that does
+not fit. The tmux suites (161) and the explorer run the views and the
+moved measures as before.

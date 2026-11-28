@@ -257,8 +257,8 @@ SUITES = [
         # 682 since PS27: two settings written at once; 683 since PS22: a
         # dialog's lines wrapped and held to the window; 684 since LB3: a key
         # defined twice reported at the second's line; 685 since PS13: the
-        # picker's copy, paste and pasted text
-        685,
+        # picker's copy, paste and pasted text; 688 since TB19: Cells
+        688,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

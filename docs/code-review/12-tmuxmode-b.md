@@ -207,6 +207,7 @@ finding rests on it.
   What must stay in the core is the reply queue (`Expect`, `expecting`, `sendAsking`, `replied`) and `runLine`, which opens every mode. The obstacle to splitting is that the modes call `sendAsking` and build `Expect` values themselves; with the return shape above the core registers the questions.
 - Scenario (cost): the findings above that are drift between copies (cells against characters, version 0 two ways, the unregistered command, page sizes) are each one helper used in some places and not others, in a file too long to see them side by side.
 - Fix: start with the pure ones (views, status line, borders, menus), which move without touching `State`; then the tree.
+- Fixed in part: 2026-11-28, `docs/tmux.md` TM150. The views are `TmuxView`, and the five copies of the cell measure are `Cells`. Left: the status line, the borders, the menus, then the tree and the rest.
 
 ### TB20 · Comments that no longer say what the function does
 - Where: app/src/TmuxMode.geng:10919-10921 (`dueAt`: "to close the panes' numbers"; it also carries the poll, the stray wait and the clock), 8967-8969 (`tabsOf`: describes puritty's bar only; in tmux's look it returns `tmuxBar`'s hits and no text), 17141-17142 (`scrollKey`: "`Nothing` for any other key"; it returns `used = False`), 10873-10877 against 11059-11060 (letters for panes "10 to 35" and "10 to 34"; both are true of different things, a key and a label, and neither says so), 9292-9294 (`statusSubscriptions`: "at most once a second, the time in it expanded (`T:`)", but most entries have no `T:`)

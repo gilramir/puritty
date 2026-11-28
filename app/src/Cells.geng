@@ -1,0 +1,65 @@
+module Cells exposing (char, clip, count, take)
+
+{-| Text measured in a terminal's cells: a wide character (Hangul, Han,
+an emoji) takes two, a control character (C0, DEL) none, and the rest one,
+by libghostty-vt's widths (`Vt.Width`). One copy for puritty's own
+drawing, where there were four that had drifted (the code review's TB19):
+`TmuxMode`'s `clipCells`, `cellCount`, `textCells` with `takeCells`, and
+`Search`'s, which counted a control character as a cell. -}
+
+import Vt.Width as Width
+
+
+{-| The cells one character takes. -}
+char : Char -> Int
+char c =
+    let
+        cp =
+            Char.toCode c
+    in
+    if cp < 0x20 || cp == 0x7F then
+        0
+
+    else if cp < 0x80 then
+        1
+
+    else
+        Width.width cp
+
+
+{-| The cells a piece of text takes. -}
+count : String -> Int
+count text =
+    String.foldl (\c n -> n + char c) 0 text
+
+
+{-| The characters of `text` that fit in `n` cells, from its start,
+unpadded: the first that does not fit ends it, so a wide character is not
+cut in half. -}
+take : Int -> String -> String
+take n text =
+    String.foldl
+        (\c acc ->
+            let
+                w =
+                    char c
+            in
+            if acc.full || acc.used + w > n then
+                { acc | full = True }
+
+            else
+                { acc | used = acc.used + w, text = acc.text ++ String.fromChar c }
+        )
+        { used = 0, full = False, text = "" }
+        text
+        |> .text
+
+
+{-| A line cut to `n` cells and padded with spaces to them. -}
+clip : Int -> String -> String
+clip n text =
+    let
+        cut =
+            take n text
+    in
+    cut ++ String.repeat (max 0 (n - count cut)) " "
