@@ -375,14 +375,35 @@ remapCells cell cols stride i cells =
             meant Reason.NoMore cells
 
 
-remapPages : Array Int -> Int -> (taken pages : Builder Page) -> (r : Builder Page where Builder.length r == Builder.length pages)
-remapPages styleMap i pages =
+remapPages : Array Int -> Int -> (pages : Builder Page) -> (r : Builder Page where Builder.length r == Builder.length pages)
+remapPages styleMap from pages =
+    remapPagesInto styleMap from 0 pages (Builder.empty (Builder.length pages))
+
+
+{-| Each page copied into `acc`, a builder of its own, its runs remapped
+from slot `from` on (vt-core.md VC81): new whatever `pages` is, so that
+`compacted`'s result is new and `feed` keeps updating the terminal in
+place. Moved or updated in place, a page was the caller's, and every
+`feed`, which may compact, copied the whole terminal. -}
+remapPagesInto : Array Int -> Int -> (i : Int where 0 <= i && i <= Builder.length pages) -> (pages : Builder Page) -> (taken acc : Builder Page where Builder.length acc == i) -> (r : Builder Page where Builder.length r == Builder.length pages)
+remapPagesInto styleMap from i pages acc =
     when Builder.get i pages is
-        Just page ->
-            remapPages styleMap (i + 1) (Builder.set i { page | runs = Owned.fromBuilder (remapRuns styleMap page.runs 0 (Builder.empty (Owned.length page.runs))) } pages)
+        Just p ->
+            let
+                copied o =
+                    Owned.fromBuilder (Owned.appendTo 0 (Owned.length o) o (Builder.empty (Owned.length o)))
+
+                runs =
+                    if i < from then
+                        copied p.runs
+
+                    else
+                        Owned.fromBuilder (remapRuns styleMap p.runs 0 (Builder.empty (Owned.length p.runs)))
+            in
+            remapPagesInto styleMap from (i + 1) pages (Builder.pushLast { text = copied p.text, heads = copied p.heads, runs = runs, cols = p.cols, plain = p.plain } acc)
 
         Nothing ->
-            meant Reason.NoMore pages
+            meant Reason.NoMore acc
 
 
 remapRuns : Array Int -> Owned -> Int -> (taken out : Builder UInt8) -> Builder UInt8

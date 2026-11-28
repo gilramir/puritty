@@ -5279,3 +5279,70 @@ cannot be folded away costs the same 1.18 G. `GENG_INPLACE_REPORT` says
 why: `compacted`'s result is not fresh, so `compactIfDue`'s is not, and
 every `feed` is handed a shared terminal and copies it, whether it
 compacts or not. Left for its own change.
+
+## VC81 · Every feed updates the terminal in place again (2026-11-28)
+
+**What happened.** After VC72's compaction (7861f47), `vte-scrolling` took
+2.59 G instructions against 1.41 G, and every throughput input was over
+its record: `cup` +29%, the region scrolls +107%, four over their time
+budgets. No test saw it, and `perf.py` was not run until VC80 (its inputs
+are not on gmktec7). Bisected over `vt/` with today's compiler, building
+old commits with `GENG_UNCHECKED_REFINEMENTS=1`: 1.41 G at 1517ee4, 2.59 G
+at 7861f47.
+
+**Why.** The compaction did not run on these inputs. Removing the
+per-feed `compactIfDue` gave 1.41 G back, and so did making its test
+`False`. A test that is never true but cannot be folded away cost the
+same 1.18 G. `GENG_INPLACE_REPORT` says why:
+
+- `Compact.compacted`'s result was not fresh. `remapPages` updated the
+  scrollback's pages in place and answered the builder it was given, so
+  its result was new only if its caller's terminal was exclusive.
+- So `compactIfDue`'s result was not fresh, nor `Vt.feed`'s. The bench's
+  feed loop then held a terminal that was not its own and handed it to
+  `Parse.feed` shared. `Parse.feed` copied it at its entry (`1060:9 the
+  record is not the base's alone`, where the fast build says `in place`),
+  and every update after the copy worked on it.
+- `remapPages`' loop is where freshness is lost. It reads a page out of
+  the builder, which only lends it, and writes the page back updated. The
+  report says of its loop's join parameter "not its own", and the same is
+  said when the page is written back with `Builder.update`, and when it is
+  swapped out into a builder of its own (`Builder.swap` answers a page
+  that is "not its own"). Why the analysis, whose facts start from all
+  fresh and only shrink (geng-lang `Core/Pass/InPlace.hs`), cannot keep
+  that loop fresh is registered in geng-lang, not worked out here. A
+  plain update of `t` in `compacted` (copied when shared) kept the result
+  fresh, at 1.41 G.
+  `Builder.copy` is refused, since a page holds affine `Owned` bytes.
+  The three `Array.map`s with records and arrays as elements, which the
+  report also named, were not needed: with `remapPages` fixed, they are
+  fresh too. Nor was `composeStyled`'s second call.
+
+**Built.** `remapPages` reads the pages it is given and copies each into a
+builder of its own (`remapPagesInto`): its text and heads copied, its runs
+remapped from `back.head` on and copied before it. What it answers is new
+whatever the caller holds, `compacted`'s result is fresh, the cycle
+resolves, and `Vt.feed`, `Parse.feed`, `compactIfDue` and `compacted` are
+fresh with their parameters exclusive. The cost is a copy of the
+scrollback's bytes once per compaction, which is rare: tables are
+compacted at three quarters full, and one that frees little waits for
+the scrollback to turn over.
+
+**Measured** (`perf.py`, core-bench as it records): `vte-scrolling`
+1,407.1 M (record 1,417.3 M), the region scrolls 1,039 to 1,041 M
+(records 1,034 to 1,036 M), and all thirteen inputs within their time
+budgets (`cup` 56 to 57 ms, budget 56). `cup`, `gitlog`, `ls`,
+`vte-cursor_motion` and `vte-dense_cells` stay 1.3% to 4.7% over their
+records. That is the compiler's: 2f7ddeb, the record's commit, built with
+today's compiler, is 0.1% to 6% over too (`cup` 1,742.2 M). The record is
+not written again until that drift is found. VC72's cases, natively:
+40,000 rows each in its own color 22 to 24 ms (27 before this change);
+200,000 such rows through a turning scrollback 74 to 79 ms (72 to 77
+before), the pages copied at each compaction (+10% instructions).
+
+**The tripwire.** `scripts/inplace.py`, which the unit gate runs, builds
+the core's bench with `GENG_INPLACE_REPORT` and holds the functions
+`corpus/checks/inplace.txt` names, `feed`'s path, to a fresh result (54
+s). At 52d69ce it fails with the three not-fresh lines above, and with
+this change it passes. geng-lang registers the loop shape that loses
+freshness.
