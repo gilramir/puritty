@@ -5272,3 +5272,35 @@ the tree and the lists.
 
 **Tested.** The unit gate's tmux suites (161), the explorer and the app
 suites, which draw every one of these. The checks have 0 new and 0 gone.
+
+## TM152 · The keys' names, the expectations, the diagnostics and the prompt's editing out of TmuxMode (2026-11-28)
+
+The code review's TA21, the groups it numbers 4 to 6 and the part of 1
+that is a type, again only what reads nothing of `State`:
+
+- **`TmuxKeys`** (TA21's 6): `keyName`, `namedKey`, `lookupName` and
+  `byName`. `keyByTable` reads the key tables in `State` and stays.
+  TmuxMode no longer exposes `keyName`, which nothing outside used.
+- **`TmuxExpect`**: the `Expect` type and its `Context`, so that the
+  diagnostics and the prompt can name an expectation without importing
+  TmuxMode. The queue itself (`expecting`, `sendAsking`, `replied`) is
+  `State` and stays. TA21's 1, a module that alone can send a command,
+  begins here.
+- **`TmuxDiag`** (TA21's 4): `describe`, `noticeLine`, `expectName` and
+  `withoutSearch`. `traced` adds to the reply accumulator, and
+  `viewLine` and `diagnose` read `State`, so all three stay.
+- **`TmuxPrompt`** (TA21's 5): `Asking`, a prompt opened and stepped
+  (`opening`, `stepTo`), the incremental prompts' tests, the word
+  motions by version (`viForward`, `oldForward`, `oldBackward`, `viEnd`,
+  `viBackward`), completion (`completed`, `caretWord`, `targetWord`,
+  `targetCompleted`, `wordReplaced`, `completionMatches`), `insert`,
+  `editLine` and `noTime`. The keys (`promptKey`, `viKey`, `emacsKey`),
+  the completion menus and `answer` send commands through `State` and
+  stay.
+
+Nothing in them changed except where each gets its names. TmuxMode is
+15,331 lines, down from 18,509 before TM150.
+
+**Tested.** As TM151: the unit gate's tmux suites, explorer and app
+suites; checks 0 new, 0 gone; `tmux-formats` 175 of 175; `tmux-commands`
+0 new.

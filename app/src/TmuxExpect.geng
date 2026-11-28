@@ -1,0 +1,71 @@
+module TmuxExpect exposing (Context, Expect(..))
+
+{-| What a command puritty sends tmux expects back (TM20): one `Expect` for each command in the queue, and the context a `run-shell` or an `if-shell` expands in. Moved out of `TmuxMode` (the code review's TA21): none of it
+reads the mode's state. -}
+
+
+{-| What a command puritty runs for tmux runs in (TM27): the pane, and the
+mouse's cell when a click began it. -}
+type alias Context =
+    { pane : Int, mouse : Maybe { col : Int, row : Int } }
+
+
+{-| What a command's reply is for. -}
+type Expect
+    = ForWindow
+    | ForTabs
+    | ForPanes
+    | ForLiving
+    | ForInfo Int
+    | ForSaved Int
+    | ForCapture Int
+    | ForKeys
+    | ForPrefixes
+    | ForModes
+    | ForLabel
+    | ForInput
+    | ForRan
+    | ForCondition { pane : Int, mouse : Maybe { col : Int, row : Int }, yes : String, no : String, after : String }
+    | ForNumbers
+    | ForCopy Int
+    | ForTreeSessions
+    | ForTreeWindows
+    | ForTreePanes
+    | ForTreeFilter
+    | ForListRows
+    | ForCommandNames
+    | ForCaps
+    | ForPromptPaste
+    | ForPoll { name : String, scope : Int }
+    | ForTimeProbe
+    | ForRawOptions { name : String, target : String, format : String, options : Array String }
+    | ForRunExpanded Context
+    | ForListFilter
+    | ForListPreview String
+    | ForListContent String
+    | ForPromptHistory String
+    | ForAliases
+    | ForTargets { line : String, caret : Int }
+    | ForTargetSession
+    | ForBellWindow
+    | ForCustomize Int
+    | ForCustomizeNotes String
+    | ForCustomizeFilter { filter : String, ids : Array String }
+    | ForCustomizeDetail { id : String, part : Int }
+    | ForPreviewList Int
+    | ForTreeInfo Int
+    | ForPreviewCapture { serial : Int, index : Int }
+    | ForDayTime
+    | ForPanesTime
+    | ForMenuTitle Int
+    | ForMenuName { serial : Int, item : Int }
+    | ForMenuCommand { serial : Int, item : Int }
+    | ForTheme
+    | ForClientName
+    | ForDropFolder { pane : Int, part : Int }
+    | ForNothing
+    -- the end of what a command that runs commands ran (`source-file`,
+    -- `if-shell`): each of them answers with a block of puritty's own from
+    -- tmux 3.2, and every block before this one's is theirs
+    -- (docs/tmux-checks.md TK10)
+    | ForFence

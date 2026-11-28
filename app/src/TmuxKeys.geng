@@ -1,0 +1,210 @@
+module TmuxKeys exposing (byName, keyName, lookupName, namedKey)
+
+{-| A key as tmux names it (tmux(1) KEY BINDINGS): `keyName`'s `C-`, `M-` and `S-` chords and named keys, and the name `list-keys` gives a key typed alone. Moved out of `TmuxMode` (the code review's TA21): none of it
+reads the mode's state. -}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Reason
+import Tmux.Command as Command
+
+
+{-| A key as `send-keys -K` takes it (TM23): by its tmux name where it has
+one, other text as its bytes, a Super chord as the pane's bytes. -}
+byName : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bytes -> Int -> Array String
+byName k bytes pane =
+    when keyName k is
+        Just name ->
+            [ Command.sendKey name ]
+
+        Nothing ->
+            meant Reason.NotKnown
+                if Bitwise.and (Bitwise.and k.mods 15) 14 == 0 && not (Bytes.isEmpty k.text) then
+                    Command.typeText k.text
+
+                else
+                    Command.sendBytes pane bytes
+
+
+{-| A key's name as `list-keys` gives it: `keyName`'s, or a character
+typed alone, a space as `Space`. -}
+lookupName : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Maybe String
+lookupName k =
+    when keyName k is
+        Just name ->
+            Just name
+
+        Nothing ->
+            meant Reason.NotKnown
+                let
+                    text =
+                        Bytes.toStringLossy k.text
+                in
+                if text == " " then
+                    Just "Space"
+
+                else if String.count text == 1 then
+                    Just text
+
+                else
+                    Nothing
+
+
+{-| A key's tmux name (tmux(1) KEY BINDINGS): a named key (`Up`, `F5`,
+`BSpace`), or a character with Ctrl or Alt, with `C-`, `M-` and, for a
+named key or a Ctrl letter, `S-`. `Nothing` for plain text, which goes as
+its bytes, and for a chord with Super. -}
+keyName : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Maybe String
+keyName k =
+    let
+        mods =
+            Bitwise.and k.mods 15
+
+        shift =
+            Bitwise.and mods 1 /= 0
+
+        ctrl =
+            Bitwise.and mods 2 /= 0
+
+        alt =
+            Bitwise.and mods 4 /= 0
+
+        lead =
+            (if ctrl then
+                "C-"
+
+             else
+                ""
+            )
+                ++ (if alt then
+                        "M-"
+
+                    else
+                        ""
+                   )
+
+        text =
+            Bytes.toStringLossy k.text
+
+        printable str =
+            String.count str == 1 && Maybe.withDefault (meant Reason.NoMore False) (Maybe.map (\c -> Char.toCode c >= 0x20 && Char.toCode c /= 0x7F) (Maybe.map .first (String.popFirst str)))
+    in
+    if Bitwise.and mods 8 /= 0 then
+        Nothing
+
+    else
+        when namedKey k.sym is
+            Just "BTab" ->
+                Just (lead ++ "BTab")
+
+            Just name ->
+                Just
+                    (lead
+                        ++ (if shift then
+                                "S-"
+
+                            else
+                                ""
+                           )
+                        ++ name
+                    )
+
+            Nothing ->
+                meant Reason.NotKnown
+                    if ctrl then
+                        when Char.fromCode k.unshifted is
+                            Just c ->
+                                if k.unshifted > 0x20 && k.unshifted < 0x7F then
+                                    Just
+                                        (lead
+                                            ++ (if shift && Char.isAlpha c then
+                                                    "S-"
+
+                                                else
+                                                    ""
+                                               )
+                                            ++ String.toLower (String.fromChar c)
+                                        )
+
+                                else if k.unshifted == 0x20 then
+                                    Just (lead ++ "Space")
+
+                                else
+                                    Nothing
+
+                            Nothing ->
+                                meant Reason.FromOutside Nothing
+
+                    else if alt then
+                        if text == " " then
+                            Just "M-Space"
+
+                        else if printable text then
+                            Just ("M-" ++ text)
+
+                        else
+                            Nothing
+
+                    else
+                        Nothing
+
+
+{-| tmux's name for a key by its X keysym, as both platforms' windows give
+it. -}
+namedKey : Int -> Maybe String
+namedKey sym =
+    if sym >= 0xFFBE && sym <= 0xFFC9 then
+        Just ("F" ++ String.fromInt (sym - 0xFFBE + 1))
+
+    else
+        when sym is
+            0xFF52 ->
+                Just "Up"
+
+            0xFF54 ->
+                Just "Down"
+
+            0xFF51 ->
+                Just "Left"
+
+            0xFF53 ->
+                Just "Right"
+
+            0xFF50 ->
+                Just "Home"
+
+            0xFF57 ->
+                Just "End"
+
+            0xFF55 ->
+                Just "PPage"
+
+            0xFF56 ->
+                Just "NPage"
+
+            0xFF63 ->
+                Just "IC"
+
+            0xFFFF ->
+                Just "DC"
+
+            0xFF09 ->
+                Just "Tab"
+
+            0xFE20 ->
+                Just "BTab"
+
+            0xFF0D ->
+                Just "Enter"
+
+            0xFF8D ->
+                Just "KPEnter"
+
+            0xFF1B ->
+                Just "Escape"
+
+            0xFF08 ->
+                Just "BSpace"
+
+            _ ->
+                Nothing

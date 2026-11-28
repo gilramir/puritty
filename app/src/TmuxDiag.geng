@@ -1,0 +1,400 @@
+module TmuxDiag exposing (describe, expectName, noticeLine, withoutSearch)
+
+{-| tmux's events and the queue's expectations as the diagnostic log writes them (DG7): one line each. Moved out of `TmuxMode` (the code review's TA21): none of it
+reads the mode's state. -}
+
+import Bytes exposing (Bytes)
+import Reason
+import Tmux.Control as Control exposing (Event(..), Notice(..))
+import TmuxExpect exposing (Expect(..))
+
+
+{-| An event other than a pane's output, as the log says it. -}
+describe : Maybe Expect -> Event -> Array String
+describe next e =
+    let
+        cut n text =
+            if String.count text > n then
+                String.takeFirst n text ++ "…"
+
+            else
+                text
+    in
+    when e is
+        Outside b ->
+            if Bytes.isEmpty b then
+                []
+
+            else
+                [ "outside control mode " ++ String.fromInt (Bytes.length b) ++ " bytes" ]
+
+        Entered ->
+            [ "control mode began" ]
+
+        Exited ->
+            [ "control mode ended" ]
+
+        Stray ->
+            [ "a line that is not tmux's: tmux asked whether it is there" ]
+
+        Asked ->
+            [ "control mode's start not expected: the user is asked" ]
+
+        Foreign b ->
+            [ "tmux answered: " ++ String.fromInt (Bytes.length b) ++ " bytes another program wrote into the terminal" ]
+
+        Notice n ->
+            [ noticeLine n ]
+
+        Reply r ->
+            let
+                total =
+                    -- each side held to a billion, so that the sum cannot
+                    -- wrap: a reply that long is not read
+                    Array.foldl (\l t -> min 1000000000 t + min 1000000000 (Bytes.length l)) 0 r.lines
+
+                whose =
+                    if r.flags == 0 then
+                        "not puritty's command"
+
+                    else
+                        "for " ++ Maybe.withDefault (meant Reason.FromOutside "nothing waited for") (Maybe.map expectName next)
+
+                head =
+                    "reply #"
+                        ++ String.fromInt r.number
+                        ++ (if r.ok then
+                                " ok"
+
+                            else
+                                " ERROR"
+                           )
+                        ++ ", "
+                        ++ String.fromInt (Array.length r.lines)
+                        ++ " lines, "
+                        ++ String.fromInt total
+                        ++ " bytes, "
+                        ++ whose
+
+                -- the lines of puritty's own questions, which say nothing
+                -- typed or shown; an error's first line, which is tmux's
+                shown =
+                    if not r.ok then
+                        Array.takeFirst 1 r.lines
+
+                    else
+                        when next is
+                            Just ForWindow ->
+                                Array.takeFirst 3 r.lines
+
+                            Just ForPrefixes ->
+                                Array.takeFirst 3 r.lines
+
+                            Just ForModes ->
+                                Array.takeFirst 8 r.lines
+
+                            -- the search string is what was typed: only its
+                            -- length (docs/diagnostics.md)
+                            Just (ForCopy _) ->
+                                Array.takeFirst 3 r.lines |> Array.map withoutSearch
+
+                            Just ForPanesTime ->
+                                Array.takeFirst 1 r.lines
+
+                            Just ForDayTime ->
+                                Array.takeFirst 1 r.lines
+
+                            Just ForTheme ->
+                                Array.takeFirst 1 r.lines
+
+                            Just ForClientName ->
+                                Array.takeFirst 1 r.lines
+
+                            _ ->
+                                meant Reason.NotKnown []
+            in
+            Array.pushFirst head (Array.map (\l -> "  | " ++ cut 160 (Bytes.toStringLossy l)) shown)
+
+
+noticeLine : Notice -> String
+noticeLine n =
+    let
+        pane p =
+            "%" ++ String.fromInt p
+
+        window w =
+            "@" ++ String.fromInt w
+
+        session x =
+            "$" ++ String.fromInt x
+
+        cut text =
+            if String.count text > 120 then
+                String.takeFirst 120 text ++ "…"
+
+            else
+                text
+    in
+    when n is
+        Output o ->
+            "output " ++ pane o.pane ++ " " ++ String.fromInt (Bytes.length o.bytes) ++ " bytes"
+
+        Pause p ->
+            "pause " ++ pane p
+
+        Continue p ->
+            "continue " ++ pane p
+
+        LayoutChange l ->
+            "layout-change "
+                ++ window l.window
+                ++ (if l.flags == "" then
+                        ""
+
+                    else
+                        " flags " ++ l.flags
+                   )
+
+        WindowAdd w ->
+            "window-add " ++ window w
+
+        WindowClose w ->
+            "window-close " ++ window w
+
+        WindowRenamed r ->
+            "window-renamed " ++ window r.window
+
+        UnlinkedWindowAdd w ->
+            "unlinked-window-add " ++ window w
+
+        UnlinkedWindowClose w ->
+            "unlinked-window-close " ++ window w
+
+        UnlinkedWindowRenamed r ->
+            "unlinked-window-renamed " ++ window r.window
+
+        WindowPaneChanged c ->
+            "window-pane-changed " ++ window c.window ++ " " ++ pane c.pane
+
+        SessionChanged c ->
+            "session-changed " ++ session c.session
+
+        ClientSessionChanged c ->
+            "client-session-changed " ++ session c.session
+
+        SessionRenamed r ->
+            "session-renamed " ++ session r.session
+
+        SessionsChanged ->
+            "sessions-changed"
+
+        SessionWindowChanged c ->
+            "session-window-changed " ++ session c.session ++ " " ++ window c.window
+
+        PaneModeChanged p ->
+            "pane-mode-changed " ++ pane p
+
+        ClientDetached _ ->
+            "client-detached"
+
+        SubscriptionChanged c ->
+            "subscription-changed " ++ c.name
+
+        PasteBufferChanged _ ->
+            "paste-buffer-changed"
+
+        PasteBufferDeleted _ ->
+            "paste-buffer-deleted"
+
+        Message m ->
+            "message " ++ cut m
+
+        ConfigError m ->
+            "config-error " ++ cut m
+
+        Exit m ->
+            "exit " ++ cut m
+
+        Unknown m ->
+            "unknown notification " ++ cut (String.takeFirst 40 m)
+
+
+expectName : Expect -> String
+expectName x =
+    when x is
+        ForWindow ->
+            "the window"
+
+        ForTabs ->
+            "the tabs"
+
+        ForPanes ->
+            "the panes"
+
+        ForLiving ->
+            "the panes still there"
+
+        ForInfo p ->
+            "pane %" ++ String.fromInt p ++ "'s info"
+
+        ForSaved p ->
+            "pane %" ++ String.fromInt p ++ "'s saved screen"
+
+        ForCapture p ->
+            "pane %" ++ String.fromInt p ++ "'s capture"
+
+        ForKeys ->
+            "the key bindings"
+
+        ForPrefixes ->
+            "the prefixes"
+
+        ForModes ->
+            "the panes' modes"
+
+        ForLabel ->
+            "a prompt's label"
+
+        ForInput ->
+            "a prompt's answer"
+
+        ForRan ->
+            "a command run"
+
+        ForCondition c ->
+            "a condition in pane %" ++ String.fromInt c.pane
+
+        ForNumbers ->
+            "the panes' numbers"
+
+        ForCopy _ ->
+            "copy mode's state"
+
+        ForTreeSessions ->
+            "the tree's sessions"
+
+        ForTreeWindows ->
+            "the tree's windows"
+
+        ForTreePanes ->
+            "the tree's panes"
+
+        ForTreeFilter ->
+            "the tree's filter"
+
+        ForListRows ->
+            "the list's rows"
+
+        ForCommandNames ->
+            "tmux's commands"
+
+        ForCaps ->
+            "what tmux takes"
+
+        ForPromptPaste ->
+            "the newest buffer, for the prompt"
+
+        ForPoll p ->
+            "the status line's " ++ p.name
+
+        ForTimeProbe ->
+            "whether #{T:} is known"
+
+        ForRawOptions r ->
+            "the options in " ++ r.name
+
+        ForRunExpanded _ ->
+            "a run -C's commands"
+
+        ForListFilter ->
+            "the list's filter"
+
+        ForListContent _ ->
+            "a buffer's text, for the search"
+
+        ForPromptHistory kind ->
+            "tmux's " ++ kind ++ " prompt history"
+
+        ForAliases ->
+            "the command aliases"
+
+        ForTargets _ ->
+            "the sessions and windows, for -t"
+
+        ForTargetSession ->
+            "the client's session, for -t"
+
+        ForBellWindow ->
+            "the window a bell rang in"
+
+        ForListPreview _ ->
+            "the list's preview"
+
+        ForCustomize part ->
+            "customize-mode's answer " ++ String.fromInt part
+
+        ForCustomizeNotes _ ->
+            "customize-mode's key notes"
+
+        ForCustomizeFilter _ ->
+            "customize-mode's filter"
+
+        ForCustomizeDetail _ ->
+            "customize-mode's details"
+
+        ForPreviewList _ ->
+            "the tree preview's panes or windows"
+
+        ForTreeInfo _ ->
+            "the tree's information on a row"
+
+        ForPreviewCapture c ->
+            "the tree preview's capture " ++ String.fromInt c.index
+
+        ForDayTime ->
+            "the time of day"
+
+        ForPanesTime ->
+            "display-panes-time"
+
+        ForMenuTitle _ ->
+            "a menu's title"
+
+        ForMenuName _ ->
+            "a menu item's name"
+
+        ForMenuCommand _ ->
+            "a menu item's command"
+
+        ForTheme ->
+            "tmux's theme colors"
+
+        ForClientName ->
+            "this client's name"
+
+        ForDropFolder _ ->
+            "a pane's folder, for a drop"
+
+        ForNothing ->
+            "nothing (a reply not read)"
+
+        ForFence ->
+            "the end of a command's commands"
+
+
+{-| A copy-mode state line (`copyFormat`) for the diagnostic log: the
+search string, last, written by its length. -}
+withoutSearch : Bytes -> Bytes
+withoutSearch line =
+    let
+        words =
+            String.split " " (Bytes.toStringLossy line)
+
+        search =
+            String.join " " (Array.dropFirst 17 words)
+    in
+    if Array.length words <= 17 then
+        line
+
+    else
+        Bytes.fromString (String.join " " (Array.takeFirst 17 words) ++ " <" ++ String.fromInt (String.count search) ++ " chars>")

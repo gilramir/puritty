@@ -230,6 +230,8 @@ read as the answer to the question before it, until the next attach.
   9. **Drawn modes**, one module each: tree, lists, customize, menus, views, numbers; each already has its own record (`Tree`, `Listing`, `Customizing`, `Menuing`, `View`, `Numbering`).
   10. **Paint**: `paint` and the piece builders, reading the others.
 - Also: the overlays are seven independent `Maybe`s (`asking`, `menu`, `numbers`, `view`, `tree`, `listing`, `customizing`) with their precedence re-derived by pattern matches in `typedHere` (5410), `paint` (4556, 4679), `modeClick` (8107, 8181), `modeMenuOpen`, `modeRowChosen`, `modeKeyed`, `isAsking`: tree, listing and customize are exclusive in every one of those matches and would be one `Mode` type. Ints that are types: `ending` (0/1/2), `Drag.kind` (0-7), `Asking.purpose` (0, 1-4, 11-12, 21-24, tested by ranges at 7103-7121 and by list at 5382), `Sel.mode`, `previewMode`, `sort`, `ForPoll.scope`, `strayUntil`'s -1/-2, `clicks.pane = -2` meaning "a mode's row" (8143, 8323).
+- Fixed in part: 2026-11-28, `docs/tmux.md` TM150 to TM152 (with TB19). Out of `TmuxMode`, none of them reading `State`: `TmuxKeys` (6), `TmuxDiag` (4, but `traced`, `viewLine`, `diagnose`), `TmuxPrompt` (5, but the keys and the answer), `TmuxExpect` (the type of 1), with the views, the status line, the borders, the menus' drawing and the numbers (8, 9, 10 in part). Left: what reads `State`, and the `Mode` type and the Ints that are types.
+
 
 ### TA22 · What the explorer does not reach
 - Where: docs/tmux-checks.md TK10.3-TK10.10, app/tests/src/Explorer.geng
