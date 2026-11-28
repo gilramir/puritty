@@ -115,8 +115,9 @@ SUITES = [
     # an iTerm2 image is not shown; 245 since VI16: an incomplete code;
     # 247 since VI17: PNG's chunks held, an index past the palette; 248
     # since VI19: a JPEG's second frame; 249 since the stored blocks of
-    # Inflate.stored (a8e7276)
-    Suite("vt", 249, runs_of("vt/tests")),
+    # Inflate.stored (a8e7276); 250 since the notifications kept past
+    # core's takeLast (Dnene77 in geng-lang)
+    Suite("vt", 250, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys

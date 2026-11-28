@@ -56,6 +56,19 @@ suite =
                     in
                     Expect.equal 0 (Array.length (Vt.takeNotices first.term).notices)
           }
+        , { name = "ten notifications waiting are all kept, and of twenty the last sixteen (core's takeLast past the length, Dnene77)"
+          , test =
+                \_ ->
+                    let
+                        asked n =
+                            String.join "" (Array.map (\i -> "\u{001B}]9;note " ++ String.fromInt i ++ "\u{0007}") (Array.range 1 n))
+                    in
+                    Expect.equal
+                        { ten = Array.map (\i -> "|note " ++ String.fromInt i) (Array.range 1 10)
+                        , twenty = Array.map (\i -> "|note " ++ String.fromInt i) (Array.range 5 20)
+                        }
+                        { ten = taken (asked 10), twenty = taken (asked 20) }
+          }
         , { name = "OSC 99's parts are held to the limits as they come: 2,000 parts of 2,000 bytes make a body of 1,024 (review VS2)"
           , test =
                 \_ ->
