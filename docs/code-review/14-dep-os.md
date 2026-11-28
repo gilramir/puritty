@@ -21,6 +21,7 @@ could not exercise here, it says `plausible`.
 - What: every host, including a numeric literal, goes through `getaddrinfo(host, NULL, {AF_UNSPEC, AI_ADDRCONFIG})`. glibc's `AI_ADDRCONFIG` does not count loopback addresses as "configured", and when only one family has a non-loopback address it narrows the lookup to that family; an IPv4 literal then answers `EAI_ADDRFAMILY`, which `geng_os_error.c:39-41` maps to `NotFound`.
 - Scenario: a laptop with Wi-Fi off but an interface carrying only an IPv6 link-local address (or nothing but `lo`): `ssh 127.0.0.1 -p 2222` to a local VM/container, or a tunnel on `localhost`, fails in puritty's built-in client with "NotFound" while OpenSSH connects. `localhost` resolves to `::1` only, so a server bound to 127.0.0.1 is refused.
 - Fix: do not pass `AI_ADDRCONFIG` for numeric literals (try `AI_NUMERICHOST` first, which also skips the thread), and consider dropping it altogether: Happy Eyeballs already makes an unusable family cheap (the attempt fails at once with `ENETUNREACH`).
+- Fixed: 2026-11-28, geng-lang `m3-os.md` §OS41. `AI_ADDRCONFIG` is gone on both platforms. Measured in a namespace whose only address besides loopback is IPv6: `os-net` failed at `listen 127.0.0.1:0` before and prints its expected output after, there, with loopback alone and on the host.
 
 ### OS2 · Windows: a child that is not on a pseudo console is started without `CREATE_NO_WINDOW`, so a GUI program's helper opens a console window
 - Where: OS/Ext/windows/geng_os_process.c:586 (`CreateProcessW(..., EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, ...)`)
@@ -30,6 +31,7 @@ could not exercise here, it says `plausible`.
 - What: the creation flags are the same for every connection. A process linked for the GUI subsystem (puritty is, `-mwindows`, /home/gram/prj/puritty/docs/windows.md:75) has no console, so a console-subsystem child with `Ignored`, `External` or `run`'s captured pipes is given a new, visible console by the system.
 - Scenario: puritty on Windows runs `ssh -G host` (`Process.run`, /home/gram/prj/puritty/app/src/Main.geng:1278) or starts `ssh` with `External` pipes (/home/gram/prj/puritty/app/src/Backend.geng:275): a black console window appears for the life of each helper.
 - Fix: add `CREATE_NO_WINDOW` when the connection is `IGNORED`, `EXTERNAL` or `CAPTURED` (node's `windowsHide`); leave `INTEGRATED` and `TERMINAL` as they are.
+- Fixed: 2026-11-28, geng-lang §OS42. `CREATE_NO_WINDOW` for `Ignored`, `External` and captured children. On beelink1 a GUI-subsystem program's `Process.run` child reported a console window before and none after, its output still read.
 
 ### OS3 · `Process.run` cannot end a program that ignores `SIGTERM`: the time limit and the output limit both hang
 - Where: OS/Os/Process.geng:218-241 (`collect`), :269-296 (`readUpTo`), :310-318 (`startTimer`); OS/Ext/linux/geng_os_process.c:754-760 (`kill` is `SIGTERM` only)
@@ -39,6 +41,7 @@ could not exercise here, it says `plausible`.
 - What: `runDuration` and "wrote past `maximumBytesWrittenToStreams`" both call `killExtern` once and then keep waiting: `collect` waits for both pipes to reach their end and then for the exit. There is no escalation to `SIGKILL`, and the pipes are only closed by `Task.finally` after `collect` returns. `Os.Process` exposes no other signal.
 - Scenario: a child that traps or ignores `SIGTERM`, or one that exits but leaves a grandchild holding the pipe's write end (`sh -c 'sleep 1000 &'`): `run` with `Milliseconds 5000` never answers. When one stream goes over the limit the other stream's reader is still waited for, so a child that keeps writing after `SIGTERM` keeps the task alive (and `readUpTo` on the other stream keeps accumulating up to its own limit).
 - Fix: after the limit, close this program's ends of the pipes and stop reading rather than waiting for the end; give `kill` a forced form (`SIGKILL` after a grace period, as `TerminateProcess` already is on Windows) and use it in `run`. The Windows/Linux difference in what `kill` means (catchable request vs. immediate end) is worth a constructor rather than a doc sentence.
+- Fixed: 2026-11-28, geng-lang §OS43 (Dnene76). `Os.Process.killForcibly` (`SIGKILL`), and `run` asks, forces a second later, and gives the outputs up a second after that. Before, a 100 ms duration on a child ignoring `SIGTERM` answered ok after 5 s; now three such rows end within 3 s at exit -1. Found on the way: a collection could let `SIGTERM` end a program that listens for it (geng-lang §OS45), fixed too.
 
 ### OS4 · A child inherits every ignored signal: only `SIGPIPE` is set back to its default
 - Where: OS/Ext/linux/geng_os_process.c:423-430 (`sigaddset(&pipe_only, SIGPIPE); posix_spawnattr_setsigdefault(&attributes, &pipe_only);`)
@@ -57,6 +60,7 @@ could not exercise here, it says `plausible`.
 - What: `open_path(p, O_RDONLY, 0)` then `read` until 0, doubling the buffer. Unlike `Os.File.open` (D775) nothing here looks at what the path is. The 2^31 limit is tested after everything has been read into memory.
 - Scenario: (1) a path that is a FIFO with no writer (`mkfifo ~/.config/puritty/settings.toml`, or a key/identity path, or a dropped "image" path): `open(2)` blocks the one thread, and the window freezes for good. (2) `/dev/zero` or any endless source: memory doubles until the process dies. (3) a 3 GB regular file: 3 GB is read on the UI thread and then thrown away for `EFBIG`.
 - Fix: `fstat` first and refuse what is not a regular file (or route FIFOs through the non-blocking path `open` already has); fail with `EFBIG` from `st_size` before reading, and cap growth at `INT32_MAX` inside the loop for files that do not say their size.
+- Fixed: 2026-11-28, geng-lang §OS44. A FIFO, device or socket is read through a handle, which waits without holding the scheduler, and stops at 2^31 - 1 bytes; a file past that fails before it is read. A FIFO with no writer froze the scheduler before; `/dev/zero` ran out of memory before and fails at the limit in 0.68 s after.
 
 ### OS6 · `File.copy` of a file onto itself empties it
 - Where: OS/Ext/linux/geng_os_file.c:146-166; OS/Ext/windows/geng_os_file.c:202-223
