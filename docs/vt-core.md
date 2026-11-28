@@ -5346,3 +5346,53 @@ the core's bench with `GENG_INPLACE_REPORT` and holds the functions
 s). At 52d69ce it fails with the three not-fresh lines above, and with
 this change it passes. geng-lang registers the loop shape that loses
 freshness.
+
+## VC82 · What moved the record: clang's guess at a call, not slower code (2026-11-28)
+
+After VC81, five throughput inputs stayed 1% to 5% over the record of
+2026-11-09. To find what moved them, the program was held at the record's
+commit, 2f7ddeb, and the toolchain was bisected over time:
+geng-lang, the fork and `core`, 294 commits, each point laid out as
+worktrees of all of them as they stood, the fork built from today's
+front end. The toolchain as of 2026-11-09 21:00 gives the record to the
+instruction (`cup` 1,644,212,120).
+
+| toolchain as of | cup | vte-cursor_motion | vte-dense_cells |
+|---|---|---|---|
+| 11-09 21:00 (the record) | 1,644.2 M | 855.9 M | 762.1 M |
+| 11-20 07:35 | 1,644.3 M | 856.0 M | 762.2 M |
+| 11-23 18:28 | 1,662.3 M | 865.3 M | 766.0 M |
+| 11-26 10:10 | 1,670.3 M | 869.5 M | 773.4 M |
+| 11-26 11:54 | 1,742.1 M | 906.8 M | 805.6 M |
+
+Most of it, +4.3% on `cup`, is one step: core 6888a76 (geng-lang
+`m1b-classes.md` §G58, review-2026-11-21 §6), which writes `gt`, `le` and
+`ge` as `lt` flipped or negated, one test at `Int` where `compare`'s was
+two. With that change taken out of the 11-26 11:54 toolchain, every
+count is the step before's to within a few hundred instructions.
+
+The change does not make a comparison cost more. What it changes is clang's
+inlining of `Vt.Dispatch.dispatch` into `Parse.csi`, its only caller, at
+one call in the C. Before, clang inlined it at the normal threshold, 225,
+with the bonus for the last call of a static function (`cost=-12880`).
+After, it took the call to be cold (threshold 45), gave no bonus
+(`cost=2240`), and left `dispatch` out of line, 6% to 9% of `cup`'s
+instructions, with `geng_prim_tr_to_array` out of line beside it
+(`-Rpass-missed=inline`, `perf record` by symbol). The emitted C has no
+branch hints, so the change is in clang's own estimate of which paths are
+taken.
+
+**Profile-guided builds do not have it.** Built as a release is (VC54,
+`harness/bench/pgo.sh` and `--profile-use`), `dispatch` is inlined and the
+counts are 11% to 17% below the plain build: `cup` 1,480 M against 1,721
+M, `vte-scrolling` 1,245 M against 1,407 M. `perf.py` measures the plain
+build, which is the one whose inlining clang guesses.
+
+The two smaller steps, +1.1% between 11-20 and 11-23 and +0.5% to 11-26,
+were not bisected further.
+
+Not decided, and left for Gilbert: whether the record is written again
+for the plain build, whether `perf.py` also measures the profile-guided
+one, and whether the C backend should say which calls it wants inlined
+(a function with one call in Core) rather than leave it to clang.
+6888a76 stays, since on node it is faster and with a profile it is free.
