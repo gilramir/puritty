@@ -1385,3 +1385,29 @@ and the lowering, which can change a text's length.
 
 **Tested** (the app suite, 635): `ab` in `İx ab` at columns 3 and 4;
 before, at 4.
+
+## 33. One answer to which dialog is up, for the pointer's shape too (2026-11-28)
+
+The code review's MB19. `dialogUp` (`docs/refine-survey.md` RS3) already
+decides for the keys, the pointer's presses, the input method's text and
+`draw` which dialog is up. The pointer's shape (`pointerShape`) and
+whether X sends every motion (`hoverShapes`) asked two `||` lists of their
+own. Both had left out the rename box and the folder picker, and
+`hoverShapes` also left out tmux's entry question, so over those the text
+pointer stayed where every other dialog shows the arrow. Both now ask
+`dialogShown`, which is `dialogUp` not `NoDialog`. The diagnostic dump's
+"open:" line still lists every dialog that is open, which is a different
+question.
+
+The yes-or-no questions (the drop, the paste, the close and tmux's entry
+question) each had their own copy of the same key test (Enter or Y, Esc or
+N) and the same first-button hit test. They now share `yesNo` and
+`pressedButton`. The drop question's C and its third button stay its own.
+The conflict question's keys are not yes or no, and the start failure's
+box has one button, so both are left as they were.
+
+**Tested.** `harness/dialogpointer.py` (new) reads the cursor's image back
+with XFixes on Xvfb. Over the rename box and the folder picker the old
+build showed the text pointer (hotspot 9,11), the same image as over the
+terminal, and fails 0 of 2. The new build shows the arrow (hotspot 4,1)
+and passes 2 of 2.

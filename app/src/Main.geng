@@ -2497,7 +2497,7 @@ pointerShape m =
                 Window.TextPointer
 
         shape =
-            if m.startFailed /= Nothing || m.closing /= Nothing || TmuxMode.entryAsked m.tmux || m.pasteAsk /= Nothing || Maybe.isJust m.choosing || sendingAsks m || Maybe.isJust m.dropAsk || m.coloring /= Nothing || m.menu /= Nothing then
+            if dialogShown m || m.menu /= Nothing then
                 Window.ArrowPointer
 
             else
@@ -2528,7 +2528,7 @@ so that the window sends every motion: under tmux control mode, with the tab
 bar or the scroll bar shown, or a menu or a question up. -}
 hoverShapes : Model -> Bool
 hoverShapes m =
-    TmuxMode.isOn m.tmux || barRows m > 0 || barShown m || m.startFailed /= Nothing || m.closing /= Nothing || m.pasteAsk /= Nothing || Maybe.isJust m.choosing || sendingAsks m || Maybe.isJust m.dropAsk || m.coloring /= Nothing || m.menu /= Nothing
+    TmuxMode.isOn m.tmux || barRows m > 0 || barShown m || dialogShown m || m.menu /= Nothing
 
 
 {-| The window's events waiting, taken after a turn the session's output
@@ -5780,17 +5780,18 @@ dropBox m a =
 
 dropKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> { folder : Bytes, files : Array Bytes, tab : Int } -> (taken m : Model) -> Task Error Model
 dropKey k a m =
-    if k.sym == 0xFF0D || k.sym == 0xFF8D || k.sym == 0x79 || k.sym == 0x59 then
-        dropAnswer True a m
+    when yesNo k is
+        Just yes ->
+            dropAnswer yes a m
 
-    else if k.sym == 0xFF1B || k.sym == 0x6E || k.sym == 0x4E then
-        dropAnswer False a m
+        Nothing ->
+            meant Reason.NotKnown
+                (if k.sym == 0x63 || k.sym == 0x43 then
+                    dropElsewhere a m
 
-    else if k.sym == 0x63 || k.sym == 0x43 then
-        dropElsewhere a m
-
-    else
-        Task.succeed m
+                 else
+                    Task.succeed m
+                )
 
 
 {-| Another folder than the one puritty found: the chooser, at that one
@@ -5810,15 +5811,7 @@ dropElsewhere a m0 =
 
 dropPress : Window.PointerEvent -> { folder : Bytes, files : Array Bytes, tab : Int } -> (taken m : Model) -> Task Error Model
 dropPress p a m =
-    let
-        hit =
-            if p.button == 1 then
-                Dialog.buttonAt (overlaySize m) (dropBox m a) { x = p.x, y = p.y }
-
-            else
-                Nothing
-    in
-    when hit is
+    when pressedButton p (dropBox m a) m is
         Just 0 ->
             dropAnswer True a m
 
@@ -6133,37 +6126,25 @@ chunked most text =
 Escape or n does not; any other key, nothing. -}
 pasteKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> PasteAsk -> (taken m : Model) -> Task Error Model
 pasteKey k a m =
-    if k.sym == 0xFF0D || k.sym == 0xFF8D || k.sym == 0x79 || k.sym == 0x59 then
-        pasteAnswer True a m
+    when yesNo k is
+        Just yes ->
+            pasteAnswer yes a m
 
-    else if k.sym == 0xFF1B || k.sym == 0x6E || k.sym == 0x4E then
-        pasteAnswer False a m
-
-    else
-        Task.succeed m
+        Nothing ->
+            meant Reason.NotKnown (Task.succeed m)
 
 
 {-| A press while the paste question is up: its buttons answer it, and
 nothing reaches the terminal under it. -}
 pastePress : Window.PointerEvent -> PasteAsk -> (taken m : Model) -> Task Error Model
 pastePress p a m =
-    let
-        hit =
-            if p.button == 1 then
-                Dialog.buttonAt (overlaySize m) (pasteBox a) { x = p.x, y = p.y }
-
-            else
-                Nothing
-    in
-    when hit is
-        Just 0 ->
-            pasteAnswer True a m
-
-        Just _ ->
-            pasteAnswer False a m
+    when pressedButton p (pasteBox a) m is
+        Just i ->
+            pasteAnswer (i == 0) a m
 
         Nothing ->
-            meant Reason.OutOfRange Task.succeed m
+            -- a press off the buttons, or not the first button
+            meant Reason.OutOfRange (Task.succeed m)
 
 
 {-| The paste question answered: on yes the picture written where the
@@ -8890,6 +8871,45 @@ type Dialog
     | NoDialog
 
 
+{-| A yes-or-no question's answer by key, the same for every question
+(the code review's MB19): Enter or Y is yes, Esc or N is no, and any other
+key is none. -}
+yesNo : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Maybe Bool
+yesNo k =
+    if k.sym == 0xFF0D || k.sym == 0xFF8D || k.sym == 0x79 || k.sym == 0x59 then
+        Just True
+
+    else if k.sym == 0xFF1B || k.sym == 0x6E || k.sym == 0x4E then
+        Just False
+
+    else
+        Nothing
+
+
+{-| The button of a question's box a press is on, by the first button only. -}
+pressedButton : Window.PointerEvent -> Dialog.Dialog -> Model -> Maybe Int
+pressedButton p box m =
+    if p.button == 1 then
+        Dialog.buttonAt (overlaySize m) box { x = p.x, y = p.y }
+
+    else
+        Nothing
+
+
+{-| Whether any dialog is up: the pointer's shape and whether motions are
+sent ask this, not a list of their own (the code review's MB19, where two
+such lists had left out the picker, the rename box and tmux's entry
+question). -}
+dialogShown : Model -> Bool
+dialogShown m =
+    when dialogUp m is
+        NoDialog ->
+            False
+
+        _ ->
+            True
+
+
 dialogUp : Model -> Dialog
 dialogUp m =
     if m.startFailed /= Nothing then
@@ -11209,23 +11229,13 @@ closed; on Keep it, the question gone; anywhere else, nothing, so that a
 click cannot reach the terminal under the question. -}
 closePress : Window.PointerEvent -> { id : Int, why : String, window : Bool } -> (taken m : Model) -> Task Error Model
 closePress p c m =
-    let
-        hit =
-            if p.button == 1 then
-                Dialog.buttonAt (overlaySize m) (closeBox c) { x = p.x, y = p.y }
-
-            else
-                Nothing
-    in
-    when hit is
-        Just 0 ->
-            closeAnswer True c m
-
-        Just _ ->
-            closeAnswer False c m
+    when pressedButton p (closeBox c) m is
+        Just i ->
+            closeAnswer (i == 0) c m
 
         Nothing ->
-            meant Reason.OutOfRange Task.succeed m
+            -- a press off the buttons, or not the first button
+            meant Reason.OutOfRange (Task.succeed m)
 
 
 {-| The question when control mode starts and the tab did not start
@@ -11250,37 +11260,24 @@ entryBox =
 Esc or N shows the bytes as the terminal's; any other key is held back. -}
 entryKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Int -> (taken m : Model) -> Task Error Model
 entryKey k ms m =
-    if k.sym == 0xFF0D || k.sym == 0xFF8D || k.sym == 0x79 || k.sym == 0x59 then
-        entryAnswer True ms m
+    when yesNo k is
+        Just yes ->
+            entryAnswer yes ms m
 
-    else if k.sym == 0xFF1B || k.sym == 0x6E || k.sym == 0x4E then
-        entryAnswer False ms m
-
-    else
-        Task.succeed m
+        Nothing ->
+            meant Reason.NotKnown (Task.succeed m)
 
 
 {-| A press while the entry question is up: its buttons answer it. -}
 entryPress : Window.PointerEvent -> Int -> (taken m : Model) -> Task Error Model
 entryPress p ms m =
-    let
-        hit =
-            if p.button == 1 then
-                Dialog.buttonAt (overlaySize m) entryBox { x = p.x, y = p.y }
-
-            else
-                Nothing
-    in
-    when hit is
-        Just 0 ->
-            entryAnswer True ms m
-
-        Just _ ->
-            entryAnswer False ms m
+    when pressedButton p entryBox m is
+        Just i ->
+            entryAnswer (i == 0) ms m
 
         Nothing ->
             -- a press off the buttons, or not the first button
-            meant Reason.OutOfRange Task.succeed m
+            meant Reason.OutOfRange (Task.succeed m)
 
 
 entryAnswer : Bool -> Int -> (taken m : Model) -> Task Error Model
@@ -11339,14 +11336,12 @@ if it is still the one shown; Esc or N keeps it; any other key is
 ignored. -}
 closeKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> { id : Int, why : String, window : Bool } -> (taken m : Model) -> Task Error Model
 closeKey k c m =
-    if k.sym == 0xFF0D || k.sym == 0xFF8D || k.sym == 0x79 || k.sym == 0x59 then
-        closeAnswer True c m
+    when yesNo k is
+        Just yes ->
+            closeAnswer yes c m
 
-    else if k.sym == 0xFF1B || k.sym == 0x6E || k.sym == 0x4E then
-        closeAnswer False c m
-
-    else
-        Task.succeed m
+        Nothing ->
+            meant Reason.NotKnown (Task.succeed m)
 
 
 {-| The window's close button, or the system closing it (docs/tabs.md

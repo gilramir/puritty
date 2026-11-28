@@ -323,7 +323,7 @@ covered" sections. The larger gaps:
 | [MB4](10-app-main-b.md) | bug | confirmed | **fixed** Text the input method commits skips the search bar, the folder picker and the questions, and is sent to the program |
 | [MB5](10-app-main-b.md) | speed | confirmed | **fixed** Every read of a tab not shown forces an unpaced frame of the shown tab |
 | [MB6](10-app-main-b.md) | security | confirmed | **fixed** OSC 52 writes of a tab not shown queue without bound, and are applied when it is next shown |
-| [MB19](10-app-main-b.md) | design | confirmed | The dialogs are listed in six places, and four groups of this half are modules in waiting |
+| [MB19](10-app-main-b.md) | design | confirmed | **fixed in part** The dialogs are listed in six places, and four groups of this half are modules in waiting |
 | [TA4](11-tmuxmode-a.md) | bug | confirmed | **fixed** After the active pane or window changes, named keys go to the old pane and text to the new one |
 | [TA5](11-tmuxmode-a.md) | bug | confirmed | **fixed** A change in the status line's row count sends a resize that nothing waits for |
 | [TA6](11-tmuxmode-a.md) | bug | confirmed | **fixed** Before tmux 3.4 a binding of several commands is sent on one line and waited for once; `source-file` in it has no fence |
