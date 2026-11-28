@@ -403,9 +403,6 @@ header lang m size x0 cw px body small preedit d =
         searchW =
             max (px 120) (min (px 440) (cw - labelWidth - switchW - px 40))
 
-        query =
-            String.fromArray m.search
-
         focused =
             m.focus == OnSearch
 
@@ -418,67 +415,41 @@ header lang m size x0 cw px body small preedit d =
         switchBox =
             { x = switchX - labelWidth - px 10, y = y, w = labelWidth + px 10 + switchW, h = fieldH }
     in
-    d
-        |> draw
-            (framed
-                { x = searchBox.x
-                , y = searchBox.y
-                , w = searchBox.w
-                , h = searchBox.h
-                , r = px 4
-                , color = look.field
+    let
+        searchField =
+            field
+                { box = searchBox
+                , chars = m.search
+                , caret = Array.length m.search
+                , anchor = Array.length m.search
+                , preedit =
+                    if focused then
+                        preedit
+
+                    else
+                        ""
+                , hidden = False
+                , frame = True
+                , focused = focused
+                , placeholder = said.search
                 , border =
                     if focused then
                         look.accent
 
                     else
                         look.fieldLine
-                }
-            )
-        |> draw
-            (text
-                { x = x0 + px 10
-                , y = y + fieldH // 2 + body // 3
                 , size = body
-                , color =
-                    if query == "" && (not focused || preedit == "") then
-                        look.dim
-
-                    else
-                        look.strong
-                , text =
-                    if query == "" && (not focused || preedit == "") then
-                        said.search
-
-                    else
-                        query
+                , px = px
                 }
-            )
-        |> (\dd ->
-                if focused then
-                    let
-                        at =
-                            x0 + px 10 + Text.width body query
+    in
+    (if focused then
+        { d | spot = searchField.spot }
 
-                        pw =
-                            Text.width body preedit
-
-                        baseline =
-                            y + fieldH // 2 + body // 3
-                    in
-                    { dd | spot = { x = at + pw, y = y } }
-                        |> draw
-                            (if preedit == "" then
-                                Bytes.empty
-
-                             else
-                                Bytes.flatten [ text { x = at, y = baseline, size = body, color = look.strong, text = preedit }, box { x = at, y = baseline + px 3, w = pw, h = 1, r = 0, color = look.strong } ]
-                            )
-                        |> draw (box { x = at + pw + 1, y = y + px 6, w = 1, h = fieldH - px 12, r = 0, color = look.strong })
-
-                else
-                    dd
-           )
+     else
+        d
+    )
+        |> draw searchField.list
+        |> draw noClip
         |> target searchBox OnSearchField
         |> draw (text { x = switchBox.x, y = y + fieldH // 2 + body // 3, size = body, color = look.text, text = switchLabel })
         |> draw (switchOf px switchX (y + (fieldH - px 18) // 2) m.modifiedOnly)
@@ -1623,7 +1594,9 @@ scrolls so the caret stays in it (SG20): it is drawn from its start until
 the caret would pass the right edge, then moved left to keep the caret at
 that edge, and a faint `…` says which end is cut. `hidden` draws each
 character as a dot, a secret's; `frame` draws the box's own background and
-border, where a caller that frames a label beside it draws its own. -}
+border, where a caller that frames a label beside it draws its own; a box
+not `focused` has no caret; `placeholder` is drawn dim while nothing is
+typed or composed. -}
 field :
     { box : { x : Int, y : Int, w : Int, h : Int }
     , chars : Array Char
@@ -1632,6 +1605,8 @@ field :
     , preedit : String
     , hidden : Bool
     , frame : Bool
+    , focused : Bool
+    , placeholder : String
     , border : Int
     , size : Int
     , px : Int -> Int
@@ -1718,6 +1693,11 @@ field f =
 
               else
                 box { x = x + widthOf from, y = b.y + px 4, w = widthOf to - widthOf from, h = b.h - px 8, r = 0, color = look.selection }
+            , if Array.isEmpty f.chars && f.preedit == "" && f.placeholder /= "" then
+                text { x = x, y = baseline, size = body, color = look.dim, text = f.placeholder }
+
+              else
+                Bytes.empty
             , text { x = x, y = baseline, size = body, color = look.strong, text = before }
             , if f.preedit == "" then
                 Bytes.empty
@@ -1725,7 +1705,11 @@ field f =
               else
                 Bytes.flatten [ text { x = x + bw, y = baseline, size = body, color = look.strong, text = f.preedit }, box { x = x + bw, y = baseline + px 3, w = pw, h = 1, r = 0, color = look.strong } ]
             , text { x = x + bw + pw, y = baseline, size = body, color = look.strong, text = after }
-            , box { x = x + bw + pw, y = b.y + px 6, w = 1, h = b.h - px 12, r = 0, color = look.strong }
+            , if f.focused then
+                box { x = x + bw + pw, y = b.y + px 6, w = 1, h = b.h - px 12, r = 0, color = look.strong }
+
+              else
+                Bytes.empty
             , if shift > 0 then
                 cutAt (b.x + 1)
 
@@ -1746,6 +1730,6 @@ typingField : { x : Int, y : Int, w : Int, h : Int } -> SettingsWindow.Typing ->
 typingField b t preedit border px body d =
     let
         f =
-            field { box = b, chars = t.chars, caret = t.caret, anchor = t.anchor, preedit = preedit, hidden = False, frame = True, border = border, size = body, px = px }
+            field { box = b, chars = t.chars, caret = t.caret, anchor = t.anchor, preedit = preedit, hidden = False, frame = True, focused = True, placeholder = "", border = border, size = body, px = px }
     in
     draw f.list { d | spot = f.spot }

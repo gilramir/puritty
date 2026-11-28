@@ -2703,5 +2703,13 @@ clipped with its end cut, where before it ran past the box. An app test
 holds `clip` for Ctrl+C and Ctrl+V and `pasted`'s text, control
 characters dropped (685).
 
-**Next** (PS13's second step): the dialogs' field and search bar, and the
-settings window's search field, onto `SettingsGui.field`.
+**Then the rest onto it** (PS13's second step). `field` gained `focused`
+(no caret where the keys are elsewhere) and `placeholder` (drawn dim while
+nothing is typed or composed). The dialogs' field (a password, a
+passphrase, a keyboard-interactive answer, a tab's name), the search bar
+over the scrollback, and the settings window's search field draw with it
+now, so all five of puritty's one-line fields are one drawing. Pictures
+of each before and after, on Xvfb: the search bar's long query ran out of
+its box with the caret held at the edge, and now scrolls with `…` at the
+cut start; the rename dialog, the settings search and the empty search
+bar look as they did.

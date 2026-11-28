@@ -16,6 +16,7 @@ import Bytes exposing (Bytes)
 import Math
 import Reason
 import SettingsGui exposing (box, clip, fit, framed, look, noClip, text)
+import SettingsGui
 import Text
 
 
@@ -410,34 +411,6 @@ draw size d =
                 )
                 d.swatches
 
-        shown =
-            when d.field is
-                Just f ->
-                    if f.hidden then
-                        String.repeat (String.count f.typed) "•"
-
-                    else
-                        f.typed
-
-                Nothing ->
-                    meant Reason.NotSet ""
-
-        -- the caret where it is in what is typed; at the end when hidden
-        typedW =
-            when d.field is
-                Just f ->
-                    if f.hidden then
-                        Text.width body shown
-
-                    else
-                        Text.width body (String.takeFirst f.caret shown)
-
-                Nothing ->
-                    meant Reason.NotSet 0
-
-        caretX =
-            bx + pad + px 10 + min typedW (inner - px 20)
-
         -- the field has the keys unless the checkbox has
         fieldFocused =
             when d.check is
@@ -446,6 +419,33 @@ draw size d =
 
                 Nothing ->
                     meant Reason.NotSet True
+
+        -- the one field the settings window and the picker draw (the code
+        -- review's PS13), a secret's as dots
+        typedField =
+            Maybe.map
+                (\f ->
+                    SettingsGui.field
+                        { box = { x = bx + pad, y = fieldY, w = inner, h = fieldH }
+                        , chars = String.toArray f.typed
+                        , caret = f.caret
+                        , anchor = f.caret
+                        , preedit = ""
+                        , hidden = f.hidden
+                        , frame = True
+                        , focused = fieldFocused
+                        , placeholder = ""
+                        , border =
+                            if fieldFocused then
+                                look.accent
+
+                            else
+                                look.fieldLine
+                        , size = body
+                        , px = px
+                        }
+                )
+                d.field
 
         checkRecords =
             when d.check is
@@ -545,31 +545,9 @@ draw size d =
             ]
                 ++ Array.indexedMap (\i line -> text { x = bx + pad, y = baseline (i + 1), size = body, color = look.text, text = line }) l.lines
                 ++ swatchRecords
-                ++ (when d.field is
-                        Just _ ->
-                            [ framed
-                                { x = bx + pad
-                                , y = fieldY
-                                , w = inner
-                                , h = fieldH
-                                , r = px 5
-                                , color = look.field
-                                , border =
-                                    if fieldFocused then
-                                        look.accent
-
-                                    else
-                                        look.fieldLine
-                                }
-                            , clip { x = bx + pad + 1, y = fieldY, w = inner - 2, h = fieldH }
-                            , text { x = bx + pad + px 10, y = fieldY + fieldH // 2 + body // 3, size = body, color = look.strong, text = shown }
-                            , if fieldFocused then
-                                box { x = caretX, y = fieldY + px 7, w = 1, h = fieldH - px 14, r = 0, color = look.strong }
-
-                              else
-                                Bytes.empty
-                            , noClip
-                            ]
+                ++ (when typedField is
+                        Just f ->
+                            [ f.list, noClip ]
 
                         Nothing ->
                             meant Reason.NotSet []
@@ -580,9 +558,9 @@ draw size d =
     in
     { list = Bytes.flatten records
     , spot =
-        when d.field is
-            Just _ ->
-                { x = caretX // max 1 size.cellWidth, y = fieldY // max 1 size.cellHeight }
+        when typedField is
+            Just f ->
+                { x = f.spot.x // max 1 size.cellWidth, y = f.spot.y // max 1 size.cellHeight }
 
             Nothing ->
                 meant Reason.NotSet { x = (bx + pad) // max 1 size.cellWidth, y = baseline 0 // max 1 size.cellHeight }
@@ -645,48 +623,34 @@ searchBar size b =
         field =
             { x = bx + px 10, y = by + px 8, w = bw - px 20, h = px 28 }
 
-        typedW =
-            Text.width body b.query
+        typed =
+            String.toArray b.query
 
-        caretX =
-            field.x + px 8 + min typedW (field.w - px 16)
-    in
-    { list =
-        Bytes.flatten
-            [ framed { x = bx, y = by, w = bw, h = bh, r = px 8, color = look.bg, border = look.fieldLine }
-            , framed
-                { x = field.x
-                , y = field.y
-                , w = field.w
-                , h = field.h
-                , r = px 4
-                , color = look.field
+        queryField =
+            SettingsGui.field
+                { box = field
+                , chars = typed
+                , caret = Array.length typed
+                , anchor = Array.length typed
+                , preedit = ""
+                , hidden = False
+                , frame = True
+                , focused = True
+                , placeholder = "Search"
                 , border =
                     if b.failed then
                         look.error
 
                     else
                         look.accent
-                }
-            , clip { x = field.x + 1, y = field.y, w = field.w - 2, h = field.h }
-            , text
-                { x = field.x + px 8
-                , y = field.y + field.h // 2 + body // 3
                 , size = body
-                , color =
-                    if b.query == "" then
-                        look.dim
-
-                    else
-                        look.strong
-                , text =
-                    if b.query == "" then
-                        "Search"
-
-                    else
-                        b.query
+                , px = px
                 }
-            , box { x = caretX, y = field.y + px 6, w = 1, h = field.h - px 12, r = 0, color = look.strong }
+    in
+    { list =
+        Bytes.flatten
+            [ framed { x = bx, y = by, w = bw, h = bh, r = px 8, color = look.bg, border = look.fieldLine }
+            , queryField.list
             , noClip
             , text
                 { x = field.x
@@ -701,7 +665,7 @@ searchBar size b =
                 , text = fit small field.w b.note
                 }
             ]
-    , spot = { x = caretX // max 1 size.cellWidth, y = field.y // max 1 size.cellHeight }
+    , spot = { x = queryField.spot.x // max 1 size.cellWidth, y = queryField.spot.y // max 1 size.cellHeight }
     }
 
 
