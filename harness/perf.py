@@ -14,6 +14,14 @@ makes a count repeat to within a few dozen instructions of a billion:
   count is the resizes' own. Five inputs (§VC31), with the default limit and
   with none (`unlimited`, as §VC32 compares with Ghostty).
 
+Each case is counted twice: on the plain build, and on the build a release
+is, profile-guided (VC54), as `profiled/...` (VC83), whose time is held to
+the budget, since the budgets are for the terminal as it ships (`--plain`
+holds the plain build's instead). The plain build's inlining is clang's guess, which a
+change elsewhere can tip (VC82); the profiled one's is what ships. The
+profile is trained afresh each run (`harness/bench/pgo.sh`), and `--plain`
+leaves the profiled half out.
+
 The recorded numbers are corpus/perf/baseline.tsv, with each input's
 SHA-256: a changed input is an error, not a comparison. A count more than
 --tolerance percent above its record (1 for throughput, 3 for a resize
@@ -28,7 +36,8 @@ resize inputs are written by this script, and gitlog.txt is the
 throughput one.
 
   ./harness/bench/build.sh
-  ./harness/perf.py                       # everything
+  ./harness/perf.py                       # everything, plain and profiled
+  ./harness/perf.py --plain               # the plain build alone
   ./harness/perf.py --no-times            # counts only, on a busy machine
   ./harness/perf.py -f resize             # cases whose name contains it
   ./harness/perf.py --update              # write the counts as the record
@@ -67,6 +76,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "harness/bench/core-bench"
 WORK = ROOT / ".harness-work/perf"
+# the core built as a release is, with a profile trained on the throughput
+# inputs (harness/bench/pgo.sh, vt-core.md VC54): what ships (VC83)
+PROFILED = WORK / "profiled" / "core-bench"
 INPUTS = WORK / "inputs"
 BASELINE = ROOT / "corpus/perf/baseline.tsv"
 
@@ -179,13 +191,30 @@ def measured(file, extra, kind, how, bench=None):
     return how(file, ["resizes", "20", "80", "50"] + extra, bench) - how(file, ["resizes", "0", "80", "50"] + extra, bench)
 
 
-def least_time(file, runs=5):
-    run([str(BENCH), str(file)])  # untimed: the clock comes up from idle (§VC7)
+def least_time(file, bench=None, runs=5):
+    bench = bench or BENCH
+    run([str(bench), str(file)])  # untimed: the clock comes up from idle (§VC7)
     times = []
     for _ in range(runs):
-        out = run([str(BENCH), str(file)]).stdout
+        out = run([str(bench), str(file)]).stdout
         times.append(int(out.split(" in ")[1].split(" ms")[0]))
     return min(times), max(times)
+
+
+def build_profiled():
+    """pgo.sh trains the profile on the throughput inputs and builds the plain
+    core-bench again; then the same core is built with the profile into
+    PROFILED. A release is built so (app/release.sh)."""
+    print("training the profile and building the profiled core-bench ...", flush=True)
+    p = subprocess.run([str(BENCH.parent / "pgo.sh"), str(INPUTS)], capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.exit(f"perf.py: pgo.sh failed:\n{p.stdout}{p.stderr}")
+    PROFILED.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, CORE_BENCH_OUTPUT=str(PROFILED))
+    profile = BENCH.parent / "core-bench.profile"
+    p = subprocess.run([str(BENCH.parent / "build.sh"), f"--profile-use={profile}"], env=env, capture_output=True, text=True)
+    if p.returncode != 0 or not PROFILED.exists():
+        sys.exit(f"perf.py: the profiled build failed:\n{p.stdout}{p.stderr}")
 
 
 def load_baseline():
@@ -303,6 +332,7 @@ def main():
     ap.add_argument("--cycles", action="store_true", help="also print the median cycles:u of five runs")
     ap.add_argument("--against", metavar="BENCH", help="compare with another core-bench: both builds' instructions and median cycles, no record")
     ap.add_argument("--layouts", action="store_true", help="the -f cases at five C layouts: whether a stack word moves what the nursery promotes")
+    ap.add_argument("--plain", action="store_true", help="the plain build alone, not the profiled one too (VC83)")
     a = ap.parse_args()
 
     if a.inputs:
@@ -323,13 +353,25 @@ def main():
     base = load_baseline()
     new = dict(base)
     failed, lower = [], []
-    for name, file, extra, budget, kind in cases():
+    # each case on the plain build, its time held to its budget; then on the
+    # profiled build, as `profiled/...`, held to a record of its own (VC83)
+    # the budgets are for the terminal as it ships, so the profiled build's
+    # time is held to them; the plain build's is printed beside its count
+    # (VC83), and held to them only under --plain
+    runs = [(name, file, extra, budget, kind, BENCH, a.plain) for name, file, extra, budget, kind in cases()]
+    if not a.plain:
+        runs += [("profiled/" + name, file, extra, budget, kind, PROFILED, True) for name, file, extra, budget, kind in cases()]
+    built = False
+    for name, file, extra, budget, kind, bench, held in runs:
         if a.filter not in name:
             continue
+        if bench == PROFILED and not built:
+            build_profiled()
+            built = True
         if kind == "resize":
-            file = resize_input(name.split("/")[2])
+            file = resize_input(name.split("/")[-1])
         digest = sha(file)
-        count = measured(file, extra, kind, instructions)
+        count = measured(file, extra, kind, instructions, bench)
         tol = a.tolerance if a.tolerance is not None else (1.0 if kind == "throughput" else 3.0)
         note = ""
         if name in base and not a.update:
@@ -350,11 +392,11 @@ def main():
             note = "  no record"
         line = f"{name:<46} {count / 1e6:>10,.1f} M{note}"
         if a.cycles:
-            line += f"   {measured(file, extra, kind, cycles) / 1e6:,.1f} M cycles"
+            line += f"   {measured(file, extra, kind, cycles, bench) / 1e6:,.1f} M cycles"
         if budget is not None and not a.no_times:
-            lo, hi = least_time(file)
-            line += f"   {lo}-{hi} ms (budget {budget})"
-            if lo > budget:
+            lo, hi = least_time(file, bench)
+            line += f"   {lo}-{hi} ms" + (f" (budget {budget})" if held else "")
+            if held and lo > budget:
                 failed.append(name + " (time)")
                 line += "  OVER BUDGET"
         print(line, flush=True)

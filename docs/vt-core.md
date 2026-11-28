@@ -5396,3 +5396,51 @@ for the plain build, whether `perf.py` also measures the profile-guided
 one, and whether the C backend should say which calls it wants inlined
 (a function with one call in Core) rather than leave it to clang.
 6888a76 stays, since on node it is faster and with a profile it is free.
+
+## VC83 · perf.py measures the build that ships too, and its record is written again (2026-11-28)
+
+Gilbert, 2026-11-28, on VC82's three questions: yes to all three.
+
+**The C backend asking for inlining: tried, measured, not built.** A
+top-level function the program calls from one place, uses as no value, and
+does not trampoline was printed `static __attribute__((always_inline))
+inline`. Inlining it there grows nothing, since nothing else needs the
+function, and it takes the decision from clang's guess.
+- Every such function, 399 in the bench: `dispatch` inlined, but `cup`
+  1,780.1 M against 1,720.6 M without (+3.5%), `vte-cursor_motion` +3.4%,
+  `vte-dense_cells` -2.6%, the rest within 0.4%.
+- Only those whose one caller is a trampolined group's step, as
+  `Parse.csi` is (26): `cup` 1,767.7 M (+2.7%), `vte-cursor_motion`
+  +2.7%, `vte-dense_cells` -3.3%.
+
+Forcing a function inline also forces the cold ones, which clang rightly
+kept out of line, and even `dispatch` inlined does not bring back the
+11-09 counts, since the code around it has changed. Without a profile,
+the backend cannot tell a hot single call from a cold one any better than
+clang does. The change is not in geng-lang. A profile is the measurement
+that settles it, which is the next point.
+
+**Both builds measured.** `perf.py` counts every case twice: on the plain
+build, and as `profiled/...` on the core built as a release is. The
+profile is trained afresh each run with `harness/bench/pgo.sh` on the
+thirteen throughput inputs, and the bench is built with `--profile-use`
+into `.harness-work/perf/profiled/`. The counts repeat to the instruction
+across trainings (`cup` 1,480.0 M twice). The time budgets, geng-plan
+§1.4's for the terminal as it ships, are now held by the profiled build.
+The plain build's times are printed beside its counts and are held only
+under `--plain`, which also leaves the profiled half out. The plain `cup`
+took 57 to 61 ms against its 56 ms budget, which VC82 explains, and the
+profiled `cup` takes 44 to 46 ms.
+
+**The record, written again** (`--update`), plain and profiled, in the
+commit that adds this section: `cup` 1,720.7 M plain and 1,480.0 M profiled,
+`vte-scrolling` 1,407.0 M and 1,244.7 M, `vte-dense_cells` 792.7 M and
+706.2 M. Every profiled throughput time is within its budget.
+
+**Found:** the profiled build resizes in more instructions than the plain
+one: `resize/default/short-100000` 1,882.6 M against 1,417.8 M (+33%),
+`resize/default/gitlog` 5,238.3 M against 4,240.1 M (+24%),
+`long-10000` +13%. The profile is trained on the throughput inputs only,
+so clang takes the resize paths for cold, and a release is trained the
+same way (`app/release.sh`). Training on a resize as well is a release
+decision, left for Gilbert.
