@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LIST = ROOT / "corpus" / "checks" / "tmux-formats.tsv"
 CORPUS = ROOT / "corpus" / "tmux"
-SOURCES = [ROOT / "app" / "src" / "TmuxMode.geng"] + sorted((ROOT / "packages" / "tmux" / "src" / "Tmux").glob("*.geng"))
+SOURCES = sorted((ROOT / "app" / "src").glob("Tmux*.geng")) + sorted((ROOT / "packages" / "tmux" / "src" / "Tmux").glob("*.geng"))
 # tmux's own option table, quoted, not asked
 SKIP = {"CustomizeTables.geng"}
 

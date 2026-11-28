@@ -5238,3 +5238,37 @@ against a control character, a wide character that does not fit at the
 edge left out whole, and nothing taken past the first character that does
 not fit. The tmux suites (161) and the explorer run the views and the
 moved measures as before.
+
+## TM151 · The status line, the borders, the menus and the numbers out of TmuxMode (2026-11-28)
+
+TB19's second step, again the parts that read nothing of `State`. Five
+more modules:
+
+- **`TmuxStatus`**: `StatusLine` and `Colors`, the drawing options by name
+  (`optionNames`), `colorsOf`, what is subscribed to and how a reply is
+  laid into the line (`statusSubscriptions`, `subscribed`,
+  `themedStatus`, `timeOptions`, `tiledBorderStatus`), and the styled runs
+  laid and cut on a row (`takeRuns`, `laidRuns`, `runsWidth`,
+  `clipPiece`).
+- **`TmuxBorders`**: `paneBorders` and `frameOf`.
+- **`TmuxMenu`**: `Menuing`, `MenuRow`, `readied`, `menuRows`, `drawMenu`
+  and `unstyled`. `menuPlace`, `menuKey` and `menuPointer` read `State`
+  and stay. TB19's return shape for them (chosen, closed or still open,
+  in place of calling `runLine`) is a change to how they work, left for
+  its own step.
+- **`TmuxNumbers`**: `Numbering`, `paneNumber`, `bigDigit` and
+  `modeOverlay`. `numberKey`, `clockText` and `dayNow` read `State` and
+  stay.
+- **`TmuxLook`**: the thirteen colors puritty draws with under control
+  mode, gathered from `TmuxMode`, `TmuxView` and `TmuxStatus` so the
+  split modules share one set.
+
+Nothing in them changed, except where each now gets its names from.
+TmuxMode is 16,772 lines, down from 18,509 before TM150. What is left of TB19 reads
+`State`: the tab bar and the extra status rows (`tabsOf`, `tmuxBar`,
+`extraStatus`), the polls and the theme (`pollsFor`, `themeOf`), the
+title controls and the scrollbars, the menus' and numbers' keys, and then
+the tree and the lists.
+
+**Tested.** The unit gate's tmux suites (161), the explorer and the app
+suites, which draw every one of these. The checks have 0 new and 0 gone.

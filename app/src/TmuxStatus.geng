@@ -1,0 +1,380 @@
+module TmuxStatus exposing (Colors, StatusLine, clipPiece, colorsOf, laidRuns, noStatus, optionNames, runsWidth, statusSubscriptions, subscribed, takeRuns, themedStatus, tiledBorderStatus, timeOptions)
+
+{-| tmux's status line as puritty keeps it (TM47, TM54, TM66): what
+`refresh-client -B` subscribes to and the replies laid into a
+`StatusLine`, the drawing options by name, the colors they give, and the
+styled runs laid and cut on a row. Moved out of `TmuxMode` (the code
+review's TB19): none of it reads the mode's state. -}
+
+import Dict exposing (Dict)
+import Reason
+import Tmux.Style as Style
+import TmuxLook exposing (currentMatchColor, matchColor, messageColor)
+
+
+{-| tmux's status line, as `refresh-client -B` tells puritty of it (TM29):
+`status-left` and `status-right` expanded (strftime too), `status-style`,
+`window-status-separator`, the two lengths, and each window's
+`window-status-format` (its current one for the active window) expanded,
+its style and its flags, by window id; and the panes' borders (TM30):
+`pane-border-status`, `pane-border-style`, and each pane's
+`pane-border-format` expanded, its border's style (the active one's for
+the active pane) and whether it is marked, by pane id. -}
+type alias StatusLine =
+    { left : String
+    , right : String
+    , style : String
+    , separator : String
+    , leftLength : Int
+    , rightLength : Int
+    , windows : Dict Int { text : String, style : String, flags : String }
+    , borderStatus : String
+    , borderStyle : String
+    -- each pane's title, border style and mark, and its own
+    -- window-style and window-active-style, a tab between (TM66: a
+    -- popup's pane is given popup-style)
+    , panes : Dict Int { title : String, border : String, marked : Bool, style : String, paneStatus : String }
+    -- tmux's drawing options by name, as `optionNames` lists them (TM47)
+    , options : Dict String String
+    -- `status-format[1]` to `[4]` expanded, for `status 2` to `5` (TM54)
+    , extra : Dict Int String
+    }
+
+
+noStatus : StatusLine
+noStatus =
+    { left = "", right = "", style = "bg=green,fg=black", separator = " ", leftLength = 10, rightLength = 40, windows = Dict.empty, borderStatus = "off", borderStyle = "", panes = Dict.empty, options = Dict.empty, extra = Dict.empty }
+
+
+{-| The options puritty draws by (TM47), sent together, tab between: an
+option tmux does not have (3.6's lack of 3.8's) comes as nothing, and
+its default is used. -}
+optionNames : Array String
+optionNames =
+    [ "message-style"
+    , "message-command-style"
+    , "mode-style"
+    , "menu-selected-style"
+    , "copy-mode-match-style"
+    , "copy-mode-current-match-style"
+    , "pane-border-lines"
+    , "pane-border-indicators"
+    , "status-justify"
+    , "status-position"
+    , "status"
+    , "window-style"
+    , "window-active-style"
+    , "pane-scrollbars"
+    , "pane-scrollbars-style"
+    , "pane-scrollbars-position"
+    , "display-panes-colour"
+    , "display-panes-active-colour"
+    , "clock-mode-colour"
+    , "clock-mode-style"
+    , "menu-style"
+    , "menu-border-style"
+    , "tree-mode-border-style"
+    , "display-panes-border-style"
+    -- the prompt's keys and its words (TM100)
+    , "status-keys"
+    , "word-separators"
+    -- what a bell does (TM99)
+    , "bell-action"
+    , "visual-bell"
+    , "monitor-bell"
+    ]
+
+
+{-| The colors tmux's look draws with, from the user's options or tmux's
+defaults (TM47). -}
+type alias Colors =
+    { message : String
+    -- the prompt in vi's command mode (TM100)
+    , messageCommand : String
+    , mode : String
+    , menuSelected : String
+    , match : String
+    , currentMatch : String
+    , clock : String
+    , panes : String
+    , panesActive : String
+    -- a menu's items and its border, the tree's box (TM65)
+    , menu : String
+    , menuBorder : String
+    , treeBorder : String
+    }
+
+
+colorsOf : StatusLine -> Colors
+colorsOf status =
+    let
+        styled name fallback =
+            when Dict.get name status.options is
+                Just v ->
+                    if String.trim v == "" then
+                        fallback
+
+                    else
+                        Style.sgr (Style.apply v Style.plain)
+
+                Nothing ->
+                    meant Reason.NotSet fallback
+
+        -- a color option's value, or tmux's default
+        colour name fallback =
+            when Dict.get name status.options is
+                Just v ->
+                    if String.trim v == "" then
+                        fallback
+
+                    else
+                        String.trim v
+
+                Nothing ->
+                    meant Reason.NotSet fallback
+    in
+    { message = styled "message-style" messageColor
+    , messageCommand = styled "message-command-style" messageColor
+    , mode = styled "mode-style" messageColor
+    , menuSelected = styled "menu-selected-style" (styled "mode-style" messageColor)
+    , match = styled "copy-mode-match-style" matchColor
+    , currentMatch = styled "copy-mode-current-match-style" currentMatchColor
+    , clock = colour "clock-mode-colour" "blue"
+    , panes = colour "display-panes-colour" "blue"
+    , panesActive = colour "display-panes-active-colour" "red"
+    , menu = styled "menu-style" "\u{001B}[0;38;5;254;48;5;235m"
+    , menuBorder =
+        when Dict.get "menu-border-style" status.options is
+            Just v ->
+                if String.trim v == "" then
+                    "\u{001B}[0;38;5;249;48;5;235m"
+
+                else
+                    Style.sgr (Style.apply v (Style.apply (Maybe.withDefault (meant Reason.NotSet "") (Dict.get "menu-style" status.options)) Style.plain))
+
+            Nothing ->
+                meant Reason.NotSet "\u{001B}[0;38;5;249;48;5;235m"
+    , treeBorder = styled "tree-mode-border-style" "\u{001B}[0m"
+    }
+
+
+{-| What puritty subscribes to (`refresh-client -B`, tmux 3.2 on): tmux
+sends each when it changes, at most once a second; the formats that hold
+the time (the status line's, the windows' and the panes' titles) are
+asked with `T:`, so that it is expanded. -}
+statusSubscriptions : Array String
+statusSubscriptions =
+    [ "puritty-left::#{T:status-left}"
+    , "puritty-right::#{T:status-right}"
+    , "puritty-style::#{status-style}"
+    , "puritty-sep::#{window-status-separator}"
+    , "puritty-lengths::#{status-left-length} #{status-right-length}"
+    , "puritty-wtext:@*:#{?#{window_active},#{T:window-status-current-format},#{T:window-status-format}}"
+    , "puritty-wstyle:@*:#{?#{window_active},#{window-status-current-style},#{window-status-style}} #{?#{window_bell_flag},#{window-status-bell-style},} #{?#{window_activity_flag},#{window-status-activity-style},}"
+    , "puritty-wflags:@*:#{window_flags}"
+    , "puritty-borders::#{pane-border-status} #{pane-border-style}"
+    , "puritty-ptitle:%*:#{T:pane-border-format}"
+    , "puritty-pborder:%*:#{?#{pane_active},#{E:pane-active-border-style},#{E:pane-border-style}}"
+    , "puritty-pmarked:%*:#{pane_marked}"
+    -- a pane's own pane-border-status, which a popup's title sets (TM82)
+    , "puritty-pstatus:%*:#{pane-border-status}"
+    , "puritty-pwstyle:%*:#{window-style}\t#{window-active-style}"
+    , "puritty-opts::" ++ String.join "\t" (Array.map (\o -> "#{" ++ o ++ "}") optionNames)
+    , "puritty-status1::#{T:status-format[1]}"
+    , "puritty-status2::#{T:status-format[2]}"
+    , "puritty-status3::#{T:status-format[3]}"
+    , "puritty-status4::#{T:status-format[4]}"
+    , "puritty-theme::" ++ String.join "\t" ([ "#{theme}" ] ++ Array.map (\n -> "#{dark-theme-" ++ n ++ "}") Style.themeNames ++ Array.map (\n -> "#{light-theme-" ++ n ++ "}") Style.themeNames)
+    ]
+
+
+{-| The options a format names by `#{T:option}`, in order. -}
+timeOptions : String -> Array String
+timeOptions format =
+    String.split "#{T:" format
+        |> Array.dropFirst 1
+        |> Array.mapAndKeepJust (\rest -> String.split "}" rest |> Array.first)
+
+
+themedStatus : Array String -> StatusLine -> StatusLine
+themedStatus theme raw =
+    let
+        t =
+            Style.themed theme
+
+        -- expanded text: theme names only inside its #[…] (review TP14)
+        tx =
+            Style.themedText theme
+    in
+    { raw
+        | left = tx raw.left
+        , right = tx raw.right
+        , style = t raw.style
+        , separator = tx raw.separator
+        , windows = Dict.map (\_ w -> { w | text = tx w.text, style = t w.style }) raw.windows
+        , borderStyle = t raw.borderStyle
+        , panes = Dict.map (\_ q -> { q | title = tx q.title, border = t q.border, style = t q.style }) raw.panes
+        , options = Dict.map (\_ v -> t v) raw.options
+        , extra = Dict.map (\_ v -> tx v) raw.extra
+    }
+
+
+subscribed : String -> Int -> Int -> String -> StatusLine -> StatusLine
+subscribed name window pane value status =
+    let
+        perPane change =
+            { status
+                | panes =
+                    Dict.set pane
+                        (change (Maybe.withDefault (meant Reason.NotYet { title = "", border = "", marked = False, style = "", paneStatus = "" }) (Dict.get pane status.panes)))
+                        status.panes
+            }
+
+        perWindow change =
+            { status
+                | windows =
+                    Dict.set window
+                        (change (Maybe.withDefault (meant Reason.NotYet { text = "", style = "", flags = "" }) (Dict.get window status.windows)))
+                        status.windows
+            }
+    in
+    when name is
+        "puritty-left" ->
+            { status | left = value }
+
+        "puritty-right" ->
+            { status | right = value }
+
+        "puritty-style" ->
+            { status | style = value }
+
+        "puritty-sep" ->
+            { status | separator = value }
+
+        "puritty-lengths" ->
+            when String.split " " value |> Array.map String.toInt is
+                [ Just l, Just r ] ->
+                    { status | leftLength = l, rightLength = r }
+
+                _ ->
+                    status
+
+        "puritty-wtext" ->
+            perWindow (\w -> { w | text = value })
+
+        "puritty-wstyle" ->
+            perWindow (\w -> { w | style = value })
+
+        "puritty-wflags" ->
+            perWindow (\w -> { w | flags = value })
+
+        "puritty-borders" ->
+            let
+                words =
+                    String.split " " value
+            in
+            { status | borderStatus = Array.getProven 0 words, borderStyle = String.join " " (Array.dropFirst 1 words) }
+
+        "puritty-ptitle" ->
+            perPane (\q -> { q | title = value })
+
+        "puritty-pborder" ->
+            perPane (\q -> { q | border = value })
+
+        "puritty-pmarked" ->
+            perPane (\q -> { q | marked = value == "1" })
+
+        "puritty-pstatus" ->
+            perPane (\q -> { q | paneStatus = value })
+
+        "puritty-pwstyle" ->
+            perPane (\q -> { q | style = value })
+
+        "puritty-status1" ->
+            { status | extra = Dict.set 1 value status.extra }
+
+        "puritty-status2" ->
+            { status | extra = Dict.set 2 value status.extra }
+
+        "puritty-status3" ->
+            { status | extra = Dict.set 3 value status.extra }
+
+        "puritty-status4" ->
+            { status | extra = Dict.set 4 value status.extra }
+
+        "puritty-opts" ->
+            { status | options = Array.foldl (\pair d -> Dict.set pair.name pair.value d) Dict.empty (Array.map2 (\option v -> { name = option, value = v }) optionNames (String.split "\t" value)) }
+
+        _ ->
+            status
+
+
+{-| The first `n` characters of styled runs. -}
+takeRuns : Int -> Array { style : Style.Style, text : String } -> Array { style : Style.Style, text : String }
+takeRuns n all =
+    Array.foldl
+        (\r acc ->
+            let
+                room =
+                    n - acc.used
+
+                piece =
+                    String.takeFirst (max 0 room) r.text
+            in
+            if room <= 0 then
+                acc
+
+            else
+                { used = acc.used + String.count piece, out = Array.pushLast { r | text = piece } acc.out }
+        )
+        { used = 0, out = [] }
+        all
+        |> .out
+
+
+{-| Styled runs laid from column `col` on row `row`. -}
+laidRuns : Int -> Int -> Array { style : Style.Style, text : String } -> { pieces : Array { row : Int, col : Int, color : String, text : String }, end : Int }
+laidRuns row col all =
+    Array.foldl
+        (\r acc -> { end = acc.end + String.count r.text, pieces = Array.pushLast { row = row, col = acc.end, color = Style.sgr r.style, text = r.text } acc.pieces })
+        { end = col, pieces = [] }
+        all
+
+
+{-| The part of a piece between columns `from` and `to` (not included),
+moved by `shift`, if any of it is there. -}
+clipPiece : Int -> Int -> Int -> { row : Int, col : Int, color : String, text : String } -> Maybe { row : Int, col : Int, color : String, text : String }
+clipPiece from to shift piece =
+    let
+        first =
+            max from piece.col
+
+        last =
+            min to (piece.col + String.count piece.text)
+    in
+    if first >= last then
+        Nothing
+
+    else
+        Just { piece | col = first + shift, text = String.slice (first - piece.col) (last - piece.col) piece.text }
+
+
+{-| The tiled panes' `pane-border-status`, as tmux draws them, each by its
+own option (inherited from the window's): the first tiled pane's, where
+tmux has told it, else the one asked without a pane (`puritty-borders`),
+which tmux answers for the current pane: a modal popup's own `top`
+would make every pane's (TM82). -}
+tiledBorderStatus : StatusLine -> Array Int -> String
+tiledBorderStatus status ids =
+    ids
+        |> Array.mapAndKeepJust (\id -> Dict.get id status.panes |> Maybe.map .paneStatus)
+        |> Array.keepIf (\v -> v /= "")
+        |> Array.first
+        |> Maybe.withDefault (meant Reason.NotYet status.borderStatus)
+
+
+{-| The cells styled runs take: their text counted once joined, so that
+the count cannot wrap as a sum of each run's would. -}
+runsWidth : Array { style : Style.Style, text : String } -> Int
+runsWidth runs =
+    String.count (String.join "" (Array.map .text runs))

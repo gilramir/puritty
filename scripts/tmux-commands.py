@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LIST = ROOT / "corpus" / "checks" / "tmux-commands.txt"
 # the modules that talk to tmux; elsewhere tmux's short aliases (`start`,
 # `run`, `show`) are ordinary words
-SOURCES = [ROOT / "app" / "src" / "TmuxMode.geng"] + sorted((ROOT / "packages" / "tmux" / "src" / "Tmux").glob("*.geng"))
+SOURCES = sorted((ROOT / "app" / "src").glob("Tmux*.geng")) + sorted((ROOT / "packages" / "tmux" / "src" / "Tmux").glob("*.geng"))
 SKIP = {"Command.geng", "CustomizeTables.geng"}
 
 names, aliases = set(), set()

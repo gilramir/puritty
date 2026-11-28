@@ -1,0 +1,345 @@
+module TmuxNumbers exposing (Numbering, bigDigit, modeOverlay, paneNumber)
+
+{-| `display-panes`' numbers and the overlays drawn over a pane in a mode (TM32). Moved out of `TmuxMode` (the code review's
+TB19): none of it reads the mode's state. -}
+
+import Reason
+import Tmux.Layout as Layout
+import Tmux.Style as Style
+import TmuxLook exposing (activeTabColor)
+import TmuxStatus exposing (Colors)
+
+
+{-| `display-panes` shown by puritty (TM28): each pane's index by its id,
+as tmux answers, until when they are shown, the command a digit runs and
+whether digits are taken, and the pane it was run in. -}
+type alias Numbering =
+    { indexes : Array { id : Int, index : Int }
+    , until : Int
+    , template : String
+    , keys : Bool
+    , pane : Int
+    }
+
+
+{-| A pane's number as tmux draws it (`window_clock_table`'s digits, five
+cells square, a cell apart, in the middle of the pane, in
+`display-panes-color`, blue, or `display-panes-active-color`, red, for
+the active pane, with the pane's size at its top right), or as text where
+the pane is too small; in puritty's look in gray and amber, without the
+size. -}
+paneNumber : Int -> Colors -> Bool -> Bool -> Numbering -> Layout.Pane -> Array { row : Int, col : Int, color : String, text : String }
+paneNumber version colors tmuxLook isActive n p =
+    when Array.findFirst (\e -> e.id == p.id) n.indexes is
+        Nothing ->
+            meant Reason.NotYet []
+
+        Just found ->
+            let
+                index =
+                    found.value.index
+
+                digits =
+                    String.fromInt index
+
+                len =
+                    String.count digits
+
+                -- panes 10 to 34 are labelled by a letter too, from 3.2,
+                -- as tmux draws them (`pane < 35`); its keys take a to z,
+                -- 10 to 35 (TM79)
+                letter =
+                    if index > 9 && index < 35 && (version == 0 || version >= 32) then
+                        String.fromChar (Char.fromCodeProven (0x61 + index - 10))
+
+                    else
+                        ""
+
+                -- 3.8 draws them in its own mode (`window-panes.c`), 3.6
+                -- on the client (`cmd-display-panes.c`), and centers them
+                -- each its own way: a cell apart on odd widths and even
+                -- heights
+                newer =
+                    version == 0 || version >= 38
+
+                -- display-panes-colour and -active-colour (TM51)
+                block =
+                    if tmuxLook then
+                        Style.sgr
+                            (Style.apply
+                                ("bg="
+                                    ++ (if isActive then
+                                            colors.panesActive
+
+                                        else
+                                            colors.panes
+                                       )
+                                )
+                                Style.plain
+                            )
+
+                    else if isActive then
+                        "\u{001B}[0;48;5;214m"
+
+                    else
+                        "\u{001B}[0;48;5;242m"
+
+                ink =
+                    if tmuxLook then
+                        Style.sgr
+                            (Style.apply
+                                ("fg="
+                                    ++ (if isActive then
+                                            colors.panesActive
+
+                                        else
+                                            colors.panes
+                                       )
+                                )
+                                Style.plain
+                            )
+
+                    else if isActive then
+                        "\u{001B}[0;1;38;5;214m"
+
+                    else
+                        "\u{001B}[0;1;38;5;250m"
+
+                -- the pane's size at its top right: 3.6's, and 3.8's
+                -- display-panes-format by default
+                size =
+                    let
+                        text =
+                            String.fromInt p.w ++ "x" ++ String.fromInt p.h
+                    in
+                    if tmuxLook && String.count text <= p.w then
+                        [ { row = p.y, col = p.x + p.w - String.count text, color = ink, text = text } ]
+
+                    else
+                        []
+
+                small =
+                    if newer then
+                        p.w < len * 6 - 1 || p.h < 7
+
+                    else
+                        p.w < len * 6 || p.h < 5
+            in
+            if p.w < len then
+                []
+
+            else if small then
+                let
+                    text =
+                        if letter /= "" && p.w >= len + 2 then
+                            digits ++ " " ++ letter
+
+                        else
+                            digits
+
+                    col =
+                        if newer then
+                            p.x + (p.w - String.count text) // 2
+
+                        else
+                            p.x + p.w // 2 - String.count text // 2
+                in
+                [ { row = p.y + p.h // 2, col = col, color = ink, text = text } ]
+                    ++ (if newer && p.h > 1 then
+                            size
+
+                        else
+                            []
+                       )
+
+            else
+                let
+                    px =
+                        if newer then
+                            p.x + (p.w - (len * 6 - 1)) // 2
+
+                        else
+                            p.x + p.w // 2 - len * 3
+
+                    py =
+                        if newer then
+                            p.y + (p.h - 5) // 2
+
+                        else
+                            p.y + p.h // 2 - 2
+
+                    cells =
+                        String.toArray digits
+                            |> Array.indexedMap
+                                (\i c ->
+                                    bigDigit c
+                                        |> Array.indexedMap
+                                            (\r line ->
+                                                String.toArray line
+                                                    |> Array.indexedMap (\col bit -> { row = py + r, col = px + i * 6 + col, on = bit == '1' })
+                                                    |> Array.keepIf .on
+                                            )
+                                        |> Array.flatten
+                                )
+                            |> Array.flatten
+                            |> Array.map (\cell -> { row = cell.row, col = cell.col, color = block, text = " " })
+
+                    letterCell =
+                        if letter == "" || p.h <= 6 then
+                            []
+
+                        else
+                            [ { row = py + 5, col = px + len * 6 - 2, color = ink, text = letter } ]
+                in
+                cells
+                    ++ (if p.h > 6 then
+                            size
+
+                        else
+                            []
+                       )
+                    ++ (if tmuxLook then
+                            letterCell
+
+                        else
+                            []
+                       )
+
+
+{-| tmux's digits, five rows of five (`window-clock.c`). -}
+bigDigit : Char -> Array String
+bigDigit c =
+    when c is
+        '0' ->
+            [ "11111", "10001", "10001", "10001", "11111" ]
+
+        '1' ->
+            [ "00001", "00001", "00001", "00001", "00001" ]
+
+        '2' ->
+            [ "11111", "00001", "11111", "10000", "11111" ]
+
+        '3' ->
+            [ "11111", "00001", "11111", "00001", "11111" ]
+
+        '4' ->
+            [ "10001", "10001", "11111", "00001", "00001" ]
+
+        '5' ->
+            [ "11111", "10000", "11111", "00001", "11111" ]
+
+        '6' ->
+            [ "11111", "10000", "11111", "10001", "11111" ]
+
+        '7' ->
+            [ "11111", "00001", "00001", "00001", "00001" ]
+
+        '8' ->
+            [ "11111", "10001", "11111", "10001", "11111" ]
+
+        '9' ->
+            [ "11111", "10001", "11111", "00001", "11111" ]
+
+        ':' ->
+            [ "00000", "00100", "00000", "00100", "00000" ]
+
+        'A' ->
+            [ "11111", "10001", "11111", "10001", "10001" ]
+
+        'P' ->
+            [ "11111", "10001", "11111", "10000", "10000" ]
+
+        'M' ->
+            [ "10001", "11011", "10101", "10001", "10001" ]
+
+        _ ->
+            []
+
+
+{-| What a pane in one of tmux's modes shows (TM32): the clock (`clock-mode`)
+as tmux draws it, its digits five cells square in `clock-mode-color`
+(blue) in the pane's middle, amber in puritty's look; for a mode puritty
+does not draw (`tree-mode` entered otherwise than by a binding,
+`buffer-mode`, `client-mode`, `options-mode`), a line in the pane's middle
+that says so and how to leave it, since tmux has the pane's keys. Copy and
+view mode are drawn elsewhere (TM31). -}
+modeOverlay : Colors -> Bool -> Bool -> String -> String -> Layout.Pane -> Array { row : Int, col : Int, color : String, text : String }
+modeOverlay colors tmuxLook isActive mode time p =
+    if mode == "" || mode == "copy-mode" || mode == "view-mode" then
+        []
+
+    else if mode == "clock-mode" then
+        let
+            -- clock-mode-colour (TM51)
+            block =
+                if tmuxLook then
+                    Style.sgr (Style.apply ("bg=" ++ colors.clock) Style.plain)
+
+                else
+                    "\u{001B}[0;48;5;214m"
+
+            ink =
+                if tmuxLook then
+                    Style.sgr (Style.apply ("fg=" ++ colors.clock) Style.plain)
+
+                else
+                    "\u{001B}[0;1;38;5;214m"
+
+            len =
+                String.count time
+
+            emptied =
+                Array.range 0 (p.h - 1) |> Array.map (\r -> { row = p.y + r, col = p.x, color = "\u{001B}[0m", text = String.repeat p.w " " })
+        in
+        if time == "" then
+            emptied
+
+        else if p.w < len * 6 || p.h < 5 then
+            emptied ++ [ { row = p.y + p.h // 2, col = p.x + max 0 ((p.w - len) // 2), color = ink, text = String.takeFirst p.w time } ]
+
+        else
+            let
+                px =
+                    p.x + p.w // 2 - len * 3
+
+                py =
+                    p.y + p.h // 2 - 2
+            in
+            emptied
+                ++ (String.toArray time
+                        |> Array.indexedMap
+                            (\i c ->
+                                (if c == ':' then
+                                    [ "00000", "00100", "00000", "00100", "00000" ]
+
+                                 else
+                                    bigDigit c
+                                )
+                                    |> Array.indexedMap
+                                        (\r line ->
+                                            String.toArray line
+                                                |> Array.indexedMap (\col bit -> { row = py + r, col = px + i * 6 + col, on = bit == '1' })
+                                                |> Array.keepIf .on
+                                        )
+                                    |> Array.flatten
+                            )
+                        |> Array.flatten
+                        |> Array.map (\cell -> { row = cell.row, col = cell.col, color = block, text = " " })
+                   )
+
+    else
+        let
+            text =
+                String.takeFirst p.w (" tmux's " ++ mode ++ " is not drawn under -CC; q leaves it ")
+        in
+        [ { row = p.y + p.h // 2
+          , col = p.x + max 0 ((p.w - String.count text) // 2)
+          , color =
+                if tmuxLook then
+                    colors.mode
+
+                else
+                    activeTabColor
+          , text = text
+          }
+        ]

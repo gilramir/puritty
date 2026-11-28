@@ -1,0 +1,219 @@
+module TmuxBorders exposing (frameOf, paneBorders)
+
+{-| The lines between tmux's tiled panes and the frames around floating ones (TM21, TM66). Moved out of `TmuxMode` (the code review's
+TB19): none of it reads the mode's state. -}
+
+import Dict exposing (Dict)
+import Reason
+import Tmux.Borders as Borders
+import Tmux.Layout as Layout
+import Tmux.Style as Style
+import TmuxLook exposing (lineColor, markedColor)
+import TmuxStatus exposing (StatusLine, laidRuns, runsWidth, takeRuns, tiledBorderStatus)
+
+
+{-| What is drawn on the panes' borders (TM30): the lines' color, then
+over the tiled panes' lines, in tmux's look, the active pane's frame in
+its `pane-active-border-style`, the marked pane's frame, and each pane's
+`pane-border-format` where `pane-border-status` puts it (`top`: the row
+above the pane, which tmux leaves for it; `bottom`: the row below), from
+two cells in, as tmux draws it (`screen_redraw_make_pane_status`), the
+part after `#[align=right]` at the right; the floating panes' titles, over
+their boxes, apart. -}
+paneBorders : Bool -> Int -> Int -> Int -> Array Layout.Pane -> Array Layout.Pane -> Array Layout.Pane -> StatusLine -> { lineColor : String, tiled : Array { row : Int, col : Int, color : String, text : String }, floating : Array { row : Int, col : Int, color : String, text : String } }
+paneBorders tmuxLook cols rows active cells tiled floating status =
+    let
+        base =
+            Style.apply status.borderStyle Style.plain
+
+        own p =
+            Maybe.withDefault (meant Reason.NotYet { title = "", border = "", marked = False, style = "", paneStatus = "" }) (Dict.get p.id status.panes)
+
+        frameColor p =
+            if (own p).marked then
+                if tmuxLook then
+                    Style.sgr (Style.apply "fg=magenta" base)
+
+                else
+                    markedColor
+
+            else if tmuxLook && p.id == active then
+                Style.sgr (Style.apply (own p).border base)
+
+            else
+                ""
+
+        frames =
+            Array.mapAndFlatten
+                (\p ->
+                    let
+                        color =
+                            frameColor p
+                    in
+                    if color == "" || p.z /= Nothing then
+                        []
+
+                    else
+                        Array.map (\piece -> { row = piece.row, col = piece.col, color = color, text = piece.text }) (frameOf cols rows p)
+                )
+                tiled
+
+        -- a pane's own pane-border-status where it has one, as tmux
+        -- takes the pane's option over the window's (TM82)
+        statusOf p =
+            if (own p).paneStatus == "" then
+                tiledBorderStatus status (Array.map .id tiled)
+
+            else
+                (own p).paneStatus
+
+        titleOf p =
+            if statusOf p /= "top" && statusOf p /= "bottom" then
+                []
+
+            else
+                let
+                    row =
+                        if statusOf p == "top" then
+                            p.y - 1
+
+                        else
+                            p.y + p.h
+
+                    style =
+                        if tmuxLook then
+                            Style.apply (own p).border base
+
+                        else
+                            Style.apply
+                                (if p.id == active then
+                                    "fg=color214"
+
+                                 else
+                                    "fg=color245"
+                                )
+                                Style.plain
+
+                    parts =
+                        String.split "#[align=right]" (own p).title
+
+                    -- two cells in, to the pane's right edge, as
+                    -- screen_redraw_make_pane_status's `sx - 2` (TM59)
+                    room =
+                        max 0 (p.w - 2)
+
+                    leftRuns =
+                        takeRuns room (Style.runs style (Array.getProven 0 parts))
+
+                    rightRuns =
+                        Style.runs style (String.join "" (Array.dropFirst 1 parts))
+
+                    used =
+                        runsWidth leftRuns
+
+                    rightWidth =
+                        runsWidth rightRuns
+
+                    lineIn =
+                        if frameColor p /= "" then
+                            frameColor p
+
+                        else if tmuxLook then
+                            Style.sgr base
+
+                        else
+                            lineColor
+                in
+                if row < 0 || row >= rows || (own p).title == "" then
+                    []
+
+                else
+                    -- the border's line along the row, the title over it,
+                    -- as tmux draws it; in tmux's look the line is the
+                    -- border's own cells (TM48)
+                    (if tmuxLook then
+                        []
+
+                     else
+                        [ { row = row, col = p.x, color = lineIn, text = String.repeat (max 0 (min p.w (cols - p.x))) "─" } ]
+                    )
+                        ++ (laidRuns row (p.x + 2) leftRuns).pieces
+                        ++ (if used + 1 + rightWidth <= room then
+                                (laidRuns row (p.x + 2 + room - rightWidth) rightRuns).pieces
+
+                            else
+                                []
+                           )
+    in
+    { lineColor =
+        if tmuxLook then
+            Style.sgr base
+
+        else
+            lineColor
+    , tiled =
+        if tmuxLook then
+            Borders.cells
+                -- tmux's window: the layout's size, not puritty's canvas
+                { cols = Array.foldl (\p m -> max m (p.x + p.w)) 0 cells
+                , rows = Array.foldl (\p m -> max m (p.y + p.h)) 0 cells
+                , active = active
+                , marked = Array.findFirst (\p -> (own p).marked) tiled |> Maybe.map (\f -> f.value.id) |> Maybe.withDefault (meant Reason.NotSet -1)
+                , paneStatus =
+                    if tiledBorderStatus status (Array.map .id tiled) == "" then
+                        "off"
+
+                    else
+                        tiledBorderStatus status (Array.map .id tiled)
+                , lines = Maybe.withDefault (meant Reason.NotSet "single") (Dict.get "pane-border-lines" status.options)
+                , indicators = Maybe.withDefault (meant Reason.NotSet "colour") (Dict.get "pane-border-indicators" status.options)
+                , borderStyle = status.borderStyle
+                , activeStyle = Array.findFirst (\p -> p.id == active) tiled |> Maybe.map (\f -> (own f.value).border) |> Maybe.withDefault (meant Reason.NotKnown "fg=green")
+                }
+                (Array.keepIf (\p -> p.z == Nothing) cells)
+                ++ Array.mapAndFlatten titleOf tiled
+
+        else
+            frames ++ Array.mapAndFlatten titleOf tiled
+    , floating = Array.mapAndFlatten titleOf floating
+    }
+
+
+{-| The lines around a tiled pane that are its border: beside and above
+and below it, inside the window. -}
+frameOf : Int -> Int -> Layout.Pane -> Array { row : Int, col : Int, text : String }
+frameOf cols rows p =
+    let
+        sides =
+            Array.range p.y (min rows (p.y + p.h) - 1)
+                |> Array.mapAndFlatten
+                    (\r ->
+                        (if p.x > 0 then
+                            [ { row = r, col = p.x - 1, text = "│" } ]
+
+                         else
+                            []
+                        )
+                            ++ (if p.x + p.w < cols then
+                                    [ { row = r, col = p.x + p.w, text = "│" } ]
+
+                                else
+                                    []
+                               )
+                    )
+
+        across r =
+            if r >= 0 && r < rows then
+                [ { row = r, col = p.x, text = String.repeat (max 0 (min p.w (cols - p.x))) "─" } ]
+
+            else
+                []
+    in
+    sides
+        ++ (if p.y > 0 then
+                across (p.y - 1)
+
+            else
+                []
+           )
+        ++ across (p.y + p.h)

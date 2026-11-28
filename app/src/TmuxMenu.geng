@@ -1,0 +1,309 @@
+module TmuxMenu exposing (MenuRow, Menuing, drawMenu, menuRows, readied, unstyled)
+
+{-| A menu tmux asked puritty to show (`display-menu`, TM31): its rows, made ready and drawn. Moved out of `TmuxMode` (the code review's
+TB19): none of it reads the mode's state. -}
+
+import Reason
+import Tmux.Syntax as Syntax
+import TmuxLook exposing (activeTabColor, viewEdgeColor, viewTextColor)
+import TmuxStatus exposing (Colors)
+
+
+{-| A menu of tmux's (`display-menu`) shown by puritty (TM27): its title and
+items, their formats answered by tmux as they come (`pending` still to
+come), the item chosen (an index into `items`, -1 for none), the pane it
+was opened for and the mouse's cell when a click opened it, where it goes
+(`-x`, `-y`), and whether the pointer has been pressed or moved since it
+opened, so that the release of the click that opened it chooses nothing. -}
+type alias Menuing =
+    { serial : Int
+    , title : String
+    , items : Array Syntax.MenuItem
+    , pending : Int
+    , selected : Int
+    , pane : Int
+    , mouse : Maybe { col : Int, row : Int }
+    , x : String
+    , y : String
+    , armed : Bool
+    -- `-O` and `-C` (TM84)
+    , stayOpen : Bool
+    , start : Maybe String
+    -- a mode's own menu (TM87): each item's command is a key given to the
+    -- mode, as `mode_tree_menu_callback` gives it
+    , forMode : Bool
+    -- the prompt's menu of what Tab matched (3.2 to 3.7, TM98): each
+    -- item's command is the text that takes the word's place
+    , completes : Bool
+    }
+
+
+{-| A menu's row as shown: a line, or an item (its index in the menu) with
+its name, its key and whether it can be chosen. -}
+type alias MenuRow =
+    { index : Int, line : Bool, text : String, key : String, enabled : Bool }
+
+
+{-| A menu whose formats have all been answered: from the keyboard, the
+item `-C` names is chosen, or the next that can be, going round; past the
+last, the last that can be; `-` none; without `-C` the first that can be,
+as tmux's `menu_display` (TM84). From a click, none. -}
+readied : Menuing -> Menuing
+readied m =
+    if m.pending > 0 || m.mouse /= Nothing then
+        m
+
+    else
+        let
+            rows =
+                menuRows m
+
+            count =
+                Array.length rows
+
+            enabledAt i =
+                Array.get i rows |> Maybe.map .enabled |> Maybe.withDefault (meant Reason.OutOfRange False)
+
+            -- from `from`, one way round, the first that can be chosen
+            around from step =
+                Array.range 0 (count - 1)
+                    |> Array.map (\k -> modBy (max 1 count) (from + step * k + count * count))
+                    |> Array.findFirst enabledAt
+                    |> Maybe.map (\found -> found.value)
+                    |> Maybe.withDefault (meant Reason.NoMore -1)
+
+            chosen =
+                when m.start is
+                    Just "-" ->
+                        -1
+
+                    Just given ->
+                        when String.toInt given is
+                            Just n ->
+                                if n >= count then
+                                    around (count - 1) -1
+
+                                else
+                                    around (max 0 n) 1
+
+                            Nothing ->
+                                meant Reason.FromOutside (around 0 1)
+
+                    Nothing ->
+                        -- no -C: the first that can be chosen
+                        meant Reason.NotSet (around 0 1)
+        in
+        -- none when no item can be chosen, or -C -
+        { m | selected = Array.get chosen rows |> Maybe.map .index |> Maybe.withDefault (meant Reason.NoMore -1) }
+
+
+{-| Text without tmux's styles (`#[align=centre]`), and `##` as `#`. -}
+unstyled : String -> String
+unstyled text =
+    String.toArray text
+        |> Array.foldl
+            (\c acc ->
+                if acc.inStyle then
+                    { acc | inStyle = c /= ']', prev = ' ' }
+
+                else if c == '[' && acc.prev == '#' then
+                    { acc | inStyle = True, out = Array.dropLast 1 acc.out, prev = ' ' }
+
+                else if c == '#' && acc.prev == '#' then
+                    { acc | prev = ' ' }
+
+                else
+                    { acc | out = Array.pushLast c acc.out, prev = c }
+            )
+            { inStyle = False, out = [], prev = ' ' }
+        |> .out
+        |> String.fromArray
+
+
+{-| A menu's rows as tmux shows them (`menu_add_item`): a name expanded
+to nothing is a line, never two together and none first or last; a name
+that begins with `-` is shown without it and cannot be chosen, and has no
+key shown. -}
+menuRows : Menuing -> Array MenuRow
+menuRows m =
+    let
+        rows =
+            m.items
+                |> Array.indexedMap (\i it -> { i = i, it = it })
+                |> Array.foldl
+                    (\x acc ->
+                        let
+                            i =
+                                x.i
+
+                            it =
+                                x.it
+
+                            name =
+                                unstyled it.name
+                        in
+                        if String.trim name == "" then
+                            when Array.last acc is
+                                Just last ->
+                                    if last.line then
+                                        acc
+
+                                    else
+                                        Array.pushLast { index = i, line = True, text = "", key = "", enabled = False } acc
+
+                                Nothing ->
+                                    meant Reason.OutOfRange acc
+
+                        else if String.startsWith "-" name then
+                            Array.pushLast { index = i, line = False, text = String.dropFirst 1 name, key = "", enabled = False } acc
+
+                        else
+                            Array.pushLast { index = i, line = False, text = name, key = it.key, enabled = True } acc
+                    )
+                    []
+    in
+    when Array.last rows is
+        Just last ->
+            if last.line then
+                Array.dropLast 1 rows
+
+            else
+                rows
+
+        Nothing ->
+            meant Reason.NoMore rows
+
+
+{-| A menu's cells: in tmux's look as tmux draws one, measured on 3.8
+(single lines, the title in the middle of the top edge, the chosen item
+in `menu-selected-style`, black on yellow, one that cannot be chosen
+dim); in puritty's, in the view's box with the chosen item amber. -}
+drawMenu : Colors -> Bool -> { x : Int, y : Int, w : Int, h : Int, rows : Array MenuRow, title : String } -> Menuing -> Array { row : Int, col : Int, color : String, text : String }
+drawMenu colors tmuxLook place m =
+    let
+        inner =
+            place.w - 2
+
+        -- menu-style and menu-border-style (TM65), a disabled item dim
+        edge =
+            if tmuxLook then
+                colors.menuBorder
+
+            else
+                viewEdgeColor
+
+        plainColor =
+            if tmuxLook then
+                colors.menu
+
+            else
+                viewTextColor
+
+        dimColor =
+            if tmuxLook then
+                String.replace "\u{001B}[0" "\u{001B}[0;2" colors.menu
+
+            else
+                "\u{001B}[0;38;5;243;48;5;236m"
+
+        chosenColor =
+            if tmuxLook then
+                colors.menuSelected
+
+            else
+                activeTabColor
+
+        heading =
+            String.takeFirst inner place.title
+
+        top =
+            if tmuxLook then
+                let
+                    left =
+                        (inner - String.count heading) // 2
+                in
+                "┌" ++ String.repeat left "─" ++ heading ++ String.repeat (inner - left - String.count heading) "─" ++ "┐"
+
+            else
+                let
+                    label =
+                        if heading == "" then
+                            ""
+
+                        else
+                            " " ++ String.takeFirst (inner - 2) heading ++ " "
+                in
+                "╭" ++ label ++ String.repeat (inner - String.count label) "─" ++ "╮"
+
+        bottom =
+            (if tmuxLook then
+                "└"
+
+             else
+                "╰"
+            )
+                ++ String.repeat inner "─"
+                ++ (if tmuxLook then
+                        "┘"
+
+                    else
+                        "╯"
+                   )
+
+        body =
+            -- `max 2`: the same rows for every height, and no difference
+            -- that can wrap
+            Array.range 0 (max 2 place.h - 3)
+                |> Array.mapAndFlatten
+                    (\i ->
+                        when Array.get i place.rows is
+                            Just r ->
+                                if r.line then
+                                    [ { row = place.y + 1 + i, col = place.x, color = edge, text = "├" ++ String.repeat inner "─" ++ "┤" } ]
+
+                                else
+                                    let
+                                        key =
+                                            if r.enabled && r.key /= "" then
+                                                "(" ++ r.key ++ ")"
+
+                                            else
+                                                ""
+
+                                        text =
+                                            " " ++ String.padRight (inner - 2 - String.count key) ' ' (String.takeFirst (inner - 2) r.text) ++ key ++ " "
+
+                                        color =
+                                            if r.index == m.selected && r.enabled then
+                                                chosenColor
+
+                                            else if r.enabled then
+                                                plainColor
+
+                                            else
+                                                dimColor
+                                    in
+                                    [ { row = place.y + 1 + i
+                                      , col = place.x
+                                      , color = edge
+                                      , text =
+                                            (if tmuxLook then
+                                                "│"
+
+                                             else
+                                                "│"
+                                            )
+                                                ++ String.repeat inner " "
+                                                ++ "│"
+                                      }
+                                    , { row = place.y + 1 + i, col = place.x + 1, color = color, text = text }
+                                    , { row = place.y + 1 + i, col = place.x + place.w - 1, color = edge, text = "│" }
+                                    ]
+
+                            Nothing ->
+                                meant Reason.OutOfRange []
+                    )
+    in
+    [ { row = place.y, col = place.x, color = edge, text = top } ]
+        ++ body
+        ++ [ { row = place.y + place.h - 1, col = place.x, color = edge, text = bottom } ]
