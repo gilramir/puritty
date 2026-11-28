@@ -5644,7 +5644,7 @@ chooserEvent side m =
                                     { picker = c.picker, requests = [] }
                                     r.answers
                         in
-                        chooserStep { picker = applied.picker, requests = applied.requests, outcome = Picker.Stay } { c | source = r.source, toSend = Bytes.flatten [ c.toSend, r.send ] } m
+                        chooserStep { picker = applied.picker, requests = applied.requests, outcome = Picker.Stay, clip = Picker.NoClip } { c | source = r.source, toSend = Bytes.flatten [ c.toSend, r.send ] } m
 
                     Connection.SubsystemRefused why ->
                         Task.succeed { m | choosing = Just { c | picker = Picker.trouble ("SFTP is turned off on this host, and the folders are read with it: " ++ why) c.picker }, urgent = True }
@@ -5669,7 +5669,11 @@ chooserEvent side m =
 requests sent; or its folder chosen, and the files sent there; or it
 cancelled. -}
 chooserStep : Picker.Step -> Choosing -> (taken m : Model) -> Task Error Model
-chooserStep s c m =
+chooserStep s c m0 =
+    let
+        m =
+            clipAsked s.clip m0
+    in
     when s.outcome is
         Picker.Stay ->
             let
@@ -5686,6 +5690,29 @@ chooserStep s c m =
         Picker.Cancelled ->
             chooserClosed c (logLine "drop" "the folder chooser cancelled" m)
                 |> Task.andThen (marksKept c s.picker)
+
+
+{-| What a picker's box asked of the clipboard (the code review's PS13):
+its text copied, made the clipboard's by `owned` as the terminal's
+selection is; or a paste asked, whose text `Window.Pasted` brings back to
+the picker. -}
+clipAsked : Picker.Clip -> (taken m : Model) -> Model
+clipAsked clip m =
+    when clip is
+        Picker.CopyText text ->
+            { m | toOwn = Just { which = Window.Clipboard, text = text } }
+
+        Picker.PasteWanted ->
+            { m | toPaste = Just Window.Clipboard }
+
+        Picker.NoClip ->
+            m
+
+
+{-| Whether a folder picker is up, which a paste goes to. -}
+pickerUp : Model -> Bool
+pickerUp m =
+    Maybe.isJust m.choosing || Maybe.isJust m.picking
 
 
 {-| A key in the folder picker. -}
@@ -7014,7 +7041,8 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.remote ms rest next)
+                        -- through `owned`: a copy or paste the box asked for
+                        |> Task.andThen (\next -> owned next.remote ms rest next)
 
                 ChoosingUp c ->
                     -- the folder chooser takes the keys (docs/sftp.md FT24)
@@ -7024,7 +7052,8 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.remote ms rest next)
+                        -- through `owned`: a copy or paste the box asked for
+                        |> Task.andThen (\next -> owned next.remote ms rest next)
 
                 PasteAsking a ->
                     -- the question before a picture is written takes the keys (docs/sftp.md FT16)
@@ -7524,19 +7553,31 @@ handleOne remote ms rest ev m =
             Window.pasted
                 |> Task.andThen
                     (\text ->
-                        toAsker more
-                            (\one ->
-                                Task.succeed
-                                    (when one.clipRead is
-                                        Just r ->
-                                            clipReadIn more text r one
+                        -- a folder picker up takes the paste into its box,
+                        -- each piece at the caret (the code review's PS13)
+                        when { choosing = m.choosing, picking = m.picking } is
+                            { choosing = Just c } ->
+                                chooserStep (Picker.pasted (hostWith m) (Bytes.toStringLossy text) c.picker) c m
+                                    |> Task.andThen (handle remote ms rest)
 
-                                        Nothing ->
-                                            meant Reason.NotOpen pasteIn more text one
+                            { picking = Just pk } ->
+                                pickerStep (Picker.pasted demoWith (Bytes.toStringLossy text) pk.picker) pk m
+                                    |> Task.andThen (handle remote ms rest)
+
+                            _ ->
+                                toAsker more
+                                    (\one ->
+                                        Task.succeed
+                                            (when one.clipRead is
+                                                Just r ->
+                                                    clipReadIn more text r one
+
+                                                Nothing ->
+                                                    meant Reason.NotOpen pasteIn more text one
+                                            )
                                     )
-                            )
-                            m
-                            |> Task.andThen (handle remote ms rest)
+                                    m
+                                    |> Task.andThen (handle remote ms rest)
                     )
 
         Window.PastedImage more ->
@@ -7647,7 +7688,7 @@ owned remote ms rest m =
                     Just which ->
                         -- the clipboard's text, or its picture when it holds
                         -- no text (docs/sftp.md FT13)
-                        (if which == Window.Clipboard && m.clipRead == Nothing then
+                        (if which == Window.Clipboard && m.clipRead == Nothing && not (pickerUp m) then
                             Window.pasteOrImage
 
                          else
@@ -9115,12 +9156,12 @@ draw ms m =
         pickerDrawn =
             when m.picking is
                 Just pk ->
-                    Just (Picker.draw overlay demoWith Picker.utcText pk.picker)
+                    Just (Picker.draw overlay demoWith Picker.utcText preedit.text pk.picker)
 
                 Nothing ->
                     meant Reason.NotOpen
                         (if dialog == Nothing then
-                            Maybe.map (\c -> Picker.draw overlay { decode = fromHost m.charset, encode = inHostCharset m.charset } (Picker.zonedText m.zone) c.picker) m.choosing
+                            Maybe.map (\c -> Picker.draw overlay { decode = fromHost m.charset, encode = inHostCharset m.charset } (Picker.zonedText m.zone) preedit.text c.picker) m.choosing
 
                          else
                             Nothing
@@ -11460,8 +11501,11 @@ demoOpen files places =
 {-| What a key or the pointer came to: the picker kept, its requests
 queued for the pretend host; or closed, saying what would have been sent. -}
 pickerStep : Picker.Step -> Picking -> (taken m : Model) -> Task Error Model
-pickerStep s pk m =
+pickerStep s pk m0 =
     let
+        m =
+            clipAsked s.clip m0
+
         next =
             { pk | picker = s.picker, queued = pk.queued ++ s.requests }
 

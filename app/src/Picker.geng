@@ -1,6 +1,7 @@
 module Picker exposing
     ( Answer(..)
     , Ask(..)
+    , Clip(..)
     , Entry
     , Kind(..)
     , Layout
@@ -26,6 +27,7 @@ module Picker exposing
     , listed
     , made
     , open
+    , pasted
     , pointer
     , trouble
     , utcText
@@ -53,6 +55,7 @@ import Int64
 import Math
 import Reason
 import SettingsGui exposing (box, clip, framed, look, noClip, text)
+import SettingsGui
 import Text
 import TextEdit
 import Time
@@ -116,7 +119,17 @@ type Outcome
 
 
 type alias Step =
-    { picker : Picker, requests : Array Request, outcome : Outcome }
+    { picker : Picker, requests : Array Request, outcome : Outcome, clip : Clip }
+
+
+{-| What a box's key asks of the clipboard, which the caller serves: text
+copied to it (Ctrl+C, and Ctrl+X, which has cut it), or its text asked for
+(Ctrl+V, Shift+Insert), which comes back to [`pasted`](#pasted) (the code
+review's PS13). -}
+type Clip
+    = NoClip
+    | CopyText String
+    | PasteWanted
 
 
 {-| How the host's names read (`decode`) and how a typed path is written
@@ -242,7 +255,7 @@ open o =
             }
 
         s =
-            goTo o.at Nothing { picker = p0, requests = [], outcome = Stay }
+            goTo o.at Nothing { picker = p0, requests = [], outcome = Stay, clip = NoClip }
     in
     { picker = s.picker, requests = s.requests }
 
@@ -518,10 +531,10 @@ answer : With -> Answer -> Picker -> Step
 answer with a p =
     when a is
         Listed l ->
-            { picker = listed with l p, requests = [], outcome = Stay }
+            { picker = listed with l p, requests = [], outcome = Stay, clip = NoClip }
 
         Failed f ->
-            { picker = failed f p, requests = [], outcome = Stay }
+            { picker = failed f p, requests = [], outcome = Stay, clip = NoClip }
 
         Made m ->
             made m p
@@ -531,7 +544,7 @@ answer with a p =
                 places =
                     p.places
             in
-            { picker = { p | places = { places | home = Just h } }, requests = [], outcome = Stay }
+            { picker = { p | places = { places | home = Just h } }, requests = [], outcome = Stay, clip = NoClip }
 
 
 {-| What went wrong with the host's listings as a whole (SFTP refused, the
@@ -694,7 +707,7 @@ made m p =
         p1 =
             { p | waiting = Dict.remove m.id p.waiting, cache = Dict.remove (keyOf (parentOf m.path)) p.cache }
     in
-    goTo m.path Nothing { picker = p1, requests = [], outcome = Stay }
+    goTo m.path Nothing { picker = p1, requests = [], outcome = Stay, clip = NoClip }
 
 
 -- ROWS
@@ -1034,7 +1047,7 @@ key : With -> { sym : Int, unshifted : Int, mods : Int, text : String } -> Picke
 key with k p =
     let
         s0 =
-            { picker = p, requests = [], outcome = Stay }
+            { picker = p, requests = [], outcome = Stay, clip = NoClip }
 
         enter =
             k.sym == 0xFF0D || k.sym == 0xFF8D
@@ -1273,10 +1286,10 @@ nameKey with k edit s =
                 { s | picker = { p | naming = Just e } }
 
             TextEdit.Copied c ->
-                { s | picker = { p | naming = Just c.edit } }
+                { s | picker = { p | naming = Just c.edit }, clip = CopyText c.text }
 
             TextEdit.PasteAsked ->
-                s
+                { s | clip = PasteWanted }
 
             TextEdit.NotMine ->
                 s
@@ -1456,13 +1469,47 @@ pathKey with k t s =
                 peekTyped with (String.fromArray e.chars) { s | picker = { p | typing = Just { edit = e, chosen = -1 } } }
 
             TextEdit.Copied x ->
-                { s | picker = { p | typing = Just { t | edit = x.edit } } }
+                { s | picker = { p | typing = Just { t | edit = x.edit } }, clip = CopyText x.text }
 
             TextEdit.PasteAsked ->
-                s
+                { s | clip = PasteWanted }
 
             TextEdit.NotMine ->
                 s
+
+
+{-| What the clipboard gave for a `PasteWanted`: into the box being typed
+in, the new folder's name or the path, in place of what is selected, its
+control characters dropped as typed text's are; nothing when neither box
+is open. A path pasted is completed as one typed is (the code review's
+PS13: a path could not be pasted). -}
+pasted : With -> String -> Picker -> Step
+pasted with text p =
+    let
+        clean =
+            TextEdit.printableText text
+
+        s =
+            { picker = p, requests = [], outcome = Stay, clip = NoClip }
+    in
+    when p.naming is
+        Just e ->
+            { s | picker = { p | naming = Just (TextEdit.replaceSelection clean e) } }
+
+        Nothing ->
+            -- no new folder's name: the path, or no box
+            meant Reason.NotOpen
+                (when p.typing is
+                    Just t ->
+                        let
+                            e =
+                                TextEdit.replaceSelection clean t.edit
+                        in
+                        peekTyped with (String.fromArray e.chars) { s | picker = { p | typing = Just { edit = e, chosen = -1 } } }
+
+                    Nothing ->
+                        meant Reason.NotOpen s
+                )
 
 
 {-| The folder a typed path's last slash ends, listed for completion when
@@ -1797,7 +1844,7 @@ pointer size with e p =
             { p | mouse = { x = e.x, y = e.y } }
 
         s0 =
-            { picker = p1, requests = [], outcome = Stay }
+            { picker = p1, requests = [], outcome = Stay, clip = NoClip }
 
         l =
             layout size
@@ -2613,17 +2660,17 @@ geometry size with p0 =
 
 {-| The box's records for a window of `cols` by `rows` cells, and where the
 caret is, in cells, for an input method's window. -}
-draw : Size -> With -> (Int64 -> String) -> Picker -> { list : Bytes, spot : { x : Int, y : Int } }
-draw size with format p =
+draw : Size -> With -> (Int64 -> String) -> String -> Picker -> { list : Bytes, spot : { x : Int, y : Int } }
+draw size with format preedit p =
     let
         sc =
-            sceneWith size with format p
+            sceneWith size with format preedit p
     in
     { list = sc.list, spot = sc.spot }
 
 
-sceneWith : Size -> With -> (Int64 -> String) -> Picker -> { list : Bytes, hits : Array Hit, spot : { x : Int, y : Int } }
-sceneWith size with timeText p0 =
+sceneWith : Size -> With -> (Int64 -> String) -> String -> Picker -> { list : Bytes, hits : Array Hit, spot : { x : Int, y : Int } }
+sceneWith size with timeText preedit p0 =
     let
         g =
             geometry size with p0
@@ -2769,32 +2816,52 @@ sceneWith size with timeText p0 =
             , title
             ]
 
+        -- the path typed and the new folder's name: the one field the
+        -- settings window and the dialogs draw, with its selection, its
+        -- scroll and what the IME composes (the code review's PS13)
+        pathField =
+            Maybe.map
+                (\t ->
+                    SettingsGui.field
+                        { box = { x = l.barX, y = l.barY, w = l.barW, h = l.barH }
+                        , chars = t.edit.chars
+                        , caret = t.edit.caret
+                        , anchor = t.edit.anchor
+                        , preedit = preedit
+                        , hidden = False
+                        , frame = True
+                        , border = look.accent
+                        , size = body
+                        , px = px
+                        }
+                )
+                p.typing
+
+        nameLabelW =
+            Text.width body "New folder: " + px 10
+
+        nameField =
+            Maybe.map
+                (\e ->
+                    SettingsGui.field
+                        { box = { x = l.listX + nameLabelW, y = l.rowsY, w = l.listW - nameLabelW - px 2, h = l.rowH + px 8 }
+                        , chars = e.chars
+                        , caret = e.caret
+                        , anchor = e.anchor
+                        , preedit = preedit
+                        , hidden = False
+                        , frame = False
+                        , border = look.accent
+                        , size = body
+                        , px = px
+                        }
+                )
+                p.naming
+
         bar =
-            when p.typing is
-                Just t ->
-                    let
-                        typed =
-                            String.fromArray t.edit.chars
-
-                        before =
-                            Text.width body (String.takeFirst t.edit.caret typed)
-
-                        -- the text scrolled so the caret shows
-                        room =
-                            l.barW - px 20
-
-                        shift =
-                            max 0 (before - room)
-
-                        caretX =
-                            l.barX + px 10 + before - shift
-                    in
-                    [ framed { x = l.barX, y = l.barY, w = l.barW, h = l.barH, r = px 5, color = look.field, border = look.accent }
-                    , clip { x = l.barX + 1, y = l.barY, w = l.barW - 2, h = l.barH }
-                    , text { x = l.barX + px 10 - shift, y = mid l.barY l.barH, size = body, color = look.strong, text = typed }
-                    , box { x = caretX, y = l.barY + px 7, w = 1, h = l.barH - px 14, r = 0, color = look.strong }
-                    , noClip
-                    ]
+            when pathField is
+                Just f ->
+                    [ f.list, noClip ]
 
                 Nothing ->
                     meant Reason.NotOpen crumbBar
@@ -3171,22 +3238,12 @@ sceneWith size with timeText p0 =
 
         -- the new folder's name, over the list's first row
         namingRecords =
-            when p.naming is
-                Just e ->
-                    let
-                        typed =
-                            String.fromArray e.chars
-
-                        y =
-                            l.rowsY
-
-                        labelW =
-                            Text.width body "New folder: " + px 10
-                    in
-                    [ framed { x = l.listX, y = y, w = l.listW, h = l.rowH + px 8, r = px 5, color = look.field, border = look.accent }
-                    , text { x = l.listX + px 10, y = mid y (l.rowH + px 8), size = body, color = look.dim, text = "New folder:" }
-                    , text { x = l.listX + labelW, y = mid y (l.rowH + px 8), size = body, color = look.strong, text = typed }
-                    , box { x = l.listX + labelW + Text.width body (String.takeFirst e.caret typed), y = y + px 6, w = 1, h = l.rowH - px 4, r = 0, color = look.strong }
+            when nameField is
+                Just f ->
+                    [ framed { x = l.listX, y = l.rowsY, w = l.listW, h = l.rowH + px 8, r = px 5, color = look.field, border = look.accent }
+                    , text { x = l.listX + px 10, y = mid l.rowsY (l.rowH + px 8), size = body, color = look.dim, text = "New folder:" }
+                    , f.list
+                    , noClip
                     ]
 
                 Nothing ->
@@ -3393,17 +3450,17 @@ sceneWith size with timeText p0 =
                     meant Reason.NotOpen []
 
         caretAt =
-            when p.typing is
-                Just t ->
-                    { x = l.barX + px 10 + min (l.barW - px 20) (Text.width body (String.takeFirst t.edit.caret (String.fromArray t.edit.chars))), y = l.barY }
+            when pathField is
+                Just f ->
+                    f.spot
 
                 Nothing ->
                     meant Reason.NotOpen namingCaret
 
         namingCaret =
-            when p.naming is
-                Just e ->
-                    { x = l.listX + Text.width body "New folder: " + px 10 + Text.width body (String.takeFirst e.caret (String.fromArray e.chars)), y = l.rowsY }
+            when nameField is
+                Just f ->
+                    f.spot
 
                 Nothing ->
                     meant Reason.NotOpen { x = l.bx + l.pad, y = l.by + l.pad }

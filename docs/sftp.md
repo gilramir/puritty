@@ -2664,3 +2664,44 @@ ending at the same highlighted row. 2,000 motions took 2,090 to 2,160 ms
 before and 3 to 4 ms after. A motion reads no hit, and the build now
 drops the geometry it does not use. The app suites pass, 683 of 683 on
 node and natively.
+
+## FT52 · The picker's boxes copy, cut and paste, and are drawn by the field the settings window draws (2026-11-28)
+
+The code review's PS13, its first step, the folder picker's two boxes, the
+path typed (Ctrl+L) and the new folder's name (Ctrl+N). Both took
+`TextEdit.key`, so the selection keys made a selection, but:
+- **Copy and cut lost the text.** `Copied` kept the edit and dropped its
+  text: Ctrl+C put nothing on the clipboard, and Ctrl+X deleted the
+  selection without it reaching the clipboard.
+- **A path could not be pasted.** `PasteAsked` did nothing.
+- **The selection was not drawn**, so Ctrl+A and then a letter replaced
+  the whole path unseen.
+- **The name box had no clip and no scroll**, so a long name ran out of
+  the box over the list with the caret out of sight. Neither box drew an
+  input method's preedit.
+
+**Built.**
+- `Picker.Step` has `clip`: `CopyText` with what was copied or cut,
+  `PasteWanted`, or `NoClip`. Main serves it as the terminal's own copy
+  and paste are served: the text made the clipboard's (`toOwn`), or a
+  paste asked (`toPaste`), the picker's keys now going through `owned`.
+  The pasted text comes back to `Picker.pasted`, which puts it in the box
+  being typed in, in place of the selection, with its control characters
+  dropped, and completes a path as one typed is. A paste the picker asks
+  for is text only, never a picture (`pickerUp`).
+- `SettingsGui.field` is the one field: `typingField`'s, with `hidden`
+  for a secret and `frame` for a caller that frames a label beside it.
+  `typingField` is now a call of it. Both picker boxes draw with it, with
+  the selection, the scroll and its `…` at a cut end, and what the IME
+  composes, which `Picker.draw` now takes from Main.
+
+**Tested.** `harness/pickerfield.py` (new) drives `--try-folder-picker` on
+Xvfb: Ctrl+C of the whole path and Ctrl+X of its last three characters,
+read back with xclip, were empty before and are `/srv/www/site` and `ite`
+now. Its pictures show the selection drawn, a pasted path, and a long name
+clipped with its end cut, where before it ran past the box. An app test
+holds `clip` for Ctrl+C and Ctrl+V and `pasted`'s text, control
+characters dropped (685).
+
+**Next** (PS13's second step): the dialogs' field and search bar, and the
+settings window's search field, onto `SettingsGui.field`.

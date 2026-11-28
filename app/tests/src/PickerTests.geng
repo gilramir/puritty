@@ -75,7 +75,33 @@ picker =
 
 cases : Array { name : String, test : {} -> Expectation }
 cases =
-    [ { name = "after End, the wheel scrolls up from the rows shown, and the view stays where the wheel put it (review PS11)"
+    [ { name = "the path box's Ctrl+C asks the selection copied, Ctrl+V a paste, and the paste goes in its control characters dropped (review PS13)"
+      , test =
+            \_ ->
+                let
+                    typing =
+                        (press 0x6C 0x6C 2 listedAt).picker
+
+                    typed p =
+                        Maybe.map (\t -> String.fromArray t.edit.chars) p.typing
+
+                    all =
+                        (press 0x61 0x61 2 typing).picker
+
+                    copied =
+                        (press 0x63 0x63 2 all).clip
+
+                    wanted =
+                        (press 0x76 0x76 2 all).clip
+
+                    pasted =
+                        (Picker.pasted with "/srv/\u{0007}data" all).picker
+                in
+                Expect.equal
+                    { copied = Maybe.map Picker.CopyText (typed typing), wanted = Picker.PasteWanted, pasted = Just "/srv/data" }
+                    { copied = Just copied, wanted = wanted, pasted = typed pasted }
+      }
+    , { name = "after End, the wheel scrolls up from the rows shown, and the view stays where the wheel put it (review PS11)"
       , test =
             \_ ->
                 let
@@ -335,7 +361,7 @@ cases =
                         (Picker.key host { sym = 0x70, unshifted = 0x70, mods = 0, text = "alp" } shown).picker
 
                     drawn =
-                        Bytes.toStringLossy (Picker.draw { cols = 100, rows = 30, cellWidth = 8, cellHeight = 16 } host Picker.utcText filtered).list
+                        Bytes.toStringLossy (Picker.draw { cols = 100, rows = 30, cellWidth = 8, cellHeight = 16 } host Picker.utcText "" filtered).list
                 in
                 Expect.equal { order = [ alpha, zeta ], alphaShown = True, zetaShown = False }
                     { order = Array.map .name shown.entries, alphaShown = String.contains "alpha" drawn, zetaShown = String.contains "Zeta" drawn }

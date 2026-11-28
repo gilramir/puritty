@@ -1,4 +1,4 @@
-module SettingsGui exposing (Hit, Size, box, clip, fit, framed, look, measure, measureKey, noClip, paint, text, wrapAll)
+module SettingsGui exposing (Hit, Size, box, clip, field, fit, framed, look, measure, measureKey, noClip, paint, text, wrapAll)
 
 {-| The settings window drawn (`docs/settings-gui.md` SG2, SG3): the model
 `SettingsWindow` keeps, as boxes and proportional text for the renderer's
@@ -1168,7 +1168,7 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
             else
                 Nothing
 
-        field placeholder dd =
+        valueField placeholder dd =
             when typingHere is
                 Just t ->
                     typingField valueBox t preedit look.accent px body dd
@@ -1193,7 +1193,7 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
         d
             |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = said.quickConnect })
             |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = said.quickConnectDescription })
-            |> field said.quickConnectHint
+            |> valueField said.quickConnectHint
             |> target valueBox (OnValue i)
 
     else if i == 1 then
@@ -1202,7 +1202,7 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
             |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = said.newHostDescription })
             |> (\dd ->
                     if here && m.typing /= Nothing then
-                        field "" dd
+                        valueField "" dd
 
                     else
                         dd
@@ -1614,23 +1614,55 @@ footer lang m size px small d =
             )
 
 
-{-| A field being typed into: the text with what the IME composes at the
-caret, underlined, the selection behind it, and the caret after it; the
-caret's place the IME's spot. Text wider than the box scrolls so the caret
-stays in it (SG20): it is drawn from its start until the caret would pass
-the right edge, then moved left to keep the caret at that edge, and a
-faint `…` says which end is cut. -}
-typingField : { x : Int, y : Int, w : Int, h : Int } -> SettingsWindow.Typing -> String -> Int -> (Int -> Int) -> Int -> Drawn -> Drawn
-typingField b t preedit border px body d =
+{-| A one-line text field (the code review's PS13: the settings window's,
+the dialogs' and the folder picker's boxes, which had drifted, each drawn
+its own way): the text with what the IME composes at the caret,
+underlined, the selection behind it, and the caret after it, all clipped
+to the box; the caret's place the IME's spot. Text wider than the box
+scrolls so the caret stays in it (SG20): it is drawn from its start until
+the caret would pass the right edge, then moved left to keep the caret at
+that edge, and a faint `…` says which end is cut. `hidden` draws each
+character as a dot, a secret's; `frame` draws the box's own background and
+border, where a caller that frames a label beside it draws its own. -}
+field :
+    { box : { x : Int, y : Int, w : Int, h : Int }
+    , chars : Array Char
+    , caret : Int
+    , anchor : Int
+    , preedit : String
+    , hidden : Bool
+    , frame : Bool
+    , border : Int
+    , size : Int
+    , px : Int -> Int
+    }
+    -> { list : Bytes, spot : { x : Int, y : Int } }
+field f =
     let
+        b =
+            f.box
+
+        px =
+            f.px
+
+        body =
+            f.size
+
+        shownChars =
+            if f.hidden then
+                Array.map (\_ -> '•') f.chars
+
+            else
+                f.chars
+
         widthOf n =
-            Text.width body (String.fromArray (Array.takeFirst n t.chars))
+            Text.width body (String.fromArray (Array.takeFirst n shownChars))
 
         before =
-            String.fromArray (Array.takeFirst t.caret t.chars)
+            String.fromArray (Array.takeFirst f.caret shownChars)
 
         after =
-            String.fromArray (Array.dropFirst t.caret t.chars)
+            String.fromArray (Array.dropFirst f.caret shownChars)
 
         baseline =
             b.y + b.h // 2 + body // 3
@@ -1642,7 +1674,7 @@ typingField b t preedit border px body d =
             Text.width body before
 
         pw =
-            Text.width body preedit
+            Text.width body f.preedit
 
         whole =
             bw + pw + Text.width body after
@@ -1654,10 +1686,10 @@ typingField b t preedit border px body d =
             b.x + px 10 - shift
 
         from =
-            min t.caret t.anchor
+            min f.caret f.anchor
 
         to =
-            max t.caret t.anchor
+            max f.caret f.anchor
 
         dots =
             "…"
@@ -1672,37 +1704,48 @@ typingField b t preedit border px body d =
                 , text { x = dx + px 2, y = baseline, size = body, color = look.dim, text = dots }
                 ]
     in
-    { d | spot = { x = x + bw + pw, y = b.y } }
-        |> draw (framed { x = b.x, y = b.y, w = b.w, h = b.h, r = px 4, color = look.field, border = border })
-        |> draw (clip { x = b.x + 1, y = b.y, w = b.w - 2, h = b.h })
-        |> draw
-            (if from == to || preedit /= "" then
+    { spot = { x = x + bw + pw, y = b.y }
+    , list =
+        Bytes.flatten
+            [ if f.frame then
+                framed { x = b.x, y = b.y, w = b.w, h = b.h, r = px 4, color = look.field, border = f.border }
+
+              else
+                Bytes.empty
+            , clip { x = b.x + 1, y = b.y, w = b.w - 2, h = b.h }
+            , if from == to || f.preedit /= "" then
                 Bytes.empty
 
-             else
+              else
                 box { x = x + widthOf from, y = b.y + px 4, w = widthOf to - widthOf from, h = b.h - px 8, r = 0, color = look.selection }
-            )
-        |> draw (text { x = x, y = baseline, size = body, color = look.strong, text = before })
-        |> draw
-            (if preedit == "" then
+            , text { x = x, y = baseline, size = body, color = look.strong, text = before }
+            , if f.preedit == "" then
                 Bytes.empty
 
-             else
-                Bytes.flatten [ text { x = x + bw, y = baseline, size = body, color = look.strong, text = preedit }, box { x = x + bw, y = baseline + px 3, w = pw, h = 1, r = 0, color = look.strong } ]
-            )
-        |> draw (text { x = x + bw + pw, y = baseline, size = body, color = look.strong, text = after })
-        |> draw (box { x = x + bw + pw, y = b.y + px 6, w = 1, h = b.h - px 12, r = 0, color = look.strong })
-        |> draw
-            (if shift > 0 then
+              else
+                Bytes.flatten [ text { x = x + bw, y = baseline, size = body, color = look.strong, text = f.preedit }, box { x = x + bw, y = baseline + px 3, w = pw, h = 1, r = 0, color = look.strong } ]
+            , text { x = x + bw + pw, y = baseline, size = body, color = look.strong, text = after }
+            , box { x = x + bw + pw, y = b.y + px 6, w = 1, h = b.h - px 12, r = 0, color = look.strong }
+            , if shift > 0 then
                 cutAt (b.x + 1)
 
-             else
+              else
                 Bytes.empty
-            )
-        |> draw
-            (if whole - shift > inner then
+            , if whole - shift > inner then
                 cutAt (b.x + b.w - 1 - dw)
 
-             else
+              else
                 Bytes.empty
-            )
+            ]
+    }
+
+
+{-| A settings row's field being typed into: [`field`](#field), framed,
+into the drawing. -}
+typingField : { x : Int, y : Int, w : Int, h : Int } -> SettingsWindow.Typing -> String -> Int -> (Int -> Int) -> Int -> Drawn -> Drawn
+typingField b t preedit border px body d =
+    let
+        f =
+            field { box = b, chars = t.chars, caret = t.caret, anchor = t.anchor, preedit = preedit, hidden = False, frame = True, border = border, size = body, px = px }
+    in
+    draw f.list { d | spot = f.spot }

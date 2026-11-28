@@ -149,6 +149,7 @@ Two facts used throughout, both checked:
   - `Dialog.draw`'s field and `searchBar` do not scroll: the caret is clamped to the right edge (`min typedW (inner - px 20)`) and what is typed past it is not seen, the fault SG20 describes. With `hidden`, the caret is always drawn at the end whatever `caret` is.
   - The settings search field is drawn without a clip: a long query runs under "Modified only".
 - Fix: one `field : { box, edit, preedit, hidden, focused } -> Bytes` (and one `fieldHit`) in SettingsGui that all five call; route `Copied`/`PasteAsked` out of `Picker.key` as outcomes the caller serves, as `SettingsWindow`'s effects do.
+- Fixed in part: 2026-11-28, `docs/sftp.md` FT52. The picker's two boxes copy, cut and paste (`Picker.Step.clip`, `Picker.pasted`) and are drawn by `SettingsGui.field`, which `typingField` now calls too: the selection drawn, the name clipped and scrolled, the preedit shown. Left: the dialogs' field and search bar and the settings search field onto `field`.
 
 ### PS14 · A text record longer than 65,535 bytes breaks the frame's record stream
 - Where: app/src/SettingsGui.geng:110-120 (`u16 (Bytes.length b)`), 126-147; read by packages/text/src/Ext/puritty_text.c:1437-1441
