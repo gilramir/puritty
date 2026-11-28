@@ -255,8 +255,9 @@ SUITES = [
         # PS25: what names a renamed host follows it; 680 since PS19: the
         # places column scrolls; 681 since PS18: completion through a link;
         # 682 since PS27: two settings written at once; 683 since PS22: a
-        # dialog's lines wrapped and held to the window
-        683,
+        # dialog's lines wrapped and held to the window; 684 since LB3: a key
+        # defined twice reported at the second's line
+        684,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

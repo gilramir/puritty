@@ -1145,7 +1145,10 @@ decode text =
         Ok doc ->
             when Toml.Table.fromDocument doc is
                 Err e ->
-                    meant Reason.FromOutside Err { line = Maybe.withDefault (meant Reason.NotKnown 1) (Dict.get e.path (linesOf doc)), message = Toml.Table.errorToString e }
+                    -- the line gren-toml says, the second of a key defined
+                    -- twice (the code review's LB3), not a lookup by the
+                    -- dot-joined path, which could find the first or another
+                    meant Reason.FromOutside Err { line = e.line, message = Toml.Table.errorToString e }
 
                 Ok table ->
                     let

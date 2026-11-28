@@ -360,9 +360,9 @@ covered" sections. The larger gaps:
 | [OS2](14-dep-os.md) | bug | plausible | **fixed** Windows: a child that is not on a pseudo console is started without `CREATE_NO_WINDOW`, so a GUI program's helper opens a console window |
 | [OS3](14-dep-os.md) | bug | confirmed | **fixed** `Process.run` cannot end a program that ignores `SIGTERM`: the time limit and the output limit both hang |
 | [OS5](14-dep-os.md) | bug | confirmed | **fixed** `readFile` blocks the scheduler on a FIFO or device and reads without bound before it checks the size |
-| [LB1](15-dep-libs.md) | bug | confirmed | `Toml.Edit.removeTable` deletes the comment block that belongs to the *next* table, and every floating comment in the removed section |
-| [LB2](15-dep-libs.md) | bug | confirmed | `removeTable` does not remove a table written with dotted keys, though `renameTable` renames one |
-| [LB3](15-dep-libs.md) | design | confirmed | `Toml.Table.Error` carries no position, and its path is a dot-joined string |
+| [LB1](15-dep-libs.md) | bug | confirmed | **fixed** `Toml.Edit.removeTable` deletes the comment block that belongs to the *next* table, and every floating comment in the removed section |
+| [LB2](15-dep-libs.md) | bug | confirmed | **fixed** `removeTable` does not remove a table written with dotted keys, though `renameTable` renames one |
+| [LB3](15-dep-libs.md) | design | confirmed | **fixed** `Toml.Table.Error` carries no position, and its path is a dot-joined string |
 
 ### Low (197)
 

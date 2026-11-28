@@ -668,6 +668,9 @@ schema =
                 \_ ->
                     Expect.equal { reports = 1, fg = Config.defaults.foreground } { reports = Array.length (reported "[colors]\nscheme = \"neon\"\n"), fg = (decoded "[colors]\nscheme = \"neon\"\n").foreground }
           }
+        , { name = "a key defined twice is reported at the second (the code review's LB3)"
+          , test = \_ -> Expect.equal [ "not TOML at 4" ] (reported "[font]\nsize = 14\n\nsize = 15\n")
+          }
         , { name = "an empty file is the defaults"
           , test = \_ -> Expect.equal { config = Config.defaults, reports = [] } (Result.withDefault { config = Config.defaults, reports = [ { line = 0, message = "not TOML" } ] } (Schema.decode ""))
           }
