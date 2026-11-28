@@ -980,3 +980,25 @@ tries another id, five in all.
 a new lock file with no state; `Restore.others` must answer that a
 window runs and leave the file. Before, it answered none and removed it.
 `bench/tabs/restore.py` as TB10 records.
+
+## TB27 · A window whose loop fails is still taken out of the count of those open (2026-11-28)
+
+The code review's MA11. The window's loop is one `Task`, and a backend
+call that failed, on the shown tab or a hidden one, failed it. `finish`
+ran only after the loop ended well, so a failure skipped all of it:
+the window's size remembered, the tabs saved, the log's last line, the
+other tabs' programs ended, and `SessionFile.end`, which keeps the count
+of open windows that SG16 and `savedAtEnd` read. That count stayed one
+too high.
+
+`runWith` now writes `SessionFile.end` when the loop fails, then fails as
+before. The rest of `finish` needs the model, which the failure does not
+carry. Making the loop's error carry it would touch every step of the
+loop. As 2026-11-24's check found, no backend call can fail today: `kill`
+and `waitForExit` are `Task x`, and a pty's read answers end of input for
+`EIO`. So that is not done until one can.
+
+**Not made to fail.** Without a failing backend call the path cannot be
+run, so it is checked by reading. The window gates that read the session
+file pass as before: `reload.py` 20, `settings.py` 20, and
+`bench/tabs/restore.py` as TB10 records it.

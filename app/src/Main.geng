@@ -1601,6 +1601,15 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                     )
                     |> Task.mapError Os.Error.toString
             )
+        -- a loop that fails still takes this window out of the count of
+        -- those open (SG16), which `finish` does when it ends well: the
+        -- count stayed one too high (the code review's MA11). The rest of
+        -- `finish` needs the model, which the failure does not carry
+        |> Task.onError
+            (\why ->
+                sessionMark SessionFile.end settings.given.fs logDir
+                    |> Task.andThen (\_ -> Task.fail why)
+            )
         |> Task.andThen (\m -> finish m.remote m)
 
 
