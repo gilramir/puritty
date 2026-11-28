@@ -1002,3 +1002,39 @@ and `waitForExit` are `Task x`, and a pty's read answers end of input for
 run, so it is checked by reading. The window gates that read the session
 file pass as before: `reload.py` 20, `settings.py` 20, and
 `bench/tabs/restore.py` as TB10 records it.
+
+## TB28 · The shown tab is one field, `session : Tab` (2026-11-28)
+
+The code review's MA12, its first step. The shown tab's session was
+twenty-one loose fields of `Main.Model` beside `Tab`, which repeated
+them, and `swapTab` copied each one by name both ways, about fifty
+lines. A field added to `Model` and not to `swapTab` was shared by every
+tab without a word. Now `Model` holds the shown tab as one field,
+`session : Tab`, and `swapTab` is one exchange:
+`{ old = m.session, model = { m | session = t } }`. `Model` has 75
+fields, from 95.
+
+**How it is written.** A read is `m.session.term`. An update writes
+the session as a record of its own:
+
+    { m | session = { m.session | term = Vt.feed chunk m.session.term }, urgent = True }
+
+Geng's ownership checker accepts that shape and the in-place pass
+writes it in place: a prototype of the terminal's builder two records
+down took 600,000 steps in 0.00 s and 4.6 MB, each step fresh in
+`GENG_INPLACE_REPORT`. Two other shapes are refused, both rightly:
+binding `sh = m.session` and then handing `m` on whole in another
+branch, which takes the session twice, and binding it after a part of
+it was taken (`poke m.session.term` first). The first try wrote every
+update through such a binding and left thirty functions refused; the
+form above leaves none.
+
+**One thing to watch.** `{ m.session | … }` takes the whole session, the
+fields it keeps too, so a sibling field of the same update cannot read
+`m.session.tmux` after it. `paste` read it in its log line, and reads it
+once beforehand now (`tmuxOn`).
+
+**What it leaves.** `freshTab` and `reopened` still list the session's
+fields to reset; `freshTab` is a record literal, so a new field of
+`Tab` cannot be left out of it. The modules MA12 and MB19 name come
+next, each over the fields it reads.
