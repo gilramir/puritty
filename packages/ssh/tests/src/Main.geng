@@ -1143,7 +1143,7 @@ sftpSuite =
                     r ->
                         Just ("reads and writes: " ++ String.join ", " (Array.map String.fromInt r.counts))
             )
-        , caseTest "an EUC-KR name goes into the shell's command as its own bytes"
+        , caseTest "an EUC-KR name goes into the shell's script as its own bytes"
             (\_ ->
                 let
                     -- 한'글.txt in EUC-KR: C7 D1, a quote, B1 DB
@@ -1157,24 +1157,30 @@ sftpSuite =
                     has needle hay =
                         Array.any (\at -> Bytes.slice at (at + Bytes.length needle) hay == needle) (Array.range 0 (Bytes.length hay - Bytes.length needle))
 
-                    -- the quote, escaped by the script's quotes and again
-                    -- by sh -c's
+                    -- the quote, escaped once: the script is read from the
+                    -- channel, not put in sh -c's quotes (76c7e9f)
                     escaped =
-                        Bytes.flatten [ Bytes.fromUInt8s (Array.map UInt8.fromInt [ 0xC7, 0xD1 ]), Bytes.fromString "'\\''\\'\\'''\\''", Bytes.fromUInt8s (Array.map UInt8.fromInt [ 0xB1, 0xDB ]) ]
-                in
-                when started.channel is
-                    [ ShellTransfer.Open o ] ->
-                        if Bytes.toString o.command /= Nothing then
-                            Just "the command was made UTF-8"
+                        Bytes.flatten [ Bytes.fromUInt8s (Array.map UInt8.fromInt [ 0xC7, 0xD1 ]), Bytes.fromString "'\\''", Bytes.fromUInt8s (Array.map UInt8.fromInt [ 0xB1, 0xDB ]) ]
 
-                        else if has escaped o.command then
+                    written =
+                        (ShellTransfer.told { ref = 10, event = Connection.Started } started.transfer).channel
+                in
+                when { opened = started.channel, written = written } is
+                    { opened = [ ShellTransfer.Open o ], written = [ ShellTransfer.Write w ] } ->
+                        if has (Bytes.fromUInt8s [ UInt8.fromInt 0xC7 ]) o.command then
+                            Just "the name is in the command, not the script"
+
+                        else if Bytes.toString w.bytes /= Nothing then
+                            Just "the script was made UTF-8"
+
+                        else if has escaped w.bytes then
                             Nothing
 
                         else
-                            Just ("the name's bytes and quote are not in the command as the shell needs: " ++ Bytes.toStringLossy o.command)
+                            Just ("the name's bytes and quote are not in the script as the shell needs: " ++ Bytes.toStringLossy w.bytes)
 
                     _ ->
-                        Just "the look at the target was not opened"
+                        Just "the look at the target was not opened and its script written"
             )
         , caseTest "the shell's upload cancelled while its command opens is closed once it starts"
             (\_ ->

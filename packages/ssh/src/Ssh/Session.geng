@@ -763,7 +763,10 @@ agentReadFrom readMore pieces have =
                             Task.succeed Bytes.empty
 
                         else
-                            agentReadFrom readMore (Array.pushLast read pieces) (have + Bytes.length read)
+                            -- more is read only while `have` is below the
+                            -- most an agent sends, 4 + 262,144: the caps
+                            -- change nothing and keep the sum from wrapping
+                            agentReadFrom readMore (Array.pushLast read pieces) (min 1000000 have + min 1000000 (Bytes.length read))
                     )
     in
     when need is

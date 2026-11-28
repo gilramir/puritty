@@ -264,12 +264,9 @@ rowMatches query caseless n row text =
 
 matchesFrom : String -> Int -> Int -> String -> String -> Int -> Array { start : Vt.Point, end : Vt.Point } -> Array { start : Vt.Point, end : Vt.Point }
 matchesFrom query n row text hay from found =
-    when String.firstIndexOf query (String.dropFirst from hay) is
-        Just j ->
+    when String.firstIndexOfFrom from query hay is
+        Just i ->
             let
-                i =
-                    from + j
-
                 before =
                     cells (String.takeFirst i text)
 
@@ -280,7 +277,9 @@ matchesFrom query n row text hay from found =
                 found
 
             else
-                matchesFrom query n row text hay (i + n) (Array.pushLast { start = { row = row, col = before }, end = { row = row, col = before + max 1 within - 1 } } found)
+                -- the match ends within `hay`, said so that the sum
+                -- cannot wrap
+                matchesFrom query n row text hay (i + min n (String.count hay - i)) (Array.pushLast { start = { row = row, col = before }, end = { row = row, col = before + max 1 within - 1 } } found)
 
         Nothing ->
             meant Reason.NoMore found

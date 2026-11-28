@@ -154,7 +154,7 @@ decodeFrom b at out =
     else
         when Bytes.get at b is
             Just u ->
-                if UInt8.toInt u == 37 then
+                if UInt8.toInt u == 37 && at < Bytes.length b - 2 then
                     when { hi = hexOf (Bytes.get (at + 1) b), lo = hexOf (Bytes.get (at + 2) b) } is
                         { hi = Just hi, lo = Just lo } ->
                             decodeFrom b (at + 3) (Array.pushLast (UInt8.fromInt (hi * 16 + lo)) out)
@@ -166,7 +166,7 @@ decodeFrom b at out =
                     decodeFrom b (at + 1) (Array.pushLast u out)
 
             Nothing ->
-                meant Reason.OutOfRange out
+                out
 
 
 hexOf : Maybe UInt8 -> Maybe Int

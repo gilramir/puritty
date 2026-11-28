@@ -472,7 +472,9 @@ plainSpans old plains pages pi h ti from acc =
             if not (plainAt plains pi) then
                 Nothing
 
-            else if h >= Owned.length page.heads then
+            else if h >= Owned.length page.heads - 1 then
+                -- two bytes a row: one before the end is the same, and
+                -- keeps `h + 2` from wrapping
                 plainSpans old plains pages (pi + 1) 0 0 0 (pushSpan pi from ti acc)
 
             else
@@ -490,7 +492,9 @@ plainSpans old plains pages pi h ti from acc =
                     Nothing
 
                 else if wraps then
-                    plainSpans old plains pages pi (h + 2) (ti + ext) from acc
+                    -- a row's extent is at most 1,023: with the cap the sum
+                    -- cannot wrap
+                    plainSpans old plains pages pi (h + 2) (min 2000000000 ti + ext) from acc
 
                 else
                     Just { spans = Array.pushLast { pi = pi, from = from, to = ti + ext } acc, last = ti, pi = pi, h = h + 2, ti = ti + ext }
@@ -729,10 +733,10 @@ zeros text i from n =
         n
 
     else if ownedAt text i == 0 then
-        zeros text (i - 1) from (n + 1)
+        zeros text (i - 1) from (min 2000000000 n + 1)
 
     else if ownedAt text i == 0xFD && i - 1 >= from && ownedAt text (i - 1) == 0 then
-        zeros text (i - 2) from (n + 1)
+        zeros text (i - 2) from (min 2000000000 n + 1)
 
     else
         n
@@ -840,19 +844,19 @@ skipCells text i k =
                 ownedAt text i
         in
         if b < 0x80 then
-            skipCells text (i + 1) (k - 1)
+            skipCells text (min 2000000000 i + 1) (k - 1)
 
         else if b == 0xFD then
-            skipCells text (i + 1) k
+            skipCells text (min 2000000000 i + 1) k
 
         else if b < 0xE0 then
-            skipCells text (i + 2) (k - 1)
+            skipCells text (min 2000000000 i + 2) (k - 1)
 
         else if b < 0xF0 then
-            skipCells text (i + 3) (k - 1)
+            skipCells text (min 2000000000 i + 3) (k - 1)
 
         else
-            skipCells text (i + 4) (k - 1)
+            skipCells text (min 2000000000 i + 4) (k - 1)
 
 
 pushZeros : Int -> (taken b : Builder UInt8) -> Builder UInt8

@@ -5204,7 +5204,7 @@ sendingOut side o m =
                 Nothing ->
                     -- not read yet: read from the piece on
                     meant Reason.NotYet
-                        (File.withHandle m.settings.given.fs File.ForRead r.path (\h -> File.seek (File.FromStart r.offset) h |> Task.andThen (\_ -> readUpTo size h []))
+                        (File.withHandle m.settings.given.fs File.ForRead r.path (\h -> File.seek (File.FromStart r.offset) h |> Task.andThen (\_ -> readUpTo size h [] 0))
                             |> Task.map (\bytes -> Ok { bytes = bytes, ended = Bytes.length bytes < size })
                             |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))
                         )
@@ -5227,14 +5227,10 @@ sendingOut side o m =
 
 
 {-| Up to `n` bytes from a handle's place, fewer at the file's end. -}
-readUpTo : Int -> File.Handle -> Array Bytes -> Task Os.Error.Error Bytes
-readUpTo n h pieces =
-    let
-        have =
-            Array.foldl (\p acc -> acc + Bytes.length p) 0 pieces
-    in
+readUpTo : Int -> File.Handle -> Array Bytes -> Int -> Task Os.Error.Error Bytes
+readUpTo n h pieces have =
     if have >= n then
-        Task.succeed (Bytes.slice 0 n (Bytes.flatten pieces))
+        Task.succeed (Bytes.flatten pieces)
 
     else
         File.read h
@@ -5243,8 +5239,13 @@ readUpTo n h pieces =
                     if Bytes.isEmpty b then
                         Task.succeed (Bytes.flatten pieces)
 
+                    else if Bytes.length b > n - have then
+                        -- the last piece cut to what is left, tested
+                        -- without a sum, so the count cannot wrap
+                        readUpTo n h (Array.pushLast (Bytes.slice 0 (n - have) b) pieces) n
+
                     else
-                        readUpTo n h (Array.pushLast b pieces)
+                        readUpTo n h (Array.pushLast b pieces) (have + Bytes.length b)
                 )
 
 

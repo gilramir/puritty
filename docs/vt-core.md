@@ -5187,3 +5187,95 @@ put it above the resize and the dump. 44 import lines are gone: the
 repeats, the qualified ones nothing names, and each `exposing (..)` one
 whose removal still built (`Prompt`'s of `Dump`, `Pages`, `Palette`,
 `Resize` and `Style`).
+
+## VC80 · The checks list emptied after geng-lang §WR99: sums written so they cannot wrap (2026-11-27)
+
+geng-lang's `geng checks` now shows a sum that cost a loop an inferred
+invariant (its `m4-refine-wrap.md` §WR99, Dnene74). After the pull of
+2026-11-27 (47 commits), `scripts/checks.sh` listed 50 entries against the
+empty baseline: 48 such sums (42 refuted with the values that wrap them, 6
+products undecided), `Tmux.Borders.cells`' `sx + 1` and
+`TmuxMode.menuKey`'s `at - 1` open, and one stale `meant` at
+`SettingsGui.sideBar`. It now lists none, and the baseline stays empty.
+Nothing was recorded as the checker's limit.
+
+**How each was answered.** Every rewrite means the same for any value the
+program can hold. Most needed a length near 2^31 to wrap at all.
+
+- *Bounded by a test, with no sum:* `Drop.decodeFrom` reads `%XX` only
+  where `at < Bytes.length b - 2`. `ImageFile.readUpTo` and
+  `Main.readUpTo` compare a piece with what is left (`Bytes.length piece >
+  count - got`). `Main`'s copy no longer adds up every piece on each read,
+  and now keeps a running count as `ImageFile`'s does (MB16's shape).
+  `Search.matchesFrom` searches with `String.firstIndexOfFrom` and steps
+  at most to the text's end. The binary searches (`SettingsGui.fit`,
+  `TmuxMode.mostFitting`) take `lo + (hi - lo) // 2 + modBy 2 (hi - lo)`,
+  which is `(lo + hi + 1) // 2` for `lo <= hi`. `Picker.keepFrom` tests
+  `n < last`. `Sixel.doubled` takes the size once past half of it. The
+  page loops (`Pages.plainHeads`, `textRows`, `Recut.plainSpans`) stop one
+  byte before the heads' end, which is the same for their even length.
+  `Vt.viewPages` and `viewPageTexts` carry one count of rows to skip, not
+  a row and the row its page begins at, so no difference of two is
+  formed.
+- *A result or argument refined:* `Tmux.ByteSearch.indexOf` answers
+  `-1 <= r < Bytes.length bytes`, which settles `Control.partialFrom`'s
+  and `Passthrough.outside`'s `+ 1`. `Dump.checksumValue` is `-1..0xFFFF`
+  and `checksumAttributes` `0..0xFC`, its weights joined by `Bitwise.or`.
+  Each is its own bit, so the `or` is their sum. The fold over a
+  cluster's marks keeps 16 bits as it goes. `Inflate.adler32`'s `go` says
+  its sums are below 65,521, as the checker does not infer the bound a
+  `modBy` gives.
+- *One count instead of a sum of counts:* `TmuxMode.runsWidth` counts
+  styled runs' text joined (five folds), and a menu row's width counts
+  its text and key joined.
+- *Held to a size no program reaches,* in the shape `TmuxMode.menuKey`
+  already had (`min 2000000000 x + 1`): line numbers (`KnownHosts`), tree
+  depths and free indexes (`Customize`, `Syntax.closing`), byte indexes
+  that step by more than one (`Recut.skipCells`, `zeros`,
+  `Kitty.opaqueFrom`, `Syntax.flags`), `Kitty.lowestFree`'s id. Places
+  and sizes are held to the 16,384 cells a layout is read to
+  (`Borders.cells`' `sx`, the tree's preview). An agent's read is held to
+  a million (it reads only below 262,148), a reply's byte count in the
+  log to a billion each side, the scrollback's row starts to a billion,
+  `Layout.numberFrom`'s value to eight digits before its ninth, and a
+  GIF's global table to its 768 bytes.
+- *A hash that wraps on purpose:* `Vt.hashRowsOf`'s `h * 31 + x` is
+  worked within the low 30 bits it keeps (`mix31`: `h * 32 - h`, with
+  `h * 32`'s low 30 bits from `h`'s low 25), so no step wraps. It was
+  checked against the wrapping form on 200,000 random pairs and the edge
+  values, which give the same hash.
+- *The checker's:* five of the six products had both factors bounded
+  (`Jpeg`'s frame at most 10,000 a side, `mcusX` at most 1,250,
+  `Sixel.paintRun`'s slot and width), and loop inference did not use the
+  product's range as an obligation does. Fixed in geng-lang §WR100. The
+  sixth, `paintBits`' `k`, is `0..5` only inside its own loop, so it is
+  written `clamp 0 5 k`.
+- `checksumCells` binds `checksumAttributes c a` in the enclosing `let`,
+  since what its result is known to be was not seen from the branch
+  where the fold reads it (registered in geng-lang's `open-items.md`).
+  The two stale `meant`s, `sideBar`'s and `decodeFrom`'s end (which the
+  inferred `0 <= at` now shows never runs), are plain defaults.
+
+**Found on the way.** The unit gate failed at `origin/main` too, before
+any of this. The tmux suite did not build: its `pane` helper made
+`Layout.Pane` records without saying so, and the record's invariant could
+not be read. It now has a refined signature. The ssh `sftp` suite's
+EUC-KR test looked for the name in the shell command, which since 76c7e9f
+is a fixed `sh -c` that reads its script from the channel. The test now
+reads the script written once the channel starts, with the quote escaped
+once. The gate's counts for `vt` (249, a8e7276), `ssh-config` (49) and
+`ssh-connection` (30) had not moved with the tests their commits added.
+
+**Checked.** The unit gate: 21 of 21 runs, on node, Linux and Windows
+(beelink1), with `fmt --check` and `checks.sh`. `harness/perf.py`: this
+change moves no throughput count by more than 0.1%, and the resize counts
+by at most 2% either way, against `origin/main` built with the same
+compiler. Both are far over the record of 2026-11-09, `vte-scrolling` at
+2.59 G instructions against 1.42 G. That is not this change's doing.
+Bisected, it is 7861f47 (VC72's compaction), measured at 1.41 G before it
+and 2.59 G after. With its per-feed `compactIfDue` taken out, or its test
+made `False`, the count is 1.41 G again. A test that is never true but
+cannot be folded away costs the same 1.18 G. `GENG_INPLACE_REPORT` says
+why: `compacted`'s result is not fresh, so `compactIfDue`'s is not, and
+every `feed` is handed a shared terminal and copies it, whether it
+compacts or not. Left for its own change.

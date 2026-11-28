@@ -9,9 +9,15 @@ import Tmux.Reason as Reason
 import UInt8
 
 
-{-| The first index of byte `b` at or after `from`, or -1. -}
-indexOf : Int -> Int -> Bytes -> Int
+{-| The first index of byte `b` at or after `from`, or -1: an index the
+bytes have, so that one past it cannot wrap. -}
+indexOf : Int -> Int -> (bytes : Bytes) -> (r : Int where -1 <= r && r < Bytes.length bytes)
 indexOf b from bytes =
+    indexFrom b (max 0 from) bytes
+
+
+indexFrom : Int -> (from : Int where 0 <= from) -> (bytes : Bytes) -> (r : Int where -1 <= r && r < Bytes.length bytes)
+indexFrom b from bytes =
     let
         n =
             Bytes.length bytes
@@ -38,10 +44,10 @@ indexOf b from bytes =
             from
 
         else
-            indexOf b (from + 1) bytes
+            indexFrom b (from + 1) bytes
 
     else
-        indexOf b past bytes
+        indexFrom b past bytes
 
 
 byteAt : Int -> Bytes -> Int

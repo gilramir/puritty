@@ -492,7 +492,9 @@ plainPage page =
 
 plainHeads : (page : Page) -> Int -> (at : Int where 0 <= at && at <= Owned.length page.text) -> Bool
 plainHeads page h at =
-    if h >= Owned.length page.heads then
+    -- a heads' length is even, two bytes a row: stopping one before
+    -- the end is the same, and keeps `h + 2` from wrapping
+    if h >= Owned.length page.heads - 1 then
         at == Owned.length page.text
 
     else
@@ -564,7 +566,9 @@ pageTexts page =
 
 textRows : Page -> Int -> Int -> Array String -> Array String
 textRows page h ti acc =
-    if h >= Owned.length page.heads then
+    -- a heads' length is even, two bytes a row: stopping one before
+    -- the end is the same, and keeps `h + 2` from wrapping
+    if h >= Owned.length page.heads - 1 then
         acc
 
     else

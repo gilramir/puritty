@@ -114,8 +114,9 @@ SUITES = [
     # 243 since VI14: iTerm2's limit on what is kept; 244 since VI15: why
     # an iTerm2 image is not shown; 245 since VI16: an incomplete code;
     # 247 since VI17: PNG's chunks held, an index past the palette; 248
-    # since VI19: a JPEG's second frame
-    Suite("vt", 248, runs_of("vt/tests")),
+    # since VI19: a JPEG's second frame; 249 since the stored blocks of
+    # Inflate.stored (a8e7276)
+    Suite("vt", 249, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys
@@ -294,8 +295,10 @@ SUITES = [
     ),
     Suite(
         "ssh-config",
-        # 45 since SC27: time forms, and lines OpenSSH refuses, fifteen
-        45,
+        # 45 since SC27: time forms, and lines OpenSSH refuses, fifteen; 49
+        # since the code review's ssh findings (e48a865 to 02ed576), which
+        # added cases without moving this count
+        49,
         [
             Run("linux", ["packages/ssh/tests/build.sh"], ["./ssh-tests", "config", "config-cases.txt"], cwd="packages/ssh/tests"),
             Run(
@@ -328,7 +331,8 @@ SUITES = [
         # sftp.md FT14: Ssh.Sftp reading packets split and joined, 64-bit
         # sizes, and the streams it refuses; 9 since FT18: the shell's
         # upload paced by its queue, and cancelled while it opens; 10 since
-        # FT19: an EUC-KR name in its command as its own bytes
+        # FT19: an EUC-KR name in its command as its own bytes (in its
+        # script since 76c7e9f)
         "ssh-sftp",
         # 11 since ST5: a NAME of 300,000 entries, and a count too long
         11,
@@ -349,8 +353,10 @@ SUITES = [
         # order, each pump saying what waits
         "ssh-connection",
         # 9 since SC1: a side channel closed while it opens; 11 since SC8
-        # and ST6: keyboard-interactive again, a file key through the agent
-        11,
+        # and ST6: keyboard-interactive again, a file key through the agent;
+        # 30 since the code review's ssh findings (e48a865 to 02ed576), which
+        # added tests without moving this count
+        30,
         [
             Run("linux", ["packages/ssh/tests/build.sh"], ["./ssh-tests", "connection"], cwd="packages/ssh/tests"),
             Run(

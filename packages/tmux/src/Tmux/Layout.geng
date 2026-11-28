@@ -304,7 +304,9 @@ numberFrom chars at left value =
     when Array.get at chars is
         Just c ->
             if c >= 0x30 && c <= 0x39 && left > 0 then
-                numberFrom chars (at + 1) (left - 1) (value * 10 + c - 0x30)
+                -- at most eight digits read so far: the clamp changes nothing
+                -- and keeps the product from wrapping
+                numberFrom chars (at + 1) (left - 1) (clamp 0 99999999 value * 10 + c - 0x30)
 
             else if left < 9 then
                 Ok { value = value, at = at }

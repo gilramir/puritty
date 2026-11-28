@@ -314,7 +314,7 @@ sideBar lang m size side px body d0 =
                     i == m.page && Array.isEmpty m.search
 
                 n =
-                    Array.get i counts |> Maybe.withDefault (meant Reason.OutOfRange 0)
+                    Array.get i counts |> Maybe.withDefault 0
 
                 count =
                     if n > 0 then
@@ -703,7 +703,8 @@ fit size room whole =
                 else
                     let
                         mid =
-                            (lo + hi + 1) // 2
+                            -- `(lo + hi + 1) // 2`, written so that it cannot wrap
+                            lo + (hi - lo) // 2 + modBy 2 (hi - lo)
                     in
                     if fits mid then
                         search mid hi

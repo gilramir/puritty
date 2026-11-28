@@ -762,7 +762,7 @@ rowsBetween first count t =
                 min count (max 0 (0 - hist - first))
 
         paged =
-            viewPages t.back t.back.head 0 (t.back.rows + first + hist) fromPages t.clusters []
+            viewPages t.back t.back.head (t.back.rows + first + hist) fromPages t.clusters []
 
         ring =
             -- from the ring's oldest row: a read that ends above it reads
@@ -893,7 +893,7 @@ textsBetween first count t =
                 min count (max 0 (0 - hist - first))
 
         paged =
-            viewPageTexts t.back t.back.head 0 (t.back.rows + first + hist) fromPages []
+            viewPageTexts t.back t.back.head (t.back.rows + first + hist) fromPages []
 
         ring =
             ringRows (max (0 - hist) (first + fromPages)) (first + count) t []
@@ -902,9 +902,10 @@ textsBetween first count t =
     paged ++ ring
 
 
-{-| `viewPages` for text: `want` rows' text from paged row `at` on. -}
-viewPageTexts : Back -> Int -> Int -> Int -> Int -> Array String -> Array String
-viewPageTexts b i start at want acc =
+{-| `viewPages` for text: `want` rows' text, `skip` rows into the pages
+from slot `i` on. -}
+viewPageTexts : Back -> Int -> Int -> Int -> Array String -> Array String
+viewPageTexts b i skip want acc =
     if want <= 0 then
         acc
 
@@ -918,18 +919,17 @@ viewPageTexts b i start at want acc =
                     count =
                         pageRowCount page
                 in
-                if count <= at - start then
-                    viewPageTexts b (i + 1) (start + count) at want acc
+                if count <= skip then
+                    viewPageTexts b (i + 1) (skip - count) want acc
 
                 else
                     let
+                        -- to the page's end at most, said so that the sum
+                        -- cannot wrap
                         taken =
-                            Array.slice (at - start) (at - start + want) (pageTexts page)
-
-                        n =
-                            Array.length taken
+                            Array.slice skip (skip + min want (count - skip)) (pageTexts page)
                     in
-                    viewPageTexts b (i + 1) (start + count) (at + n) (want - n) (acc ++ taken)
+                    viewPageTexts b (i + 1) 0 (want - Array.length taken) (acc ++ taken)
 
 
 {-| A row's text as `cellsText` reads it from column 0 to the last, the
@@ -1315,21 +1315,32 @@ hashRowsOf : Array Row -> Int -> Int
 hashRowsOf rows h0 =
     Array.foldl
         (\r h ->
-            Array.foldl (\c acc -> Bitwise.and 0x3FFFFFFF (acc * 31 + Int64.toIntWrap (Bitwise.xor c (Bitwise.shiftRightZfBy 32 c))))
-                (Bitwise.and 0x3FFFFFFF
-                    (h * 31
-                        + (if r.wrapped then
-                            1
+            Array.foldl (\c acc -> mix31 acc (Int64.toIntWrap (Bitwise.xor c (Bitwise.shiftRightZfBy 32 c))))
+                (mix31 h
+                    (if r.wrapped then
+                        1
 
-                           else
-                            2
-                          )
+                     else
+                        2
                     )
                 )
                 r.cells
         )
         h0
         rows
+
+
+{-| The low 30 bits of `h * 31 + x`, as `Bitwise.and 0x3FFFFFFF` of the
+wrapping sum has them, worked out within the low 30 bits so that no sum
+or product wraps: `h * 31` is `h * 32 - h`, and `h * 32`'s low 30 bits are
+`h`'s low 25 moved up five. -}
+mix31 : Int -> Int -> Int
+mix31 h x =
+    let
+        low =
+            Bitwise.and 0x3FFFFFFF h
+    in
+    Bitwise.and 0x3FFFFFFF (Bitwise.shiftLeftBy 5 (Bitwise.and 0x01FFFFFF low) + Bitwise.and 0x3FFFFFFF x - low)
 
 
 {-| The ring's rows `y` to `stop - 1`, a loop, since a function that
@@ -1575,11 +1586,12 @@ pagedPrompt b i r =
                 pagePromptAt page r
 
 
-{-| `want` rows of the pages from paged row `at` on, read from each page
-they lie in; `start` is the paged row slot `i`'s page begins at. A loop
-over the slots, as `readBack` is, so the pages are only lent. -}
-viewPages : Back -> Int -> Int -> Int -> Int -> Clusters -> Array Row -> { rows : Array Row, clusters : Clusters }
-viewPages b i start at want clusters acc =
+{-| `want` rows of the pages, `skip` rows into them from slot `i` on,
+read from each page they lie in. A loop over the slots, as `readBack` is,
+so the pages are only lent. One count of rows to skip, not a row and the
+row a page begins at, so that no difference of two can wrap. -}
+viewPages : Back -> Int -> Int -> Int -> Clusters -> Array Row -> { rows : Array Row, clusters : Clusters }
+viewPages b i skip want clusters acc =
     if want <= 0 then
         { rows = acc, clusters = clusters }
 
@@ -1593,21 +1605,20 @@ viewPages b i start at want clusters acc =
                     count =
                         pageRowCount page
                 in
-                if count <= at - start then
-                    viewPages b (i + 1) (start + count) at want clusters acc
+                if count <= skip then
+                    viewPages b (i + 1) (skip - count) want clusters acc
 
                 else
                     let
                         read =
                             pageRowsOf page clusters
 
+                        -- to the page's end at most, said so that the sum
+                        -- cannot wrap
                         taken =
-                            Array.slice (at - start) (at - start + want) read.rows
-
-                        n =
-                            Array.length taken
+                            Array.slice skip (skip + min want (count - skip)) read.rows
                     in
-                    viewPages b (i + 1) (start + count) (at + n) (want - n) read.clusters (acc ++ taken)
+                    viewPages b (i + 1) 0 (want - Array.length taken) read.clusters (acc ++ taken)
 
 
 {-| Whether the scrollback may have been pruned, by the core or by a
@@ -2201,7 +2212,7 @@ rowsOfScreen first0 count0 s t =
             min count (max 0 (0 - hist - first))
 
         paged =
-            viewPages t.back t.back.head 0 (t.back.rows + first + hist) fromPages t.clusters []
+            viewPages t.back t.back.head (t.back.rows + first + hist) fromPages t.clusters []
     in
     paged.rows ++ screenRing (clamp (0 - hist) s.rows (first + fromPages)) (clamp (0 - hist) s.rows (first + count)) s []
 

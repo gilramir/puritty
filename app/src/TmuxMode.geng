@@ -1309,7 +1309,9 @@ describe next e =
         Reply r ->
             let
                 total =
-                    Array.foldl (\l t -> t + Bytes.length l) 0 r.lines
+                    -- each side held to a billion, so that the sum cannot
+                    -- wrap: a reply that long is not read
+                    Array.foldl (\l t -> min 1000000000 t + min 1000000000 (Bytes.length l)) 0 r.lines
 
                 whose =
                     if r.flags == 0 then
@@ -2242,7 +2244,7 @@ titleControls s p =
             String.split "#[align=right]" tcTitle
 
         tcWidth text =
-            Array.foldl (\r n -> n + String.count r.text) 0 (Style.runs Style.plain text)
+            runsWidth (Style.runs Style.plain text)
 
         tcRoom =
             max 0 (p.w - 2)
@@ -9948,10 +9950,10 @@ paneBorders tmuxLook cols rows active cells tiled floating status =
                         Style.runs style (String.join "" (Array.dropFirst 1 parts))
 
                     used =
-                        Array.foldl (\r n -> n + String.count r.text) 0 leftRuns
+                        runsWidth leftRuns
 
                     rightWidth =
-                        Array.foldl (\r n -> n + String.count r.text) 0 rightRuns
+                        runsWidth rightRuns
 
                     lineIn =
                         if frameColor p /= "" then
@@ -10530,6 +10532,13 @@ takeRuns n all =
         |> .out
 
 
+{-| The cells styled runs take: their text counted once joined, so that
+the count cannot wrap as a sum of each run's would. -}
+runsWidth : Array { style : Style.Style, text : String } -> Int
+runsWidth runs =
+    String.count (String.join "" (Array.map .text runs))
+
+
 {-| Styled runs laid from column `col` on row `row`. -}
 laidRuns : Int -> Int -> Array { style : Style.Style, text : String } -> { pieces : Array { row : Int, col : Int, color : String, text : String }, end : Int }
 laidRuns row col all =
@@ -10589,7 +10598,7 @@ tmuxBar cols row s =
             takeRuns s.status.leftLength (Style.runs base s.status.left)
 
         leftFull =
-            Array.foldl (\r n -> n + String.count r.text) 0 leftRuns
+            runsWidth leftRuns
 
         -- the list laid out from column 0
         windows =
@@ -10642,7 +10651,7 @@ tmuxBar cols row s =
             takeRuns s.status.rightLength (Style.runs base s.status.right)
 
         rightFull =
-            Array.foldl (\r n -> n + String.count r.text) 0 rightRuns
+            runsWidth rightRuns
 
         -- trimmed in tmux's order: the list, then the right, then the left
         over0 =
@@ -11278,14 +11287,16 @@ menuPlace cols rows s m =
         widest =
             Array.foldl
                 (\r acc ->
+                    -- the row's text and its key counted joined, so that
+                    -- the count cannot wrap
                     max acc
-                        (String.count r.text
-                            + (if keyText r == "" then
-                                0
+                        (String.count
+                            (if keyText r == "" then
+                                r.text
 
-                               else
-                                1 + String.count (keyText r)
-                              )
+                             else
+                                r.text ++ " " ++ keyText r
+                            )
                         )
                 )
                 0
@@ -11562,7 +11573,7 @@ menuKey k m s =
                         { state = { s | menu = Nothing }, commands = [] }
 
                     else if name == "Up" || name == "k" || name == "BTab" then
-                        moveTo (Maybe.withDefault (meant Reason.NotYet 0) at - 1) s
+                        moveTo (max 0 (Maybe.withDefault (meant Reason.NotYet 0) at) - 1) s
 
                     else if name == "Down" || name == "j" || name == "Tab" then
                         moveTo (min 2000000000 (Maybe.withDefault (meant Reason.NotYet -1) at) + 1) s
@@ -16569,11 +16580,13 @@ previewRects tmuxLook area pv =
 
             else
                 let
+                    -- a pane's place held to the 16,384 cells a layout
+                    -- is read to (Tmux.Layout), so that the sums cannot wrap
                     totalW =
-                        max 1 (Array.foldl (\i m -> max m (i.x + i.w)) 1 pv.items)
+                        max 1 (Array.foldl (\i m -> max m (clamp 0 16384 i.x + clamp 0 16384 i.w)) 1 pv.items)
 
                     totalH =
-                        max 1 (Array.foldl (\i m -> max m (i.y + i.h)) 1 pv.items)
+                        max 1 (Array.foldl (\i m -> max m (clamp 0 16384 i.y + clamp 0 16384 i.h)) 1 pv.items)
                 in
                 Array.map
                     (\item ->
@@ -18077,7 +18090,8 @@ mostFitting fits lo hi =
     else
         let
             mid =
-                (lo + hi + 1) // 2
+                -- `(lo + hi + 1) // 2`, written so that it cannot wrap
+                lo + (hi - lo) // 2 + modBy 2 (hi - lo)
         in
         if fits mid then
             mostFitting fits mid hi

@@ -636,6 +636,9 @@ adler32 data =
         n =
             Bytes.length data
 
+        -- each sum below 65,521, written: the checker does not infer the
+        -- upper bound a `modBy` gives, and `a + byteAt data i` needs it
+        go : Int -> (a : Int where 0 <= a && a < 65521) -> (b : Int where 0 <= b && b < 65521) -> Int
         go i a b =
             if i >= n then
                 Bitwise.or (Bitwise.shiftLeftBy 16 b) a

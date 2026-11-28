@@ -3304,16 +3304,17 @@ scrollbar l count top =
 keepFrom : Array Int -> Int -> Int -> Int -> Int -> Int -> Int
 keepFrom widths sepW ellW room last n =
     let
+        -- each width kept to a window's, so that the sums cannot wrap
         first =
-            Array.get 0 widths |> Maybe.withDefault (meant Reason.NoMore 0)
+            Array.get 0 widths |> Maybe.withDefault (meant Reason.NoMore 0) |> bounded
 
         tail =
-            Array.foldl (+) 0 (Array.takeLast (n + 1) widths)
+            Array.foldl (\w acc -> bounded (bounded acc + bounded w)) 0 (Array.takeLast (min 2000000000 n + 1) widths) |> bounded
 
         need =
-            first + sepW + ellW + sepW + tail + n * sepW
+            first + 2 * bounded sepW + bounded ellW + tail + little n * little sepW
     in
-    if n + 1 <= last && need <= room then
+    if n < last && need <= room then
         keepFrom widths sepW ellW room last (n + 1)
 
     else

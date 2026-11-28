@@ -169,13 +169,21 @@ readUpTo count h pieces got =
                     else
                         let
                             fits =
-                                if got + Bytes.length piece > count then
+                                if Bytes.length piece > count - got then
                                     Bytes.slice 0 (count - got) piece
 
                                 else
                                     piece
                         in
-                        readUpTo count h (Array.pushLast fits pieces) (got + Bytes.length fits)
+                        readUpTo count
+                            h
+                            (Array.pushLast fits pieces)
+                            (if Bytes.length piece > count - got then
+                                count
+
+                             else
+                                got + Bytes.length piece
+                            )
                 )
 
 

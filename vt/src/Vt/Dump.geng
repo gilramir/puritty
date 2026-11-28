@@ -260,9 +260,14 @@ checksumCells t o x right acc =
                 a =
                     styleOf (cellStyle c) t.styles
 
+                -- read here, not in the branch below, so that what its
+                -- result is known to be reaches the sums after it
+                attributes =
+                    checksumAttributes c a
+
                 ch =
                     if Bitwise.and 2 flags == 0 then
-                        Bitwise.and 0xFFFF (v + checksumAttributes c a)
+                        Bitwise.and 0xFFFF (v + attributes)
 
                     else
                         v
@@ -275,7 +280,9 @@ checksumCells t o x right acc =
                         -- xterm adds a cluster's marks only to the DEC sum
                         -- with nothing left out
                         if Bitwise.and 16 flags == 0 && cellIsCluster c then
-                            Array.foldl (\p n -> n + Bitwise.and 0xFFFF p) (sum + ch) (Array.dropFirst 1 (cellPoints c t.clusters))
+                            -- held to 16 bits as it goes, as the sum is at its end, so
+                            -- that it cannot wrap
+                            Array.foldl (\p n -> Bitwise.and 0xFFFF n + Bitwise.and 0xFFFF p) (sum + ch) (Array.dropFirst 1 (cellPoints c t.clusters))
 
                         else
                             sum + ch
@@ -294,7 +301,7 @@ character's spacer is ESC in the DEC checksum, as xterm's placeholder there
 is, and nothing with the code point. A cell never written to is a space only
 with bit 4 or 8. The DEC 8-bit value is xterm's `xtermCharSetDec` for ASCII,
 from the code point, since the byte sent is not kept. -}
-checksumValue : Int -> Int64 -> Clusters -> Int
+checksumValue : Int -> Int64 -> Clusters -> (r : Int where -1 <= r && r <= 0xFFFF)
 checksumValue flags c clusters =
     if cellWide c == wideTail then
         if Bitwise.and 16 flags /= 0 then
@@ -333,7 +340,7 @@ checksumValue flags c clusters =
 
 
 {-| The VT100 attributes xterm adds to a cell's value. -}
-checksumAttributes : Int64 -> Attrs -> Int
+checksumAttributes : Int64 -> Attrs -> (r : Int where 0 <= r && r <= 0xFC)
 checksumAttributes c a =
     let
         on bit weight =
@@ -343,22 +350,28 @@ checksumAttributes c a =
             else
                 0
     in
-    (if Bitwise.and protectBit c /= 0 then
-        0x04
+    -- each weight its own bit, so `or` is their sum; the mask changes
+    -- nothing and says the range
+    Bitwise.and 0xFC
+        (Bitwise.or
+            (if Bitwise.and protectBit c /= 0 then
+                0x04
 
-     else
-        0
-    )
-        + on 32 0x08
-        + (if a.ul /= 0 then
-            0x10
+             else
+                0
+            )
+            (Bitwise.or (on 32 0x08)
+                (Bitwise.or
+                    (if a.ul /= 0 then
+                        0x10
 
-           else
-            0
-          )
-        + on 16 0x20
-        + on 8 0x40
-        + on 1 0x80
+                     else
+                        0
+                    )
+                    (Bitwise.or (on 16 0x20) (Bitwise.or (on 8 0x40) (on 1 0x80)))
+                )
+            )
+        )
 
 
 {-| Faint, italic, struck through or a double underline: not added, but they

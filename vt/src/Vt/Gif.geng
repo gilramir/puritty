@@ -52,7 +52,9 @@ decode most data =
                 else
                     Bytes.empty
         in
-        blocks most data (13 + Bytes.length global) { width = sw, height = sh, global = global, transparent = -1 }
+        -- a global table is at most 3 * 256 bytes: the cap changes nothing
+        -- and keeps the sum from wrapping
+        blocks most data (13 + min 768 (Bytes.length global)) { width = sw, height = sh, global = global, transparent = -1 }
 
 
 {-| The blocks after the screen's descriptor, up to the first image. -}
@@ -401,14 +403,19 @@ codes data clearCode pos width next prev at count t =
                     else
                         { t | out = out }
 
+                -- the next code, at most 4,096: `min 4096 (next + 1)`, as
+                -- `next` is never past 4,096, written so that it cannot wrap
+                following =
+                    min 4095 next + 1
+
                 widened =
-                    if next + 1 >= Bitwise.shiftLeftBy width 1 && width < 12 then
+                    if following >= Bitwise.shiftLeftBy width 1 && width < 12 then
                         width + 1
 
                     else
                         width
             in
-            codes data clearCode (pos + width) widened (min 4096 (next + 1)) code (at + len) count grown
+            codes data clearCode (pos + width) widened following code (at + len) count grown
 
 
 minWidth : Int -> Int

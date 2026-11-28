@@ -173,7 +173,17 @@ doubled done size out =
         out
 
     else
-        doubled (done * 2) size (Builder.copyWithin done 0 (min done (size - done)) out)
+        -- past half the size the copy reaches the end: the size then,
+        -- so that `done * 2` cannot wrap
+        doubled
+            (if done > size - done then
+                size
+
+             else
+                done * 2
+            )
+            size
+            (Builder.copyWithin done 0 (min done (size - done)) out)
 
 
 rgbaOf : Int -> Array Int
@@ -558,7 +568,7 @@ paintBits c r k =
 
     else
         -- a band's top is at most 1,000,000: the sum stays small
-        paintBits (paintRows c r (clamp 0 1000000 (clamp 0 1000000 r.top + k * clamp 1 10 r.aspect)) 0) r (k + 1)
+        paintBits (paintRows c r (clamp 0 1000000 (clamp 0 1000000 r.top + clamp 0 5 k * clamp 1 10 r.aspect)) 0) r (k + 1)
 
 
 paintRows : (taken c : Canvas) -> { rgb : Int, top : Int, aspect : Int, x0 : Int, cols : Int, v : Int } -> (y : Int where 0 <= y && y <= 1000000) -> (a : Int where 0 <= a && a <= 10) -> Canvas
