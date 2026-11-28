@@ -2167,3 +2167,33 @@ chooser's requests behind it.
 
 **Tested**: nothing fails on the code before; the gates' OpenSSH cases
 (sshwindow's `paste-picture-openssh`, the drop gate's) pass.
+
+## SC46 · An agent's pipe cannot act as the user, and another account's is refused (2026-11-27)
+
+The code review's W5. The client end of `\\.\pipe\openssh-ssh-agent` and
+of Pageant's pipe was opened as an ordinary file: the pipe's server could
+impersonate the user, and its owner was not checked. Because a pipe's name
+is anyone's to take first, a service account could make the OpenSSH
+agent's pipe while the service is off, its default, and take the user's
+token at the next login (geng-lang `m3-os.md` §OS40).
+
+- geng-lang's os package now opens every file on Windows with
+  `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. The server can tell
+  who the client is and cannot act as them.
+- `Session.linkTo` asks the open pipe's owner (`Os.File.owner`, Dnene75)
+  and sends nothing to one that is `AnotherAccount`'s. It answers the call
+  as `PermissionDenied` with why. This user, the system and the
+  Administrators group are trusted, as PuTTY trusts the user and as
+  OpenSSH's service makes its pipe as SYSTEM: an account that can make
+  objects as either already owns the machine.
+
+**Tested** on beelink1. OpenSSH's agent pipe is `NT AUTHORITY\SYSTEM`'s,
+and `harness/windows/agents/openssh-agent.py` logs in through it
+(`ssh-tests.exe`, exit status 7). The script leaves the service stopped
+and disabled again. Pageant's pipe is the user's, and the same
+`ssh-tests.exe` logs in through it with the latest signed
+`pageant.exe` from PuTTY's site (exit status 7). The refusal was not made to happen, since
+that needs a pipe made by another account there. `harness/windows/agents/pageant.py`'s
+own check, puritty ending with the command's status, waits 40 s and says
+"did not end" with this change and without it: since TB11 a tab whose
+program ended keeps its window, so the script is older than that.

@@ -734,7 +734,28 @@ linkTo permissions path =
                     File.withHandle permissions.fs
                         (File.ForReadAndWrite File.ExpectExisting)
                         (Path.fromString pipePath)
-                        (\handle -> File.write request handle |> Task.andThen (\_ -> agentRead (File.read handle) Bytes.empty))
+                        (\handle ->
+                            -- a pipe's name is anyone's to take first: one
+                            -- another account made is not sent a request,
+                            -- which would show it the keys asked for and let
+                            -- it choose the signature (the code review's W5,
+                            -- geng-lang m3-os.md §OS40). The open itself does
+                            -- not let the pipe act as this user.
+                            File.owner handle
+                                |> Task.andThen
+                                    (\owner ->
+                                        if owner == File.AnotherAccount then
+                                            Task.fail
+                                                { kind = Os.Error.PermissionDenied
+                                                , operation = "agent"
+                                                , path = Just (Path.fromString pipePath)
+                                                , detail = "the pipe is another account's, not this user's, the system's or the administrators'"
+                                                }
+
+                                        else
+                                            File.write request handle |> Task.andThen (\_ -> agentRead (File.read handle) Bytes.empty)
+                                    )
+                        )
             }
 
 
