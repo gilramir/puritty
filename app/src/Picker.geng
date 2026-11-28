@@ -160,6 +160,10 @@ type alias Picker =
     -- the same, each with its key, the name as the host's character set
     -- reads it (review PS7), which the filter looks in
     , keyed : Array Keyed
+    -- the rows listed: `..` and the entries the filter keeps (`rowsOf`),
+    -- made again only where the folder, its entries or the filter change
+    -- (`relisted`), not at every read (the code review's PS16)
+    , listing : Array Row
     , complete : Bool
     -- the listing being gone to: its request, and whether a part of it
     -- has come, and the row to highlight when it has
@@ -211,6 +215,7 @@ open o =
             , folder = Nothing
             , entries = []
             , keyed = []
+            , listing = []
             , complete = False
             , going = Nothing
             , waiting = Dict.empty
@@ -458,7 +463,7 @@ goTo path select s =
             s.picker
 
         reset =
-            { p | problem = Nothing, filter = "", typing = Nothing, crumbMenu = False, naming = Nothing }
+            relisted { p | problem = Nothing, filter = "", typing = Nothing, crumbMenu = False, naming = Nothing }
     in
     when Dict.get (keyOf path) p.cache is
         Just l ->
@@ -488,7 +493,7 @@ entered : Bytes -> Listing -> Maybe Bytes -> Picker -> Picker
 entered path l select p =
     let
         p1 =
-            { p | folder = Just path, entries = l.entries, keyed = l.keys, complete = l.complete, top = 0, highlight = -1, focus = InList }
+            relisted { p | folder = Just path, entries = l.entries, keyed = l.keys, complete = l.complete, top = 0, highlight = -1, focus = InList }
     in
     when select is
         Just name ->
@@ -603,17 +608,18 @@ listed with l p =
                                         rowAt cached.highlight cached |> Maybe.andThen rowName
 
                                     grown =
-                                        { cached
-                                            | entries = all
-                                            , keyed = keys
-                                            , complete = not l.more
-                                            , going =
-                                                if l.more then
-                                                    cached.going
+                                        relisted
+                                            { cached
+                                                | entries = all
+                                                , keyed = keys
+                                                , complete = not l.more
+                                                , going =
+                                                    if l.more then
+                                                        cached.going
 
-                                                else
-                                                    Nothing
-                                        }
+                                                    else
+                                                        Nothing
+                                            }
                                 in
                                 when name is
                                     Just n ->
@@ -710,9 +716,21 @@ rowName r =
 
 
 {-| `..` (except at `/` and while filtering), then the entries the filter
-keeps. -}
+keeps: as made when they last changed. -}
 rows : Picker -> Array Row
 rows p =
+    p.listing
+
+
+{-| The picker with its rows made again, after its folder, entries or
+filter changed. -}
+relisted : Picker -> Picker
+relisted p =
+    { p | listing = rowsOf p }
+
+
+rowsOf : Picker -> Array Row
+rowsOf p =
     let
         atRoot =
             when p.folder is
@@ -1071,7 +1089,7 @@ freeKey with k s0 how =
             { s0 | picker = { p | crumbMenu = False } }
 
         else if p.filter /= "" then
-            { s0 | picker = { p | filter = "", highlight = -1, top = 0 } }
+            { s0 | picker = relisted { p | filter = "", highlight = -1, top = 0 } }
 
         else
             { s0 | outcome = Cancelled }
@@ -1557,7 +1575,7 @@ listKey with k s =
 
     else if k.sym == 0xFF08 then
         if p.filter /= "" then
-            { s | picker = { p | filter = String.dropLast 1 p.filter, highlight = 0, top = 0 } }
+            { s | picker = relisted { p | filter = String.dropLast 1 p.filter, highlight = 0, top = 0 } }
 
         else
             goUp s
@@ -1570,7 +1588,7 @@ listKey with k s =
             startTyping k.text s
 
         else
-            { s | picker = { p | filter = p.filter ++ k.text, highlight = 0, top = 0 } }
+            { s | picker = relisted { p | filter = p.filter ++ k.text, highlight = 0, top = 0 } }
 
     else
         s
@@ -1770,7 +1788,7 @@ pointer : Size -> With -> { action : Int, button : Int, x : Int, y : Int, ms : I
 pointer size with e p =
     let
         hits =
-            (scene size with p).hits
+            (geometry size with p).hits
 
         target =
             hitAt hits { x = e.x, y = e.y }
@@ -1902,7 +1920,7 @@ pointer size with e p =
                 { s1 | picker = toggleMark closed }
 
             ClearFilter ->
-                { s1 | picker = { closed | filter = "", highlight = -1 } }
+                { s1 | picker = relisted { closed | filter = "", highlight = -1 } }
 
             Place path ->
                 goTo path Nothing s1
@@ -1965,7 +1983,7 @@ dragLeft p =
 under it, else the folder you are in. -}
 dropTarget : Size -> With -> { x : Int, y : Int } -> Picker -> Maybe Bytes
 dropTarget size with at p =
-    when hitAt (scene size with p).hits at is
+    when hitAt (geometry size with p).hits at is
         RowAt i ->
             rowDrop p i
 
@@ -2273,24 +2291,10 @@ utcText seconds =
     String.fromInt year ++ "-" ++ two month ++ "-" ++ two day ++ " " ++ two (ofDay // 3600) ++ ":" ++ two (modBy 60 (ofDay // 60))
 
 
-{-| The box's records for a window of `cols` by `rows` cells, and where the
-caret is, in cells, for an input method's window. -}
-draw : Size -> With -> (Int64 -> String) -> Picker -> { list : Bytes, spot : { x : Int, y : Int } }
-draw size with format p =
-    let
-        sc =
-            sceneWith size with format p
-    in
-    { list = sc.list, spot = sc.spot }
-
-
-scene : Size -> With -> Picker -> { list : Bytes, hits : Array Hit, spot : { x : Int, y : Int } }
-scene size with p =
-    sceneWith size with utcText p
-
-
-sceneWith : Size -> With -> (Int64 -> String) -> Picker -> { list : Bytes, hits : Array Hit, spot : { x : Int, y : Int } }
-sceneWith size with timeText p0 =
+{-| The box's layout and the boxes a click lands in, without its records:
+what `pointer` and `dropTarget` need, so that a pointer's event does not
+lay out and encode the whole frame (the code review's PS16). -}
+geometry size with p0 =
     let
         l =
             layout size
@@ -2317,39 +2321,6 @@ sceneWith size with timeText p0 =
 
         allRows =
             rows p
-
-        hoverAt =
-            -- the pointer's target, from a scene without hover (the hits do
-            -- not depend on it)
-            p.mouse
-
-        mid y h =
-            y + h // 2 + body // 3
-
-        midSmall y h =
-            y + h // 2 + small // 3
-
-        -- the title
-        names =
-            Array.map with.decode p.files
-
-        what =
-            when Array.first names is
-                Just first ->
-                    if Array.length names == 1 then
-                        first
-
-                    else if Array.length names == 2 then
-                        first ++ " and 1 more"
-
-                    else
-                        first ++ " and " ++ String.fromInt (Array.length names - 1) ++ " more"
-
-                Nothing ->
-                    meant Reason.NoMore "files"
-
-        title =
-            text { x = l.bx + l.pad, y = l.by + l.pad + px 14, size = body, color = look.strong, text = middle body (l.bw - 2 * l.pad) ("Send " ++ what ++ " to " ++ p.host) }
 
         -- the path bar: the filter and the star at its right end
         starW =
@@ -2609,6 +2580,182 @@ sceneWith size with timeText p0 =
                 ++ footHits
                 ++ compHits
                 ++ menuHits
+    in
+    { l = l
+    , p = p
+    , allRows = allRows
+    , starW = starW
+    , filterText = filterText
+    , filterW = filterW
+    , sep = sep
+    , hidden = hidden
+    , placed = placed
+    , prows = prows
+    , placeRowH = placeRowH
+    , placesTop = placesTop
+    , chosenPlace = chosenPlace
+    , removeW = removeW
+    , shownRows = shownRows
+    , newW = newW
+    , cancelW = cancelW
+    , keyHint = keyHint
+    , sendText = sendText
+    , sendW = sendW
+    , sendX = sendX
+    , cancelX = cancelX
+    , comps = comps
+    , dropX = dropX
+    , dropW = dropW
+    , ellX = ellX
+    , hits = hits
+    }
+
+
+{-| The box's records for a window of `cols` by `rows` cells, and where the
+caret is, in cells, for an input method's window. -}
+draw : Size -> With -> (Int64 -> String) -> Picker -> { list : Bytes, spot : { x : Int, y : Int } }
+draw size with format p =
+    let
+        sc =
+            sceneWith size with format p
+    in
+    { list = sc.list, spot = sc.spot }
+
+
+sceneWith : Size -> With -> (Int64 -> String) -> Picker -> { list : Bytes, hits : Array Hit, spot : { x : Int, y : Int } }
+sceneWith size with timeText p0 =
+    let
+        g =
+            geometry size with p0
+
+        l =
+            g.l
+
+        px =
+            l.px
+
+        body =
+            l.body
+
+        small =
+            l.small
+
+        p =
+            g.p
+
+        allRows =
+            g.allRows
+
+        starW =
+            g.starW
+
+        filterText =
+            g.filterText
+
+        filterW =
+            g.filterW
+
+        sep =
+            g.sep
+
+        hidden =
+            g.hidden
+
+        placed =
+            g.placed
+
+        prows =
+            g.prows
+
+        placeRowH =
+            g.placeRowH
+
+        placesTop =
+            g.placesTop
+
+        chosenPlace =
+            g.chosenPlace
+
+        removeW =
+            g.removeW
+
+        shownRows =
+            g.shownRows
+
+        newW =
+            g.newW
+
+        cancelW =
+            g.cancelW
+
+        keyHint =
+            g.keyHint
+
+        sendText =
+            g.sendText
+
+        sendW =
+            g.sendW
+
+        sendX =
+            g.sendX
+
+        cancelX =
+            g.cancelX
+
+        comps =
+            g.comps
+
+        dropX =
+            g.dropX
+
+        dropW =
+            g.dropW
+
+        ellX =
+            g.ellX
+
+        hits =
+            g.hits
+
+        hoverAt =
+            -- the pointer's target, from a scene without hover (the hits do
+            -- not depend on it)
+            p.mouse
+
+        mid y h =
+            y + h // 2 + body // 3
+
+        midSmall y h =
+            y + h // 2 + small // 3
+
+        placeY i =
+            l.bodyY + (i - placesTop) * placeRowH
+
+        rowY i =
+            l.rowsY + (i - p.top) * l.rowH
+
+        -- the title
+        names =
+            Array.map with.decode p.files
+
+        what =
+            when Array.first names is
+                Just first ->
+                    if Array.length names == 1 then
+                        first
+
+                    else if Array.length names == 2 then
+                        first ++ " and 1 more"
+
+                    else
+                        first ++ " and " ++ String.fromInt (Array.length names - 1) ++ " more"
+
+                Nothing ->
+                    meant Reason.NoMore "files"
+
+        title =
+            text { x = l.bx + l.pad, y = l.by + l.pad + px 14, size = body, color = look.strong, text = middle body (l.bw - 2 * l.pad) ("Send " ++ what ++ " to " ++ p.host) }
 
         hover =
             hitAt hits hoverAt

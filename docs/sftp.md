@@ -2638,3 +2638,29 @@ asks nothing more, and Tab gives `/var/www/alp`; answered by the path
 asked, Tab gives `/var/www/alp` too. Before, `a` asked for the listing
 again and Tab completed nothing; by the path asked, Tab gave
 `/var/www/alpha`.
+
+## FT51 · A pointer's event finds its target without the frame, and the rows are kept (2026-11-27)
+
+The code review's PS16. `pointer` and `dropTarget` took `(scene size with
+p).hits`. That laid out and encoded every record of the box, times
+formatted included, and then kept only the hits. And `rows`, the listing
+with `..` and the filter applied, was made again at every call. With a
+filter typed, that meant lowering and testing every name, several times
+an event: once in `pointer`, once in the scene, and again in each `rowAt`.
+
+- `geometry` is the scene's first half: the layout, the breadcrumb's
+  places, the places column, the rows shown, the footer's buttons, the
+  completions, the menu, and the hits. `sceneWith` draws from it, and
+  `pointer` and `dropTarget` ask it alone. `scene` had no other caller
+  and is gone.
+- The rows are a field of the picker, `listing`, made by `relisted` where
+  the folder, its entries or the filter change: going to a folder, a
+  listing's later part, a filter typed, cut or cleared. `rows` reads it.
+
+**Measured** natively (a scratch program over the picker, 20,000 names,
+`1` typed as the filter, 120 by 40 cells): 1,000 presses and releases on
+the rows took 2,280 to 2,310 ms before and 3 ms after, three runs each,
+ending at the same highlighted row. 2,000 motions took 2,090 to 2,160 ms
+before and 3 to 4 ms after. A motion reads no hit, and the build now
+drops the geometry it does not use. The app suites pass, 683 of 683 on
+node and natively.
