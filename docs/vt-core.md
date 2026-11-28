@@ -5444,3 +5444,70 @@ one: `resize/default/short-100000` 1,882.6 M against 1,417.8 M (+33%),
 so clang takes the resize paths for cold, and a release is trained the
 same way (`app/release.sh`). Training on a resize as well is a release
 decision, left for Gilbert.
+
+## VC84 · The profile trained on a shell session, fed and resized (2026-11-28)
+
+Gilbert, 2026-11-28, on VC83's finding that the profile-guided build
+resized in 13% to 33% more instructions than the plain one: "make a
+training input that has a normal workflow as well as a resizing one and
+make a PGO build", keeping both builds' times to compare.
+
+**The input.** `harness/bench/session.py` writes a shell session of 3.6
+MB, the same bytes every run and none of perf.py's measured inputs. Twelve
+rounds of: a prompt in color; `ls -l` in color; a colored `git log`; a
+compiler's errors, their long lines wrapping; a full-screen editor drawn
+with cursor moves and erases on the alternate screen; a pager scrolling
+in a region with a status line; Korean, Japanese and emoji; tab-separated
+columns; a progress bar rewritten with CR; and a plain ASCII log. `pgo.sh`
+trains on the thirteen throughput inputs as before, then feeds the
+session and resizes it twenty times (160 to 80 columns) with the default
+scrollback and with an unlimited one. `PGO_TRAINING=throughput` trains as
+before. `pgo.sh` now empties the profile before training: its `.profraw`
+is named for the binary and each run adds to it, so an earlier training
+was kept beside a new one.
+
+**Two tries that were worse.** The session without the plain log left the
+short-line resizes 21% to 27% over the plain build. Those rows are plain
+ASCII, which the pages keep as plain runs (VC55), and that path was not
+trained. Four times the session, still without it, did no better there
+and cost `vte-unicode` 8.5%.
+
+**Measured** (instructions, and the least of five times in ms; a
+resize's instructions are its twenty resizes less the feeding, and its
+time the bench's own "20 resizes in"):
+
+| case | plain | profile, throughput only | profile, with the session |
+|---|---|---|---|
+| cup | 1,720.6 M, 57 | 1,480.0 M, 45 | 1,482.0 M, 45 |
+| gitlog | 1,967.3 M, 71 | 1,913.1 M, 69 | 1,908.6 M, 69 |
+| vte-cursor_motion | 895.4 M, 27 | 770.3 M, 21 | 771.3 M, 21 |
+| vte-dense_cells | 792.7 M, 22 | 706.1 M, 19 | 704.9 M, 19 |
+| vte-scrolling | 1,407.0 M, 36 | 1,244.6 M, 32 | 1,238.8 M, 31 |
+| vte-unicode | 561.8 M, 15 | 495.7 M, 14 | 494.3 M, 14 |
+| resize long-100000, unlimited | 697.1 M, 44 | 756.1 M, 45 | 651.0 M, 41 |
+| resize short-10000 | 346.1 M, 15 | 407.2 M, 16 | 366.2 M, 15 |
+| resize short-100000 | 1,417.7 M, 52 | 1,882.5 M, 68 | 1,237.3 M, 46 |
+| resize short-100000, unlimited | 1,823.4 M, 67 | 2,455.0 M, 89 | 1,657.2 M, 60 |
+| resize gitlog | 4,240.1 M, 152 | 5,238.3 M, 210 | 4,064.7 M, 135 |
+| resize gitlog, unlimited | 25,039.9 M, 910 | 30,828.0 M, 1,228 | 23,465.6 M, 799 |
+| drag, gitlog 10 x 100 by 40 | 16,748.9 M, 77 | 17,785.2 M, 104 | 16,773.0 M, 68 |
+
+The throughput inputs are the old profile's to within 0.5%. Every resize
+is 10% to 34% below the old profile's, and below the plain build's except
+`short-10000`, at +5.8% in instructions and the same 15 ms. The six
+light inputs the profile was already slower on (`ls`, `vte-light_cells`,
+`vte-scrolling_fullscreen`, +1% to +6% over plain) stay so, at most a
+millisecond.
+
+**The build.** `app/release.sh` trains with the same `pgo.sh`, so
+releases have this profile. Built so (4 min), `app/puritty` passes
+`harness/settings.py` (20), `reload.py` (20) and `hosts.py` (13). clang
+says 54 of 12,165 functions have no matching profile data, the app's own
+that the bench does not run.
+
+**The record** is written again for the profiled build. Its counts repeat
+across trainings to within 0.05%, except
+`profiled/resize/default/long-100000`, 270.9 M in the recording run and
+260.2 M in two after it. The default scrollback's resizes move between
+runs on the plain build too (`resize/default/long-100000` 274.8 M and
+277.5 M), which their 3% tolerance allows.

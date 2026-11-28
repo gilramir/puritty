@@ -77,7 +77,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "harness/bench/core-bench"
 WORK = ROOT / ".harness-work/perf"
 # the core built as a release is, with a profile trained on the throughput
-# inputs (harness/bench/pgo.sh, vt-core.md VC54): what ships (VC83)
+# inputs and a shell session fed and resized (harness/bench/pgo.sh,
+# vt-core.md VC54, VC84): what ships (VC83)
 PROFILED = WORK / "profiled" / "core-bench"
 INPUTS = WORK / "inputs"
 BASELINE = ROOT / "corpus/perf/baseline.tsv"
@@ -202,7 +203,8 @@ def least_time(file, bench=None, runs=5):
 
 
 def build_profiled():
-    """pgo.sh trains the profile on the throughput inputs and builds the plain
+    """pgo.sh trains the profile on the throughput inputs and on session.py's
+    shell session, fed and resized (VC84), and builds the plain
     core-bench again; then the same core is built with the profile into
     PROFILED. A release is built so (app/release.sh)."""
     print("training the profile and building the profiled core-bench ...", flush=True)
