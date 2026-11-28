@@ -979,3 +979,39 @@ wider than the box (a fingerprint) is still cut at its end.
 shows its `ending.tar.gz`; one of 200 lines in a window 20 rows high has
 its button somewhere on the window; ESC in a line is not drawn. Before,
 none of the three.
+
+## SG30 · The settings window measures once a change and finds a row's place at once (2026-11-27)
+
+The code review's PS17. One key was three `SettingsGui.measure` passes,
+each wrapping every listed row's description word by word: before the
+update, after it, and again in `draw`. The paint then found each row's
+place by adding up the lines of every row above it (`rowTop`, O(i), three
+times a row). On the Hosts page it also made the host list again for each
+row drawn (`hostRows`, O(aliases × hosts)). And every event in the
+settings file's folder was a whole frame, including the `.bak`, the
+`.new` and the rename of the window's own write, which `ours` already
+knew were not the file.
+
+- `SettingsGui.measureKey` is what `measure` reads: its sizes and each
+  listed row's description and note. `SettingsProgram.measured` measures
+  again only when the key differs from the one the window was measured
+  for (`measuredFor`). Otherwise it keeps the lines and clamps the scroll
+  to them, as before.
+- `withRowLines` keeps the lines' running sums (`tops`), so `rowTop` reads
+  a row's line, and a row past the measured ones adds `linesPerRow` each.
+- `paint` takes the host list and the row count once a frame.
+- `waitTurn` waits past a change in the folder to another file
+  (`changeOf`) without drawing.
+
+**Measured** natively (a scratch program over `SettingsWindow` and
+`SettingsGui`, 600 `~/.ssh/config` aliases, the Hosts page, 120 by 40
+cells): 200 Down keys, each measured and painted, took 194 to 196 ms
+before and 18 to 19 ms after, three runs each, with the same 274,080
+bytes of frames. The measure skipped by the key is not in that number,
+since the probe measures once a step on both sides, and the Hosts page
+measures nothing. The app suites pass (683), and so do
+`harness/settings.py` (20) and `harness/reload.py` (20).
+
+`harness/hosts.py` failed 9 of 13 before this, at `HEAD` too: since
+85f5b61 a host goes to ssh after `--`, and the pins did not have it. They
+were written again, and the diff is that `--` alone. 13 of 13 pass.

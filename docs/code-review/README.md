@@ -523,7 +523,7 @@ covered" sections. The larger gaps:
 | [PS14](13-app-picker-settings.md) | bug | confirmed | **fixed** A text record longer than 65,535 bytes breaks the frame's record stream |
 | [PS15](13-app-picker-settings.md) | bug | confirmed | **fixed** A command with a quote in a word does not survive the settings window |
 | [PS16](13-app-picker-settings.md) | speed | confirmed | **fixed** Every pointer event builds the picker's whole frame to find what is under it, and `rows` is rebuilt several times a frame |
-| [PS17](13-app-picker-settings.md) | efficiency | confirmed | The settings window measures and draws more than it needs per event, and row positions are quadratic |
+| [PS17](13-app-picker-settings.md) | efficiency | confirmed | **fixed** The settings window measures and draws more than it needs per event, and row positions are quadratic |
 | [PS18](13-app-picker-settings.md) | bug | plausible | **fixed** Path completion asks the host again on every keystroke under a link or `~`, and Tab completes from the first eight only |
 | [PS19](13-app-picker-settings.md) | bug | confirmed | **fixed** The places column does not scroll, and its hidden rows still take clicks |
 | [PS20](13-app-picker-settings.md) | bug | confirmed | **fixed** The settings window does not settle before reading, keeps a stale error, and never shows a later read's reports |

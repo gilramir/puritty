@@ -1,6 +1,7 @@
 module SettingsWindow exposing
     ( Effect(..)
     , Focus(..)
+    , HostRow
     , Input(..)
     , Model
     , Target(..)
@@ -131,6 +132,13 @@ type alias Model =
     -- them so that no description is cut (SG12); a row not in it takes
     -- linesPerRow
     , lines : Array Int
+    -- the line each row of `lines` starts on, and one past the last: their
+    -- sums kept, so that a row's place is read, not added up from the
+    -- first (the code review's PS17)
+    , tops : Array Int
+    -- what `lines` was measured for (`SettingsGui.measureKey`): the same
+    -- again is not measured again (PS17)
+    , measuredFor : String
     -- the focused choice setting's list, open, and the choice picked in
     -- it (SG13)
     , choosing : Maybe Int
@@ -226,6 +234,8 @@ init r =
     , recents = []
     , form = Nothing
     , lines = []
+    , tops = [ 0 ]
+    , measuredFor = ""
     , choosing = Nothing
     , message = reportsMessage r.reports
     , fileProblem = not (Array.isEmpty r.reports)
@@ -2280,10 +2290,22 @@ rowLines m i =
     max linesPerRow (Maybe.withDefault (meant Reason.NotYet linesPerRow) (Array.get i m.lines))
 
 
-{-| The line row `i` starts on, counted from the first row's. -}
+{-| The line row `i` starts on, counted from the first row's: from the
+sums `withRowLines` kept, and `linesPerRow` a row past the measured ones. -}
 rowTop : Model -> Int -> Int
 rowTop m i =
-    Array.foldl (\k acc -> acc + rowLines m k) 0 (Array.range 0 (i - 1))
+    let
+        measured =
+            Array.length m.lines
+    in
+    if i <= 0 then
+        0
+
+    else if i <= measured then
+        Maybe.withDefault (meant Reason.NotYet 0) (Array.get i m.tops)
+
+    else
+        Maybe.withDefault (meant Reason.NotYet 0) (Array.get measured m.tops) + linesPerRow * (i - measured)
 
 
 {-| The lines the listed rows take, as measured, with the scroll kept
@@ -2291,8 +2313,12 @@ inside them. -}
 withRowLines : Array Int -> Model -> Model
 withRowLines lines m =
     let
+        tops =
+            Array.foldl (\n acc -> { at = acc.at + max linesPerRow n, sums = Array.pushLast (acc.at + max linesPerRow n) acc.sums }) { at = 0, sums = [ 0 ] } lines
+                |> .sums
+
         measured =
-            { m | lines = lines }
+            { m | lines = lines, tops = tops }
 
         most =
             max 0 (rowTop measured (rowCount measured) - bodyRows measured)

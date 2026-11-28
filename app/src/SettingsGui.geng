@@ -1,4 +1,4 @@
-module SettingsGui exposing (Hit, Size, box, clip, fit, framed, look, measure, noClip, paint, text, wrapAll)
+module SettingsGui exposing (Hit, Size, box, clip, fit, framed, look, measure, measureKey, noClip, paint, text, wrapAll)
 
 {-| The settings window drawn (`docs/settings-gui.md` SG2, SG3): the model
 `SettingsWindow` keeps, as boxes and proportional text for the renderer's
@@ -567,41 +567,61 @@ measure lang m size =
 
     else
         let
-            line =
-                size.cellHeight
-
-            k =
-                toFloat line / 17
-
-            px n =
-                max 1 (Math.round (toFloat n * k))
-
-            body =
-                px 13
-
-            small =
-                px 12
-
-            x0 =
-                px 190 + px 24
-
-            cw =
-                m.cols * size.cellWidth - x0 - px 24
-
-            room =
-                descriptionRoom x0 cw px
+            z =
+                measureSizes m size
 
             linesFor s =
                 let
                     n =
-                        Array.length (wrapAll small room (descriptionOf lang s)) + Array.length (noteLines small room (noteOf lang m s))
+                        Array.length (wrapAll z.small z.room (descriptionOf lang s)) + Array.length (noteLines z.small z.room (noteOf lang m s))
 
                     blockH =
-                        body + px 5 + n * small + (n - 1) * px 4 + px 16
+                        z.body + z.p5 + n * z.small + (n - 1) * z.p4 + z.p16
                 in
-                max SettingsWindow.linesPerRow ((blockH + line - 1) // max 1 line)
+                max SettingsWindow.linesPerRow ((blockH + z.line - 1) // max 1 z.line)
         in
         Array.map linesFor (SettingsWindow.listed m)
+
+
+{-| What `measure` reads, as one string: the sizes it measures with and
+each listed row's description and note. The same key is the same lines, so
+a window measured for it is not measured again (the code review's PS17). -}
+measureKey : Lang -> Model -> Size -> String
+measureKey lang m size =
+    if SettingsWindow.inList m then
+        "hosts"
+
+    else
+        let
+            z =
+                measureSizes m size
+        in
+        String.join "\u{0000}"
+            ([ String.fromInt z.line, String.fromInt z.small, String.fromInt z.room ]
+                ++ Array.map (\s -> descriptionOf lang s ++ "\u{0001}" ++ noteOf lang m s) (SettingsWindow.listed m)
+            )
+
+
+{-| The sizes a row's lines are measured with, for a window `m.cols` wide. -}
+measureSizes : Model -> Size -> { line : Int, body : Int, small : Int, room : Int, p4 : Int, p5 : Int, p16 : Int }
+measureSizes m size =
+    let
+        line =
+            size.cellHeight
+
+        k =
+            toFloat line / 17
+
+        px n =
+            max 1 (Math.round (toFloat n * k))
+
+        x0 =
+            px 190 + px 24
+
+        cw =
+            m.cols * size.cellWidth - x0 - px 24
+    in
+    { line = line, body = px 13, small = px 12, room = descriptionRoom x0 cw px, p4 = px 4, p5 = px 5, p16 = px 16 }
 
 
 {-| The width a row's label and description have: the row less its value
@@ -784,6 +804,24 @@ rows lang m size x0 cw px body small preedit d0 =
         listBox =
             { x = x0 - px 16, y = top, w = cw + px 32, h = bottom - top }
 
+        -- the host list made once a frame, not once a row (PS17)
+        hosts =
+            if SettingsWindow.inList m then
+                SettingsWindow.hostRows m
+
+            else
+                []
+
+        listedNow =
+            SettingsWindow.listed m
+
+        count =
+            if SettingsWindow.inList m then
+                3 + Array.length hosts
+
+            else
+                Array.length listedNow
+
         rowY i =
             top + (SettingsWindow.rowTop m i - m.scroll) * line
 
@@ -797,7 +835,7 @@ rows lang m size x0 cw px body small preedit d0 =
             px 28
 
         empty =
-            if SettingsWindow.rowCount m == 0 then
+            if count == 0 then
                 [ text
                     { x = x0
                     , y = top + line
@@ -849,17 +887,17 @@ rows lang m size x0 cw px body small preedit d0 =
                             |> target rowBox (OnRow i)
                 in
                 if SettingsWindow.inList m then
-                    hostRow lang m i y rowH x0 vx valueW fieldH px body small here preedit withRow
+                    hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit withRow
 
                 else
-                    when Array.get i (SettingsWindow.listed m) is
+                    when Array.get i listedNow is
                         Just s ->
                             settingRow lang m s i y rowH x0 vx valueW resetW fieldH px body small here preedit withRow
 
                         Nothing ->
                             meant Reason.OutOfRange (withRow)
     in
-    Array.range 0 (SettingsWindow.rowCount m - 1)
+    Array.range 0 (count - 1)
         |> Array.foldl each ({ d0 | hitClip = Just listBox } |> draw (clip listBox))
         |> (\d -> Array.foldl draw d empty)
         |> suggestionsOf lang m x0 cw vx valueW fieldH rowY px body
@@ -1105,8 +1143,8 @@ valueOf lang m s b typing preedit px body d =
                                 )
 
 
-hostRow : Lang -> Model -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> (Int -> Int) -> Int -> Int -> Bool -> String -> Drawn -> Drawn
-hostRow lang m i y rowH x0 vx valueW fieldH px body small here preedit d =
+hostRow : Lang -> Model -> Array SettingsWindow.HostRow -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> (Int -> Int) -> Int -> Int -> Bool -> String -> Drawn -> Drawn
+hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
     let
         said =
             Words.words lang
@@ -1179,7 +1217,7 @@ hostRow lang m i y rowH x0 vx valueW fieldH px body small here preedit d =
             |> target { x = vx, y = y, w = valueW, h = rowH } (OnValue i)
 
     else
-        when Array.get (max 0 i - 3) (SettingsWindow.hostRows m) is
+        when Array.get (max 0 i - 3) hosts is
             Just h ->
                 -- a long name or command cut with "…" to its column, not
                 -- run under the next or off the window (SG14)
