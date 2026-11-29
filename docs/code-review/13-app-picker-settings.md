@@ -253,6 +253,7 @@ Two facts used throughout, both checked:
 - Confidence: confirmed
 - What: the settings window goes through `Words` (English and Korean); the picker's every string is a literal, with plurals built by hand (`"1 item"`/`" items"`, `" and 1 more"`), and `placeHeading` tells a heading from the "Ctrl+D adds this folder" hint by comparing the label to `"Recent"`/`"Bookmarks"`, which a translation would break. The units after a number in the settings window are the schema's English words in the Korean window ("25000 lines").
 - Fix: `Picker.draw` takes the language (or a record of its words) as SettingsGui does; give `PlaceRow` a kind instead of comparing labels; add `unit.*` keys to `Words`.
+- Fixed: 2026-11-29, `docs/sftp.md` FT53. The picker keeps the window's language and says every word through `Words` (33 `picker.*` keys, English and Korean); a place row has `heading`; the units and the search placeholder are `Words`' too. Pictured in Korean and English on Xvfb.
 
 ### PS25 · Renaming a host leaves what names it pointing at the old name
 - Where: app/src/SettingsWindow.geng:1460-1499 (`RenameHost` and the model's hosts only)

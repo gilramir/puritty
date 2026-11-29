@@ -266,8 +266,9 @@ SUITES = [
         # DiagEvents, natively (TB44); 781: the bar fitted (TB45); 785:
         # chords of shifted characters, other layouts, the keypad (TB46);
         # 786: a round of prompts with none left, boxed (MB17); 798: the
-        # mode tree's paging and Y, on each (TM153)
-        798,
+        # mode tree's paging and Y, on each (TM153); 799: the picker's
+        # words in Korean (PS24)
+        799,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

@@ -121,6 +121,7 @@ import Vt.Mouse as Mouse
 import Vt.Paste as Paste
 import Vt.View as View
 import Window
+import Words
 
 
 type alias Model =
@@ -606,7 +607,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                         Dropping.init
                             { picking =
                                 if settings.given.tryPicker then
-                                    Just (demoOpen PickerDemo.files PickerDemo.places)
+                                    Just (demoOpen (Words.langOf settings.locale.language) PickerDemo.files PickerDemo.places)
 
                                 else
                                     Nothing
@@ -3597,6 +3598,7 @@ chooserOpened files at m =
         opened =
             Picker.open
                 { host = hostLabel m
+                , lang = Words.langOf m.settings.locale.language
                 , files = files
                 , at =
                     if Bytes.isEmpty at then
@@ -6478,6 +6480,7 @@ draw ms m =
                     (\s ->
                         Dialog.searchBar overlay
                             { query = s.query
+                            , placeholder = Words.say (Words.langOf m.settings.locale.language) (Words.message "window.searchPlaceholder")
                             , note =
                                 if s.failed then
                                     "No match"
@@ -8340,11 +8343,11 @@ demoWith =
     { decode = Bytes.toStringLossy, encode = \s -> Just (Bytes.fromString s) }
 
 
-demoOpen : Array Bytes -> Picker.Places -> Dropping.Picking
-demoOpen files places =
+demoOpen : Words.Lang -> Array Bytes -> Picker.Places -> Dropping.Picking
+demoOpen lang files places =
     let
         opened =
-            Picker.open { host = PickerDemo.host, files = files, at = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "/")) places.shell, places = places }
+            Picker.open { host = PickerDemo.host, lang = lang, files = files, at = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "/")) places.shell, places = places }
     in
     { picker = opened.picker, demo = PickerDemo.start, queued = opened.requests, count = Array.length files }
 
@@ -8517,5 +8520,5 @@ pickerDropped bytes m =
                     m
 
                  else
-                    { m | drops = Dropping.withPicking (Just (demoOpen dropped m.drops.places)) m.drops, urgent = True }
+                    { m | drops = Dropping.withPicking (Just (demoOpen (Words.langOf m.settings.locale.language) dropped m.drops.places)) m.drops, urgent = True }
                 )

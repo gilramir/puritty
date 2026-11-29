@@ -2713,3 +2713,31 @@ of each before and after, on Xvfb: the search bar's long query ran out of
 its box with the caret held at the edge, and now scrolls with `…` at the
 cut start; the rename dialog, the settings search and the empty search
 bar look as they did.
+
+## FT53 · The folder picker speaks the settings window's language, Korean among them (2026-11-29)
+
+The code review's PS24. The settings window went through `Words`, English
+and Korean; the picker's every word was an English literal, its plurals
+built by hand ("1 item", " and 1 more"), and its places' headings told
+from the "Ctrl+D adds this folder" hint by comparing a row's label with
+"Recent" and "Bookmarks", which a translation would have broken. The
+settings window wrote a number's unit in the schema's English in the
+Korean window ("25000 lines"), and the search bar's placeholder was
+"Search" whatever the language.
+
+A `Picker` keeps its language (`lang`, given to `open` by `Main` from the
+locale, as the settings window takes it), and every word it shows is a
+`Words` key, 33 of them, `picker.*`, with their placeholders: the title,
+the tips, the places and their headings, the columns, the buttons, the
+problems, the counts, "Drop into", "Reading…". A place row has `heading`,
+so a heading is told by its kind. The send button's fitting (`tailLabel`)
+fits the words around a path in either order, since Korean puts the path
+first. The settings' `cells` and `lines` are `unit.cells` and `unit.lines`
+in Korean (칸, 줄; `ms`, `pt` and `MB` stay), and the search bar takes its
+placeholder from `window.searchPlaceholder`.
+
+One app test, 799, and the tables' own (Korean has every key English
+has). On Xvfb with `--try-folder-picker`, `LANG=ko_KR.UTF-8`: the title
+`logo.png 외 2개을(를) me@demo-host(으)로 보내기`, 셸의 폴더, 홈, 최근, 북마크,
+이름, 크기, 수정한 때, ◆ 같은 이름, 항목 7개, 새 폴더, 취소, and the send button
+`/srv/www/site/(으)로 보내기`; with `en_US.UTF-8`, the picker as before.

@@ -59,6 +59,7 @@ import SettingsGui
 import Text
 import TextEdit
 import Time
+import Words
 
 
 -- WHAT IT HOLDS
@@ -167,6 +168,9 @@ type alias Keyed =
 
 type alias Picker =
     { host : String
+    -- the language its words are in, the settings window's (the code
+    -- review's PS24)
+    , lang : Words.Lang
     , files : Array Bytes
     , folder : Maybe Bytes
     , entries : Array Entry
@@ -219,11 +223,12 @@ type alias Picker =
 
 {-| The box at `at` (the shell's folder, the last one used, or the home),
 for `files`, their names' bytes, sent to `host` (`user@host` as shown). -}
-open : { host : String, files : Array Bytes, at : Bytes, places : Places } -> { picker : Picker, requests : Array Request }
+open : { host : String, files : Array Bytes, at : Bytes, places : Places, lang : Words.Lang } -> { picker : Picker, requests : Array Request }
 open o =
     let
         p0 =
             { host = o.host
+            , lang = o.lang
             , files = Array.map lastPart o.files
             , folder = Nothing
             , entries = []
@@ -995,25 +1000,25 @@ targetPath with p t =
             named path
 
         Unmark path ->
-            Just ("Remove the bookmark " ++ shown with p.places.home path)
+            Just (sayWith p "picker.unmark" [ { placeholder = "path", replacement = shown with p.places.home path } ])
 
         Star ->
             Just
                 (if isMarked p then
-                    "Remove this folder's bookmark (Ctrl+D)"
+                    say p "picker.unstar"
 
                  else
-                    "Bookmark this folder (Ctrl+D)"
+                    say p "picker.star"
                 )
 
         RowAt i ->
             rowAt i p |> Maybe.andThen (rowFolder p) |> Maybe.andThen named
 
         SendButton ->
-            Maybe.map (\f -> "Send to " ++ shown with p.places.home f) p.folder
+            Maybe.map (\f -> sayWith p "picker.sendTo" [ { placeholder = "path", replacement = shown with p.places.home f } ]) p.folder
 
         CrumbEnd ->
-            Just "Type a path (/, ~ or Ctrl+L)"
+            Just (say p "picker.typePath")
 
         _ ->
             Nothing
@@ -1262,7 +1267,7 @@ nameKey with k edit s =
 
     else if k.sym == 0xFF0D || k.sym == 0xFF8D then
         if String.trim name == "" || String.contains "/" name then
-            { s | picker = { p | problem = Just "A folder's name can't be empty or have a / in it" } }
+            { s | picker = { p | problem = Just (say p "picker.badName") } }
 
         else
             when { folder = p.folder, bytes = with.encode name } is
@@ -1274,7 +1279,7 @@ nameKey with k edit s =
                     r.step
 
                 { folder = Just _, bytes = Nothing } ->
-                    { s | picker = { p | problem = Just "The name has characters the host's character set can't write" } }
+                    { s | picker = { p | problem = Just (say p "picker.badCharset") } }
 
                 _ ->
                     -- no folder listed yet: nothing to make it in
@@ -1739,7 +1744,7 @@ placesKey with k s =
 
 {-| A row of the places: a heading (no path) or a place. -}
 type alias PlaceRow =
-    { label : String, path : Maybe Bytes, removable : Bool }
+    { label : String, path : Maybe Bytes, removable : Bool, heading : Bool }
 
 
 {-| A row of the places column's height. -}
@@ -1792,35 +1797,35 @@ placeRows with p =
         fixed =
             (when p.places.shell is
                 Just f ->
-                    [ { label = "Shell's folder", path = Just f, removable = False } ]
+                    [ { label = say p "picker.shellFolder", path = Just f, removable = False, heading = False } ]
 
                 Nothing ->
                     meant Reason.NotSet []
             )
                 ++ (when home is
                         Just h ->
-                            [ { label = "Home", path = Just h, removable = False } ]
+                            [ { label = say p "picker.home", path = Just h, removable = False, heading = False } ]
 
                         Nothing ->
                             meant Reason.NotYet []
                    )
-                ++ [ { label = "/", path = Just slash, removable = False } ]
+                ++ [ { label = "/", path = Just slash, removable = False, heading = False } ]
 
         recent =
             if Array.isEmpty p.places.recent then
                 []
 
             else
-                Array.pushFirst { label = "Recent", path = Nothing, removable = False }
-                    (Array.map (\r -> { label = shown with home r, path = Just r, removable = False }) p.places.recent)
+                Array.pushFirst { label = say p "picker.recent", path = Nothing, removable = False, heading = True }
+                    (Array.map (\r -> { label = shown with home r, path = Just r, removable = False, heading = False }) p.places.recent)
 
         marks =
-            Array.pushFirst { label = "Bookmarks", path = Nothing, removable = False }
+            Array.pushFirst { label = say p "picker.bookmarks", path = Nothing, removable = False, heading = True }
                 (if Array.isEmpty p.places.bookmarks then
-                    [ { label = "Ctrl+D adds this folder", path = Nothing, removable = False } ]
+                    [ { label = say p "picker.addHint", path = Nothing, removable = False, heading = False } ]
 
                  else
-                    Array.map (\b -> { label = shown with home b, path = Just b, removable = True }) p.places.bookmarks
+                    Array.map (\b -> { label = shown with home b, path = Just b, removable = True, heading = False }) p.places.bookmarks
                 )
     in
     fixed ++ recent ++ marks
@@ -2148,6 +2153,10 @@ sendLabel size with p width =
     when p.folder is
         Just f ->
             let
+                -- the words around the path, in the picker's language
+                sendTo path =
+                    sayWith p "picker.sendTo" [ { placeholder = "path", replacement = path } ]
+
                 whole =
                     shown with p.places.home f
 
@@ -2161,31 +2170,31 @@ sendLabel size with p width =
                     else
                         whole ++ "/"
             in
-            if Text.width size ("Send to " ++ full) <= width then
-                "Send to " ++ full
+            if Text.width size (sendTo full) <= width then
+                sendTo full
 
             else
-                tailLabel size width segs 1
+                tailLabel sendTo size width segs 1
 
         Nothing ->
-            meant Reason.NotYet "Send"
+            meant Reason.NotYet (say p "picker.send")
 
 
-tailLabel : Int -> Int -> Array String -> Int -> String
-tailLabel size width segs n =
-    if n < Array.length segs - 1 && Text.width size ("Send to …/" ++ String.join "/" (Array.takeLast (n + 1) segs) ++ "/") <= width then
-        tailLabel size width segs (n + 1)
+tailLabel : (String -> String) -> Int -> Int -> Array String -> Int -> String
+tailLabel sendTo size width segs n =
+    if n < Array.length segs - 1 && Text.width size (sendTo ("…/" ++ String.join "/" (Array.takeLast (n + 1) segs) ++ "/")) <= width then
+        tailLabel sendTo size width segs (n + 1)
 
     else
         let
             this =
-                "Send to …/" ++ String.join "/" (Array.takeLast n segs) ++ "/"
+                sendTo ("…/" ++ String.join "/" (Array.takeLast n segs) ++ "/")
         in
         if Text.width size this <= width then
             this
 
         else
-            "Send to …/" ++ middle size (width - Text.width size "Send to …//") (String.join "" (Array.takeLast 1 segs)) ++ "/"
+            sendTo ("…/" ++ middle size (width - Text.width size (sendTo "…//")) (String.join "" (Array.takeLast 1 segs)) ++ "/")
 
 
 sizeText : Int64 -> String
@@ -2552,10 +2561,10 @@ geometry size with p0 =
             Text.width body label + 2 * px 16
 
         newW =
-            buttonW "New folder"
+            buttonW (say p "picker.newFolder")
 
         cancelW =
-            buttonW "Cancel"
+            buttonW (say p "picker.cancel")
 
         keyHint =
             "Ctrl+Enter"
@@ -2793,16 +2802,16 @@ sceneWith size with timeText preedit p0 =
                         first
 
                     else if Array.length names == 2 then
-                        first ++ " and 1 more"
+                        sayWith p "picker.andOneMore" [ { placeholder = "first", replacement = first } ]
 
                     else
-                        first ++ " and " ++ String.fromInt (Array.length names - 1) ++ " more"
+                        sayWith p "picker.andMore" [ { placeholder = "first", replacement = first }, { placeholder = "count", replacement = String.fromInt (Array.length names - 1) } ]
 
                 Nothing ->
-                    meant Reason.NoMore "files"
+                    meant Reason.NoMore (say p "picker.files")
 
         title =
-            text { x = l.bx + l.pad, y = l.by + l.pad + px 14, size = body, color = look.strong, text = middle body (l.bw - 2 * l.pad) ("Send " ++ what ++ " to " ++ p.host) }
+            text { x = l.bx + l.pad, y = l.by + l.pad + px 14, size = body, color = look.strong, text = middle body (l.bw - 2 * l.pad) (sayWith p "picker.title" [ { placeholder = "what", replacement = what }, { placeholder = "host", replacement = p.host } ]) }
 
         hover =
             hitAt hits hoverAt
@@ -2840,7 +2849,7 @@ sceneWith size with timeText preedit p0 =
                 p.typing
 
         nameLabelW =
-            Text.width body "New folder: " + px 10
+            Text.width body (say p "picker.newFolderColon" ++ " ") + px 10
 
         nameField =
             Maybe.map
@@ -3019,7 +3028,9 @@ sceneWith size with timeText preedit p0 =
 
         -- a heading of the places, or the hint where no bookmark is
         placeHeading y r =
-            if r.label == "Recent" || r.label == "Bookmarks" then
+            -- a heading by its kind, not its words, which a language
+            -- changes (PS24)
+            if r.heading then
                 text { x = l.placesX + px 10, y = midSmall y placeRowH + px 2, size = small, color = look.dim, text = String.toUpper r.label }
 
             else
@@ -3044,7 +3055,7 @@ sceneWith size with timeText preedit p0 =
                     , color = look.dim
                     , text =
                         if p.problem == Nothing then
-                            "Reading the host's folders…"
+                            say p "picker.readingHost"
 
                         else
                             ""
@@ -3052,9 +3063,9 @@ sceneWith size with timeText preedit p0 =
                 ]
 
             else
-                [ text { x = l.listX + px 10, y = midSmall l.bodyY l.headerH, size = small, color = look.dim, text = "Name" }
-                , text { x = l.listX + px 10 + nameW + sizeW - Text.width small "Size", y = midSmall l.bodyY l.headerH, size = small, color = look.dim, text = "Size" }
-                , text { x = l.listX + l.listW - timeW, y = midSmall l.bodyY l.headerH, size = small, color = look.dim, text = "Modified" }
+                [ text { x = l.listX + px 10, y = midSmall l.bodyY l.headerH, size = small, color = look.dim, text = say p "picker.name" }
+                , text { x = l.listX + px 10 + nameW + sizeW - Text.width small (say p "picker.size"), y = midSmall l.bodyY l.headerH, size = small, color = look.dim, text = say p "picker.size" }
+                , text { x = l.listX + l.listW - timeW, y = midSmall l.bodyY l.headerH, size = small, color = look.dim, text = say p "picker.modified" }
                 , box { x = l.listX, y = l.rowsY - 1, w = l.listW, h = 1, r = 0, color = look.line }
                 , clip { x = l.listX, y = l.rowsY, w = l.listW, h = l.shownRows * l.rowH }
                 ]
@@ -3104,10 +3115,10 @@ sceneWith size with timeText preedit p0 =
 
                                 tagText =
                                     if dropHere then
-                                        "Drop into " ++ label
+                                        sayWith p "picker.dropInto" [ { placeholder = "name", replacement = label } ]
 
                                     else if clash then
-                                        "◆ same name"
+                                        say p "picker.sameName"
 
                                     else
                                         Maybe.withDefault (meant Reason.NotSet "") linkText
@@ -3226,13 +3237,13 @@ sceneWith size with timeText preedit p0 =
                                 , color = look.dim
                                 , text =
                                     if p.filter /= "" then
-                                        "No name here has \"" ++ p.filter ++ "\" in it"
+                                        sayWith p "picker.noMatch" [ { placeholder = "filter", replacement = p.filter } ]
 
                                     else if p.complete then
-                                        "Nothing in this folder"
+                                        say p "picker.empty"
 
                                     else
-                                        "Reading…"
+                                        say p "picker.reading"
                                 }
                             ]
 
@@ -3245,7 +3256,7 @@ sceneWith size with timeText preedit p0 =
             when nameField is
                 Just f ->
                     [ framed { x = l.listX, y = l.rowsY, w = l.listW, h = l.rowH + px 8, r = px 5, color = look.field, border = look.accent }
-                    , text { x = l.listX + px 10, y = mid l.rowsY (l.rowH + px 8), size = body, color = look.dim, text = "New folder:" }
+                    , text { x = l.listX + px 10, y = mid l.rowsY (l.rowH + px 8), size = body, color = look.dim, text = say p "picker.newFolderColon" }
                     , f.list
                     , noClip
                     ]
@@ -3336,7 +3347,7 @@ sceneWith size with timeText preedit p0 =
         status =
             when dragFolder is
                 Just f ->
-                    { line = "Drop to send to " ++ shown with p.places.home f, color = look.accentText }
+                    { line = sayWith p "picker.dropToSend" [ { placeholder = "path", replacement = shown with p.places.home f } ], color = look.accentText }
 
                 Nothing ->
                     meant Reason.NotOpen hoverStatus
@@ -3357,13 +3368,13 @@ sceneWith size with timeText preedit p0 =
                 Nothing ->
                     meant Reason.NotSet
                         (if p.going /= Nothing || (p.folder /= Nothing && not p.complete) then
-                            { line = "Reading… " ++ String.fromInt (Array.length p.entries) ++ " so far", color = look.dim }
+                            { line = sayWith p "picker.readingSoFar" [ { placeholder = "count", replacement = String.fromInt (Array.length p.entries) } ], color = look.dim }
 
                          else if p.folder == Nothing then
                             { line = "", color = look.dim }
 
                          else
-                            { line = countText (Array.length p.entries), color = look.dim }
+                            { line = countText p.lang (Array.length p.entries), color = look.dim }
                         )
 
         statusRecords =
@@ -3395,10 +3406,10 @@ sceneWith size with timeText preedit p0 =
             p.folder /= Nothing && p.going == Nothing
 
         footRecords =
-            [ button (l.bx + l.pad) newW "New folder" False
-            , text { x = l.bx + l.pad + px 16, y = mid l.footY l.footH, size = body, color = look.strong, text = "New folder" }
-            , button cancelX cancelW "Cancel" False
-            , text { x = cancelX + px 16, y = mid l.footY l.footH, size = body, color = look.strong, text = "Cancel" }
+            [ button (l.bx + l.pad) newW (say p "picker.newFolder") False
+            , text { x = l.bx + l.pad + px 16, y = mid l.footY l.footH, size = body, color = look.strong, text = say p "picker.newFolder" }
+            , button cancelX cancelW (say p "picker.cancel") False
+            , text { x = cancelX + px 16, y = mid l.footY l.footH, size = body, color = look.strong, text = say p "picker.cancel" }
             , button sendX sendW sendText sendReady
             , text
                 { x = sendX + px 14
@@ -3557,10 +3568,22 @@ little n =
         n
 
 
-countText : Int -> String
-countText n =
+countText : Words.Lang -> Int -> String
+countText lang n =
     if n == 1 then
-        "1 item"
+        Words.say lang (Words.message "picker.oneItem")
 
     else
-        String.fromInt n ++ " items"
+        Words.say lang (Words.message "picker.items" |> Words.with "count" (String.fromInt n))
+
+
+{-| A key's words in the picker's language (`Words`, PS24). -}
+say : Picker -> String -> String
+say p wordsKey =
+    Words.say p.lang (Words.message wordsKey)
+
+
+{-| A key's words with its placeholders filled. -}
+sayWith : Picker -> String -> Array { placeholder : String, replacement : String } -> String
+sayWith p wordsKey values =
+    Words.say p.lang { key = wordsKey, values = values }

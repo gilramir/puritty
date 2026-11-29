@@ -2221,6 +2221,23 @@ words =
                     Expect.equal { english = "Search settings", korean = "설정 검색" }
                         { english = (Words.words Words.English).search, korean = (Words.words Words.Korean).search }
           }
+        , { name = "the folder picker's words and the settings' units, in either language (review PS24)"
+          , test =
+                \_ ->
+                    let
+                        items lang =
+                            Words.say lang (Words.message "picker.items" |> Words.with "count" "3")
+
+                        sendTo lang =
+                            Words.say lang (Words.message "picker.sendTo" |> Words.with "path" "~/up/")
+                    in
+                    Expect.equal
+                        { items = [ "3 items", "항목 3개" ], sendTo = [ "Send to ~/up/", "~/up/(으)로 보내기" ], units = [ "lines", "줄", "ms", "ms" ] }
+                        { items = [ items Words.English, items Words.Korean ]
+                        , sendTo = [ sendTo Words.English, sendTo Words.Korean ]
+                        , units = [ Words.lookup Words.English "unit.lines" "lines", Words.lookup Words.Korean "unit.lines" "lines", Words.lookup Words.English "unit.ms" "ms", Words.lookup Words.Korean "unit.ms" "ms" ]
+                        }
+          }
         ]
 
 
