@@ -70,6 +70,7 @@ could not exercise here, it says `plausible`.
 - What: `in = open(source, O_RDONLY)` then `out = open(target, O_WRONLY|O_CREAT|O_TRUNC)` (Windows: `CREATE_ALWAYS`) with no check that the two are one file. The truncation happens before the first read, which then answers the end.
 - Scenario: `copy { from = p, to = p }`, or two spellings/links of one file (`a` and `./a`, a symlink, a hard link): the task succeeds and the file is 0 bytes. `cp` refuses this by comparing `st_dev`/`st_ino`.
 - Fix: after opening `in`, `stat` the target and fail (`EINVAL`-like, or succeed as a no-op) when device and inode match; on Windows compare `GetFileInformationByHandle`'s volume serial and file index. A copy that fails midway also leaves a truncated target; copying to a temporary name and renaming would fix both.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS46. `to` is opened without emptying it and compared with `from` by device and inode (Windows: volume serial and file index); one file is refused, kind `Other`, about the second path, and a regular file is emptied only after. `accept/os-filesystem` holds a copy onto itself on Linux, the GC stress and Wine; a probe held a symlink, `/dev/null` and a longer file. A copy failing partway still leaves `to` short (§OS46 *Not done*).
 
 ### OS7 · `Os.Env.executable` answers a path ending in ` (deleted)` after the binary is replaced, and its doc says otherwise
 - Where: OS/Ext/linux/geng_os_env.c:103-113; doc at OS/Os/Env.geng (`executable`: "A file moved or removed since the program started answers where it was")
