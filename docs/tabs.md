@@ -1125,3 +1125,26 @@ drives the screen against a local sshd: 35 cases among them a changed
 key trusted once and in place of the old, a declined key, a passphrase
 typed, pasted and wrong then right, a reconnect, and a command that
 fails or is not found.
+
+## TB33 · The menu is a module, `Menu`, and Customize tmux is back in its place (2026-11-28)
+
+The code review's MA12 names the menu among its modules: its items, the
+box and its paints are pure over the settings, the recent connections
+and a `Menu`. `app/src/Menu.geng` holds them, and a key or a press on the
+menu answers what it picks (`Moved`, `Chosen`, `Closed`), as
+`SshScreen.key` does; Main's `menuKey` and `menuPress` are a line each,
+and `menuDo` stays, since it opens tabs and starts programs.
+
+**A bug the split found.** Under `tmux -CC` the pop-up puts **Customize
+tmux…** after the local window's item (docs/tmux.md TM62). It found the
+place by the item's words, "New window", and a91c21a (SG15, 11-14) renamed
+the item "New local window". Since then the search found nothing and the
+fallback put the item at the end, after every host. `Menu.popup` finds
+the place by what the item does (`Starts [ "shell" ]`), which a new label
+does not move.
+
+Five app tests: the recent connections before the settings' hosts, each
+once; Customize tmux after New local window under -CC and not there
+without it; Up and Down round the ends, Enter, any other key; a press on
+an item, on the box's edge, outside it and with another button; a menu
+near the corner kept on the screen.

@@ -29,6 +29,7 @@ import I18Next
 import Int64
 import LastWindow
 import Links
+import Menu
 import NotifyText
 import PickerTests
 import Platform
@@ -57,7 +58,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2623,6 +2624,70 @@ selecting =
                             Selecting.start Selecting.ByCells bounds (at 1 2) t |> Maybe.map (Selecting.extended bounds (at 0 3) t)
                     in
                     Expect.equal { from = 3, to = 22 } (Selecting.highlight 0 t backwards)
+          }
+        ]
+
+
+{-| The menu's items, the pop-up's under tmux -CC, and what a key or a
+press picks, out of Main (review MA12, docs/tabs.md TB33). -}
+menu : U.Suite
+menu =
+    let
+        config =
+            { defaults | hosts = [ Config.host "web" "web.example", Config.host "db" "db.example" ] }
+
+        defaults =
+            Config.defaults
+
+        labels =
+            Array.map .label
+
+        plain =
+            Menu.items config [ Recent.Saved "db", Recent.Quick "me@there" ]
+
+        three =
+            Menu.at 0 0 (Array.takeFirst 3 plain)
+
+        picked p =
+            when p is
+                Menu.Moved m ->
+                    "moved to " ++ String.fromInt m.selected
+
+                Menu.Chosen i ->
+                    i.label
+
+                Menu.Closed ->
+                    "closed"
+    in
+    run "Menu"
+        [ { name = "the recent connections come newest first, and a host of the settings once, after them"
+          , test = \_ -> Expect.equal [ "Connect to db", "Connect to me@there", "Connect to web" ] (Array.dropFirst 7 (labels plain))
+          }
+        , { name = "under tmux -CC, Customize tmux comes after New local window, not at the end (TM62)"
+          , test =
+                \_ ->
+                    Expect.equal { on = [ "New tab", "New local window", "Customize tmux…", "Rename tab…" ], off = labels plain }
+                        { on = Array.slice 2 6 (labels (Menu.popup True plain)), off = labels (Menu.popup False plain) }
+          }
+        , { name = "Up from the first marks the last, Down from the last the first, Enter chooses, any other key closes"
+          , test =
+                \_ ->
+                    Expect.equal [ "moved to 2", "moved to 0", "Settings…", "closed" ]
+                        [ picked (Menu.key 0xFF52 three), picked (Menu.key 0xFF54 { three | selected = 2 }), picked (Menu.key 0xFF0D three), picked (Menu.key 0xFF1B three) ]
+          }
+        , { name = "a left press on an item chooses it; on the box's edge, outside or with another button, the menu closes"
+          , test =
+                \_ ->
+                    let
+                        p x y button =
+                            { x = x, y = y, button = button, cellWidth = 10, cellHeight = 20 }
+                    in
+                    -- the box at 0,0: its top edge on row 0, the items on rows 1 to 3
+                    Expect.equal [ "Hosts…", "closed", "closed", "closed" ]
+                        [ picked (Menu.press (p 15 45 1) 80 24 three), picked (Menu.press (p 15 5 1) 80 24 three), picked (Menu.press (p 500 45 1) 80 24 three), picked (Menu.press (p 15 45 3) 80 24 three) ]
+          }
+        , { name = "a menu opened near the bottom right is moved up and left to stay on the screen"
+          , test = \_ -> Expect.equal { row = 19, col = 65, width = 15, height = 5 } (Menu.box (Menu.at 23 79 (Array.takeFirst 3 plain)) 80 24)
           }
         ]
 

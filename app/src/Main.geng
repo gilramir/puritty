@@ -63,6 +63,7 @@ import Int64
 import Keys
 import LastWindow
 import Links
+import Menu
 import Notify
 import Open
 import Os.Directory as Directory
@@ -199,8 +200,8 @@ type alias Model =
     , settingsWindow : Maybe { cp : Process.Permission, program : String, args : Array String }
     -- the menu Ctrl+right-click opens, drawn over the screen (ST26), or
     -- the items of the one the platform shows, and of its system menu
-    , menu : Maybe Menu
-    , shownItems : Array MenuItem
+    , menu : Maybe Menu.Menu
+    , shownItems : Array Menu.Item
     -- the recent connections the menus offer, read again when the window
     -- gains the focus (docs/settings-gui.md SG19)
     , recents : Array Recent
@@ -426,16 +427,6 @@ type alias Starter =
     { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path } -> Task String Backend
     , ssh : Config.Host -> Task String { remote : Backend, problems : Array String }
     , charset : Charset
-    }
-
-
-{-| A menu over the screen: its items, each what this program is started
-again with, where its box is, and the item marked. -}
-type alias Menu =
-    { items : Array MenuItem
-    , row : Int
-    , col : Int
-    , selected : Int
     }
 
 
@@ -1403,7 +1394,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
     -- from the terminal's (docs/tabs.md TB5)
     Text.interfaceFont Platform.interfaceFont
         -- the system menu's items, where the platform has one (ST26)
-        |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (menuItems config started.recents)))
+        |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (Menu.items config started.recents)))
         -- this window counted among those open, a session begun when it is
         -- the only one (SG16)
         |> Task.andThen (\_ -> sessionMark SessionFile.begin settings.given.fs logDir)
@@ -3525,7 +3516,7 @@ applyLook new m =
             new.tabsBar /= old.tabsBar
     in
     (if new.hosts /= old.hosts then
-        Window.systemMenu (Array.map .label (menuItems new m.recents))
+        Window.systemMenu (Array.map .label (Menu.items new m.recents))
 
      else
         Task.succeed {}
@@ -3776,83 +3767,11 @@ isMenuPress p =
     Platform.menuOnRelease && p.button == 2 && Bitwise.and p.mods 15 == 2 && p.action == 0
 
 
-{-| The menu opened at a cell: the settings window, the host list, a
-window of its own, then each host of the settings. -}
-menuAt : Int -> Int -> Model -> Menu
-menuAt row col m =
-    { items = popupItems m
-    , row = row
-    , col = col
-    , selected = 0
-    }
-
-
-{-| A menu's item: its words, and what it does. -}
-type alias MenuItem =
-    { label : String
-    , does : MenuDoes
-    }
-
-
-{-| This program started again with these arguments, the shown tab
-renamed or colored (docs/tabs.md TB9), or a new tab opened. -}
-type MenuDoes
-    = Starts (Array String)
-    | Renames
-    | Colors
-    | Reopens
-    | Marks
-    | OpensTab
-    | Customizes
-
-
-{-| The menu's items: the settings window, the host list, a new tab, a
-window of its own, the shown tab's name and color, then the recent
-connections, newest first, and each host of the settings not among them
-(docs/settings-gui.md SG19). -}
-menuItems : Config -> Array Recent -> Array MenuItem
-menuItems config recents =
-    [ { label = "Settings…", does = Starts [ "settings" ] }
-    , { label = "Hosts…", does = Starts [ "hosts" ] }
-    , { label = "New tab", does = OpensTab }
-    , { label = "New local window", does = Starts [ "shell" ] }
-    , { label = "Rename tab…", does = Renames }
-    , { label = "Tab color…", does = Colors }
-    , { label = "Reopen closed tab", does = Reopens }
-    ]
-        ++ (if config.debugLog then
-                [ { label = "Mark the diagnostic log", does = Marks } ]
-
-            else
-                []
-           )
-        ++ Array.map (\r -> { label = "Connect to " ++ Recent.name r, does = Starts (Recent.arguments r) }) recents
-        ++ (config.hosts
-                |> Array.keepIf (\h -> not (Array.member (Recent.Saved h.name) recents))
-                |> Array.map (\h -> { label = "Connect to " ++ h.name, does = Starts [ "--host", h.name ] })
-           )
-
-
-{-| The pop-up menu's items: the menu's, and under tmux -CC "Customize
-tmux…" after "New window", which opens tmux's customize-mode (docs/tmux.md
-TM62). The system menu keeps the menu's own, whose places are fixed when
-it is made. -}
-popupItems : Model -> Array MenuItem
+{-| The pop-up menu's items: the menu's, and tmux's customize-mode
+under -CC (`Menu.popup`). -}
+popupItems : Model -> Array Menu.Item
 popupItems m =
-    let
-        items =
-            menuItems m.config m.recents
-    in
-    if TmuxMode.isOn m.session.tmux then
-        when Array.findFirst (\i -> i.label == "New window") items is
-            Just at ->
-                Array.slice 0 (at.index + 1) items ++ [ { label = "Customize tmux…", does = Customizes } ] ++ Array.dropFirst (at.index + 1) items
-
-            Nothing ->
-                meant Reason.NotKnown (Array.pushLast { label = "Customize tmux…", does = Customizes } items)
-
-    else
-        items
+    Menu.popup (TmuxMode.isOn m.session.tmux) (Menu.items m.config m.recents)
 
 
 {-| The recent connections read again, as another window may have made
@@ -3866,31 +3785,31 @@ refreshRecents m =
                     Task.succeed m
 
                 else
-                    Window.systemMenu (Array.map .label (menuItems m.config recents))
+                    Window.systemMenu (Array.map .label (Menu.items m.config recents))
                         |> Task.map (\_ -> { m | recents = recents })
             )
 
 
 {-| What a chosen item does. -}
-menuDo : MenuItem -> (taken m : Model) -> Task Error Model
+menuDo : Menu.Item -> (taken m : Model) -> Task Error Model
 menuDo item m =
     when item.does is
-        Starts args ->
+        Menu.Starts args ->
             spawnSelf args m
 
-        Renames ->
+        Menu.Renames ->
             Task.succeed (startRenaming m)
 
-        Colors ->
+        Menu.Colors ->
             Task.succeed (startColoring m)
 
-        Reopens ->
+        Menu.Reopens ->
             reopenTab m
 
-        Marks ->
+        Menu.Marks ->
             markLog m
 
-        OpensTab ->
+        Menu.OpensTab ->
             -- as Ctrl+Shift+T: a tab of puritty's, or tmux's new window
             -- under -CC
             if TmuxMode.isOn m.session.tmux then
@@ -3905,7 +3824,7 @@ menuDo item m =
             else
                 openTab m
 
-        Customizes ->
+        Menu.Customizes ->
             if TmuxMode.isOn m.session.tmux then
                 let
                     r =
@@ -3934,7 +3853,7 @@ openMenu p m =
                     { m | shownItems = items }
 
                 else
-                    { m | menu = Just (menuAt (p.y // max 1 p.cellHeight) (p.x // max 1 p.cellWidth) m), urgent = True }
+                    { m | menu = Just (Menu.at (p.y // max 1 p.cellHeight) (p.x // max 1 p.cellWidth) items), urgent = True }
             )
 
 
@@ -3945,7 +3864,7 @@ menuChosen c m =
     let
         items =
             if c.menu == 1 then
-                menuItems m.config m.recents
+                Menu.items m.config m.recents
 
             else
                 m.shownItems
@@ -3958,107 +3877,31 @@ menuChosen c m =
             meant Reason.OutOfRange Task.succeed m
 
 
-{-| The menu's box: where it is drawn, kept on the screen. -}
-menuBox : Menu -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> (r : { row : Int, col : Int, width : Int, height : Int } where 0 <= r.row && r.row <= 1000 && 0 <= r.col && r.col <= 1000 && 0 <= r.width && r.width <= 1000 && 0 <= r.height && r.height <= 1000)
-menuBox menu cols rows =
-    let
-        width =
-            clamp 0 cols (min 1000 (Array.foldl (\i w -> max w (String.count i.label)) 0 menu.items) + 6)
-
-        height =
-            clamp 0 rows (min 1000 (Array.length menu.items) + 2)
-    in
-    { row = clamp 0 rows (min menu.row (rows - height))
-    , col = clamp 0 cols (min menu.col (cols - width))
-    , width = width
-    , height = height
-    }
-
-
-{-| The menu as the text painted over the screen: a box, the marked item
-pointed at. -}
-menuPaints : Menu -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> Array { row : Int, col : Int, text : String }
-menuPaints menu cols rows =
-    let
-        box =
-            menuBox menu cols rows
-
-        inner =
-            box.width - 2
-
-        line i item =
-            { row = box.row + 1 + i
-            , col = box.col
-            , text =
-                "│"
-                    ++ String.padRight inner
-                        ' '
-                        ((if i == menu.selected then
-                            " ▸ "
-
-                          else
-                            "   "
-                         )
-                            ++ item.label
-                        )
-                    ++ "│"
-            }
-    in
-    [ { row = box.row, col = box.col, text = "┌" ++ String.repeat inner "─" ++ "┐" } ]
-        ++ Array.indexedMap line menu.items
-        ++ [ { row = box.row + box.height - 1, col = box.col, text = "└" ++ String.repeat inner "─" ++ "┘" } ]
-
-
-{-| A key while the menu is open: Up and Down move the mark, Enter starts
-what it marks, Esc closes it; any other key closes it too. -}
-menuKey : Int -> Menu -> (taken m : Model) -> Task Error Model
+{-| A key while the menu is open (`Menu.key`): the mark moved, an item
+done, or the menu closed. -}
+menuKey : Int -> Menu.Menu -> (taken m : Model) -> Task Error Model
 menuKey sym menu m =
-    let
-        count =
-            Array.length menu.items
-    in
-    if sym == 0xFF52 then
-        Task.succeed { m | menu = Just { menu | selected = modBy count (menu.selected - 1 + count) }, urgent = True }
-
-    else if sym == 0xFF54 then
-        Task.succeed { m | menu = Just { menu | selected = modBy count (menu.selected + 1) }, urgent = True }
-
-    else if sym == 0xFF0D || sym == 0xFF8D then
-        when Array.get menu.selected menu.items is
-            Just item ->
-                menuDo item { m | menu = Nothing, urgent = True }
-
-            Nothing ->
-                meant Reason.OutOfRange (Task.succeed { m | menu = Nothing, urgent = True })
-
-    else
-        Task.succeed { m | menu = Nothing, urgent = True }
+    menuPicked (Menu.key sym menu) m
 
 
-{-| A press while the menu is open: on an item, what it says is started;
-anywhere else the menu closes. -}
-menuPress : Window.PointerEvent -> Menu -> (taken m : Model) -> Task Error Model
+{-| A press while the menu is open (`Menu.press`): on an item, what it
+says is done; anywhere else the menu closes. -}
+menuPress : Window.PointerEvent -> Menu.Menu -> (taken m : Model) -> Task Error Model
 menuPress p menu m =
-    let
-        box =
-            menuBox menu m.session.term.cols m.session.term.rows
+    menuPicked (Menu.press p m.session.term.cols m.session.term.rows menu) m
 
-        -- the pointer's cell, kept near the screen so that nothing
-        -- computed from it can wrap
-        cell =
-            { row = clamp -1 2000 (p.y // max 1 p.cellHeight), col = clamp -1 2000 (p.x // max 1 p.cellWidth) }
 
-        i =
-            cell.row - box.row - 1
+menuPicked : Menu.Picked -> (taken m : Model) -> Task Error Model
+menuPicked picked m =
+    when picked is
+        Menu.Moved menu ->
+            Task.succeed { m | menu = Just menu, urgent = True }
 
-        inside =
-            cell.col > box.col && cell.col < box.col + box.width - 1 && i >= 0 && i < Array.length menu.items
-    in
-    if inside && p.button == 1 then
-        menuDo (Array.getProven i menu.items) { m | menu = Nothing, urgent = True }
+        Menu.Chosen item ->
+            menuDo item { m | menu = Nothing, urgent = True }
 
-    else
-        Task.succeed { m | menu = Nothing, urgent = True }
+        Menu.Closed ->
+            Task.succeed { m | menu = Nothing, urgent = True }
 
 
 {-| The frame just drawn, written to `PURITTY_SHOT`'s file when it is set. -}
@@ -8499,7 +8342,7 @@ draw ms m =
 
                     { menu = Just menu } ->
                         -- the menu painted over a copy of the screen (ST26)
-                        View.frameBack m.look m.focus 0 (Vt.viewPainted (menuPaints menu m.session.term.cols m.session.term.rows) m.session.term) highlight m.session.term shadow0
+                        View.frameBack m.look m.focus 0 (Vt.viewPainted (Menu.paints menu m.session.term.cols m.session.term.rows) m.session.term) highlight m.session.term shadow0
 
                     _ ->
                         if back > 0 then

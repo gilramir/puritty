@@ -1,0 +1,210 @@
+module Menu exposing (Does(..), Item, Menu, Picked(..), at, box, items, key, paints, popup, press)
+
+{-| puritty's menu (docs/settings.md ST26, docs/settings-gui.md SG19): its
+items, the pop-up's under tmux -CC (docs/tmux.md TM62), the box drawn over
+the screen and what a key or a press on it picks. Pure over the settings,
+the recent connections and the menu; `Main` does what an item says (the
+code review's MA12, docs/tabs.md TB33). -}
+
+import Config exposing (Config)
+import Reason
+import Recent exposing (Recent)
+
+
+{-| A menu over the screen: its items, where its box is, and the item
+marked. -}
+type alias Menu =
+    { items : Array Item
+    , row : Int
+    , col : Int
+    , selected : Int
+    }
+
+
+{-| A menu's item: its words, and what it does. -}
+type alias Item =
+    { label : String
+    , does : Does
+    }
+
+
+{-| This program started again with these arguments, the shown tab
+renamed or colored (docs/tabs.md TB9), the closed tab opened again, the
+diagnostic log marked, a new tab opened, or tmux's customize-mode. -}
+type Does
+    = Starts (Array String)
+    | Renames
+    | Colors
+    | Reopens
+    | Marks
+    | OpensTab
+    | Customizes
+
+
+{-| What a key or a press on the menu comes to: the menu with another item
+marked, an item chosen (the menu closes), or the menu closed. -}
+type Picked
+    = Moved Menu
+    | Chosen Item
+    | Closed
+
+
+{-| The menu's items: the settings window, the host list, a new tab, a
+window of its own, the shown tab's name and color, reopening a closed
+tab, then the recent connections, newest first, and each host of the
+settings not among them (SG19). -}
+items : Config -> Array Recent -> Array Item
+items config recents =
+    [ { label = "Settings…", does = Starts [ "settings" ] }
+    , { label = "Hosts…", does = Starts [ "hosts" ] }
+    , { label = "New tab", does = OpensTab }
+    , { label = "New local window", does = Starts [ "shell" ] }
+    , { label = "Rename tab…", does = Renames }
+    , { label = "Tab color…", does = Colors }
+    , { label = "Reopen closed tab", does = Reopens }
+    ]
+        ++ (if config.debugLog then
+                [ { label = "Mark the diagnostic log", does = Marks } ]
+
+            else
+                []
+           )
+        ++ Array.map (\r -> { label = "Connect to " ++ Recent.name r, does = Starts (Recent.arguments r) }) recents
+        ++ (config.hosts
+                |> Array.keepIf (\h -> not (Array.member (Recent.Saved h.name) recents))
+                |> Array.map (\h -> { label = "Connect to " ++ h.name, does = Starts [ "--host", h.name ] })
+           )
+
+
+{-| The pop-up menu's items: the menu's, and under tmux -CC "Customize
+tmux…" after the local window's, which opens tmux's customize-mode
+(TM62). The system menu keeps the menu's own, whose places are fixed when
+it is made. The place is found by what the item does: found by its words,
+it was lost when "New window" became "New local window", and the item
+went to the end, after every host. -}
+popup : Bool -> Array Item -> Array Item
+popup tmuxOn menuItems =
+    if tmuxOn then
+        when Array.findFirst (\i -> i.does == Starts [ "shell" ]) menuItems is
+            Just found ->
+                Array.takeFirst (found.index + 1) menuItems ++ [ { label = "Customize tmux…", does = Customizes } ] ++ Array.dropFirst (found.index + 1) menuItems
+
+            Nothing ->
+                meant Reason.NotKnown (Array.pushLast { label = "Customize tmux…", does = Customizes } menuItems)
+
+    else
+        menuItems
+
+
+{-| The menu opened at a cell, its first item marked. -}
+at : Int -> Int -> Array Item -> Menu
+at row col menuItems =
+    { items = menuItems
+    , row = row
+    , col = col
+    , selected = 0
+    }
+
+
+{-| The menu's box: where it is drawn, kept on the screen. -}
+box : Menu -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> (r : { row : Int, col : Int, width : Int, height : Int } where 0 <= r.row && r.row <= 1000 && 0 <= r.col && r.col <= 1000 && 0 <= r.width && r.width <= 1000 && 0 <= r.height && r.height <= 1000)
+box menu cols rows =
+    let
+        width =
+            clamp 0 cols (min 1000 (Array.foldl (\i w -> max w (String.count i.label)) 0 menu.items) + 6)
+
+        height =
+            clamp 0 rows (min 1000 (Array.length menu.items) + 2)
+    in
+    { row = clamp 0 rows (min menu.row (rows - height))
+    , col = clamp 0 cols (min menu.col (cols - width))
+    , width = width
+    , height = height
+    }
+
+
+{-| The menu as the text painted over the screen: a box, the marked item
+pointed at. -}
+paints : Menu -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> Array { row : Int, col : Int, text : String }
+paints menu cols rows =
+    let
+        b =
+            box menu cols rows
+
+        inner =
+            b.width - 2
+
+        line i item =
+            { row = b.row + 1 + i
+            , col = b.col
+            , text =
+                "│"
+                    ++ String.padRight inner
+                        ' '
+                        ((if i == menu.selected then
+                            " ▸ "
+
+                          else
+                            "   "
+                         )
+                            ++ item.label
+                        )
+                    ++ "│"
+            }
+    in
+    [ { row = b.row, col = b.col, text = "┌" ++ String.repeat inner "─" ++ "┐" } ]
+        ++ Array.indexedMap line menu.items
+        ++ [ { row = b.row + b.height - 1, col = b.col, text = "└" ++ String.repeat inner "─" ++ "┘" } ]
+
+
+{-| A key while the menu is open: Up and Down move the mark, round the
+ends; Enter chooses what it marks; any other key, Esc among them, closes
+it. -}
+key : Int -> Menu -> Picked
+key sym menu =
+    let
+        count =
+            Array.length menu.items
+    in
+    if sym == 0xFF52 then
+        Moved { menu | selected = modBy count (menu.selected - 1 + count) }
+
+    else if sym == 0xFF54 then
+        Moved { menu | selected = modBy count (menu.selected + 1) }
+
+    else if sym == 0xFF0D || sym == 0xFF8D then
+        when Array.get menu.selected menu.items is
+            Just item ->
+                Chosen item
+
+            Nothing ->
+                meant Reason.OutOfRange Closed
+
+    else
+        Closed
+
+
+{-| A press while the menu is open, at a pixel with cells of a size: with
+the left button on an item, that item; anywhere else the menu closes. -}
+press : { p | x : Int, y : Int, button : Int, cellWidth : Int, cellHeight : Int } -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> Menu -> Picked
+press p cols rows menu =
+    let
+        b =
+            box menu cols rows
+
+        -- the pointer's cell, kept near the screen so that nothing
+        -- computed from it can wrap
+        cell =
+            { row = clamp -1 2000 (p.y // max 1 p.cellHeight), col = clamp -1 2000 (p.x // max 1 p.cellWidth) }
+
+        i =
+            cell.row - b.row - 1
+
+        inside =
+            cell.col > b.col && cell.col < b.col + b.width - 1 && i >= 0 && i < Array.length menu.items
+    in
+    if inside && p.button == 1 then
+        Chosen (Array.getProven i menu.items)
+
+    else
+        Closed

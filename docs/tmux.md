@@ -2650,7 +2650,7 @@ foot, the rest of the row left as it is (`mode_tree_draw_prompt`); on
 `:customize-mode` at the prompt opens it too.
 
 **From the menu.** puritty's pop-up menu has **Customize tmux…** after
-New window while `-CC` is on (`Main.popupItems`); it opens the mode on
+New local window while `-CC` is on (`Menu.popup`); it opens the mode on
 the active pane over every pane, as `prefix C`. Windows' system menu
 keeps its own items, whose places are fixed when it is made.
 
