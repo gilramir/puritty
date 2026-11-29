@@ -292,6 +292,20 @@ sshScreen =
                     , outcome (SshScreen.key nothingKept (letterKey "x") failed)
                     ]
             )
+        , pure "a round of prompts with none left is a box saying what the server says, and Enter goes on (review MB17)"
+            (\_ ->
+                let
+                    told =
+                        asked (Session.Responses { name = "Notice", instruction = "Your password expires\nin 3 days", prompts = [], account = "me@box", keyKnown = True })
+                in
+                Expect.equal
+                    { box = Just { title = "Notice", lines = [ "Your password expires", "in 3 days" ], hint = "Enter: go on    Esc: do not answer" }
+                    , enter = "answer give all : answered"
+                    }
+                    { box = Maybe.map (\d -> { title = d.title, lines = d.lines, hint = d.hint }) (SshScreen.dialog told)
+                    , enter = outcome (SshScreen.key nothingKept enterKey told)
+                    }
+            )
         , pure "connecting again clears the old session's state and says so"
             (\_ ->
                 let

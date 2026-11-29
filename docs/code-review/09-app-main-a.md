@@ -196,6 +196,7 @@ Line numbers are `app/src/Main.geng` unless a file is named.
 - What: `loop`, `race`, `step`, `handle`, `handleOne`, `key` and `sshKey` take the shown tab's backend as a parameter although it is `m.remote`. Most branches pass `next.remote` after a step that can change the shown tab; the menu's branches do not, though `menuDo` can open or reopen a tab. `step`'s parameter is dead.
 - Scenario: a menu's "New tab" and a following key in the same batch of events: the rest of the batch is handled with the old tab's backend, and `sshKey` would answer or reconnect the wrong session if it were reached. It is one edit away from a real misdirected answer (a password typed for one host sent to another's session).
 - Fix: drop the parameter; read `m.remote` where it is used.
+- Fixed: 2026-11-29, `docs/tabs.md` TB47. The backend parameter is gone from the ten functions that carried it; the three that use it read `m.session.remote` from the model they are given.
 
 ### MA19 · A restored window shows the wrong tab when one of its tabs does not start
 - Where: app/src/Main.geng:1867-1876 (`restoreInto`: "ids are given in order from 0, so the saved order's place is the id"), 9251-9252 (`openTabWith`'s `Err` branch takes no id)
@@ -225,6 +226,7 @@ Line numbers are `app/src/Main.geng` unless a file is named.
 - What: while the program holds mode 2026 and a read has come since the last frame (`syncSince >= 0`), the frame is due at `syncSince + sync_timeout_ms` whether or not it is urgent.
 - Scenario: a program redraws under 2026 continuously (or sets it and never clears it while printing). Scrolling back, opening the menu or the search bar, a tab switch, a resize: each waits up to 150 ms for its frame, every time.
 - Fix: let frames that puritty's own state asked for (`urgent` set by an event, not by a read) draw at once; hold only the program's output.
+- Checked, left: 2026-11-29, `docs/tabs.md` TB47. A frame draws the terminal's screen as it is, half updated while the program holds 2026; drawing puritty's own frame at once would show that torn screen under it. The wait, at most `sync_timeout_ms`, is kept.
 
 ### MA22 · The helper processes of an OpenSSH tab: a pipe left open, entries never removed, and two ways to stall
 - Where: app/src/Backend.geng:223-268 (`helpers`), 305-340 (`helperOutput`)

@@ -323,7 +323,30 @@ questionDialog screen =
                                 }
 
                         Nothing ->
-                            meant Reason.NoMore Nothing
+                            -- a round with no prompt left: what the server
+                            -- says, and Enter goes on (the code review's
+                            -- MB17, where only the screen said it)
+                            meant Reason.NoMore
+                                (Just
+                                    { title =
+                                        if r.name == "" then
+                                            "The server says"
+
+                                        else
+                                            cleanText r.name
+                                    , lines =
+                                        if r.instruction == "" then
+                                            []
+
+                                        else
+                                            Array.map cleanText (String.lines r.instruction)
+                                    , field = Nothing
+                                    , swatches = []
+                                    , check = Nothing
+                                    , buttons = []
+                                    , hint = "Enter: go on    Esc: do not answer"
+                                    }
+                                )
 
         Nothing ->
             meant Reason.NotOpen
@@ -335,11 +358,12 @@ questionDialog screen =
                         meant Reason.NotOpen Nothing
 
 
-{-| The own screen as a terminal of the window's size: a heading, what has
-happened, then the question or the failure and the keys that answer it;
-the question left out where it is `boxed`, in a box over the screen. -}
-asTerm : { s | cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Bool -> Screen -> Vt.Term
-asTerm size boxed screen =
+{-| The own screen as a terminal of the window's size: a heading and what
+has happened. A question or a failure is a box over it (`dialog`), the
+only place its words and keys are written (the code review's MB17: the
+screen wrote them too, never drawn, and the two had drifted). -}
+asTerm : { s | cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Screen -> Vt.Term
+asTerm size screen =
     let
         dim t =
             "\u{001B}[2m" ++ t ++ "\u{001B}[0m"
@@ -350,141 +374,13 @@ asTerm size boxed screen =
         line t =
             t ++ "\r\n"
 
-        -- what is typed shown as a bullet a character: stars are joined by
-        -- a font's ligatures, as Fira Code's `***` raises its middle one
-        -- (docs/ssh-client.md SC20), and no font joins bullets
-        hidden t =
-            String.repeat (String.count t) "•"
-
-        -- where the cursor goes back to once the screen is written: after
-        -- what is typed, where the next character will show (DECSC)
-        mark =
-            "\u{001B}7"
-
-        asked =
-            when screen.asking is
-                Just asking ->
-                    when asking.ask is
-                        Session.HostKeyChanged k ->
-                            [ line "", line (bold ("THE KEY OF " ++ cleanText k.host ++ " HAS CHANGED.")) ]
-                                ++ Array.map (\l -> line ("  " ++ l)) (changedLines k)
-                                ++ [ line "", line "  Esc: do not connect (the safe choice)    O: trust it this once    A: trust it, in place of the old key" ]
-
-                        Session.TrustHostKey k ->
-                            [ line ""
-                            , line (bold ("The host " ++ cleanText k.host ++ " is not known."))
-                            , line ("  Its " ++ k.algorithm ++ " key's fingerprint:")
-                            , line ("    " ++ k.fingerprint)
-                            , if Array.isEmpty k.knownTypes then
-                                ""
-
-                              else
-                                line ("  It is known by its " ++ String.join ", " k.knownTypes ++ " key, not this one.")
-                            , line ""
-                            , line "  A: trust it and remember it    O: trust it this once    Esc: do not connect"
-                            ]
-
-                        Session.Password p ->
-                            [ line "", line (bold (cleanText p.prompt ++ ": ") ++ hidden asking.typed ++ mark), line "", line (dim "  Enter: log in    Esc: do not use a password") ]
-
-                        Session.Passphrase p ->
-                            [ line "", line (bold ("The passphrase for " ++ cleanText p.file ++ ": ") ++ hidden asking.typed ++ mark), line "", line (dim "  Enter: unlock the key    Esc: do not use this key") ]
-
-                        Session.Responses r ->
-                            let
-                                current =
-                                    Array.get (Array.length asking.given) r.prompts
-
-                                shown =
-                                    when current is
-                                        Just prompt ->
-                                            line
-                                                (bold (cleanText prompt.text)
-                                                    ++ (if prompt.echo then
-                                                            asking.typed
-
-                                                        else
-                                                            hidden asking.typed
-                                                       )
-                                                    ++ mark
-                                                )
-
-                                        Nothing ->
-                                            meant Reason.NoMore ""
-                            in
-                            [ line ""
-                            , if r.name == "" then
-                                ""
-
-                              else
-                                line (bold ("The server asks: " ++ cleanText r.name))
-                            , if r.instruction == "" then
-                                ""
-
-                              else
-                                line (cleanText r.instruction)
-                            , shown
-                            , line ""
-                            , line (dim "  Enter: answer    Esc: do not answer")
-                            ]
-
-                Nothing ->
-                    meant Reason.NotOpen
-                        when screen.failed is
-                            Just why ->
-                                [ line "", line (bold "The session could not go on:") ] ++ Array.map (\l -> line ("  " ++ l)) (String.lines why) ++ [ line "", line "  Enter: close    R: connect again" ]
-
-                            Nothing ->
-                                meant Reason.NotOpen []
-
-        -- the cursor only where something is typed
-        typingAsked =
-            when screen.asking is
-                Just asking ->
-                    when asking.ask is
-                        Session.TrustHostKey _ ->
-                            False
-
-                        Session.HostKeyChanged _ ->
-                            False
-
-                        _ ->
-                            True
-
-                Nothing ->
-                    meant Reason.NotOpen False
-
-        -- a question in a box over the screen is not on it (SC23)
-        question =
-            if boxed then
-                []
-
-            else
-                asked
-
-        typing =
-            not boxed && typingAsked
-
         text =
             String.join ""
-                ([ "\u{001B}[2J\u{001B}[H"
-                 , if typing then
-                    "\u{001B}[?25h"
-
-                   else
-                    "\u{001B}[?25l"
+                ([ "\u{001B}[2J\u{001B}[H\u{001B}[?25l"
                  , line (bold ("puritty: ssh to " ++ cleanText screen.host))
                  , line ""
                  ]
                     ++ Array.map (\l -> line (dim ("  " ++ l))) (Array.takeLast (max 1 (size.rows - 12)) screen.lines)
-                    ++ question
-                    -- the cursor back after what is typed (DECRC)
-                    ++ [ if typing then
-                            "\u{001B}8"
-
-                         else
-                            ""
-                       ]
                 )
     in
     Vt.new

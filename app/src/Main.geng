@@ -954,8 +954,12 @@ listeningOf config =
 
 
 {-| The queue written as far as the pty takes it. -}
-flush : Backend -> (taken m : Model) -> Task Error Model
-flush remote m =
+flush : (taken m : Model) -> Task Error Model
+flush m =
+    let
+        remote =
+            m.session.remote
+    in
     if Outbox.isEmpty m.session.out then
         Task.succeed m
 
@@ -1222,11 +1226,11 @@ barFirst remote m =
     )
         -- the diagnostic log begun, when the settings ask for it
         |> Task.andThen (logTurned False)
-        |> Task.andThen (loop remote)
+        |> Task.andThen (loop)
 
 
-loop : Backend -> (taken m00 : Model) -> Task Error Model
-loop remote m00 =
+loop : (taken m00 : Model) -> Task Error Model
+loop m00 =
     let
         -- every motion from X only while the program asks for any motion
         -- (mode 1003, docs/phase3-select.md §4), or while there is
@@ -1247,8 +1251,8 @@ loop remote m00 =
         |> Task.andThen clipboardRequests
         |> Task.andThen linkOpened
         |> Task.andThen (writeLog False)
-        |> Task.andThen (flush remote)
-        |> Task.andThen (\m0 -> race remote m0)
+        |> Task.andThen (flush)
+        |> Task.andThen (\m0 -> race m0)
 
 
 {-| The bell (docs/sounds.md SN6): when any terminal rang since the last
@@ -1506,8 +1510,8 @@ hoverShapes m =
 or notice won (docs/sftp.md FT25): which of a race's ready tasks wins is
 not said, and while a transfer keeps the session's notices coming, the
 window's clicks and keys could wait for its end. -}
-windowToo : Backend -> Int -> (taken m : Model) -> Task Error Model
-windowToo remote ms m =
+windowToo : Int -> (taken m : Model) -> Task Error Model
+windowToo ms m =
     Window.take
         |> Task.andThen
             (\evs ->
@@ -1515,7 +1519,7 @@ windowToo remote ms m =
                     Task.succeed m
 
                 else
-                    handle remote ms evs m
+                    handle ms evs m
             )
 
 
@@ -1535,8 +1539,14 @@ noticeLogged told m =
             logLine "ssh" (sshLine told) m
 
 
-race : Backend -> (taken m0 : Model) -> Task Error Model
-race remote m0 =
+race : (taken m0 : Model) -> Task Error Model
+race m0 =
+    let
+        -- the shown tab's backend, read from the model the turn begins
+        -- with, never carried beside it (the code review's MA18, MB15)
+        remote =
+            m0.session.remote
+    in
     clock m0.clockStart
         |> Task.andThen
             (\ms0 ->
@@ -1625,20 +1635,20 @@ race remote m0 =
                                                         remote.hangUp
                                                             |> Task.mapError (\why -> { kind = Os.Error.Other, operation = "wait", path = Nothing, detail = why })
                                                             |> Task.andThen (\_ -> dropShown m)
-                                                            |> Task.andThen (\next -> step next.session.remote ms next)
+                                                            |> Task.andThen (\next -> step ms next)
 
                                                     else
                                                         Task.succeed m
 
                                                 else
-                                                    feed remote chunk ms m |> Task.andThen (windowToo remote ms) |> Task.andThen (\next -> step remote ms next)
+                                                    feed remote chunk ms m |> Task.andThen (windowToo ms) |> Task.andThen (\next -> step ms next)
 
                                             Read (Notice told) ->
                                                 if SshScreen.endsSession told m.session.ssh then
-                                                    closeShown (sshNoticed told (logLine "ssh" (sshLine told) { m | turnMs = ms })) |> Task.andThen (\next -> step next.session.remote ms next)
+                                                    closeShown (sshNoticed told (logLine "ssh" (sshLine told) { m | turnMs = ms })) |> Task.andThen (\next -> step ms next)
 
                                                 else
-                                                    sshTold told (noticeLogged told { m | turnMs = ms }) |> Task.andThen (windowToo remote ms) |> Task.andThen (\next -> step remote ms next)
+                                                    sshTold told (noticeLogged told { m | turnMs = ms }) |> Task.andThen (windowToo ms) |> Task.andThen (\next -> step ms next)
 
                                             Events up ->
                                                 if not up then
@@ -1646,34 +1656,34 @@ race remote m0 =
 
                                                 else
                                                     Window.take
-                                                        |> Task.andThen (\evs -> handle remote ms evs m)
-                                                        |> Task.andThen (\next -> step remote ms next)
+                                                        |> Task.andThen (\evs -> handle ms evs m)
+                                                        |> Task.andThen (\next -> step ms next)
 
                                             Due ->
                                                 tmuxDue remote ms m
                                                     |> Task.andThen (\t -> reloadIfDue ms (expireNote ms (expireClosed ms (blink ms (pickerTick ms t)))))
                                                     |> Task.andThen (saveIfDue ms)
-                                                    |> Task.andThen (\next -> step next.session.remote ms next)
+                                                    |> Task.andThen (\next -> step ms next)
 
                                             Writable ->
-                                                step remote ms m
+                                                step ms m
 
                                             SettingsChanged change ->
-                                                step remote ms (noticed ms change m)
+                                                step ms (noticed ms change m)
 
                                             Behind b ->
-                                                behind b.id b.incoming ms m |> Task.andThen (\next -> step next.session.remote ms next)
+                                                behind b.id b.incoming ms m |> Task.andThen (\next -> step ms next)
 
                                             BehindWritable id ->
-                                                atTab id (\one -> flush one.session.remote one) m |> Task.andThen (\next -> step next.session.remote ms next)
+                                                atTab id (\one -> flush one) m |> Task.andThen (\next -> step ms next)
                                     )
                         )
             )
 
 
 {-| A frame if one is due, then the loop again, unless the window is gone. -}
-step : Backend -> Int -> (taken m : Model) -> Task Error Model
-step remote ms mIn =
+step : Int -> (taken m : Model) -> Task Error Model
+step ms mIn =
     let
         -- the last frame's time kept recent: a window that drew nothing
         -- for 6.2 days would otherwise wait as long again (review MA1)
@@ -1704,11 +1714,11 @@ step remote ms mIn =
                             Task.succeed next
 
                         else
-                            loop next.session.remote next
+                            loop next
                     )
 
         else
-            loop m.session.remote m
+            loop m
 
 
 {-| A change in the settings directory: one to the settings file, or
@@ -2831,8 +2841,8 @@ fedTerm said decoder pushedBefore ms m =
 {-| The window's events: a key sent to the program, a new size given to the
 core and the terminal, the focus kept for the cursor and reported under
 mode 1004, a close. -}
-handle : Backend -> Int -> Array Window.Event -> (taken m : Model) -> Task Error Model
-handle remote ms evs m =
+handle : Int -> Array Window.Event -> (taken m : Model) -> Task Error Model
+handle ms evs m =
     when Array.first evs is
         Nothing ->
             meant Reason.NoMore Task.succeed m
@@ -2842,7 +2852,7 @@ handle remote ms evs m =
                 said =
                     eventLine ev
             in
-            handleOne remote
+            handleOne
                 ms
                 (Array.dropFirst 1 evs)
                 ev
@@ -4404,8 +4414,13 @@ sshNoticed told m =
 
 {-| A key on puritty's own screen (`SshScreen.key`): the answer sent, the
 screen changed, the session connected again or its tab closed. -}
-sshKey : Backend -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken m : Model) -> Task Error Model
-sshKey remote k m =
+sshKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken m : Model) -> Task Error Model
+sshKey k m =
+    let
+        -- this tab's session, as the model says it now (MA18, MB15)
+        remote =
+            m.session.remote
+    in
     when m.session.ssh is
         Nothing ->
             meant Reason.NotSet Task.succeed m
@@ -4462,8 +4477,8 @@ sshTyped text m =
             meant Reason.NotSet m
 
 
-handleOne : Backend -> Int -> Array Window.Event -> Window.Event -> (taken m : Model) -> Task Error Model
-handleOne remote ms rest ev m =
+handleOne : Int -> Array Window.Event -> Window.Event -> (taken m : Model) -> Task Error Model
+handleOne ms rest ev m =
     when ev is
         Window.Key k ->
             -- the dialog that is up takes the keys (docs/refine-survey.md RS3)
@@ -4476,7 +4491,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 DropAsking a ->
                     -- the question before dropped files are sent (FT28)
@@ -4486,7 +4501,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 Conflicting sending ->
                     -- the conflict question takes the keys (docs/sftp.md FT25)
@@ -4496,7 +4511,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 PickingUp pk ->
                     -- the folder picker's working model takes the keys (docs/sftp.md FT32)
@@ -4507,7 +4522,7 @@ handleOne remote ms rest ev m =
                         Task.succeed m
                     )
                         -- through `owned`: a copy or paste the box asked for
-                        |> Task.andThen (\next -> owned next.session.remote ms rest next)
+                        |> Task.andThen (\next -> owned ms rest next)
 
                 ChoosingUp c ->
                     -- the folder chooser takes the keys (docs/sftp.md FT24)
@@ -4518,7 +4533,7 @@ handleOne remote ms rest ev m =
                         Task.succeed m
                     )
                         -- through `owned`: a copy or paste the box asked for
-                        |> Task.andThen (\next -> owned next.session.remote ms rest next)
+                        |> Task.andThen (\next -> owned ms rest next)
 
                 PasteAsking a ->
                     -- the question before a picture is written takes the keys (docs/sftp.md FT16)
@@ -4528,7 +4543,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 ClosingUp c ->
                     -- the question before closing takes the keys (TB4)
@@ -4538,7 +4553,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 EntryAsking ->
                     -- and the question before control mode (docs/tmux.md TM108)
@@ -4548,7 +4563,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 RenamingUp r ->
                     -- the rename box takes the keys while it is open (TB1)
@@ -4558,7 +4573,7 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 ColoringUp id ->
                     -- and the color box (TB9)
@@ -4568,53 +4583,53 @@ handleOne remote ms rest ev m =
                      else
                         Task.succeed m
                     )
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 NoDialog ->
                     if ownScreenUp m && k.action /= 0 && isPasteKey m.config k /= Nothing then
                         -- a paste key on puritty's own screen asks for a paste,
                         -- which goes into its question's field (the code
                         -- review's MB18)
-                        owned remote ms rest { m | toPaste = Maybe.map (pasteFrom m.config) (isPasteKey m.config k) }
+                        owned ms rest { m | toPaste = Maybe.map (pasteFrom m.config) (isPasteKey m.config k) }
 
                     else if ownScreenUp m then
                         -- puritty's own screen takes the keys (docs/ssh-client.md SC18)
                         (if k.action /= 0 then
-                            sshKey remote k m
+                            sshKey k m
 
                          else
                             Task.succeed m
                         )
-                            |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                            |> Task.andThen (\next -> handle ms rest next)
 
                     else
                         when { menu = m.menu, search = m.session.search, pressed = k.action /= 0, copy = isCopyKey m.config k } is
                             { menu = Just menu, search = _, pressed = True, copy = _ } ->
                                 -- the menu takes the keys while it is open
-                                menuKey k.sym menu m |> Task.andThen (\next -> handle remote ms rest next)
+                                menuKey k.sym menu m |> Task.andThen (\next -> handle ms rest next)
 
                             { menu = Nothing, search = Just s, pressed = True, copy = False } ->
                                 -- the search bar takes the keys while it is open (§23),
                                 -- but Ctrl+Shift+C, which copies the match
-                                handle remote ms rest (searchKey k s m)
+                                handle ms rest (searchKey k s m)
 
                             _ ->
                                 if isSearchKey m.config k && not (TmuxMode.isOn m.session.tmux) then
-                                    handle remote ms rest { m | session = { m.session | search = Just Search.start }, urgent = True }
+                                    handle ms rest { m | session = { m.session | search = Just Search.start }, urgent = True }
 
                                 else if isSettingsKey m.config k then
                                     -- Ctrl+Comma: the settings window (docs/settings.md ST9),
                                     -- which raises one already open
-                                    openSettings m |> Task.andThen (\next -> handle remote ms rest next)
+                                    openSettings m |> Task.andThen (\next -> handle ms rest next)
 
                                 else if tabAction k m /= Nothing then
                                     -- the tabs' keys (docs/tabs.md TB1)
                                     when tabAction k m is
                                         Just action ->
-                                            tabDo action m |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                            tabDo action m |> Task.andThen (\next -> handle ms rest next)
 
                                         Nothing ->
-                                            meant Reason.NotKnown (handle remote ms rest m)
+                                            meant Reason.NotKnown (handle ms rest m)
 
                                 else
                                     when zoomOf m k is
@@ -4623,7 +4638,7 @@ handleOne remote ms rest ev m =
                                                 |> Task.andThen
                                                     (\cell ->
                                                         -- every cell is drawn again at the new size
-                                                        handle remote ms rest (cellSized cell { m | points = points, shadow = View.shadowIn m.session.term.cols m.session.term.rows m.windowRows, urgent = True })
+                                                        handle ms rest (cellSized cell { m | points = points, shadow = View.shadowIn m.session.term.cols m.session.term.rows m.windowRows, urgent = True })
                                                     )
 
                                         Nothing ->
@@ -4631,13 +4646,13 @@ handleOne remote ms rest ev m =
                                                 if isPasteKey m.config k /= Nothing then
                                                     -- Shift+Insert and Ctrl+Shift+V, the
                                                     -- terminal's before the program's
-                                                    owned remote ms rest { m | toPaste = Maybe.map (pasteFrom m.config) (isPasteKey m.config k) }
+                                                    owned ms rest { m | toPaste = Maybe.map (pasteFrom m.config) (isPasteKey m.config k) }
 
                                                 else if isCopyKey m.config k then
                                                     -- Ctrl+Shift+C: the selection to CLIPBOARD
                                                     -- (docs/user/copy-and-paste.md), the key
                                                     -- puritty's with or without one
-                                                    owned remote
+                                                    owned
                                                         ms
                                                         rest
                                                         (if TmuxMode.isOn m.session.tmux then
@@ -4667,7 +4682,7 @@ handleOne remote ms rest ev m =
                                                             TmuxMode.tabKey k m.session.tmux
                                                     in
                                                     if tabbed.used then
-                                                        handle remote
+                                                        handle
                                                             ms
                                                             rest
                                                             (sendCommands tabbed.commands { m | session = { m.session | tmux = tabbed.state }, urgent = True }
@@ -4679,18 +4694,18 @@ handleOne remote ms rest ev m =
                                                                 TmuxMode.scrollKey k tabbed.state
                                                         in
                                                         if scrolled.used then
-                                                            handle remote ms rest { m | session = { m.session | tmux = scrolled.state }, urgent = True }
+                                                            handle ms rest { m | session = { m.session | tmux = scrolled.state }, urgent = True }
 
                                                         else
-                                                            key remote ms rest k { m | session = { m.session | tmux = scrolled.state } }
+                                                            key ms rest k { m | session = { m.session | tmux = scrolled.state } }
 
                                                 else
                                                     when scrollKeyOf m k is
                                                         Just back ->
-                                                            handle remote ms rest { m | session = { m.session | back = back }, urgent = True }
+                                                            handle ms rest { m | session = { m.session | back = back }, urgent = True }
 
                                                         Nothing ->
-                                                            meant Reason.NotKnown key remote ms rest k m
+                                                            meant Reason.NotKnown key ms rest k m
 
         Window.Resized size ->
             -- every tab at the window's size, less the bar's row
@@ -4705,7 +4720,7 @@ handleOne remote ms rest ev m =
                                 , saving = Saving.resized state { columns = size.cols, rows = size.rows } m.saving
                             }
                     )
-                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                |> Task.andThen (\next -> handle ms rest next)
 
         Window.Focus on ->
             let
@@ -4726,7 +4741,7 @@ handleOne remote ms rest ev m =
              else
                 Task.succeed m
             )
-                |> Task.andThen (\next -> handle remote ms rest (send report { next | focus = { focused = on, blinkOn = True }, urgent = True, blinkAt = -1 }))
+                |> Task.andThen (\next -> handle ms rest (send report { next | focus = { focused = on, blinkOn = True }, urgent = True, blinkAt = -1 }))
 
         Window.Close ->
             -- asked first when a tab is busy (docs/tabs.md TB7)
@@ -4737,21 +4752,21 @@ handleOne remote ms rest ev m =
                             Task.succeed next
 
                         else
-                            handle next.session.remote ms rest next
+                            handle ms rest next
                     )
 
         Window.MenuChosen c ->
-            menuChosen c m |> Task.andThen (\next -> handle remote ms rest next)
+            menuChosen c m |> Task.andThen (\next -> handle ms rest next)
 
         Window.Note text ->
             -- what the X server did with the window (docs/rhel8-etx.md RE9)
-            handle remote ms rest (logLine "window" text m)
+            handle ms rest (logLine "window" text m)
 
         Window.Rescaled _ ->
             -- the window moved to a monitor of another scale
             -- (docs/windows.md WS30): the cell is the window's
             -- own, and the Resized that follows draws every cell
-            handle remote ms rest m
+            handle ms rest m
 
         Window.Commit text ->
             let
@@ -4762,33 +4777,33 @@ handleOne remote ms rest ev m =
             in
             when dialogUp m is
                 RenamingUp r ->
-                    handle remote ms rest (renameTyped (Bytes.toStringLossy text) r m)
+                    handle ms rest (renameTyped (Bytes.toStringLossy text) r m)
 
                 PickingUp pk ->
                     -- into the folder picker's working model's field
                     pickerStep (Picker.key demoWith { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } pk.picker) pk m
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 ChoosingUp c ->
                     -- into the folder chooser's path or filter
                     chooserKey typed c m
-                        |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                        |> Task.andThen (\next -> handle ms rest next)
 
                 NoDialog ->
                     if ownScreenUp m then
                         -- typed into the question
-                        handle remote ms rest (sshTyped (Bytes.toStringLossy text) m)
+                        handle ms rest (sshTyped (Bytes.toStringLossy text) m)
 
                     else if TmuxMode.isAsking m.session.tmux then
                         -- typed into tmux's prompt that puritty asks (TM25)
-                        handle remote ms rest { m | session = { m.session | tmux = TmuxMode.typeInto (Bytes.toStringLossy text) m.session.tmux }, urgent = True }
+                        handle ms rest { m | session = { m.session | tmux = TmuxMode.typeInto (Bytes.toStringLossy text) m.session.tmux }, urgent = True }
 
                     else
                         when m.session.search is
                             Just bar ->
                                 -- into the search bar's query (§23)
                                 imeLine m.imeLog ("commit " ++ Bytes.toStringLossy text ++ " into the search")
-                                    |> Task.andThen (\_ -> handle remote ms rest (searchKey typed bar m))
+                                    |> Task.andThen (\_ -> handle ms rest (searchKey typed bar m))
 
                             Nothing ->
                                 -- the key path: the text as typed, never as a paste (V46)
@@ -4805,7 +4820,7 @@ handleOne remote ms rest ev m =
                                             )
                                         |> Task.andThen
                                             (\_ ->
-                                                handle remote
+                                                handle
                                                     ms
                                                     rest
                                                     (send text { m | session = { m.session | back = 0 }, urgent = True }
@@ -4818,7 +4833,7 @@ handleOne remote ms rest ev m =
                     -- picture, control mode, a tab that did not start) or
                     -- the color box: what the IME commits is no answer, and
                     -- reaches nothing behind it
-                    handle remote ms rest m
+                    handle ms rest m
 
         Window.Preedit p ->
             let
@@ -4846,15 +4861,15 @@ handleOne remote ms rest ev m =
                         ++ Array.dropFirst spanEnd old.feedback
             in
             imeLine m.imeLog ("preedit " ++ String.fromArray (Array.mapAndKeepJust Char.fromCode points) ++ " caret " ++ String.fromInt p.caret ++ " feedback " ++ String.join " " (Array.map String.fromInt feedback))
-                |> Task.andThen (\_ -> handle remote ms rest { m | preedit = { points = points, feedback = feedback, caret = p.caret }, urgent = True })
+                |> Task.andThen (\_ -> handle ms rest { m | preedit = { points = points, feedback = feedback, caret = p.caret }, urgent = True })
 
         Window.ImeReady ->
             imeLine m.imeLog "ime ready"
-                |> Task.andThen (\_ -> handle remote ms rest m)
+                |> Task.andThen (\_ -> handle ms rest m)
 
         Window.PreeditDone ->
             imeLine m.imeLog "done"
-                |> Task.andThen (\_ -> handle remote ms rest { m | preedit = { points = [], feedback = [], caret = 0 }, urgent = True })
+                |> Task.andThen (\_ -> handle ms rest { m | preedit = { points = [], feedback = [], caret = 0 }, urgent = True })
 
         Window.Pointer p ->
             if
@@ -4869,13 +4884,13 @@ handleOne remote ms rest ev m =
                 -- a motion with no button held that nothing asked for,
                 -- sent for the pointer's shape alone (TM38); under tmux
                 -- a pane's program may ask (TM61)
-                handle remote ms rest { m | hover = Just p }
+                handle ms rest { m | hover = Just p }
 
             else if m.hover /= Just p then
                 -- the pointer's place kept for its shape, and the event
                 -- then taken as before, by itself: `handle` would log it
                 -- a second time (DG7)
-                handleOne remote ms rest (Window.Pointer p) { m | hover = Just p }
+                handleOne ms rest (Window.Pointer p) { m | hover = Just p }
 
             else
                 -- the dialog that is up takes the pointer (docs/refine-survey.md RS3)
@@ -4888,7 +4903,7 @@ handleOne remote ms rest ev m =
                          else
                             Task.succeed m
                         )
-                            |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                            |> Task.andThen (\next -> handle ms rest next)
 
                     DropAsking a ->
                         -- the question before dropped files are sent
@@ -4898,7 +4913,7 @@ handleOne remote ms rest ev m =
                          else
                             Task.succeed m
                         )
-                            |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                            |> Task.andThen (\next -> handle ms rest next)
 
                     Conflicting sending ->
                         -- the conflict question takes the pointer
@@ -4908,14 +4923,14 @@ handleOne remote ms rest ev m =
                          else
                             Task.succeed m
                         )
-                            |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                            |> Task.andThen (\next -> handle ms rest next)
 
                     up ->
                         when noteBarSending p m is
                             Just sending ->
                                 -- a click on the progress cancels the batch (FT25)
                                 sendingStep (Sending.cancel sending) { m | urgent = True }
-                                    |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                    |> Task.andThen (\next -> handle ms rest next)
 
                             Nothing ->
                                 meant Reason.NotOpen
@@ -4923,12 +4938,12 @@ handleOne remote ms rest ev m =
                                         PickingUp pk ->
                                             -- the folder picker's working model takes the pointer, its motion too, for what is under it
                                             pickerStep (Picker.pointer (overlaySize m) demoWith { action = p.action, button = p.button, x = p.x, y = p.y, ms = ms } pk.picker) pk m
-                                                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                |> Task.andThen (\next -> handle ms rest next)
 
                                         ChoosingUp c ->
                                             -- the folder picker takes the pointer, its motion too, for what is under it (docs/sftp.md FT32)
                                             chooserPointer p ms c m
-                                                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                |> Task.andThen (\next -> handle ms rest next)
 
                                         PasteAsking a ->
                                             -- the paste question takes the pointer, as the close question does
@@ -4938,7 +4953,7 @@ handleOne remote ms rest ev m =
                                              else
                                                 Task.succeed m
                                             )
-                                                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                |> Task.andThen (\next -> handle ms rest next)
 
                                         ClosingUp c ->
                                             -- the close question takes the pointer: its buttons answer it, and nothing reaches the terminal (TB12)
@@ -4948,7 +4963,7 @@ handleOne remote ms rest ev m =
                                              else
                                                 Task.succeed m
                                             )
-                                                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                |> Task.andThen (\next -> handle ms rest next)
 
                                         EntryAsking ->
                                             (if p.action == 0 then
@@ -4957,7 +4972,7 @@ handleOne remote ms rest ev m =
                                              else
                                                 Task.succeed m
                                             )
-                                                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                |> Task.andThen (\next -> handle ms rest next)
 
                                         ColoringUp id ->
                                             -- the color box takes the presses while it is open (TB9)
@@ -4967,30 +4982,30 @@ handleOne remote ms rest ev m =
                                              else
                                                 Task.succeed m
                                             )
-                                                |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                |> Task.andThen (\next -> handle ms rest next)
 
                                         _ ->
                                             if p.action == 0 && p.button == 1 && ownScreenUp m && rememberOffered m then
                                                 -- the ssh question's box: a click on its checkbox ticks it
                                                 -- and gives it the keys, one elsewhere gives them back to
                                                 -- the field (docs/saved-secrets.md PW10)
-                                                handle remote ms rest (rememberPress p m)
+                                                handle ms rest (rememberPress p m)
 
                                             else if p.action == 0 && barRows m > 0 && p.y >= m.session.term.rows * max 1 p.cellHeight then
                                                 -- a press on the tab bar (docs/tabs.md TB1)
-                                                barPress ms p m |> Task.andThen (\next -> handle next.session.remote ms rest next)
+                                                barPress ms p m |> Task.andThen (\next -> handle ms rest next)
 
                                             else
                                                 when { menu = m.menu, pressed = p.action == 0 } is
                                                     { menu = Just menu, pressed = True } ->
-                                                        menuPress p menu m |> Task.andThen (\next -> handle remote ms rest next)
+                                                        menuPress p menu m |> Task.andThen (\next -> handle ms rest next)
 
                                                     _ ->
                                                         if isMenuClick p then
-                                                            openMenu p m |> Task.andThen (\next -> handle remote ms rest next)
+                                                            openMenu p m |> Task.andThen (\next -> handle ms rest next)
 
                                                         else if isMenuPress p then
-                                                            handle remote ms rest m
+                                                            handle ms rest m
 
                                                         else if
                                                             isZoomStep p
@@ -5006,17 +5021,17 @@ handleOne remote ms rest ev m =
                                                                     clamp 4 96 (m.points + steps.net)
                                                             in
                                                             if points == m.points then
-                                                                handle remote ms steps.rest m
+                                                                handle ms steps.rest m
 
                                                             else
                                                                 Window.zoom points
                                                                     |> Task.andThen
                                                                         (\cell ->
-                                                                            handle remote ms steps.rest (cellSized cell { m | points = points, shadow = View.shadowIn m.session.term.cols m.session.term.rows m.windowRows, urgent = True })
+                                                                            handle ms steps.rest (cellSized cell { m | points = points, shadow = View.shadowIn m.session.term.cols m.session.term.rows m.windowRows, urgent = True })
                                                                         )
 
                                                         else
-                                                            owned remote ms rest (pointer ms p m)
+                                                            owned ms rest (pointer ms p m)
                                     )
 
         Window.Pasted more ->
@@ -5028,11 +5043,11 @@ handleOne remote ms rest ev m =
                         when { choosing = m.session.choosing, picking = m.drops.picking } is
                             { choosing = Just c } ->
                                 chooserStep (Picker.pasted (hostWith m) (Bytes.toStringLossy text) c.picker) c m
-                                    |> Task.andThen (handle remote ms rest)
+                                    |> Task.andThen (handle ms rest)
 
                             { picking = Just pk } ->
                                 pickerStep (Picker.pasted demoWith (Bytes.toStringLossy text) pk.picker) pk m
-                                    |> Task.andThen (handle remote ms rest)
+                                    |> Task.andThen (handle ms rest)
 
                             _ ->
                                 toAsker more
@@ -5047,7 +5062,7 @@ handleOne remote ms rest ev m =
                                             )
                                     )
                                     m
-                                    |> Task.andThen (handle remote ms rest)
+                                    |> Task.andThen (handle ms rest)
                     )
 
         Window.PastedImage more ->
@@ -5064,16 +5079,16 @@ handleOne remote ms rest ev m =
                         when got.picture is
                             Nothing ->
                                 -- more of the picture to come
-                                meant Reason.NotYet handle remote ms rest gathered
+                                meant Reason.NotYet handle ms rest gathered
 
                             Just png ->
                                 toAsker False (imagePasted png) { gathered | turnMs = ms }
-                                    |> Task.andThen (handle remote ms rest)
+                                    |> Task.andThen (handle ms rest)
                     )
 
         Window.DragOver d ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
-                handle remote ms rest (pickerDragOver { x = d.x, y = d.y } m)
+                handle ms rest (pickerDragOver { x = d.x, y = d.y } m)
 
             else if TmuxMode.isOn m.session.tmux && isRemoteTab m then
                 -- in an ssh tab under tmux -CC, the pane under the pointer is
@@ -5083,24 +5098,24 @@ handleOne remote ms rest ev m =
                     r =
                         TmuxMode.dragOver { col = d.x // max 1 d.cellWidth, row = d.y // max 1 d.cellHeight, ms = ms } (TmuxMode.clockedAt ms m.session.tmux)
                 in
-                handle remote
+                handle
                     ms
                     rest
                     (sendCommands r.commands { m | session = { m.session | tmux = r.state }, urgent = r.changed || m.urgent }
                     )
 
             else
-                handle remote ms rest m
+                handle ms rest m
 
         Window.DragLeft ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
-                handle remote ms rest (pickerDragLeft m)
+                handle ms rest (pickerDragLeft m)
 
             else if TmuxMode.dropTarget m.session.tmux /= Nothing then
-                handle remote ms rest { m | session = { m.session | tmux = TmuxMode.dragLeft m.session.tmux }, urgent = True }
+                handle ms rest { m | session = { m.session | tmux = TmuxMode.dragLeft m.session.tmux }, urgent = True }
 
             else
-                handle remote ms rest m
+                handle ms rest m
 
         Window.Dropped more ->
             Window.dropped
@@ -5116,7 +5131,7 @@ handleOne remote ms rest ev m =
                         when got.list is
                             Nothing ->
                                 -- more of the list to come
-                                meant Reason.NotYet handle remote ms rest gathering
+                                meant Reason.NotYet handle ms rest gathering
 
                             Just list ->
                                 if gathering.settings.given.tryPicker then
@@ -5128,13 +5143,13 @@ handleOne remote ms rest ev m =
                                     filesDropped list { gathering | turnMs = ms }
                                         |> Task.andThen chooserIo
                                         |> Task.andThen startPending
-                                        |> Task.andThen (handle remote ms rest)
+                                        |> Task.andThen (handle ms rest)
                     )
 
         Window.SelectionLost which ->
             -- another program's selection now: the highlight goes,
             -- as xterm takes it away
-            handle remote
+            handle
                 ms
                 rest
                 (if which == Window.Primary then
@@ -5147,8 +5162,8 @@ handleOne remote ms rest ev m =
 
 {-| The events after one that made a selection the window's, or asked
 for a paste: the window told first. -}
-owned : Backend -> Int -> Array Window.Event -> (taken m : Model) -> Task Error Model
-owned remote ms rest m =
+owned : Int -> Array Window.Event -> (taken m : Model) -> Task Error Model
+owned ms rest m =
     when m.toOwn is
         Just own ->
             let
@@ -5162,7 +5177,7 @@ owned remote ms rest m =
                         Nothing
             in
             Window.select own.which (Bytes.fromString own.text)
-                |> Task.andThen (\_ -> owned remote ms rest { m | toOwn = next })
+                |> Task.andThen (\_ -> owned ms rest { m | toOwn = next })
 
         Nothing ->
             meant Reason.NoMore
@@ -5178,7 +5193,7 @@ owned remote ms rest m =
                         )
                             |> Task.andThen
                                 (\_ ->
-                                    handle remote
+                                    handle
                                         ms
                                         rest
                                         (logLine "paste"
@@ -5195,7 +5210,7 @@ owned remote ms rest m =
                                 )
 
                     Nothing ->
-                        meant Reason.NoMore handle remote ms rest m
+                        meant Reason.NoMore handle ms rest m
 
 
 {-| An OSC 8 link Ctrl+clicked, opened as the desktop opens one (Open: xdg-open,
@@ -5868,8 +5883,8 @@ lowestHeld held i =
 
 
 {-| A key sent to the program, the cursor's blink begun again. -}
-key : Backend -> Int -> Array Window.Event -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken m : Model) -> Task Error Model
-key remote ms rest k m =
+key : Int -> Array Window.Event -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken m : Model) -> Task Error Model
+key ms rest k m =
     let
         -- under tmux control mode, by the active pane's modes (docs/tmux.md TM16)
         bytes =
@@ -5903,7 +5918,7 @@ key remote ms rest k m =
     clicked
         |> Task.andThen
             (\_ ->
-                handle remote
+                handle
                     ms
                     rest
                     (sendKey k
@@ -6437,7 +6452,7 @@ draw ms m =
 
         own =
             if ownUp then
-                Maybe.map (SshScreen.asTerm (overlaySize m) boxed) m.session.ssh
+                Maybe.map (SshScreen.asTerm (overlaySize m)) m.session.ssh
 
             else
                 Nothing

@@ -151,6 +151,7 @@ finding is from reading the code and its callers.
 - What: the dialogs' and the tab keys' branches continue with `handle next.remote ms rest next`; the menu's four continue with `handle remote ms rest next`. A menu item can change the shown tab (`menuDo`: `Reopens` → `reopenTab`, `OpensTab` → `openTab`, 3690-3706). `sshKey remote k m` then uses that parameter for `remote.answer` and `remote.reconnect` (6137, 6237).
 - Scenario: Enter on the menu's "New tab" in a host window, and a second key in the same take of events: the key is handled on the new tab's ssh screen with the old tab's backend, so an answer or `R` (reconnect) goes to the other tab's session. Rare, but the parameter is a second copy of a field of the model that every caller must remember to refresh.
 - Fix: drop the `remote` parameter from `handle`, `handleOne`, `owned`, `key`, `sshKey` and read `m.remote` where it is used.
+- Fixed: 2026-11-29, `docs/tabs.md` TB47, with MA18: no `remote` beside the model; the menu's paths can no longer go on with the old tab's backend.
 
 ### MB16 · `ImageFile.read`: a temporary file is not removed when its read fails, and a load is read whole inside the loop with three copies
 - Where: app/src/ImageFile.geng:36-37 (the doc), 71-112 (`checked`), 116-130 (`readUpTo`); called from app/src/Main.geng:4027-4055 (`filesRead`, inside `feedTerm`)
@@ -170,6 +171,7 @@ finding is from reading the code and its callers.
 - What: `draw` calls `ownTerm m boxed`, and `ownTerm` writes the question only when `boxed` is False. While the ssh screen asks or has failed, `dialogOf` answers a box for every question (`HostKeyChanged`, `TrustHostKey`, `Password`, `Passphrase`, `Responses` with a prompt left, and `failed`), so `boxed` is True and `question = []`. The two texts already differ ("Esc: skip this key" in the box, "Esc: do not use this key" on the screen; the box's failed hint against the screen's).
 - Scenario: about ninety lines, with their own cursor handling, that a reader must take for live, and a second place to forget when a question's wording or keys change.
 - Fix: delete `asked`, `typingAsked` and the cursor marks from `ownTerm` (keeping the heading and the lines), or have both made from one description of the question.
+- Fixed: 2026-11-29, `docs/tabs.md` TB47. The screen's copy of the questions is gone; a keyboard-interactive round with no prompt left, the one case only the screen showed, has a box. One native test.
 
 ### MB18 · A paste while the ssh question is up does not reach the question's field
 - Where: app/src/Main.geng:7076-7090 (`Window.Pasted` → `pasteIn`), 7694-7697 (the paste button), against 6866-6868 (`Commit` → `sshTyped`)

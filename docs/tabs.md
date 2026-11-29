@@ -1519,3 +1519,37 @@ modifiers and the same keysym, or the same unshifted character:
 Four app tests, 785. On Xvfb with `setxkbmap -layout ru`, Ctrl+Shift and
 the key where US has T (Cyrillic ie): the build before opened no tab,
 this one opens the second.
+
+## TB47 · The shown tab's backend is read from the model, never carried beside it; the ssh screen's questions are written once (2026-11-29)
+
+**MA18, MB15.** `loop`, `race`, `step`, `flush`, `handle`, `handleOne`,
+`owned`, `key`, `sshKey` and `windowToo` took the shown tab's backend as
+a parameter beside the model, which holds it (`m.session.remote`). Most
+callers passed `next.session.remote` after a step that could change the
+shown tab; the menu's four passed the old one, and `menuDo` can open a
+tab. A menu's "New tab" and a second key in the same take of events
+went to the new tab's ssh screen with the old tab's backend, so an
+answer, a password among them, or `R` would have gone to the other tab's
+session. The parameter is gone from all ten, 103 calls; `race`, `flush`
+and `sshKey`, the three that use the backend, read it from the model
+they are given (`race` at the start of its turn, which nothing in it can
+change before a read is fed). `step`'s was never used.
+
+**MB17.** `SshScreen.asTerm` wrote each question and failure on the own
+screen, about ninety lines with their own cursor handling, and `draw`
+never showed them: `dialog` boxes every question. The two had drifted
+("Esc: skip this key" in the box, "do not use this key" on the screen).
+One case was live: a keyboard-interactive round with no prompt left,
+which servers use to show a message, had no box, so only the screen
+showed it. It has a box now, the server's name and words and "Enter: go
+on", and the screen writes the heading and what has happened, nothing
+of the question. One native test, 786, which on its first run failed on
+Linux and Windows and passed on node (the stub): the box's lines were
+cleaned before they were split, so a server's line break showed as `?`.
+They are split first.
+
+**MA21, left.** While a program holds a synchronized update (mode 2026),
+puritty's own frames (the menu, the search bar, a scroll back) wait for
+it too, at most `sync_timeout_ms`. A frame draws the terminal's screen
+as it is, half updated under 2026, so drawing at once would show what
+2026 asks a terminal not to show, under the menu. The wait is kept.
