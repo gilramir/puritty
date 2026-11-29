@@ -1399,3 +1399,42 @@ hold what reaches a window: `drop` 28 of 28 (Nemo and Dolphin dropping
 on a local tab, what is pasted and what the log says), `pickerfield`,
 `pointer` 56 of 56 and `sshwindow` 35 of 35, its three drop cases among
 them.
+
+## TB43 · The tabs not shown, their order and the shown place are a module, `Tabs` (2026-11-29)
+
+MB19's Tabs, and MA12's last: TB36 left it to be tried, and dropped if it
+cost more than it gave. It did not: `tabs`, `order`, `shown` and
+`nextTabId` are `tabs : Tabs.State Tab`, so `Model` has 60 fields, from
+63. The shown tab stays `Main`'s `session`, and `showTab`, `swapTab`,
+`atTab`, `openTabWith`, `dropShownFrom` and `endTab` stay `Main`'s,
+since they exchange the session and touch the window's shadow, menu and
+note; what they did to the slots and the order by hand is `Tabs`':
+
+- `init`, `count`, `shownAt`, `neighborAt`, `neighborId`;
+- `take` (the tab by its id out of its slot, in one walk, VC69), `put`
+  (into a slot, or one more past the last), `slotOf`, `freeSlot`;
+- `showing` (the shown place following an id), `opened` (the next id
+  into the order, shown), `reordered` (an order and place `TabOrder`
+  made);
+- `foldl`, `updateEach` (each tab changed, with what each gives) and
+  `map`, where `Main` walked the slots itself (the notifications taken
+  from each tab, the cell size told to each).
+
+`shown` keeps its refinement, `0 <= shown && shown < Array.length
+order`, now on `Tabs.State`, and every function there keeps it; the
+model's functions that promised it of `m.order` promise it of
+`m.tabs.order` (`tabCount`, `shownAt`, `neighborAt`, `dropShownFrom`'s
+two tabs or more). Two things the checker needed, found by trying:
+`Tabs.opened` takes the tabs, so the new tab's id is read before it,
+from `nextId`; and a refinement does not pass through `.state` of a
+call's answer, so the cell size goes through `Tabs.map`, which answers
+the state itself. `State` is over any type of tab, given how to read its
+id, so the five app tests (763) use a record for one; they make their
+tabs with a function annotated as answering a `Tabs.State`, since a
+let's unannotated function's answer does not carry the refinement. The
+fold for a free slot matches the slot's tab, so that the empty slot is a
+`meant` fallback, as the check holds. `takeTab`, `slotOf`, `freeSlot`,
+`noticesFrom` and `tabsSized` are gone from `Main`, which is 8,529
+lines. The window gates over tabs pass: `reopenfail`, `hiddenbell`,
+`tabpaste`, `closedterm`, `screens`, and `bench/tabs/show.py`,
+`keys.py`, `reopen.py` and `color.py`.

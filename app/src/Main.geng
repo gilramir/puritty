@@ -106,6 +106,7 @@ import SshScreen
 import Start exposing (Mode(..), Restoring, Starter, pixelsOf, purittyVersion, say, stateFolder)
 import TabBar
 import TabOrder
+import Tabs
 import Task exposing (Task)
 import Text
 import Time
@@ -207,17 +208,14 @@ type alias Model =
     , overlaid : Bool
     -- a drag of the scrollbar's thumb going on (docs/phase3-select.md §23)
     , barDrag : Bool
-    -- the tabs (docs/tabs.md TB2): the other tabs, each its session, in
-    -- slots (`Nothing` a free one) a tab is swapped in and out of; the
-    -- tabs' ids in the bar's order, and the shown one's place in it, kept
-    -- rather than searched for, so that the order is never empty and a
-    -- read at the place needs no default (TB15); the next tab's id; how
-    -- a tab is started; and the window's rows, of which the bar takes the
-    -- last while it shows
-    , tabs : Builder (Maybe Tab)
-    , order : Array Int
-    , shown : Int where 0 <= shown && shown < Array.length order
-    , nextTabId : Int
+    -- the tabs (docs/tabs.md TB2, `Tabs`): the other tabs, each its
+    -- session, in slots (`Nothing` a free one) a tab is swapped in and out
+    -- of; the tabs' ids in the bar's order, and the shown one's place in
+    -- it, kept rather than searched for, so that the order is never empty
+    -- and a read at the place needs no default (TB15); and the next tab's
+    -- id. Then how a tab is started; and the window's rows, of which the
+    -- bar takes the last while it shows
+    , tabs : Tabs.State Tab
     , starter : Starter
     , windowRows : Int
     , renaming : Maybe { id : Int, typed : String }
@@ -644,10 +642,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , shownItems = []
                      , overlaid = False
                      , barDrag = False
-                     , tabs = Builder.empty 4
-                     , order = [ 0 ]
-                     , shown = 0
-                     , nextTabId = 1
+                     , tabs = Tabs.init 0
                      , starter = starter
                      , windowRows = config.rows
                      , renaming = Nothing
@@ -1011,7 +1006,7 @@ restoreInto restoring m =
                             (\sofar ->
                                 let
                                     nextId =
-                                        sofar.model.nextTabId
+                                        sofar.model.tabs.nextId
 
                                     ids =
                                         sofar.ids
@@ -1021,7 +1016,7 @@ restoreInto restoring m =
                                         (\opened ->
                                             { ids =
                                                 Array.pushLast
-                                                    (if opened.nextTabId > nextId then
+                                                    (if opened.tabs.nextId > nextId then
                                                         Just nextId
 
                                                      else
@@ -1193,19 +1188,19 @@ savedTabsOf m =
             else
                 Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote })
         )
-        m.order
+        m.tabs.order
 
 
 {-| What saving needs of each tab not shown. -}
 savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend } -> Array { id : Int, name : String, color : TabColor, remote : Backend }
 savedHidden i m acc =
-    if i >= Builder.length m.tabs then
+    if i >= Builder.length m.tabs.slots then
         acc
 
     else
         savedHidden (i + 1)
             m
-            (when Builder.get i m.tabs |> Maybe.andThen identity is
+            (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
                     Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote } acc
 
@@ -1262,10 +1257,10 @@ bellRung : (taken m : Model) -> Task Error Model
 bellRung m =
     let
         others =
-            Array.range 0 (Builder.length m.tabs - 1)
+            Array.range 0 (Builder.length m.tabs.slots - 1)
                 |> Array.foldl
                     (\i n ->
-                        when Builder.get i m.tabs is
+                        when Builder.get i m.tabs.slots is
                             Just (Just t) ->
                                 -- a hidden tab's tmux panes too: counted only
                                 -- when shown, they rang on a switch to the tab
@@ -1319,10 +1314,10 @@ tabStates m =
         statusOf term =
             Vt.programStatus term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")
     in
-    Array.range 0 (Builder.length m.tabs - 1)
+    Array.range 0 (Builder.length m.tabs.slots - 1)
         |> Array.foldl
             (\i acc ->
-                when Builder.get i m.tabs is
+                when Builder.get i m.tabs.slots is
                     Just (Just t) ->
                         Array.pushLast { id = t.info.id, state = statusOf t.term } acc
 
@@ -1392,13 +1387,24 @@ noticesShown m0 =
                 ns
 
         others =
-            noticesFrom 0 m0.tabs []
+            Tabs.updateEach
+                (\t ->
+                    let
+                        taken =
+                            Vt.takeNotices t.term
+
+                        tabLabel =
+                            TabBar.label t.info taken.term.title
+                    in
+                    { tab = { t | term = taken.term }, out = titled tabLabel taken.notices }
+                )
+                m0.tabs
 
         m =
-            { m0 | session = { m0.session | term = own.term }, tabs = others.tabs }
+            { m0 | session = { m0.session | term = own.term }, tabs = others.state }
 
         all =
-            titled label own.notices ++ others.notices
+            titled label own.notices ++ others.out
 
         decided =
             Notices.shown { on = m.config.desktopNotifications, now = m.turnMs } all m.notices
@@ -1441,40 +1447,6 @@ noticesShown m0 =
 
         Notices.NoneCame ->
             Task.succeed next
-
-
-{-| The hidden tabs' notices taken, from tab `i` on, each titled with its
-tab's label where it has none. -}
-noticesFrom : Int -> (taken tabs : Builder (Maybe Tab)) -> Array { title : String, body : String } -> { tabs : Builder (Maybe Tab), notices : Array { title : String, body : String } }
-noticesFrom i tabs acc =
-    if i >= Builder.length tabs then
-        { tabs = tabs, notices = acc }
-
-    else
-        when Builder.get i tabs is
-            Just (Just t) ->
-                let
-                    taken =
-                        Vt.takeNotices t.term
-
-                    label =
-                        TabBar.label t.info taken.term.title
-
-                    titled =
-                        Array.map
-                            (\n ->
-                                if n.title == "" then
-                                    { n | title = label }
-
-                                else
-                                    n
-                            )
-                            taken.notices
-                in
-                noticesFrom (i + 1) (Builder.set i (Just { t | term = taken.term }) tabs) (acc ++ titled)
-
-            _ ->
-                meant Reason.Gone noticesFrom (i + 1) tabs acc
 
 
 {-| The pointer's shape (docs/phase3-select.md §21): the arrow while the
@@ -2314,16 +2286,7 @@ terminal and every tab's, which answer `CSI 14 t` and `CSI 16 t` from it
 and size images by it (`docs/images.md` IM3); a tab made later copies it. -}
 cellSized : { width : Int, height : Int } -> (taken m : Model) -> Model
 cellSized cell m =
-    { m | session = { m.session | term = Vt.withCellSize cell m.session.term, tmux = TmuxMode.setCell (paneCell cell) m.session.tmux }, tabs = tabsSized cell 0 m.tabs }
-
-
-tabsSized : { width : Int, height : Int } -> Int -> (taken tabs : Builder (Maybe Tab)) -> Builder (Maybe Tab)
-tabsSized cell i tabs =
-    if i < Builder.length tabs then
-        tabsSized cell (i + 1) (Builder.update i (Maybe.map (\t -> { t | term = Vt.withCellSize cell t.term, tmux = TmuxMode.setCell (paneCell cell) t.tmux })) tabs)
-
-    else
-        tabs
+    { m | session = { m.session | term = Vt.withCellSize cell m.session.term, tmux = TmuxMode.setCell (paneCell cell) m.session.tmux }, tabs = Tabs.map (\t -> { t | term = Vt.withCellSize cell t.term, tmux = TmuxMode.setCell (paneCell cell) t.tmux }) m.tabs }
 
 
 {-| The font opened again, or sized again, when the settings ask (ST4). -}
@@ -3563,7 +3526,7 @@ sendingShown m =
 swapped in to handle what its session said. -}
 isShownTab : Model -> Bool
 isShownTab m =
-    Array.get m.shown m.order == Just m.session.info.id
+    Array.get m.tabs.shown m.tabs.order == Just m.session.info.id
 
 
 {-| The session ended under a batch: said, and forgotten. -}
@@ -5378,7 +5341,7 @@ toAsker more work m =
             if id == m.session.info.id then
                 work m |> Task.map done
 
-            else if slotOf id m /= Nothing then
+            else if Tabs.slotOf tabId id m.tabs /= Nothing then
                 atTab id work m |> Task.map done
 
             else
@@ -6815,9 +6778,9 @@ tabDo action m =
             markLog m
 
 
-tabCount : (m : Model) -> (r : Int where r == Array.length m.order)
+tabCount : (m : Model) -> (r : Int where r == Array.length m.tabs.order)
 tabCount m =
-    Array.length m.order
+    Tabs.count m.tabs
 
 
 {-| The bar's rows: one while there are two tabs or more, or always
@@ -6831,74 +6794,22 @@ barRows m =
         0
 
 
-{-| Where the shown tab is in the bar's order. -}
-shownAt : (m : Model) -> (r : Int where 0 <= r && r < Array.length m.order)
+shownAt : (m : Model) -> (r : Int where 0 <= r && r < Array.length m.tabs.order)
 shownAt m =
-    m.shown
+    Tabs.shownAt m.tabs
 
 
 {-| The place `by` (one, either way) along from the shown tab, round past
 the ends. -}
-neighborAt : (by : Int where -1 <= by && by <= 1) -> (m : Model) -> (r : Int where 0 <= r && r < Array.length m.order)
+neighborAt : (by : Int where -1 <= by && by <= 1) -> (m : Model) -> (r : Int where 0 <= r && r < Array.length m.tabs.order)
 neighborAt by m =
-    TabOrder.around (Array.length m.order) (m.shown + by)
+    Tabs.neighborAt by m.tabs
 
 
 {-| The id `by` places along from the shown tab, round past the ends. -}
 neighborId : (by : Int where -1 <= by && by <= 1) -> Model -> Int
 neighborId by m =
-    Array.getProven (neighborAt by m) m.order
-
-
-{-| The tab not shown with this id taken out of its slot, which is left
-empty: its slot and the tab, found and taken in one walk, so that what was
-taken is the tab looked for (`docs/vt-core.md` VC69); `Nothing`, the slots
-as they were, when no slot holds it. A tab in another slot is put back as
-it was. -}
-takeTab : Int -> (taken tabs : Builder (Maybe Tab)) -> { tabs : Builder (Maybe Tab), taken : Maybe { slot : Int, tab : Tab } }
-takeTab id tabs =
-    takeFrom id 0 tabs
-
-
-takeFrom : Int -> Int -> (taken tabs : Builder (Maybe Tab)) -> { tabs : Builder (Maybe Tab), taken : Maybe { slot : Int, tab : Tab } }
-takeFrom id i tabs =
-    if i < 0 || i >= Builder.length tabs then
-        { tabs = tabs, taken = Nothing }
-
-    else
-        let
-            out =
-                Builder.swap i Nothing tabs
-        in
-        when out.old is
-            Just (Just t) ->
-                if t.info.id == id then
-                    { tabs = out.builder, taken = Just { slot = i, tab = t } }
-
-                else
-                    takeFrom id (i + 1) (Builder.set i (Just t) out.builder)
-
-            _ ->
-                -- an empty slot, a tab closed or shown
-                meant Reason.Gone takeFrom id (i + 1) out.builder
-
-
-{-| The slot a tab not shown is in. -}
-slotOf : Int -> Model -> Maybe Int
-slotOf id m =
-    slotFrom id 0 m
-
-
-slotFrom : Int -> Int -> Model -> Maybe Int
-slotFrom id i m =
-    if i >= Builder.length m.tabs then
-        Nothing
-
-    else if (Builder.get i m.tabs |> Maybe.andThen identity |> Maybe.map (\t -> t.info.id)) == Just id then
-        Just i
-
-    else
-        slotFrom id (i + 1) m
+    Tabs.neighborId by m.tabs
 
 
 {-| What the loop needs of each tab not shown: its id, its backend, and
@@ -6910,13 +6821,13 @@ hiddenOf m =
 
 hiddenFrom : Int -> Model -> Array { id : Int, remote : Backend, writing : Bool } -> Array { id : Int, remote : Backend, writing : Bool }
 hiddenFrom i m acc =
-    if i >= Builder.length m.tabs then
+    if i >= Builder.length m.tabs.slots then
         acc
 
     else
         hiddenFrom (i + 1)
             m
-            (when Builder.get i m.tabs |> Maybe.andThen identity is
+            (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
                     Array.pushLast { id = t.info.id, remote = t.remote, writing = not (Outbox.isEmpty t.out) } acc
 
@@ -6928,13 +6839,13 @@ hiddenFrom i m acc =
 {-| What the bar needs of each tab not shown. -}
 labelsOf : Int -> Model -> Array { id : Int, label : String, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int } -> Array { id : Int, label : String, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int }
 labelsOf i m acc =
-    if i >= Builder.length m.tabs then
+    if i >= Builder.length m.tabs.slots then
         acc
 
     else
         labelsOf (i + 1)
             m
-            (when Builder.get i m.tabs |> Maybe.andThen identity is
+            (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
                     Array.pushLast { id = t.info.id, label = Notices.statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title, bell = t.info.bell, activity = t.info.activity, lost = sessionLost t.ssh, color = tabColorOf m.config t.info } acc
 
@@ -6946,6 +6857,12 @@ labelsOf i m acc =
 remotesOf : Model -> Array Backend
 remotesOf m =
     Array.map .remote (hiddenOf m)
+
+
+{-| A tab's id, as `Tabs` reads it. -}
+tabId : Tab -> Int
+tabId t =
+    t.info.id
 
 
 {-| The shown tab's session exchanged for `t`'s: the model shows `t`, and
@@ -7000,22 +6917,22 @@ showTab id m =
     else
         let
             out =
-                takeTab id m.tabs
+                Tabs.take tabId id m.tabs
         in
         when out.taken is
             Just held ->
                 let
                     -- its place, set with the tab it is the place of
                     r =
-                        swapTab held.tab { m | tabs = out.tabs, shown = max 0 (Array.findIndex (\x -> x == id) m.order) }
+                        swapTab held.tab { m | tabs = Tabs.showing id out.state }
 
                     next =
                         r.model
                 in
-                afterSwitch { next | tabs = Builder.set held.slot (Just (putAway r.old)) next.tabs }
+                afterSwitch { next | tabs = Tabs.put held.slot (putAway r.old) next.tabs }
 
             Nothing ->
-                meant Reason.Gone { m | tabs = out.tabs }
+                meant Reason.Gone { m | tabs = out.state }
 
 
 {-| The shown tab moved `by` places along the bar, round past the ends. -}
@@ -7023,27 +6940,27 @@ moveShown : (by : Int where -1 <= by && by <= 1) -> (taken m : Model) -> Model
 moveShown by m =
     let
         next =
-            TabOrder.moved by m.order m.shown
+            TabOrder.moved by m.tabs.order m.tabs.shown
     in
-    { m | order = next.order, shown = next.shown, urgent = True }
+    { m | tabs = Tabs.reordered next m.tabs, urgent = True }
 
 
 {-| The shown tab gone, its program ended or killed: the tab after it shown,
 or before it at the end; every tab given the window's rows when the bar
 goes. -}
-dropShown : (taken m : Model where 2 <= Array.length m.order) -> Task Error Model
+dropShown : (taken m : Model where 2 <= Array.length m.tabs.order) -> Task Error Model
 dropShown m =
     dropShownFrom Nothing m
 
 
 {-| `dropShown`, the tab gone kept to open again (TB11), with the directory
 its shell was in when that was read. -}
-dropShownFrom : Maybe Path.Path -> (taken m : Model where 2 <= Array.length m.order) -> Task Error Model
+dropShownFrom : Maybe Path.Path -> (taken m : Model where 2 <= Array.length m.tabs.order) -> Task Error Model
 dropShownFrom dir m =
     let
         -- the tab after it shown, or the one before it at the end
         closing =
-            TabOrder.closedShown m.order m.shown
+            TabOrder.closedShown m.tabs.order m.tabs.shown
 
         nextId =
             closing.next
@@ -7053,7 +6970,7 @@ dropShownFrom dir m =
     in
     let
         out =
-            takeTab nextId m.tabs
+            Tabs.take tabId nextId m.tabs
     in
     when out.taken is
         Just held ->
@@ -7061,7 +6978,7 @@ dropShownFrom dir m =
                 -- the closed tab out of the order by its place, and
                 -- the next one's place as it is then, in one update
                 r =
-                    swapTab held.tab { m | tabs = out.tabs, order = closing.order, shown = closing.shown }
+                    swapTab held.tab { m | tabs = Tabs.reordered { order = closing.order, shown = closing.shown } out.state }
 
                 next =
                     r.model
@@ -7070,7 +6987,7 @@ dropShownFrom dir m =
                 |> Task.andThen (\ms -> relayout cols (afterSwitch (keepClosed { tab = r.old, directory = dir, at = ms } next)))
 
         Nothing ->
-            meant Reason.Gone Task.succeed { m | tabs = out.tabs }
+            meant Reason.Gone Task.succeed { m | tabs = out.state }
 
 
 {-| Ctrl+Shift+W: the shown tab's program ended, and its tab gone; with one
@@ -7122,34 +7039,6 @@ was released with images off (IM16). -}
 imageLimit : Int
 imageLimit =
     320000000
-
-
-isFree : Maybe Tab -> Bool
-isFree slot =
-    when slot is
-        Nothing ->
-            meant Reason.Gone True
-
-        Just _ ->
-            False
-
-
-{-| A free slot for a tab put away, or one more. -}
-freeSlot : Model -> Int
-freeSlot m =
-    freeFrom 0 m
-
-
-freeFrom : Int -> Model -> Int
-freeFrom i m =
-    if i >= Builder.length m.tabs then
-        Builder.length m.tabs
-
-    else if (Builder.get i m.tabs |> Maybe.map isFree) == Just True then
-        i
-
-    else
-        freeFrom (i + 1) m
 
 
 {-| Ctrl+Shift+T: a new tab after the last, shown: the local program, or in
@@ -7251,11 +7140,11 @@ openTabWith with m =
                             remote =
                                 begun.remote
 
-                            id =
-                                m.nextTabId
-
                             slot =
-                                freeSlot m
+                                Tabs.freeSlot m.tabs
+
+                            id =
+                                m.tabs.nextId
 
                             -- ~/.ssh/config's problems, as the first
                             -- window shows them (SC27)
@@ -7271,7 +7160,7 @@ openTabWith with m =
                                     )
 
                             r =
-                                swapTab tab { m | nextTabId = id + 1, order = Array.pushLast id m.order, shown = Array.length m.order }
+                                swapTab tab { m | tabs = Tabs.opened m.tabs }
 
                             next =
                                 r.model
@@ -7281,14 +7170,7 @@ openTabWith with m =
                         in
                         relayout cols
                             (afterSwitch
-                                { next
-                                    | tabs =
-                                        if slot < Builder.length next.tabs then
-                                            Builder.set slot (Just put) next.tabs
-
-                                        else
-                                            Builder.pushLast (Just put) next.tabs
-                                }
+                                { next | tabs = Tabs.put slot put next.tabs }
                             )
             )
 
@@ -7500,7 +7382,7 @@ atTab : Int -> (Model -> Task Error Model) -> (taken m : Model) -> Task Error Mo
 atTab id work m =
     let
         out =
-            takeTab id m.tabs
+            Tabs.take tabId id m.tabs
     in
     when out.taken is
         Just held ->
@@ -7509,7 +7391,7 @@ atTab id work m =
                     held.slot
 
                 r =
-                    swapTab held.tab { m | tabs = out.tabs }
+                    swapTab held.tab { m | tabs = out.state }
 
                 wasShown =
                     r.old
@@ -7524,11 +7406,11 @@ atTab id work m =
                             restored =
                                 back.model
                         in
-                        { restored | tabs = Builder.set slot (Just back.old) restored.tabs }
+                        { restored | tabs = Tabs.put slot back.old restored.tabs }
                     )
 
         Nothing ->
-            meant Reason.Gone Task.succeed { m | tabs = out.tabs }
+            meant Reason.Gone Task.succeed { m | tabs = out.state }
 
 
 {-| What a tab not shown read: its terminal fed, and its marks set; its
@@ -7571,8 +7453,8 @@ behind id incoming ms m =
 whether it rang. -}
 marksOf : Int -> Model -> Maybe { activity : Bool, bell : Bool }
 marksOf id m =
-    slotOf id m
-        |> Maybe.andThen (\slot -> Builder.get slot m.tabs)
+    Tabs.slotOf tabId id m.tabs
+        |> Maybe.andThen (\slot -> Builder.get slot m.tabs.slots)
         |> Maybe.andThen identity
         |> Maybe.map (\t -> { activity = t.info.activity, bell = t.info.bell })
 
@@ -7580,8 +7462,8 @@ marksOf id m =
 {-| The ssh screen of the tab `id`, not shown. -}
 sshOfTab : Int -> Model -> Maybe SshScreen.Screen
 sshOfTab id m =
-    slotOf id m
-        |> Maybe.andThen (\slot -> Builder.get slot m.tabs)
+    Tabs.slotOf tabId id m.tabs
+        |> Maybe.andThen (\slot -> Builder.get slot m.tabs.slots)
         |> Maybe.andThen identity
         |> Maybe.andThen .ssh
 
@@ -7608,10 +7490,10 @@ endTab id kill m =
             m.session.term.cols
 
         left =
-            TabOrder.removed id m.order m.shown
+            TabOrder.removed id m.tabs.order m.tabs.shown
 
         out =
-            takeTab id m.tabs
+            Tabs.take tabId id m.tabs
     in
     when out.taken is
         Just held ->
@@ -7620,7 +7502,7 @@ endTab id kill m =
                     held.tab
 
                 rest =
-                    { m | tabs = out.tabs, order = left.order, shown = left.shown }
+                    { m | tabs = Tabs.reordered left out.state }
             in
             let
                 -- its terminal closed either way, and its program hung
@@ -7638,7 +7520,7 @@ endTab id kill m =
                 |> Task.andThen (\ms -> relayout cols (keepClosed { tab = t, directory = Nothing, at = ms } rest))
 
         Nothing ->
-            meant Reason.Gone Task.succeed { m | tabs = out.tabs }
+            meant Reason.Gone Task.succeed { m | tabs = out.state }
 
 
 -- THE BAR
@@ -7682,7 +7564,7 @@ barTabs m =
             else
                 Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { id = id, label = lostMark f.value.lost f.value.label, active = False, bell = f.value.bell, activity = f.value.activity, lost = f.value.lost, color = f.value.color })
     in
-    TabBar.place (Text.width size) cw (Array.mapAndKeepJust one m.order)
+    TabBar.place (Text.width size) cw (Array.mapAndKeepJust one m.tabs.order)
 
 
 {-| The bar's records (docs/tabs.md TB1), drawn by `TabBar.paint`. -}
@@ -8388,13 +8270,13 @@ askCloseWindow m =
 {-| What each tab not shown needs for the window's question. -}
 busyCandidates : Int -> Model -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend } -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend }
 busyCandidates i m acc =
-    if i >= Builder.length m.tabs then
+    if i >= Builder.length m.tabs.slots then
         acc
 
     else
         busyCandidates (i + 1)
             m
-            (when Builder.get i m.tabs |> Maybe.andThen identity is
+            (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
                     Array.pushLast { label = TabBar.label t.info t.term.title, ssh = t.ssh, remote = t.remote } acc
 

@@ -1,0 +1,234 @@
+module Tabs exposing (State, count, foldl, freeSlot, init, map, neighborAt, neighborId, opened, put, reordered, showing, shownAt, slotOf, take, updateEach)
+
+{-| A window's tabs (docs/tabs.md TB1, TB3): the ones not shown, each in a
+slot of their own; their order along the bar; the place in it of the one
+shown; and the next tab's id (the code review's MB19, MA12, docs/tabs.md
+TB43). The tab shown is `Main`'s `session`, and `Main` swaps it with a
+slot's; this module keeps the slots and the order, and holds the shown
+place inside the order, which the refinement on `shown` says and every
+function here keeps. Over any type of tab, given how to read its id, so
+that it is tested without a terminal. -}
+
+import Array.Builder as Builder exposing (Builder)
+import Reason
+import TabOrder
+
+
+{-| The slots of the tabs not shown, `Nothing` where one was taken out or
+closed; the tabs' ids in the bar's order, the shown one's among them; its
+place; and the id the next tab opened takes. -}
+type alias State tab =
+    { slots : Builder (Maybe tab)
+    , order : Array Int
+    , shown : Int where 0 <= shown && shown < Array.length order
+    , nextId : Int
+    }
+
+
+{-| A window's first tab, with its id, shown. -}
+init : Int -> State tab
+init first =
+    { slots = Builder.empty 4
+    , order = [ first ]
+    , shown = 0
+    , nextId = first + 1
+    }
+
+
+count : (s : State tab) -> (r : Int where r == Array.length s.order)
+count s =
+    Array.length s.order
+
+
+shownAt : (s : State tab) -> (r : Int where 0 <= r && r < Array.length s.order)
+shownAt s =
+    s.shown
+
+
+{-| The place `by` (one, either way) along from the shown tab, round past
+the ends. -}
+neighborAt : (by : Int where -1 <= by && by <= 1) -> (s : State tab) -> (r : Int where 0 <= r && r < Array.length s.order)
+neighborAt by s =
+    TabOrder.around (Array.length s.order) (s.shown + by)
+
+
+{-| The id `by` places along from the shown tab, round past the ends. -}
+neighborId : (by : Int where -1 <= by && by <= 1) -> State tab -> Int
+neighborId by s =
+    Array.getProven (neighborAt by s) s.order
+
+
+{-| The tab not shown with this id taken out of its slot, which is left
+empty: its slot and the tab, found and taken in one walk, so that what
+was taken is the tab looked for (`docs/vt-core.md` VC69); `Nothing`, the
+slots as they were, when no slot holds it. A tab in another slot is put
+back as it was. -}
+take : (tab -> Int) -> Int -> (taken s : State tab) -> { state : State tab, taken : Maybe { slot : Int, tab : tab } }
+take idOf id s =
+    let
+        out =
+            takeFrom idOf id 0 s.slots
+    in
+    { state = { s | slots = out.slots }, taken = out.taken }
+
+
+takeFrom : (tab -> Int) -> Int -> Int -> (taken slots : Builder (Maybe tab)) -> { slots : Builder (Maybe tab), taken : Maybe { slot : Int, tab : tab } }
+takeFrom idOf id i slots =
+    if i < 0 || i >= Builder.length slots then
+        { slots = slots, taken = Nothing }
+
+    else
+        let
+            out =
+                Builder.swap i Nothing slots
+        in
+        when out.old is
+            Just (Just t) ->
+                if idOf t == id then
+                    { slots = out.builder, taken = Just { slot = i, tab = t } }
+
+                else
+                    takeFrom idOf id (i + 1) (Builder.set i (Just t) out.builder)
+
+            _ ->
+                -- an empty slot, a tab closed or shown
+                meant Reason.Gone takeFrom idOf id (i + 1) out.builder
+
+
+{-| A tab put in a slot: the one given, or a new one at the end when the
+slot is past them. -}
+put : Int -> tab -> (taken s : State tab) -> State tab
+put slot tab s =
+    if slot < Builder.length s.slots then
+        { s | slots = Builder.set slot (Just tab) s.slots }
+
+    else
+        { s | slots = Builder.pushLast (Just tab) s.slots }
+
+
+{-| The slot a tab not shown is in. -}
+slotOf : (tab -> Int) -> Int -> State tab -> Maybe Int
+slotOf idOf id s =
+    slotFrom idOf id 0 s.slots
+
+
+slotFrom : (tab -> Int) -> Int -> Int -> Builder (Maybe tab) -> Maybe Int
+slotFrom idOf id i slots =
+    if i >= Builder.length slots then
+        Nothing
+
+    else if (Builder.get i slots |> Maybe.andThen identity |> Maybe.map idOf) == Just id then
+        Just i
+
+    else
+        slotFrom idOf id (i + 1) slots
+
+
+{-| The first empty slot, or the one after the last. -}
+freeSlot : State tab -> Int
+freeSlot s =
+    freeFrom 0 s.slots
+
+
+freeFrom : Int -> Builder (Maybe tab) -> Int
+freeFrom i slots =
+    if i >= Builder.length slots then
+        Builder.length slots
+
+    else
+        when Builder.get i slots |> Maybe.andThen identity is
+            Just _ ->
+                freeFrom (i + 1) slots
+
+            Nothing ->
+                -- an empty slot, a tab closed or shown
+                meant Reason.Gone i
+
+
+{-| The tab with this id shown: its place found in the order, the first
+when it is not there. -}
+showing : Int -> (taken s : State tab) -> State tab
+showing id s =
+    { s | shown = max 0 (Array.findIndex (\x -> x == id) s.order) }
+
+
+{-| A new tab opened after the last, shown: it takes the next id
+(`nextId`, read before), and comes into the order. -}
+opened : (taken s : State tab) -> State tab
+opened s =
+    { s | nextId = s.nextId + 1, order = Array.pushLast s.nextId s.order, shown = Array.length s.order }
+
+
+{-| Each tab not shown changed in its slot. -}
+map : (tab -> tab) -> (taken s : State tab) -> State tab
+map f s =
+    { s | slots = mapFrom f 0 s.slots }
+
+
+mapFrom : (tab -> tab) -> Int -> (taken slots : Builder (Maybe tab)) -> Builder (Maybe tab)
+mapFrom f i slots =
+    if i < Builder.length slots then
+        mapFrom f (i + 1) (Builder.update i (Maybe.map f) slots)
+
+    else
+        slots
+
+
+{-| The order and the shown place as `TabOrder` makes them again: a tab
+moved, the shown one closed, another removed. -}
+reordered : (r : { order : Array Int, shown : Int } where 0 <= r.shown && r.shown < Array.length r.order) -> (taken s : State tab) -> State tab
+reordered r s =
+    { s | order = r.order, shown = r.shown }
+
+
+{-| Each tab not shown, in its slot's order, folded over. -}
+foldl : (tab -> acc -> acc) -> acc -> State tab -> acc
+foldl f acc s =
+    foldFrom f 0 acc s.slots
+
+
+foldFrom : (tab -> acc -> acc) -> Int -> acc -> Builder (Maybe tab) -> acc
+foldFrom f i acc slots =
+    if i >= Builder.length slots then
+        acc
+
+    else
+        foldFrom f
+            (i + 1)
+            (when Builder.get i slots |> Maybe.andThen identity is
+                Just t ->
+                    f t acc
+
+                Nothing ->
+                    meant Reason.Gone acc
+            )
+            slots
+
+
+{-| Each tab not shown changed in its slot, with what each change gives,
+in the slots' order. -}
+updateEach : (tab -> { tab : tab, out : Array out }) -> (taken s : State tab) -> { state : State tab, out : Array out }
+updateEach f s =
+    let
+        done =
+            updateFrom f 0 [] s.slots
+    in
+    { state = { s | slots = done.slots }, out = done.out }
+
+
+updateFrom : (tab -> { tab : tab, out : Array out }) -> Int -> Array out -> (taken slots : Builder (Maybe tab)) -> { slots : Builder (Maybe tab), out : Array out }
+updateFrom f i acc slots =
+    if i >= Builder.length slots then
+        { slots = slots, out = acc }
+
+    else
+        when Builder.get i slots is
+            Just (Just t) ->
+                let
+                    changed =
+                        f t
+                in
+                updateFrom f (i + 1) (acc ++ changed.out) (Builder.set i (Just changed.tab) slots)
+
+            _ ->
+                meant Reason.Gone updateFrom f (i + 1) acc slots

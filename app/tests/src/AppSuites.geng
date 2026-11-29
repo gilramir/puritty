@@ -53,6 +53,7 @@ import SettingsGui
 import SettingsWindow
 import TabBar
 import TabOrder
+import Tabs
 import Task exposing (Task)
 import Test.Runner.UnitNode as U
 import Time
@@ -68,7 +69,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, dropping, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, dropping, tabsState, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -3304,6 +3305,93 @@ dropping =
                     in
                     Expect.equal [ Ok euc, Ok euc, Err "its name is not UTF-8, which this host's UTF-8 can't take" ]
                         [ HostCommand.hostName Charset.EucKr (Bytes.fromString "한"), HostCommand.hostName Charset.EucKr euc, HostCommand.hostName Charset.Utf8 euc ]
+          }
+        ]
+
+
+{-| A window's tabs not shown, their order and the shown place, out of
+Main (review MB19, MA12, docs/tabs.md TB43), over a stand-in for a tab. -}
+tabsState : U.Suite
+tabsState =
+    let
+        -- tab 0 shown; 1 and 2 opened after it, each shown in turn, the
+        -- one before put in a slot: made anew for each use, since its
+        -- slots are a builder, used once
+        three : {} -> Tabs.State { id : Int, name : String }
+        three _ =
+            let
+                first =
+                    Tabs.opened (Tabs.init 0)
+
+                second =
+                    Tabs.opened (Tabs.put (Tabs.freeSlot first) { id = 0, name = "a" } first)
+            in
+            Tabs.put (Tabs.freeSlot second) { id = 1, name = "b" } second
+
+        names s =
+            Tabs.foldl (\t acc -> Array.pushLast t.name acc) [] s
+    in
+    run "Tabs"
+        [ { name = "a window starts with one tab, shown; each opened is next in the bar and shown, with the next id"
+          , test = \_ -> Expect.equal { order = [ 0, 1, 2 ], shown = 2, count = 3, nextId = 3, hidden = [ "a", "b" ] } { order = (three {}).order, shown = Tabs.shownAt (three {}), count = Tabs.count (three {}), nextId = (three {}).nextId, hidden = names (three {}) }
+          }
+        , { name = "a tab is taken out of its slot by its id, the slot left empty, the others as they were; none for an id no slot holds"
+          , test =
+                \_ ->
+                    let
+                        out =
+                            Tabs.take .id 0 (three {})
+
+                        left =
+                            names out.state
+
+                        free =
+                            Tabs.freeSlot out.state
+
+                        none =
+                            Tabs.take .id 9 out.state
+                    in
+                    Expect.equal { taken = Just { slot = 0, tab = { id = 0, name = "a" } }, left = [ "b" ], free = 0, none = Nothing, slotOfB = Just 1 }
+                        { taken = out.taken, left = left, free = free, none = none.taken, slotOfB = Tabs.slotOf .id 1 none.state }
+          }
+        , { name = "a tab put in a slot past the last makes one more; in a slot, takes it"
+          , test =
+                \_ ->
+                    let
+                        emptied =
+                            Tabs.take .id 0 (three {})
+                    in
+                    Expect.equal [ [ "a", "b", "c" ], [ "c", "b" ] ]
+                        [ names (Tabs.put 5 { id = 3, name = "c" } (three {})), names (Tabs.put 0 { id = 3, name = "c" } emptied.state) ]
+          }
+        , { name = "the shown place follows an id; its neighbors round past the ends; a new order and place taken whole"
+          , test =
+                \_ ->
+                    let
+                        atFirst =
+                            Tabs.showing 0 (three {})
+
+                        before =
+                            three {}
+
+                        moved =
+                            TabOrder.moved -1 before.order before.shown
+                    in
+                    Expect.equal { shown = [ 0, 0 ], before = 2, after = 1, reordered = { order = [ 0, 2, 1 ], shown = 1 } }
+                        { shown = [ Tabs.shownAt atFirst, Tabs.shownAt (Tabs.showing 7 (three {})) ]
+                        , before = Tabs.neighborId -1 atFirst
+                        , after = Tabs.neighborId 1 atFirst
+                        , reordered = (\s -> { order = s.order, shown = s.shown }) (Tabs.reordered moved before)
+                        }
+          }
+        , { name = "every tab not shown changed, with what each change gives in the slots' order"
+          , test =
+                \_ ->
+                    let
+                        done =
+                            Tabs.updateEach (\t -> { tab = { t | name = t.name ++ "!" }, out = [ t.id ] }) (three {})
+                    in
+                    Expect.equal { names = [ "a!", "b!" ], out = [ 0, 1 ], mapped = [ "A", "A" ] } { names = names done.state, out = done.out, mapped = names (Tabs.map (\t -> { t | name = "A" }) (three {})) }
           }
         ]
 
