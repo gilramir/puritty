@@ -909,3 +909,23 @@ two lines from TA12 on (found 2026-11-24, at the code review's PS8). The
 check now takes a literal inside a list after `Array.member X [` as a
 comparison too. It still names the two lines on the tree before the
 change, and none now.
+
+## TK16 · What puritty sends as it reads waits for a reply each (2026-11-29)
+
+The code review's TB21. Check 3 held what the user does to "a reply
+waited for each command", but not what puritty sends as it reads: a
+size sent when a status line's change moved the panes' rows (TB3, fixed
+by TA5's) waited for no reply, and every reply after it went to the
+question before its own. The explorer only met that later, if at all,
+as a reply read as another's answer.
+
+After every read, the lines puritty sent as it read are held to what it
+waits for (`awaitedEach`): each of their commands, in turn, must be the
+last of its expectations. Held against a TmuxMode made to wait for no
+reply to `refresh-client -C`, the explorer fails at once, at the attach
+on tmux 2.7, naming the line sent and what was waited for instead; on
+the code as it is, it passes on every tmux's rules.
+
+The review's other two tests for TB21 were there: the wheel over a pane
+in copy mode (TB1, `TmuxTests`, TM107) and Shift+PgUp leaving copy mode
+to tmux (TB2, TM117).

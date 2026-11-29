@@ -16,7 +16,10 @@ measured on every dumped tmux):
   - **nothing owed when all is said**: once tmux has run every line and
     puritty has read every block, puritty waits for nothing;
   - **a reply waited for each command**: what the user does makes puritty
-    wait for as many replies as the commands in the lines it sends.
+    wait for as many replies as the commands in the lines it sends; and
+    so does what puritty reads (the code review's TB21: a size sent after
+    a status line's change waited for no reply, TB3, and every reply
+    after it went to the question before its own).
 
 A step that breaks one is reported with the steps that led to it, the
 shortest such path. States already seen are skipped: two paths are the
@@ -428,7 +431,9 @@ apply choice node =
 
                         else
                             orElse (lacked r.node.world (Array.dropFirst (Array.length node.inbox) r.node.inbox))
-                                (heldTo first.told before r.node.tmux.expecting)
+                                (orElse (heldTo first.told before r.node.tmux.expecting)
+                                    (awaitedEach (Array.dropFirst (Array.length node.inbox) r.node.inbox) r.node.tmux.expecting)
+                                )
                     }
 
                 Nothing ->
@@ -518,6 +523,31 @@ spaces, as the fake tells each block's. -}
 words : String -> String
 words command =
     Syntax.tokens command |> Array.map .value |> String.join " "
+
+
+{-| The lines puritty sent as it read, held to what it waits for: each of
+their commands, in turn, is the last of what it waits for (TB21), so that
+a command sent with no reply waited for is found at once. -}
+awaitedEach : Array String -> Array TmuxMode.Asked -> Maybe String
+awaitedEach sent expecting =
+    let
+        commands =
+            Array.mapAndFlatten (\line -> Syntax.commands (Syntax.tokens line) |> Array.map (\c -> Array.map .value c |> String.join " ")) sent
+
+        count =
+            Array.length commands
+
+        waited =
+            Array.takeLast count expecting |> Array.map (\a -> words a.command)
+    in
+    if count == 0 then
+        Nothing
+
+    else if waited /= commands then
+        Just ("as it read, puritty sent " ++ String.join " / " sent ++ ", and the last of what it waits for is " ++ String.join " / " waited)
+
+    else
+        Nothing
 
 
 {-| A read's blocks held to what puritty waited for (TK10.5): each block

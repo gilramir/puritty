@@ -224,6 +224,7 @@ finding rests on it.
 - Severity: low
 - Confidence: plausible
 - What: the first three findings are each one test: a wheel event over a pane with `modes` `copy-mode` must send no `send-keys -H`; `back` must not change while `copy` has the pane; and the fake tmux should fail a test when it is sent a line for which `expecting` has no entry (it would have caught 4242).
+- Fixed: 2026-11-29, `docs/tmux-checks.md` TK16. The explorer holds what puritty sends as it reads to a reply waited for each command; a TmuxMode made to wait for none for a size fails it at the first attach. The wheel and Shift+PgUp in copy mode had their tests already (TB1, TB2).
 
 ---
 
