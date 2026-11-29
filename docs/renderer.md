@@ -1322,3 +1322,42 @@ measured on a program, and this is the program.
 Not hardened: the Windows build (`build-windows.sh`, mingw), whose stack
 protector needs `libssp`. The bench and the test builds, which keep D500's
 flags alone.
+
+## R35. A change of the terminal's own size keeps the embedder's rows, and the gate reads the image records (2026-11-29)
+
+`harness/view.py` had failed 38 of its 380 cases, unnoticed, because its
+program `harness/view/core-view` had not been built since 11-10.
+Built again, it failed 52, and three things were behind them.
+
+- **The window kept its old height.** Since tabs (TB3) a shadow carries
+  the window's rows, `screenRows`, the terminal's and the bar's below
+  them. A change of the terminal's own size, a host's resize the shadow
+  was not made again for or DECCOLM, took `max t.rows screenRows`, so a
+  terminal that shrank asked for its old height: `resize-both-shrink`'s
+  size record said 4x4 for a terminal of 4x2, and a shrink of the rows
+  alone sent a size record for the size the window already had, which
+  the gate refuses. The rows below the terminal are now kept, not the
+  height: `t.rows + (screenRows - rows)`. puritty makes its shadow again
+  at each of its own resizes (`shadowIn`), so the window there drew the
+  same before; the 13 resize cases' pins, written before TB3, hold the
+  sizes again unchanged.
+- **The decoder did not know the Kitty image records** (`docs/images.md`
+  IM2, IM18): an image defined (`0x0A`), freed (`0x0B`) and placed
+  (`0x0C`), as `puritty_text.c` reads them. 27 cases stopped at the first.
+  The decoder now prints each, an image with a hash of its pixels, and
+  holds what the records promise: an image is defined only while the
+  window does not hold its id, a free names one it holds, a placement one
+  it holds or this frame defines, under the text or over it, and all of
+  them come before the scroll and the runs. 34 cases, 32 of them Kitty's,
+  had no pin and have one.
+- **Five pins were stale**, behind changes that were right:
+  `osc-colors` and `osc-color-edges` by VC71's `#RGB` as X11 reads it
+  (`#f00` is `#f00000`), and `apc-aborted`, `c1-anywhere` and `c1-edges`
+  by VC73's APC text read as UTF-8, where the core's own replay cases
+  already held the new screens.
+
+`harness/dump/core-dump`, `harness/replay.py`'s program, was stale too,
+from 11-21; built again, the core passes all 359 replay cases, and
+`apc-utf8-text`, which VC73 added and whose `divergence.txt` left
+Ghostty's dump to be pinned where the oracle builds, has its
+`ghostty.txt`. The gate passes 380 of 380.

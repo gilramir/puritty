@@ -25,6 +25,10 @@ frame, pinned or not:
   - a scroll's band and shift stay on the screen, and its shift is not 0;
   - a run is on the screen, does not start on a wide character's tail,
     and does not end on its head;
+  - an image (0x0A) is defined only while the window does not hold its
+    id, a free (0x0B) names one it holds, and a placement (0x0C) one it
+    holds or this frame defines, drawn under the text or over it; the
+    images and placements come before the scroll and the runs;
   - every record reads to its end, and nothing follows the last.
 
 usage:
@@ -36,6 +40,7 @@ usage:
 """
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -68,10 +73,11 @@ def frames_of(size, resizes):
         n += 1
 
 
-def decode(data, size):
+def decode(data, size, held):
     """A frame's list as lines, the screen's size after it, and what it
     breaks of the format. `size` is the last frame's, None before the
-    first."""
+    first; `held` the image ids the window holds, which the frame's
+    definitions and frees change."""
     lines, errors, styles, i = [], [], set(), 0
     if len(data) >= 5 and data[0] == 4:
         new = ((data[1] << 8) | data[2], (data[3] << 8) | data[4])
@@ -90,6 +96,16 @@ def decode(data, size):
 
     def u24(j):
         return (data[j] << 16) | (data[j + 1] << 8) | data[j + 2]
+
+    def u32(j):
+        return (u16(j) << 16) | u16(j + 2)
+
+    def s16(j):
+        v = u16(j)
+        return v - 0x10000 if v >= 0x8000 else v
+
+    def drawn():
+        return any(l.startswith(("  run ", "  scroll ")) for l in lines)
 
     while i < len(data):
         kind = data[i]
@@ -165,6 +181,61 @@ def decode(data, size):
             line += " styles " + " ".join((f"c{s - 0x8000}" if s >= 0x8000 else str(s)) + (f"*{m}" if m > 1 else "") for s, m in runs)
             lines.append(line)
             i = j
+        elif kind == 10:
+            # an image the window is sent (docs/images.md IM2): its id, its
+            # size and 3 or 4 bytes a pixel, then its pixels
+            if i + 10 > len(data):
+                errors.append("an image record cut short")
+                break
+            iid, w, h, bpp = u32(i + 1), u16(i + 5), u16(i + 7), data[i + 9]
+            end = i + 10 + w * h * bpp
+            if bpp not in (3, 4) or end > len(data):
+                errors.append(f"image {iid} of {w}x{h} at {bpp} bytes a pixel cut short")
+                break
+            if iid in held:
+                errors.append(f"image {iid} defined while the window holds it")
+            if drawn():
+                errors.append(f"image {iid} after a scroll or a run")
+            held.add(iid)
+            digest = hashlib.sha256(data[i + 10:end]).hexdigest()[:12]
+            lines.append(f"  image {iid} {w}x{h} {'rgb' if bpp == 3 else 'rgba'} {digest}")
+            i = end
+        elif kind == 11:
+            if i + 5 > len(data):
+                errors.append("a free record cut short")
+                break
+            iid = u32(i + 1)
+            if iid not in held:
+                errors.append(f"image {iid} freed, which the window does not hold")
+            if drawn():
+                errors.append(f"image {iid} freed after a scroll or a run")
+            held.discard(iid)
+            lines.append(f"  free {iid}")
+            i += 5
+        elif kind == 12:
+            # a placement (puritty_text.c): the image, the cells it covers,
+            # the source rectangle, its offset in the first cell, the size
+            # drawn, the cells it is cut to, under the text or over it
+            if i + 38 > len(data):
+                errors.append("a placement record cut short")
+                break
+            iid = u32(i + 1)
+            x, y, pc, pr = u16(i + 5), s16(i + 7), u16(i + 9), u16(i + 11)
+            src = (u16(i + 13), u16(i + 15), u16(i + 17), u16(i + 19))
+            off = (u16(i + 21), u16(i + 23))
+            dw, dh = u16(i + 25), u16(i + 27)
+            clip = (u16(i + 29), s16(i + 31), u16(i + 33), u16(i + 35))
+            under = data[i + 37]
+            if iid not in held:
+                errors.append(f"a placement of image {iid}, which the window does not hold")
+            if under > 1:
+                errors.append(f"a placement of image {iid} neither under nor over, {under}")
+            if drawn():
+                errors.append(f"a placement of image {iid} after a scroll or a run")
+            lines.append(f"  place {iid} at {y},{x} {pc}x{pr} src {src[0]},{src[1]} {src[2]}x{src[3]} "
+                         f"off {off[0]},{off[1]} drawn {dw}x{dh} cut {clip[1]},{clip[0]} {clip[2]}x{clip[3]} "
+                         f"{'under' if under == 0 else 'over'}")
+            i += 38
         elif kind == 4:
             errors.append(f"a size record at byte {i}, not first")
             break
@@ -212,10 +283,10 @@ def view_of(name, text, tmp):
     want = frames_of(len(data), resizes) + len(backs) + len(highlights)
     if len(frames) != want:
         return None, [f"{len(frames)} frames, where the reads make {want}"]
-    out, errors, size = [], [], None
+    out, errors, size, held = [], [], None, set()
     for n, line in enumerate(frames, 1):
         hexes = line[len("frame"):].split()
-        lines, size, errs = decode(bytes(int(h, 16) for h in hexes), size)
+        lines, size, errs = decode(bytes(int(h, 16) for h in hexes), size, held)
         out.append(f"frame {n}" + ("" if lines else ": nothing"))
         out += lines
         errors += [f"frame {n}: {e}" for e in errs]

@@ -489,9 +489,13 @@ frameOn look focus preedit hl s clusters back t sh0 =
         key =
             colorKey look t
 
-        -- the window's rows, read before the shadow is taken
+        -- the window's rows, read before the shadow is taken: the
+        -- terminal's and the embedder's below them, which a change of the
+        -- terminal's own size keeps (a window kept at its old height
+        -- would ask for rows nothing draws, and a size record would say
+        -- the size it already had)
         windowRows =
-            max t.rows sh0.screenRows
+            t.rows + max 0 (sh0.screenRows - sh0.rows)
 
         last =
             t.cols * t.rows - 1

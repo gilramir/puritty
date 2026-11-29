@@ -122,7 +122,9 @@ bar's (`barRows`: one with two tabs or more, or with `[tabs] bar =
 rows, terminal and backend, so a switch draws without a resize. The bar is
 drawn as overlay records after the cells, in the row below the terminal,
 which `Vt.View` gives room for with `shadowIn cols rows windowRows` (the
-size record names the window's rows, not the terminal's).
+size record names the window's rows, not the terminal's; a change of
+the terminal's own size keeps the bar's rows below it, docs/renderer.md
+R35).
 
 **Keys.** As TB1 lists them, with TB2's leaning taken: in a tab under
 `tmux -CC`, Ctrl+Shift+T and Ctrl+PgUp/PgDn stay tmux's, and Ctrl+Alt+
