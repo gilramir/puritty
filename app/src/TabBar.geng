@@ -1,0 +1,320 @@
+module TabBar exposing (Mark, Placed, at, label, mix, paint, place, shortTitle, textSize)
+
+{-| The tab bar (docs/tabs.md TB1): what a tab is called, where each sits
+in the window's last row and how it is drawn, and which a press lands on.
+Pure over the tabs' marks and the cell's size; `Main` reads the model and
+hands them in (the code review's MB19, TB29). -}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Config
+import Dialog
+import Reason
+import SettingsGui
+
+
+{-| A tab as the bar shows it, in the bar's order, before it is placed:
+its text, whether it is the one shown, rang, printed while hidden, lost
+its connection, and the color given it (TB9). -}
+type alias Mark =
+    { id : Int, label : String, active : Bool, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int }
+
+
+{-| A mark placed: from `x`, `w` pixels wide. -}
+type alias Placed =
+    { id : Int, label : String, x : Int, w : Int, active : Bool, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int }
+
+
+{-| The size of the bar's text for a cell `cellHeight` pixels high. -}
+textSize : Int -> Int
+textSize cellHeight =
+    max 8 (cellHeight * 3 // 5)
+
+
+{-| What a tab shows: the name given it, else its host's, else its
+program's title, else "shell", with `! ` once it rang. -}
+label : { t | name : String, host : Maybe Config.Host, bell : Bool } -> String -> String
+label info title =
+    let
+        base =
+            if info.name /= "" then
+                info.name
+
+            else
+                when info.host is
+                    Just h ->
+                        h.name
+
+                    Nothing ->
+                        meant Reason.NotSet
+                            if title /= "" then
+                                String.takeFirst 24 (shortTitle title)
+
+                            else
+                                "shell"
+    in
+    (if info.bell then
+        "! "
+
+     else
+        ""
+    )
+        ++ base
+
+
+{-| A title that begins with a Windows program's path, as `cmd.exe`'s does
+(`C:\WINDOWS\system32\cmd.exe`, and `... - ping -n 30 127.0.0.1` while a
+command runs), with the path cut to the program's name: `cmd`, `cmd - ping
+-n 30 127.0.0.1`. Any other title as it is. -}
+shortTitle : String -> String
+shortTitle title =
+    let
+        parts =
+            String.split " - " title
+
+        first =
+            Array.getProven 0 parts
+
+        pieces =
+            String.split "\\" first
+
+        name =
+            Array.getProven (Array.length pieces - 1) pieces
+    in
+    if String.contains "\\" first && String.endsWith ".exe" (String.toLower first) then
+        String.join " - " ([ String.dropLast 4 name ] ++ Array.dropFirst 1 parts)
+
+    else
+        title
+
+
+{-| The marks placed from the bar's left, two pixels apart: each as wide
+as its text measures by `width`, at most 400 pixels of it, and a cell
+either side. -}
+place : (String -> Int) -> Int -> Array Mark -> Array Placed
+place width cellWidth marks =
+    Array.foldl
+        (\t acc ->
+            let
+                w =
+                    min 400 (width t.label) + 2 * cellWidth
+            in
+            { x = acc.x + w + 2
+            , out = Array.pushLast { id = t.id, label = t.label, x = acc.x, w = w, active = t.active, bell = t.bell, activity = t.activity, lost = t.lost, color = t.color } acc.out
+            }
+        )
+        { x = 2, out = [] }
+        marks
+        |> .out
+
+
+{-| The tab a press at `x` lands on. -}
+at : Int -> Array Placed -> Maybe Placed
+at x tabs =
+    Array.findFirst (\t -> x >= t.x && x < t.x + t.w) tabs
+        |> Maybe.map .value
+
+
+{-| The bar drawn: the window's last row, each tab as wide as its name,
+the shown one in puritty's amber, one that rang red, one that printed with
+its name lit. A tab with a color (TB9) is filled with it, the shown one at
+full strength with a line along its top, the others darker, and its marks
+are a dot at its end: red ringed in white for the bell, its text's color
+for output. `plain` is `[tabs] look = "plain"`: square, a line between,
+the shown tab light. -}
+paint : { cellWidth : Int, cellHeight : Int, cols : Int, rows : Int, plain : Bool } -> Array Placed -> Bytes
+paint g tabs =
+    let
+        ch =
+            g.cellHeight
+
+        cw =
+            g.cellWidth
+
+        y =
+            g.rows * ch
+
+        width =
+            g.cols * cw
+
+        size =
+            textSize ch
+
+        plain =
+            g.plain
+
+        barBg =
+            if plain then
+                0x303030
+
+            else
+                0x262626
+
+        shape t fill =
+            SettingsGui.box
+                { x = t.x
+                , y =
+                    if plain then
+                        y
+
+                    else
+                        y + 1
+                , w =
+                    if plain then
+                        t.w + 1
+
+                    else
+                        t.w
+                , h =
+                    if plain then
+                        ch
+
+                    else
+                        ch - 2
+                , r =
+                    if plain then
+                        0
+
+                    else
+                        4
+                , color = fill
+                }
+
+        text t color =
+            SettingsGui.text
+                { x = t.x + cw
+                , y = y + (ch + size) // 2 - 1
+                , size = size
+                , color = color
+                , text = t.label
+                }
+
+        plainTab t =
+            Bytes.flatten
+                [ shape t
+                    (if t.active then
+                        if plain then
+                            0xD0D0D0
+
+                        else
+                            0xFFAF00
+
+                     else if t.bell then
+                        0xD70000
+
+                     else if plain then
+                        0x444444
+
+                     else
+                        0x3A3A3A
+                    )
+                , text t
+                    (if t.active && t.lost then
+                        0x8B0000
+
+                     else if t.active then
+                        0x1C1C1C
+
+                     else if t.lost then
+                        0xFF6B6B
+
+                     else if t.bell || t.activity then
+                        0xFFFFFF
+
+                     else
+                        0xBCBCBC
+                    )
+                ]
+
+        coloredTab t c =
+            let
+                fill =
+                    if t.active then
+                        c
+
+                    else
+                        mix c barBg
+
+                ink =
+                    Dialog.contrast fill
+
+                dot =
+                    max 5 (ch // 3)
+
+                dotX =
+                    t.x + t.w - cw // 2 - dot // 2
+
+                dotY =
+                    y + (ch - dot) // 2
+            in
+            Bytes.flatten
+                [ shape t fill
+                , if t.active then
+                    SettingsGui.box
+                        { x =
+                            t.x
+                                + (if plain then
+                                    0
+
+                                   else
+                                    3
+                                  )
+                        , y =
+                            if plain then
+                                y
+
+                            else
+                                y + 1
+                        , w =
+                            t.w
+                                - (if plain then
+                                    0
+
+                                   else
+                                    6
+                                  )
+                        , h = max 2 (ch // 8)
+                        , r = 0
+                        , color = ink
+                        }
+
+                  else
+                    Bytes.empty
+                , text t ink
+                , if t.active then
+                    Bytes.empty
+
+                  else if t.bell then
+                    SettingsGui.framed { x = dotX, y = dotY, w = dot, h = dot, r = dot // 2, color = 0xD70000, border = 0xFFFFFF }
+
+                  else if t.activity then
+                    SettingsGui.box { x = dotX, y = dotY, w = dot, h = dot, r = dot // 2, color = ink }
+
+                  else
+                    Bytes.empty
+                ]
+    in
+    Bytes.flatten
+        ([ SettingsGui.box { x = 0, y = y, w = width, h = ch, r = 0, color = barBg } ]
+            ++ Array.map
+                (\t ->
+                    when t.color is
+                        Just c ->
+                            coloredTab t c
+
+                        Nothing ->
+                            meant Reason.NotSet plainTab t
+                )
+                tabs
+        )
+
+
+{-| A tab's color dimmed toward the bar's, for a tab not shown: three
+fifths the color. -}
+mix : Int -> Int -> Int
+mix color toward =
+    let
+        channel shift =
+            (3 * Bitwise.and 0xFF (Bitwise.shiftRightZfBy shift color) + 2 * Bitwise.and 0xFF (Bitwise.shiftRightZfBy shift toward)) // 5
+    in
+    Bitwise.or (Bitwise.shiftLeftBy 16 (channel 16)) (Bitwise.or (Bitwise.shiftLeftBy 8 (channel 8)) (channel 0))

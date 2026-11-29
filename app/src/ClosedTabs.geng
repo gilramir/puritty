@@ -1,0 +1,146 @@
+module ClosedTabs exposing (due, expire, keep, keepMs, newest, slots, take)
+
+{-| The closed tabs kept to open again (docs/tabs.md TB11): five slots,
+each a tab closed in the last ten minutes or nothing. A new one goes in a
+free slot, else in the oldest's place; the one opened again is the one
+closed last. Over any record with the time it closed, `at`, so that the
+slots can be tested without a tab (the code review's MB19, TB30). Every
+time is compared by `Clock`'s difference. -}
+
+import Array.Builder as Builder exposing (Builder)
+import Clock
+import Reason
+
+
+{-| How many closed tabs are kept. -}
+slots : Int
+slots =
+    5
+
+
+{-| How long a closed tab is kept. -}
+keepMs : Int
+keepMs =
+    10 * 60 * 1000
+
+
+{-| A closed tab kept: in a free slot, else in the oldest's place. -}
+keep : { r | at : Int } -> (taken kept : Builder (Maybe { r | at : Int })) -> Builder (Maybe { r | at : Int })
+keep c kept =
+    let
+        slot =
+            slotFor 0 { oldest = 0, oldestAt = -1 } kept
+    in
+    if slot < Builder.length kept then
+        Builder.set slot (Just c) kept
+
+    else
+        Builder.pushLast (Just c) kept
+
+
+{-| The slot a closed tab goes in: the first free one; one past the last
+while there are fewer than `slots`; else the oldest. -}
+slotFor : Int -> { oldest : Int, oldestAt : Int } -> Builder (Maybe { r | at : Int }) -> Int
+slotFor i best kept =
+    if i >= Builder.length kept then
+        if Builder.length kept < slots then
+            Builder.length kept
+
+        else
+            best.oldest
+
+    else
+        when Builder.get i kept |> Maybe.andThen identity |> Maybe.map .at is
+            Nothing ->
+                meant Reason.Gone i
+
+            Just at ->
+                slotFor (i + 1)
+                    (if best.oldestAt < 0 || Clock.since at best.oldestAt > 0 then
+                        { oldest = i, oldestAt = at }
+
+                     else
+                        best
+                    )
+                    kept
+
+
+{-| The slot of the tab closed last, if any. -}
+newest : Builder (Maybe { r | at : Int }) -> Maybe Int
+newest kept =
+    newestFrom 0 Nothing -1 kept
+
+
+newestFrom : Int -> Maybe Int -> Int -> Builder (Maybe { r | at : Int }) -> Maybe Int
+newestFrom i best bestAt kept =
+    if i >= Builder.length kept then
+        best
+
+    else
+        when Builder.get i kept |> Maybe.andThen identity |> Maybe.map .at is
+            Just at ->
+                if bestAt < 0 || Clock.since bestAt at > 0 then
+                    newestFrom (i + 1) (Just i) at kept
+
+                else
+                    newestFrom (i + 1) best bestAt kept
+
+            Nothing ->
+                meant Reason.Gone newestFrom (i + 1) best bestAt kept
+
+
+{-| The tab closed last taken out of its slot, and the slots without it. -}
+take : (taken kept : Builder (Maybe { r | at : Int })) -> { closed : Maybe { r | at : Int }, kept : Builder (Maybe { r | at : Int }) }
+take kept =
+    when newest kept is
+        Just slot ->
+            let
+                out =
+                    Builder.swap slot Nothing kept
+            in
+            { closed = out.old |> Maybe.andThen identity, kept = out.builder }
+
+        Nothing ->
+            meant Reason.NoMore { closed = Nothing, kept = kept }
+
+
+{-| When the oldest closed tab is let go, -1 for none. -}
+due : Builder (Maybe { r | at : Int }) -> Int
+due kept =
+    dueFrom 0 -1 kept
+
+
+dueFrom : Int -> Int -> Builder (Maybe { r | at : Int }) -> Int
+dueFrom i soonest kept =
+    if i >= Builder.length kept then
+        soonest
+
+    else
+        dueFrom (i + 1)
+            (when Builder.get i kept |> Maybe.andThen identity |> Maybe.map .at is
+                Just at ->
+                    Clock.soonest soonest (Clock.after at keepMs)
+
+                Nothing ->
+                    meant Reason.Gone soonest
+            )
+            kept
+
+
+{-| The closed tabs kept ten minutes by `ms` let go, their memory with
+them. -}
+expire : Int -> (taken kept : Builder (Maybe { r | at : Int })) -> Builder (Maybe { r | at : Int })
+expire ms kept =
+    expireFrom 0 ms kept
+
+
+expireFrom : Int -> Int -> (taken kept : Builder (Maybe { r | at : Int })) -> Builder (Maybe { r | at : Int })
+expireFrom i ms kept =
+    if i >= Builder.length kept then
+        kept
+
+    else if (Builder.get i kept |> Maybe.andThen identity |> Maybe.map (\c -> Clock.reached (Clock.after c.at keepMs) ms)) == Just True then
+        expireFrom (i + 1) ms (Builder.set i Nothing kept)
+
+    else
+        expireFrom (i + 1) ms kept

@@ -1038,3 +1038,42 @@ once beforehand now (`tmuxOn`).
 fields to reset; `freshTab` is a record literal, so a new field of
 `Tab` cannot be left out of it. The modules MA12 and MB19 name come
 next, each over the fields it reads.
+
+## TB29 · The tab bar is a module, `TabBar` (2026-11-28)
+
+The code review's MB19, the first of its splits. What a tab is called
+(`label`, `shortTitle`), where each sits in the bar (`place`), how the bar
+is drawn (`paint`, `mix`) and which tab a press lands on (`at`) are
+`app/src/TabBar.geng`, pure over the tabs' marks and the cell's size. Main
+keeps `barTabs`, which reads the model: the order, the shown tab's
+session, the hidden tabs' labels, each tab's color. Nothing drawn changes;
+the code is moved, and the hit test, which Main wrote inline in
+`barPress`, is the module's `at`.
+
+`label` takes any record with `name`, `host` and `bell`, so a `TabInfo`
+is handed in as it is. Five app tests hold the rules a tab's name follows
+(given name, host's, title cut to a Windows program's name and to 24
+characters, "shell", "! " once it rang), where two tabs sit and that a
+press in the two pixels between lands on neither, and `mix`.
+
+## TB30 · The closed tabs' slots are a module, `ClosedTabs` (2026-11-28)
+
+MB19's second split. TB11's five slots, each a tab closed in the last ten
+minutes or nothing, are `app/src/ClosedTabs.geng`: `keep` (a free slot,
+else the oldest's), `take` (the one closed last, its slot freed), `due`
+and `expire` (ten minutes after each closed). The module is generic over
+any record with the time it closed, `at`, so `Main`'s `Closed`, which
+holds the whole `Tab`, goes in as it is, and the tests use a name and a
+time. Main's `keepClosed`, `closedWaiting`, `closedDue`, `expireClosed`
+and `reopenTab` are one line each over `m.closedTabs`, where they walked
+the slots themselves.
+
+A `taken` mark is refused on a record of a type parameter: what generic
+code does with a value written in place is worked out from its body, so
+`keep`'s closed tab is unmarked and its slots are `taken`.
+
+Five app tests: a sixth closed tab takes the oldest's place; the one
+opened again is the one closed last and its slot is used next; none
+closed is none due; a tab is let go at ten minutes and not a millisecond
+before; and the oldest is found by `Clock`'s difference across the
+clock's start over, where `<` would pick the wrong one.

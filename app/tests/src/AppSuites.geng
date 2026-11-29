@@ -9,11 +9,13 @@ window, the hosts, the words, chords, restoring, diagnostics, search and
 in that build, so a test of a platform's default reads it from there.
 -}
 
+import Array.Builder as Builder
 import Bytes
 import Cells
 import Chord
 import ClipQueue
 import Clock
+import ClosedTabs
 import Config
 import Diag
 import Dialog
@@ -39,6 +41,7 @@ import Screen
 import Search
 import SettingsGui
 import SettingsWindow
+import TabBar
 import TabOrder
 import Task exposing (Task)
 import Test.Runner.UnitNode as U
@@ -53,7 +56,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2416,6 +2419,110 @@ cells =
           }
         , { name = "nothing past the first character that does not fit, even one that would"
           , test = \_ -> Expect.equal "a" (Cells.take 2 "a\u{D55C}b")
+          }
+        ]
+
+
+{-| The tab bar's labels, places and hit test, out of Main (review MB19,
+docs/tabs.md TB29). Text is measured by the function handed in. -}
+tabBar : U.Suite
+tabBar =
+    let
+        mark id text =
+            { id = id, label = text, active = False, bell = False, activity = False, lost = False, color = Nothing }
+
+        placed =
+            -- five pixels a character, as the stub's text at size 10
+            TabBar.place (\shown -> 5 * String.count shown) 8 [ mark 1 "ab", mark 2 "abcd" ]
+
+        none =
+            { name = "", host = Nothing, bell = False }
+    in
+    run "TabBar"
+        [ { name = "a tab is its name, else its host's, else its program's title cut to the program, else shell, with ! once it rang"
+          , test =
+                \_ ->
+                    Expect.equal [ "work", "web", "cmd - ping -n 3 ::1", "vim", "shell", "! shell" ]
+                        [ TabBar.label { none | name = "work", host = Just (Config.host "web" "web.example") } "vim"
+                        , TabBar.label { none | host = Just (Config.host "web" "web.example") } "vim"
+                        , TabBar.label none "C:\\WINDOWS\\system32\\cmd.exe - ping -n 3 ::1"
+                        , TabBar.label none "vim"
+                        , TabBar.label none ""
+                        , TabBar.label { none | bell = True } ""
+                        ]
+          }
+        , { name = "a title is cut to 24 characters, and one with a backslash but no .exe is kept"
+          , test = \_ -> Expect.equal [ String.repeat 24 "x", "a\\b - c" ] [ TabBar.label none (String.repeat 30 "x"), TabBar.shortTitle "a\\b - c" ]
+          }
+        , { name = "tabs are placed two pixels apart from 2, each its text and a cell either side"
+          , test = \_ -> Expect.equal [ { x = 2, w = 26 }, { x = 30, w = 36 } ] (Array.map (\t -> { x = t.x, w = t.w }) placed)
+          }
+        , { name = "a press lands on the tab under it, and on none in the gap between two"
+          , test = \_ -> Expect.equal [ Just 1, Just 1, Nothing, Just 2, Nothing ] (Array.map (\x -> TabBar.at x placed |> Maybe.map .id) [ 2, 27, 29, 30, 66 ])
+          }
+        , { name = "a tab not shown is three fifths its color and two the bar's"
+          , test = \_ -> Expect.equal [ 0x990000, 0x0F0F0F ] [ TabBar.mix 0xFF0000 0, TabBar.mix 0 0x262626 ]
+          }
+        ]
+
+
+{-| The closed tabs' slots, out of Main (review MB19, docs/tabs.md TB30),
+over records that carry only a name and the time they closed. -}
+closedTabs : U.Suite
+closedTabs =
+    let
+        closed name at =
+            { name = name, at = at }
+
+        kept closings =
+            Array.foldl (\c b -> ClosedTabs.keep c b) (Builder.empty ClosedTabs.slots) closings
+
+        names b =
+            Builder.toArray b
+                |> Array.map (Maybe.map .name >> Maybe.withDefault "-")
+
+        noneClosed : Array { name : String, at : Int }
+        noneClosed =
+            []
+    in
+    run "ClosedTabs"
+        [ { name = "five are kept, and a sixth takes the oldest's place"
+          , test = \_ -> Expect.equal [ "f", "b", "c", "d", "e" ] (names (kept [ closed "a" 10, closed "b" 20, closed "c" 30, closed "d" 40, closed "e" 50, closed "f" 60 ]))
+          }
+        , { name = "the one opened again is the one closed last, and its slot is free for the next"
+          , test =
+                \_ ->
+                    let
+                        three =
+                            [ closed "a" 10, closed "b" 30, closed "c" 20 ]
+
+                        out =
+                            ClosedTabs.take (kept three)
+
+                        again =
+                            ClosedTabs.take (kept three)
+                    in
+                    Expect.equal { closed = Just "b", left = [ "a", "-", "c" ], next = [ "a", "d", "c" ] }
+                        { closed = Maybe.map .name out.closed, left = names out.kept, next = names (ClosedTabs.keep (closed "d" 40) again.kept) }
+          }
+        , { name = "none closed: nothing to open, none due"
+          , test = \_ -> Expect.equal { closed = Nothing, due = -1 } { closed = ClosedTabs.take (kept noneClosed) |> .closed |> Maybe.map .name, due = ClosedTabs.due (kept noneClosed) }
+          }
+        , { name = "the first due is ten minutes after the oldest, and a tab is let go then, not before"
+          , test =
+                \_ ->
+                    let
+                        two =
+                            [ closed "a" 1000, closed "b" 5000 ]
+                    in
+                    Expect.equal { due = 601000, before = [ "a", "b" ], at = [ "-", "b" ] }
+                        { due = ClosedTabs.due (kept two), before = names (ClosedTabs.expire 600999 (kept two)), at = names (ClosedTabs.expire 601000 (kept two)) }
+          }
+        , { name = "the oldest is found by the clock's difference across its start over"
+          , test =
+                \_ ->
+                    -- "a" closed just before the clock starts over, the rest after
+                    Expect.equal [ "f", "b", "c", "d", "e" ] (names (kept [ closed "a" (Clock.period - 10), closed "b" 5, closed "c" 6, closed "d" 7, closed "e" 8, closed "f" 9 ]))
           }
         ]
 

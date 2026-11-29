@@ -48,6 +48,7 @@ import Bytes.Builder
 import Chord
 import ClipQueue
 import Clock
+import ClosedTabs
 import Config exposing (Config)
 import Console
 import Diag
@@ -98,6 +99,7 @@ import Ssh.Connection as Connection
 import Ssh.Session as Session
 import Ssh.Transfer as Transfer
 import SshAgents
+import TabBar
 import TabOrder
 import Task exposing (Task)
 import Text
@@ -1571,7 +1573,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , saving = { dir = restoring.dir, window = Nothing, written = "", at = -1 }
                      , byButton = False
                      , quietUntil = -1
-                     , closedTabs = Builder.empty closedSlots
+                     , closedTabs = Builder.empty ClosedTabs.slots
                      , diag = Diag.off
                      , logDir = logDir
                      , turnMs = t0
@@ -2334,7 +2336,7 @@ noticesShown m0 =
             Vt.takeNotices m0.session.term
 
         label =
-            tabLabel m0.session.info own.term.title
+            TabBar.label m0.session.info own.term.title
 
         titled tab ns =
             Array.map
@@ -2409,7 +2411,7 @@ noticesFrom i tabs acc =
                         Vt.takeNotices t.term
 
                     label =
-                        tabLabel t.info taken.term.title
+                        TabBar.label t.info taken.term.title
 
                     titled =
                         Array.map
@@ -5277,7 +5279,7 @@ sendingShown m =
 
                             else
                                 -- a tab not shown: which one it was
-                                "In the tab " ++ tabLabel m.session.info m.session.term.title ++ ": " ++ said
+                                "In the tab " ++ TabBar.label m.session.info m.session.term.title ++ ": " ++ said
                         , failed = not (Array.isEmpty s.failed && Array.isEmpty s.refused) || s.done == 0
                         , kept = False
                         }
@@ -9582,7 +9584,7 @@ labelsOf i m acc =
             m
             (when Builder.get i m.tabs |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, label = statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ tabLabel t.info t.term.title, bell = t.info.bell, activity = t.info.activity, lost = sessionLost t.ssh, color = tabColorOf m.config t.info } acc
+                    Array.pushLast { id = t.info.id, label = statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title, bell = t.info.bell, activity = t.info.activity, lost = sessionLost t.ssh, color = tabColorOf m.config t.info } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -10048,130 +10050,31 @@ reopenedNote cursorRow rows =
         ++ "\u{001B}[H"
 
 
--- CLOSED TABS (docs/tabs.md TB11)
-
-
-{-| How many closed tabs are kept, and for how long. -}
-closedSlots : Int
-closedSlots =
-    5
-
-
-closedKeepMs : Int
-closedKeepMs =
-    10 * 60 * 1000
+-- CLOSED TABS (docs/tabs.md TB11, TB30): the slots are `ClosedTabs`'s
 
 
 {-| A closed tab kept: in a free slot, else in the oldest's place. -}
 keepClosed : (taken c : Closed) -> (taken m : Model) -> Model
 keepClosed c m =
-    let
-        slot =
-            closedSlotFor 0 { at = -1, oldest = 0, oldestAt = -1 } m
-    in
-    if slot < Builder.length m.closedTabs then
-        { m | closedTabs = Builder.set slot (Just c) m.closedTabs }
-
-    else
-        { m | closedTabs = Builder.pushLast (Just c) m.closedTabs }
-
-
-{-| The slot a closed tab goes in: the first free one; one past the last
-while there are fewer than `closedSlots`; else the oldest. -}
-closedSlotFor : Int -> { at : Int, oldest : Int, oldestAt : Int } -> Model -> Int
-closedSlotFor i best m =
-    if i >= Builder.length m.closedTabs then
-        if Builder.length m.closedTabs < closedSlots then
-            Builder.length m.closedTabs
-
-        else
-            best.oldest
-
-    else
-        when Builder.get i m.closedTabs |> Maybe.andThen identity |> Maybe.map .at is
-            Nothing ->
-                meant Reason.Gone i
-
-            Just at ->
-                closedSlotFor (i + 1)
-                    (if best.oldestAt < 0 || Clock.since at best.oldestAt > 0 then
-                        { best | oldest = i, oldestAt = at }
-
-                     else
-                        best
-                    )
-                    m
-
-
-{-| The slot of the closed tab closed last, if any. -}
-newestClosed : Model -> Maybe Int
-newestClosed m =
-    newestFrom 0 Nothing -1 m
-
-
-newestFrom : Int -> Maybe Int -> Int -> Model -> Maybe Int
-newestFrom i best bestAt m =
-    if i >= Builder.length m.closedTabs then
-        best
-
-    else
-        when Builder.get i m.closedTabs |> Maybe.andThen identity |> Maybe.map .at is
-            Just at ->
-                if bestAt < 0 || Clock.since bestAt at > 0 then
-                    newestFrom (i + 1) (Just i) at m
-
-                else
-                    newestFrom (i + 1) best bestAt m
-
-            Nothing ->
-                meant Reason.Gone newestFrom (i + 1) best bestAt m
+    { m | closedTabs = ClosedTabs.keep c m.closedTabs }
 
 
 {-| Whether a closed tab waits to be opened again. -}
 closedWaiting : Model -> Bool
 closedWaiting m =
-    newestClosed m /= Nothing
+    ClosedTabs.newest m.closedTabs /= Nothing
 
 
 {-| When the oldest closed tab is let go, -1 for none. -}
 closedDue : Model -> Int
 closedDue m =
-    closedDueFrom 0 -1 m
-
-
-closedDueFrom : Int -> Int -> Model -> Int
-closedDueFrom i due m =
-    if i >= Builder.length m.closedTabs then
-        due
-
-    else
-        closedDueFrom (i + 1)
-            (when Builder.get i m.closedTabs |> Maybe.andThen identity |> Maybe.map .at is
-                Just at ->
-                    Clock.soonest due (Clock.after at closedKeepMs)
-
-                Nothing ->
-                    meant Reason.Gone due
-            )
-            m
+    ClosedTabs.due m.closedTabs
 
 
 {-| The closed tabs kept ten minutes let go, their memory with them. -}
 expireClosed : Int -> (taken m : Model) -> Model
 expireClosed ms m =
-    expireFrom 0 ms m
-
-
-expireFrom : Int -> Int -> (taken m : Model) -> Model
-expireFrom i ms m =
-    if i >= Builder.length m.closedTabs then
-        m
-
-    else if (Builder.get i m.closedTabs |> Maybe.andThen identity |> Maybe.map (\c -> Clock.reached (Clock.after c.at closedKeepMs) ms)) == Just True then
-        expireFrom (i + 1) ms { m | closedTabs = Builder.set i Nothing m.closedTabs }
-
-    else
-        expireFrom (i + 1) ms m
+    { m | closedTabs = ClosedTabs.expire ms m.closedTabs }
 
 
 {-| Ctrl+Alt+Shift+T, or the menu's Reopen closed tab: the tab closed last
@@ -10179,33 +10082,28 @@ opened again, shown, after the last; a local one in the directory its shell
 was in, else in the shown tab's; a host's, a new session to the host. -}
 reopenTab : (taken m : Model) -> Task Error Model
 reopenTab m =
-    when newestClosed m is
-        Just slot ->
+    let
+        out =
+            ClosedTabs.take m.closedTabs
+    in
+    when out.closed is
+        Just c ->
             let
-                out =
-                    Builder.swap slot Nothing m.closedTabs
+                name =
+                    c.tab.info.name
+
+                color =
+                    c.tab.info.color
+
+                directory =
+                    Maybe.map Just c.directory
             in
-            when out.old |> Maybe.andThen identity is
-                Just c ->
-                    let
-                        name =
-                            c.tab.info.name
-
-                        color =
-                            c.tab.info.color
-
-                        directory =
-                            Maybe.map Just c.directory
-                    in
-                    -- its bells were rung when it was open: counted as heard,
-                    -- so that it does not ring them again (TB17)
-                    openTabWith { directory = directory, name = name, color = color, kept = Just c } { m | closedTabs = out.builder, bellsHeard = m.bellsHeard + c.tab.term.bells }
-
-                Nothing ->
-                    meant Reason.NoMore (Task.succeed { m | closedTabs = out.builder })
+            -- its bells were rung when it was open: counted as heard,
+            -- so that it does not ring them again (TB17)
+            openTabWith { directory = directory, name = name, color = color, kept = Just c } { m | closedTabs = out.kept, bellsHeard = m.bellsHeard + c.tab.term.bells }
 
         Nothing ->
-            meant Reason.NoMore Task.succeed m
+            meant Reason.NoMore (Task.succeed { m | closedTabs = out.kept })
 
 
 {-| Every tab at `cols` by the window's rows, less the bar's while it shows,
@@ -10406,70 +10304,16 @@ sendingMark sending =
             meant Reason.NotOpen ""
 
 
-{-| What a tab shows: the name given it, else its host's, else its
-program's title, else "shell", with `! ` once it rang. -}
-tabLabel : TabInfo -> String -> String
-tabLabel info title =
-    let
-        base =
-            if info.name /= "" then
-                info.name
-
-            else
-                when info.host is
-                    Just h ->
-                        h.name
-
-                    Nothing ->
-                        meant Reason.NotSet
-                            if title /= "" then
-                                String.takeFirst 24 (shortTitle title)
-
-                            else
-                                "shell"
-    in
-    (if info.bell then
-        "! "
-
-     else
-        ""
-    )
-        ++ base
-
-
-{-| A title that begins with a Windows program's path, as `cmd.exe`'s does
-(`C:\WINDOWS\system32\cmd.exe`, and `... - ping -n 30 127.0.0.1` while a
-command runs), with the path cut to the program's name: `cmd`, `cmd - ping
--n 30 127.0.0.1`. Any other title as it is. -}
-shortTitle : String -> String
-shortTitle title =
-    let
-        parts =
-            String.split " - " title
-
-        first =
-            Array.getProven 0 parts
-
-        name =
-            lastPiece "\\" first
-    in
-    if String.contains "\\" first && String.endsWith ".exe" (String.toLower first) then
-        String.join " - " ([ String.dropLast 4 name ] ++ Array.dropFirst 1 parts)
-
-    else
-        title
-
-
 {-| The bar's tabs in its order, where each is in pixels, and how it is
 marked. -}
-barTabs : Model -> Array { id : Int, label : String, x : Int, w : Int, active : Bool, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int }
+barTabs : Model -> Array TabBar.Placed
 barTabs m =
     let
         cw =
             m.session.term.config.cellWidth
 
         size =
-            max 8 (m.session.term.config.cellHeight * 3 // 5)
+            TabBar.textSize m.session.term.config.cellHeight
 
         hidden =
             labelsOf 0 m []
@@ -10481,267 +10325,62 @@ barTabs m =
 
         one id =
             if id == m.session.info.id then
-                Just { id = id, label = lostMark (sessionLost m.session.ssh) (shownMark ++ sendingMark m.session.sending ++ tabLabel m.session.info m.session.term.title), active = True, bell = False, activity = False, lost = sessionLost m.session.ssh, color = tabColorOf m.config m.session.info }
+                Just { id = id, label = lostMark (sessionLost m.session.ssh) (shownMark ++ sendingMark m.session.sending ++ TabBar.label m.session.info m.session.term.title), active = True, bell = False, activity = False, lost = sessionLost m.session.ssh, color = tabColorOf m.config m.session.info }
 
             else
                 Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { id = id, label = lostMark f.value.lost f.value.label, active = False, bell = f.value.bell, activity = f.value.activity, lost = f.value.lost, color = f.value.color })
     in
-    Array.foldl
-        (\t acc ->
-            let
-                w =
-                    min 400 (Text.width size t.label) + 2 * cw
-            in
-            { x = acc.x + w + 2
-            , out = Array.pushLast { id = t.id, label = t.label, x = acc.x, w = w, active = t.active, bell = t.bell, activity = t.activity, lost = t.lost, color = t.color } acc.out
-            }
-        )
-        { x = 2, out = [] }
-        (Array.mapAndKeepJust one m.order)
-        |> .out
+    TabBar.place (Text.width size) cw (Array.mapAndKeepJust one m.order)
 
 
-{-| The bar's records (docs/tabs.md TB1): the window's last row, each tab as
-wide as its name, the shown one in puritty's amber, one that rang red, one
-that printed with its name lit. A tab with a color (TB9) is filled with
-it, the shown one at full strength with a line along its top, the others
-darker, and its marks are a dot at its end: red ringed in white for the
-bell, its text's color for output. -}
+{-| The bar's records (docs/tabs.md TB1), drawn by `TabBar.paint`. -}
 tabBar : Model -> Bytes
 tabBar m =
     if barRows m == 0 then
         Bytes.empty
 
     else
-        let
-            ch =
-                m.session.term.config.cellHeight
-
-            cw =
-                m.session.term.config.cellWidth
-
-            y =
-                m.session.term.rows * ch
-
-            width =
-                m.session.term.cols * cw
-
-            size =
-                max 8 (ch * 3 // 5)
-
-            -- puritty's look: rounded, the shown tab amber; the plain one
-            -- (`[tabs] look`): square, a line between, the shown tab light
-            plain =
-                m.config.tabsLook == "plain"
-
-            barBg =
-                if plain then
-                    0x303030
-
-                else
-                    0x262626
-
-            shape t fill =
-                SettingsGui.box
-                    { x = t.x
-                    , y =
-                        if plain then
-                            y
-
-                        else
-                            y + 1
-                    , w =
-                        if plain then
-                            t.w + 1
-
-                        else
-                            t.w
-                    , h =
-                        if plain then
-                            ch
-
-                        else
-                            ch - 2
-                    , r =
-                        if plain then
-                            0
-
-                        else
-                            4
-                    , color = fill
-                    }
-
-            label t color =
-                SettingsGui.text
-                    { x = t.x + cw
-                    , y = y + (ch + size) // 2 - 1
-                    , size = size
-                    , color = color
-                    , text = t.label
-                    }
-
-            plainTab t =
-                Bytes.flatten
-                    [ shape t
-                        (if t.active then
-                            if plain then
-                                0xD0D0D0
-
-                            else
-                                0xFFAF00
-
-                         else if t.bell then
-                            0xD70000
-
-                         else if plain then
-                            0x444444
-
-                         else
-                            0x3A3A3A
-                        )
-                    , label t
-                        (if t.active && t.lost then
-                            0x8B0000
-
-                         else if t.active then
-                            0x1C1C1C
-
-                         else if t.lost then
-                            0xFF6B6B
-
-                         else if t.bell || t.activity then
-                            0xFFFFFF
-
-                         else
-                            0xBCBCBC
-                        )
-                    ]
-
-            coloredTab t c =
-                let
-                    fill =
-                        if t.active then
-                            c
-
-                        else
-                            mix c barBg
-
-                    ink =
-                        Dialog.contrast fill
-
-                    dot =
-                        max 5 (ch // 3)
-
-                    dotX =
-                        t.x + t.w - cw // 2 - dot // 2
-
-                    dotY =
-                        y + (ch - dot) // 2
-                in
-                Bytes.flatten
-                    [ shape t fill
-                    , if t.active then
-                        SettingsGui.box
-                            { x =
-                                t.x
-                                    + (if plain then
-                                        0
-
-                                       else
-                                        3
-                                      )
-                            , y =
-                                if plain then
-                                    y
-
-                                else
-                                    y + 1
-                            , w =
-                                t.w
-                                    - (if plain then
-                                        0
-
-                                       else
-                                        6
-                                      )
-                            , h = max 2 (ch // 8)
-                            , r = 0
-                            , color = ink
-                            }
-
-                      else
-                        Bytes.empty
-                    , label t ink
-                    , if t.active then
-                        Bytes.empty
-
-                      else if t.bell then
-                        SettingsGui.framed { x = dotX, y = dotY, w = dot, h = dot, r = dot // 2, color = 0xD70000, border = 0xFFFFFF }
-
-                      else if t.activity then
-                        SettingsGui.box { x = dotX, y = dotY, w = dot, h = dot, r = dot // 2, color = ink }
-
-                      else
-                        Bytes.empty
-                    ]
-        in
-        Bytes.flatten
-            ([ SettingsGui.box { x = 0, y = y, w = width, h = ch, r = 0, color = barBg } ]
-                ++ Array.map
-                    (\t ->
-                        when t.color is
-                            Just c ->
-                                coloredTab t c
-
-                            Nothing ->
-                                meant Reason.NotSet plainTab t
-                    )
-                    (barTabs m)
-            )
-
-
-{-| A tab's color dimmed toward the bar's, for a tab not shown: three
-fifths the color. -}
-mix : Int -> Int -> Int
-mix color toward =
-    let
-        channel at =
-            (3 * Bitwise.and 0xFF (Bitwise.shiftRightZfBy at color) + 2 * Bitwise.and 0xFF (Bitwise.shiftRightZfBy at toward)) // 5
-    in
-    Bitwise.or (Bitwise.shiftLeftBy 16 (channel 16)) (Bitwise.or (Bitwise.shiftLeftBy 8 (channel 8)) (channel 0))
+        TabBar.paint
+            { cellWidth = m.session.term.config.cellWidth
+            , cellHeight = m.session.term.config.cellHeight
+            , cols = m.session.term.cols
+            , rows = m.session.term.rows
+            , plain = m.config.tabsLook == "plain"
+            }
+            (barTabs m)
 
 
 {-| A press on the bar: the tab under it shown, or with the middle button
 closed; a second press on the same tab within half a second renames it. -}
 barPress : Int -> Window.PointerEvent -> (taken m : Model) -> Task Error Model
 barPress ms p m =
-    when Array.findFirst (\t -> p.x >= t.x && p.x < t.x + t.w) (barTabs m) is
+    when TabBar.at p.x (barTabs m) is
         Just hit ->
             if p.button == 3 && m.config.tabsMiddleCloses then
                 -- shown first, so that a question is asked over its screen
-                askClose (showTab hit.value.id m)
+                askClose (showTab hit.id m)
 
-            else if p.button == 1 && hit.value.id == m.barClick.id && Clock.since m.barClick.at ms <= 500 then
+            else if p.button == 1 && hit.id == m.barClick.id && Clock.since m.barClick.at ms <= 500 then
                 let
                     shown =
-                        showTab hit.value.id m
+                        showTab hit.id m
                 in
                 Task.succeed (startRenaming { shown | barClick = { at = -1000, id = -1 } })
 
             else if p.button == 1 then
                 let
                     shown =
-                        showTab hit.value.id m
+                        showTab hit.id m
                 in
-                Task.succeed { shown | barClick = { at = ms, id = hit.value.id } }
+                Task.succeed { shown | barClick = { at = ms, id = hit.id } }
 
             else if p.button == 2 then
                 -- the right button: the menu, over the tab it was on, so
                 -- that its tab items are that tab's (TB9)
-                openMenu p (showTab hit.value.id m)
+                openMenu p (showTab hit.id m)
 
             else
-                Task.succeed (showTab hit.value.id m)
+                Task.succeed (showTab hit.id m)
 
         Nothing ->
             meant Reason.OutOfRange Task.succeed m
@@ -11352,7 +10991,7 @@ askCloseWindow m =
     else
         let
             shown =
-                { label = tabLabel m.session.info m.session.term.title, ssh = m.session.ssh, remote = m.session.remote }
+                { label = TabBar.label m.session.info m.session.term.title, ssh = m.session.ssh, remote = m.session.remote }
 
             all =
                 [ shown ] ++ busyCandidates 0 m []
@@ -11405,7 +11044,7 @@ busyCandidates i m acc =
             m
             (when Builder.get i m.tabs |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { label = tabLabel t.info t.term.title, ssh = t.ssh, remote = t.remote } acc
+                    Array.pushLast { label = TabBar.label t.info t.term.title, ssh = t.ssh, remote = t.remote } acc
 
                 Nothing ->
                     meant Reason.Gone acc
