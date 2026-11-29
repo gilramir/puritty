@@ -51,6 +51,7 @@ could not exercise here, it says `plausible`.
 - What: the mask is emptied, but dispositions other than `SIGPIPE` are inherited. Handlers reset on exec; `SIG_IGN` does not. The header comment (lines 53) says exactly this and no more.
 - Scenario: `nohup puritty &`, or a launcher/session manager that starts it with `SIGHUP`, `SIGINT` or `SIGQUIT` ignored: every shell in every tab, and every program those shells start, runs with that signal ignored. Closing a tab hangs the terminal up (`SIGHUP`), which the programs on it now ignore, so they are left running; with `SIGINT` ignored, Ctrl-C does nothing in non-interactive children. xterm and the other emulators reset all dispositions before exec for this reason.
 - Fix: fill the `setsigdefault` set with every signal (`sigfillset`; the kernel skips `SIGKILL`/`SIGSTOP`) for a `TERMINAL` child at least, and arguably for every child.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS50. Every signal is set back to its default in the child (`sigfillset`). A probe from a shell ignoring `SIGHUP`, `SIGINT` and `SIGQUIT`: the child's `SigIgn` was `7`, and is `0`.
 
 ### OS5 · `readFile` blocks the scheduler on a FIFO or device and reads without bound before it checks the size
 - Where: OS/Ext/linux/geng_os_file.c:105-130 (open at :107 without `O_NONBLOCK`; `if (used > INT32_MAX) return ... EFBIG` only at :127 after the loop); the same shape at OS/Ext/windows/geng_os_file.c:161-186
