@@ -1170,3 +1170,19 @@ upload writes its file at mode 0600, removes a day-old
 `puritty-paste.*` and keeps the user's own day-old file beside it, and
 run again refuses to replace the file and exits 1; a name with a `$`
 stays as it is.
+
+## TB35 · The frame's pacing and the cursor's blink are a module, `Frame` (2026-11-28)
+
+The last of MA12's small pure groups. `app/src/Frame.geng` holds `due`,
+when the next frame is drawn (none while nothing waits; a frame held by
+synchronized output, mode 2026, at its timeout; an urgent change at
+once; else a frame's time after the last), and `blinks`, whether the
+cursor blinks (only where it is seen, MA16). Each is over a record of what
+it reads, so Main's `frameAt` and `blinking` read the model into one and
+hand it in. `nextAt`'s eight nested `Clock.soonest` calls over nine
+times are `Clock.soonestOf` over an array of them.
+
+Five app tests: none, a frame's time and at once; a held frame waiting
+for its timeout, urgent or not; a frame due across the clock's start
+over; each of the seven things that stop a blink; `soonestOf` passing
+over the times that are none.

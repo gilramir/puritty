@@ -24,6 +24,7 @@ import Drop
 import Expect exposing (Expectation)
 import Explorer
 import FileSuite
+import Frame
 import HostCommand
 import Hosts
 import I18Next
@@ -59,7 +60,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2720,6 +2721,39 @@ hostCommand =
           }
         , { name = "a pasted path is in double quotes only when it has a space"
           , test = \_ -> Expect.equal [ "/tmp/a.png", "\"/tmp/my pics/a.png\"" ] [ HostCommand.pastedPath "/tmp/a.png", HostCommand.pastedPath "/tmp/my pics/a.png" ]
+          }
+        ]
+
+
+{-| When the next frame is due and whether the cursor blinks, out of Main
+(review MA12, docs/tabs.md TB35). -}
+frame : U.Suite
+frame =
+    let
+        idle =
+            { pending = -1, urgent = False, syncHeld = False, syncSince = -1, last = 1000, frameMs = 8, syncTimeoutMs = 150 }
+
+        shown =
+            { blinkMs = 500, focused = True, showCursor = True, blinkMode = True, back = 0, overlaid = False, ownScreen = False }
+    in
+    run "Frame"
+        [ { name = "nothing to draw is no frame; output is a frame's time after the last; an urgent change at once"
+          , test = \_ -> Expect.equal [ -1, 1008, 1000 ] [ Frame.due idle, Frame.due { idle | pending = 1003 }, Frame.due { idle | urgent = True } ]
+          }
+        , { name = "a frame held by synchronized output waits for its timeout, urgent or not"
+          , test = \_ -> Expect.equal [ 1150, 1150 ] [ Frame.due { idle | pending = 1003, syncHeld = True, syncSince = 1000 }, Frame.due { idle | urgent = True, syncHeld = True, syncSince = 1000 } ]
+          }
+        , { name = "a frame after the last one just before the clock starts over is due just after"
+          , test = \_ -> Expect.equal 3 (Frame.due { idle | pending = 0, last = Clock.period - 5 })
+          }
+        , { name = "the cursor blinks only where it is seen: focused, shown, asked, not scrolled back, under a box or the own screen"
+          , test =
+                \_ ->
+                    Expect.equal [ True, False, False, False, False, False, False ]
+                        [ Frame.blinks shown, Frame.blinks { shown | blinkMs = 0 }, Frame.blinks { shown | focused = False }, Frame.blinks { shown | blinkMode = False }, Frame.blinks { shown | back = 3 }, Frame.blinks { shown | overlaid = True }, Frame.blinks { shown | ownScreen = True } ]
+          }
+        , { name = "the soonest of several times passes over the ones that are none, and is none when all are"
+          , test = \_ -> Expect.equal [ 20, -1, Clock.period - 5 ] [ Clock.soonestOf [ -1, 30, 20, -1, 25 ], Clock.soonestOf [ -1, -1 ], Clock.soonestOf [ 4, Clock.period - 5, -1 ] ]
           }
         ]
 

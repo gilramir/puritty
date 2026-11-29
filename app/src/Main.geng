@@ -57,6 +57,7 @@ import Dict exposing (Dict)
 import Drop
 import FolderFile
 import Folders
+import Frame
 import HostCommand
 import Hosts
 import ImageFile
@@ -1683,51 +1684,53 @@ syncHeld t =
     Dict.get 2026 t.modes == Just True
 
 
+{-| Whether the cursor blinks (`Frame.blinks`). -}
 blinking : Model -> Bool
 blinking m =
-    m.config.blinkMs > 0
-        && m.focus.focused
-        && m.session.term.showCursor
-        && Dict.get 12 m.session.term.modes == Just True
-        -- and the cursor is on the screen: not scrolled back, not under a
-        -- box, not puritty's own ssh screen, where each blink would draw
-        -- every cell for a cursor no one sees (the code review's MA16)
-        && m.session.back == 0
-        && not m.overlaid
-        && not (ownScreenUp m)
+    Frame.blinks
+        { blinkMs = m.config.blinkMs
+        , focused = m.focus.focused
+        , showCursor = m.session.term.showCursor
+        , blinkMode = Dict.get 12 m.session.term.modes == Just True
+        , back = m.session.back
+        , overlaid = m.overlaid
+        , ownScreen = ownScreenUp m
+        }
 
 
-{-| When the next frame is due, or -1 for none waiting. -}
+{-| When the next frame is due, or -1 for none waiting (`Frame.due`). -}
 frameAt : Model -> Int
 frameAt m =
-    if m.pending < 0 && not m.urgent then
-        -1
-
-    else if syncHeld m.session.term && m.session.syncSince >= 0 then
-        Clock.after m.session.syncSince m.config.syncTimeoutMs
-
-    else if m.urgent then
-        m.last
-
-    else
-        Clock.after m.last m.config.frameMs
+    Frame.due
+        { pending = m.pending
+        , urgent = m.urgent
+        , syncHeld = syncHeld m.session.term
+        , syncSince = m.session.syncSince
+        , last = m.last
+        , frameMs = m.config.frameMs
+        , syncTimeoutMs = m.config.syncTimeoutMs
+        }
 
 
-{-| The time the timer branch waits for: the frame's, or the blink's. -}
+{-| The time the timer branch waits for: the soonest of the frame's, the
+blink's and every other kept time. -}
 nextAt : Model -> Int
 nextAt m =
-    let
-        f =
-            frameAt m
+    Clock.soonestOf
+        [ frameAt m
+        , if blinking m then
+            m.blinkAt
 
-        b =
-            if blinking m then
-                m.blinkAt
-
-            else
-                -1
-    in
-    Clock.soonest (Clock.soonest (Clock.soonest (Clock.soonest (Clock.soonest (Clock.soonest (Clock.soonest f b) m.settings.at) (TmuxMode.dueAt m.session.tmux)) m.saving.at) (closedDue m)) (Diag.due m.diag)) (Clock.soonest (noteDue m) (pickerDue m))
+          else
+            -1
+        , m.settings.at
+        , TmuxMode.dueAt m.session.tmux
+        , m.saving.at
+        , closedDue m
+        , Diag.due m.diag
+        , noteDue m
+        , pickerDue m
+        ]
 
 
 {-| What the program is sent, queued: keys, replies, focus reports, a

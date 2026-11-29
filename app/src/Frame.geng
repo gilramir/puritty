@@ -1,0 +1,71 @@
+module Frame exposing (Blink, Pacing, blinks, due)
+
+{-| When the window draws its next frame (docs/renderer.md, phase3 V48),
+and whether the cursor blinks: pure over what they read, so that the
+pacing can be tested without a window (the code review's MA12,
+docs/tabs.md TB35). `Main` reads the model into these records. Every time
+is a `Clock` time. -}
+
+import Clock
+
+
+{-| What a frame waits on: output not yet drawn since `pending` (-1 for
+none), a change that wants drawing at once (`urgent`), a program holding
+its frame with synchronized output (mode 2026) since `syncSince`, the
+last frame's time, and the two settings that pace it. -}
+type alias Pacing =
+    { pending : Int
+    , urgent : Bool
+    , syncHeld : Bool
+    , syncSince : Int
+    , last : Int
+    , frameMs : Int
+    , syncTimeoutMs : Int
+    }
+
+
+{-| When the next frame is due, or -1 for none waiting: none while nothing
+is to be drawn; a frame held by synchronized output once its timeout is
+past; an urgent change at once, as soon as the last frame's time; else
+one frame's time after the last. -}
+due : Pacing -> Int
+due p =
+    if p.pending < 0 && not p.urgent then
+        -1
+
+    else if p.syncHeld && p.syncSince >= 0 then
+        Clock.after p.syncSince p.syncTimeoutMs
+
+    else if p.urgent then
+        p.last
+
+    else
+        Clock.after p.last p.frameMs
+
+
+{-| What the blink reads: its setting, the focus, whether the cursor shows
+and the program asked it to blink (mode 12), and whether it is on the
+screen: not scrolled back, not under a box, not puritty's own screen. -}
+type alias Blink =
+    { blinkMs : Int
+    , focused : Bool
+    , showCursor : Bool
+    , blinkMode : Bool
+    , back : Int
+    , overlaid : Bool
+    , ownScreen : Bool
+    }
+
+
+{-| Whether the cursor blinks: a blink only where it can be seen, since
+each draws every cell for a cursor no one sees otherwise (the code
+review's MA16). -}
+blinks : Blink -> Bool
+blinks b =
+    b.blinkMs > 0
+        && b.focused
+        && b.showCursor
+        && b.blinkMode
+        && b.back == 0
+        && not b.overlaid
+        && not b.ownScreen

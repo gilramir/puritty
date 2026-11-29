@@ -260,8 +260,8 @@ SUITES = [
         # defined twice reported at the second's line; 685 since PS13: the
         # picker's copy, paste and pasted text; 688 since TB19: Cells; 693
         # since MB19: TabBar; 698: ClosedTabs; 705: Selecting; 710 since
-        # MA12: Menu; 715: HostCommand
-        715,
+        # MA12: Menu; 715: HostCommand; 720: Frame
+        720,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),
