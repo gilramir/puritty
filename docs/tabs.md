@@ -1099,3 +1099,29 @@ words back past the first word; a click and a made selection's text
 across two rows; kept after a write below it and lost after one over its
 row; the pointer's point clamped and counted back; the highlight from
 the earlier end whichever way the selection was made.
+
+## TB32 · puritty's own ssh screen is a module, `SshScreen` (2026-11-28)
+
+MB19's fourth split. `app/src/SshScreen.geng` holds the screen
+(docs/ssh-client.md SC23, SC29) and what goes with it: its notices
+(`noticed`, `endsSession`, `commandFailed`), its text made safe
+(`cleanText`), the question as a box (`dialog`, with PW8's "Remember")
+and the screen as a terminal (`asTerm`), and its keys. A key is what
+MB19 asked for: `key` answers a `Keyed` (an answer for the session, with
+the line said and the screen after it; the screen changed; connect
+again; close; nothing), and `Main.sshKey` does it: sends the answer,
+calls `reconnect`, closes the tab. The store's say on whether an answer
+may be remembered comes in as a function, `Remembered.offered` with the
+settings. Typing into the question (`edit`, `printable`) is one function
+for the keys and for a paste, which were two.
+
+Main keeps what touches the model and the world: `sshAsked` (it reads
+the store), `rememberChanges` (it writes it), `sshAnswered` and the
+reconnect, which starts a new tmux state and a restarted terminal.
+
+The module has no unit tests. `Ssh.Session` is `runtime = "os"`, and
+the app's suite runs on node too. The window gate `harness/sshwindow.py`
+drives the screen against a local sshd: 35 cases among them a changed
+key trusted once and in place of the old, a declined key, a passphrase
+typed, pasted and wrong then right, a reconnect, and a command that
+fails or is not found.

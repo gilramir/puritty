@@ -100,6 +100,7 @@ import Ssh.Connection as Connection
 import Ssh.Session as Session
 import Ssh.Transfer as Transfer
 import SshAgents
+import SshScreen
 import TabBar
 import TabOrder
 import Task exposing (Task)
@@ -312,7 +313,7 @@ type alias Tab =
     -- the built-in ssh client's session (docs/ssh-client.md SC18): what
     -- puritty's own screen shows until the session runs, a question it
     -- asks, how the session ended
-    , ssh : Maybe SshScreen
+    , ssh : Maybe SshScreen.Screen
     -- tmux control mode, when `tmux -CC` runs on the terminal
     -- (docs/tmux.md TM14)
     , tmux : TmuxMode.State
@@ -425,27 +426,6 @@ type alias Starter =
     { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path } -> Task String Backend
     , ssh : Config.Host -> Task String { remote : Backend, problems : Array String }
     , charset : Charset
-    }
-
-
-{-| puritty's own screen for an ssh session: the host, the command run
-there if one was given, what has happened,
-the question asked and what has been typed for it, whether the session
-runs, why it failed, and its exit status. A question that may be
-remembered says whether it is to be (`remember`, the box's checkbox) and
-whether a saved answer was refused; `tried` are the names answered from
-the store on this connection, `changes` what the store is to get once the
-session has logged in (`docs/saved-secrets.md` PW8). -}
-type alias SshScreen =
-    { host : String
-    , command : Maybe String
-    , lines : Array String
-    , asking : Maybe { ask : Session.Ask, typed : String, given : Array String, offer : Bool, remember : Bool, onCheck : Bool, refused : Bool }
-    , started : Bool
-    , failed : Maybe String
-    , exitStatus : Maybe Int
-    , tried : Array String
-    , changes : Array Remembered.Change
     }
 
 
@@ -1667,7 +1647,7 @@ finishTabs remote m =
         |> Task.andThen (\_ -> finishShown remote ending)
 
 
-finishShown : Backend -> { lost : Bool, closed : Bool, ssh : Maybe SshScreen } -> Task String {}
+finishShown : Backend -> { lost : Bool, closed : Bool, ssh : Maybe SshScreen.Screen } -> Task String {}
 finishShown remote m =
     if m.lost then
         remote.kill |> Task.andThen (\_ -> Task.fail "the window is lost")
@@ -2636,7 +2616,7 @@ race remote m0 =
                                                     feed remote chunk ms m |> Task.andThen (windowToo remote ms) |> Task.andThen (\next -> step remote ms next)
 
                                             Read (Notice told) ->
-                                                if endsSession told m.session.ssh then
+                                                if SshScreen.endsSession told m.session.ssh then
                                                     closeShown (sshNoticed told (logLine "ssh" (sshLine told) { m | turnMs = ms })) |> Task.andThen (\next -> step next.session.remote ms next)
 
                                                 else
@@ -4462,7 +4442,7 @@ sshTold told m =
             -- asked by the platform's own dialog where there is one, which
             -- nothing the server prints can pass for (docs/ssh-client.md
             -- SC28); else in puritty's box, by its keys
-            Window.warning { title = "puritty: " ++ cleanText k.host ++ "'s key has changed", text = String.join "\n" (changedLines k) ++ "\n\nYes: trust the new key, and put it in place of the old one.\nNo: trust it for this connection only.\nCancel: do not connect. If you did not expect the change, this is the safe choice." }
+            Window.warning { title = "puritty: " ++ SshScreen.cleanText k.host ++ "'s key has changed", text = String.join "\n" (SshScreen.changedLines k) ++ "\n\nYes: trust the new key, and put it in place of the old one.\nNo: trust it for this connection only.\nCancel: do not connect. If you did not expect the change, this is the safe choice." }
                 |> Task.andThen
                     (\got ->
                         let
@@ -6203,7 +6183,7 @@ sshAsked ask m =
         asked =
             sshNoticed (Session.Asking ask) m
     in
-    when { kept = Remembered.offered { available = SecretStore.available, setting = m.config.rememberSecrets } (questionOf ask), ssh = asked.session.ssh } is
+    when { kept = Remembered.offered { available = SecretStore.available, setting = m.config.rememberSecrets } (SshScreen.questionOf ask), ssh = asked.session.ssh } is
         { kept = Just k, ssh = Just screen0 } ->
             let
                 screen =
@@ -6235,7 +6215,7 @@ sshAsked ask m =
                                                 _ ->
                                                     Session.Give secret
                                     in
-                                    if Remembered.givenAlone (questionOf ask) then
+                                    if Remembered.givenAlone (SshScreen.questionOf ask) then
                                         sshAnswered asked.session.remote answer "the remembered one given, from Windows' Credential Manager" { screen | tried = Array.pushLast k.target screen.tried } asked
 
                                     else
@@ -6259,26 +6239,6 @@ sshAsked ask m =
 
         _ ->
             Task.succeed asked
-
-
-{-| A question of the session, as `Remembered` takes it. -}
-questionOf : Session.Ask -> Remembered.Question
-questionOf ask =
-    when ask is
-        Session.Password p ->
-            Remembered.Password { account = p.account, keyKnown = p.keyKnown }
-
-        Session.Passphrase p ->
-            Remembered.Passphrase { file = p.file }
-
-        Session.Responses r ->
-            Remembered.Responses { prompts = r.prompts, account = r.account, keyKnown = r.keyKnown }
-
-        Session.TrustHostKey _ ->
-            Remembered.NotSecret
-
-        Session.HostKeyChanged _ ->
-            Remembered.NotSecret
 
 
 {-| What the store is to get, now that the session has logged in: each
@@ -6342,22 +6302,8 @@ paneCell cell =
     { width = cell.width, height = cell.height, limit = imageLimit }
 
 
-{-| What a changed host key is said with, in the platform's dialog, the box
-and the screen alike (SC28). -}
-changedLines : { host : String, algorithm : String, fingerprint : String, lineNumbers : Array Int } -> Array String
-changedLines k =
-    [ "Its " ++ k.algorithm ++ " key is not the one known for it,"
-    , "which is on line " ++ String.join ", " (Array.map String.fromInt k.lineNumbers) ++ " of known_hosts."
-    , "Someone may be pretending to be the host, or the host was rebuilt."
-    , "The new key's fingerprint:"
-    , "    " ++ k.fingerprint
-    ]
-
-
-{-| A notice from the session, taken into the screen's state. A session
-that ended as it should is its callers' to close (`endsSession`), the tab
-and the window only with its last; one that failed or never started
-leaves the screen up to say why. -}
+{-| A notice from the session, taken into the shown tab's screen
+(`SshScreen.noticed`); a side channel's leaves the model as it is. -}
 sshNoticed : Session.Notice -> (taken m : Model) -> Model
 sshNoticed told m =
     when m.session.ssh is
@@ -6365,282 +6311,56 @@ sshNoticed told m =
             meant Reason.NotSet m
 
         Just screen ->
-            let
-                said line =
-                    { screen | lines = Array.takeLast 200 (Array.pushLast line screen.lines) }
-
-                updated =
-                    when told is
-                        Session.Status text ->
-                            said (cleanText text)
-
-                        Session.Banner text ->
-                            { screen | lines = Array.takeLast 200 (screen.lines ++ Array.map (\l -> "| " ++ cleanText l) (String.lines (String.trimRight text))) }
-
-                        Session.Asking ask ->
-                            { screen | asking = Just { ask = ask, typed = "", given = [], offer = False, remember = False, onCheck = False, refused = False } }
-
-                        Session.Started ->
-                            { screen | started = True }
-
-                        Session.Exited status ->
-                            { screen | exitStatus = Just status }
-
-                        Session.Failed why ->
-                            { screen | failed = Just (cleanText why) }
-
-                        Session.Ended ->
-                            if screen.started && screen.failed == Nothing && screen.exitStatus /= Nothing then
-                                -- a command that failed keeps its screen, with
-                                -- the last lines it wrote (SC29)
-                                { screen | failed = commandFailed screen |> Maybe.map (\why -> String.join "\n" (lastWritten 4 m.session.term ++ [ why ])) }
-
-                            else
-                                -- a session that ends without its shell's exit status
-                                -- dropped: its screen stays up to say so, with
-                                -- reconnect (TB8)
-                                { screen | failed = Just (Maybe.withDefault (meant Reason.FromOutside "the connection ended") screen.failed) }
-
-                        Session.Output _ ->
-                            screen
-
-                        Session.Side _ ->
-                            -- the side channels' own users read them
-                            screen
-            in
             when told is
                 Session.Side _ ->
+                    -- the side channels' own users read them
                     m
 
                 _ ->
+                    let
+                        updated =
+                            SshScreen.noticed told m.session.term screen
+                    in
                     { m | session = { m.session | ssh = Just updated }, urgent = True }
 
 
-{-| Whether a notice ends a session that went as it should, its shell's
-`exit`, which the server says with an exit status before the end: its tab
-then closes as a local tab's does when its program ends, and the window
-with its last tab, its exit status the window's (TB8). A session that
-failed, never started, dropped without an exit status, or whose command
-ended with a status other than 0 (`commandFailed`) keeps its screen
-and its tab, to reconnect. -}
-endsSession : Session.Notice -> Maybe SshScreen -> Bool
-endsSession told ssh =
-    when ssh is
-        Just screen ->
-            told == Session.Ended && screen.started && screen.failed == Nothing && screen.exitStatus /= Nothing && commandFailed screen == Nothing
-
-        Nothing ->
-            meant Reason.NotSet False
-
-
-{-| The last `n` lines a session's program left on its terminal, not
-blank, each cleaned of what could not be shown: the screen and a few rows
-of scrollback above it, which is where a command's last words are when it
-fails (SC29). -}
-lastWritten : Int -> Vt.Term -> Array String
-lastWritten n term =
-    let
-        top =
-            Vt.rowsPushed term
-    in
-    Vt.selectionText { row = max 0 (top - n), col = 0 } { row = top + 100000, col = 0 } term
-        |> String.lines
-        |> Array.map (\l -> cleanText (String.trimRight l))
-        |> Array.keepIf (\l -> String.trim l /= "")
-        |> Array.takeLast n
-
-
-{-| Why a session's command failed, when one was given and its exit status
-is not 0 (`docs/ssh-client.md` SC29): `tmux -CC attach` that finds no
-session, or a command its shell cannot find, said in the program's own
-words on the terminal behind. A login shell's status is its last
-command's, so a shell closes its window whatever its status. -}
-commandFailed : SshScreen -> Maybe String
-commandFailed screen =
-    when screen.command is
-        Just command ->
-            when screen.exitStatus is
-                Just status ->
-                    if status /= 0 then
-                        Just ("the command \"" ++ cleanText command ++ "\"\nended with status " ++ Session.statusText status)
-
-                    else
-                        Nothing
-
-                Nothing ->
-                    -- the session has not said its status
-                    meant Reason.NotYet Nothing
-
-        Nothing ->
-            -- a login shell, no command given
-            meant Reason.NotSet Nothing
-
-
-{-| Text from the server or the network made safe to show: control
-characters, escapes among them, as `?`. -}
-cleanText : String -> String
-cleanText text =
-    String.map
-        (\c ->
-            let
-                n =
-                    Char.toCode c
-            in
-            if n < 32 || n == 127 || (n >= 128 && n < 160) then
-                '?'
-
-            else
-                c
-        )
-        text
-
-
-{-| A key on puritty's own screen: the question's answer, or after a
-failure Enter to close and R to connect again; Escape declines a question,
-and before the session runs closes the window. -}
+{-| A key on puritty's own screen (`SshScreen.key`): the answer sent, the
+screen changed, the session connected again or its tab closed. -}
 sshKey : Backend -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken m : Model) -> Task Error Model
 sshKey remote k m =
-    let
-        enter =
-            k.sym == 0xFF0D || k.sym == 0xFF8D
-
-        escape =
-            k.sym == 0xFF1B
-
-        backspace =
-            k.sym == 0xFF08
-
-        tab =
-            k.sym == 0xFF09
-
-        letter =
-            String.toLower (Bytes.toStringLossy k.text)
-    in
     when m.session.ssh is
         Nothing ->
             meant Reason.NotSet Task.succeed m
 
         Just screen ->
-            when screen.asking is
-                Just asking ->
-                    let
-                        answered answer line model =
-                            sshAnswered remote answer line screen model
+            when SshScreen.key (Remembered.offered { available = SecretStore.available, setting = m.config.rememberSecrets }) k screen is
+                SshScreen.Answer a ->
+                    sshAnswered remote a.answer a.line a.screen m
 
-                        -- an answer the box offered to remember: what the
-                        -- store is to get at the login, by its checkbox
-                        answeredKeeping secret answer line model =
-                            when Remembered.offered { available = SecretStore.available, setting = model.config.rememberSecrets } (questionOf asking.ask) is
-                                Just name ->
-                                    if asking.offer then
-                                        sshAnswered remote answer line { screen | changes = Remembered.changesAt { kept = name, remember = asking.remember, refused = asking.refused, secret = secret } screen.changes } model
+                SshScreen.Changed changed ->
+                    Task.succeed { m | session = { m.session | ssh = Just changed }, urgent = True }
 
-                                    else
-                                        sshAnswered remote answer line screen model
+                SshScreen.Reconnect ->
+                    -- the new connection starts outside tmux: one attached
+                    -- with -CC when the old dropped never said %exit, and its
+                    -- state would take the new shell's output and send it the
+                    -- keys as tmux's commands (docs/tmux.md TM93); and none
+                    -- of the old session's modes kept, its screen left in
+                    -- place (docs/tabs.md TB19)
+                    remote.reconnect (ptySize m.session.term.cols m.session.term.rows m.session.term)
+                        |> Task.map
+                            (\_ -> { m | session = { m.session | ssh = Just (SshScreen.reconnecting screen), tmux = freshTmux m.config m.session.term screen.command, term = Vt.restarted m.session.term, back = 0, selection = Nothing }, urgent = True }
+                            )
 
-                                Nothing ->
-                                    meant Reason.NotSet sshAnswered remote answer line screen model
-                    in
-                    when asking.ask is
-                        Session.HostKeyChanged _ ->
-                            -- Enter does nothing: only a letter trusts it
-                            if letter == "a" then
-                                answered (Session.Trust { remember = True }) "the changed key is trusted, in place of the old one" m
+                SshScreen.Close ->
+                    closeShown m
 
-                            else if letter == "o" then
-                                answered (Session.Trust { remember = False }) "the changed key is trusted this once" m
-
-                            else if escape || letter == "n" then
-                                answered Session.Decline "the changed key is not trusted" m
-
-                            else
-                                Task.succeed m
-
-                        Session.TrustHostKey _ ->
-                            if letter == "a" then
-                                answered (Session.Trust { remember = True }) "the key is trusted and remembered" m
-
-                            else if letter == "o" then
-                                answered (Session.Trust { remember = False }) "the key is trusted this once" m
-
-                            else if escape || letter == "n" then
-                                answered Session.Decline "the key is not trusted" m
-
-                            else
-                                Task.succeed m
-
-                        Session.Responses r ->
-                            if escape then
-                                answered Session.Decline "the prompts are not answered" m
-
-                            else if tab && asking.offer then
-                                -- Tab moves between the field and the
-                                -- checkbox (PW10)
-                                Task.succeed { m | session = { m.session | ssh = Just { screen | asking = Just { asking | onCheck = not asking.onCheck } } }, urgent = True }
-
-                            else if asking.onCheck && k.sym == 0x20 then
-                                -- Space ticks the checkbox it is on
-                                Task.succeed { m | session = { m.session | ssh = Just { screen | asking = Just { asking | remember = not asking.remember } } }, urgent = True }
-
-                            else if enter then
-                                let
-                                    given =
-                                        Array.pushLast asking.typed asking.given
-                                in
-                                if Array.length given >= Array.length r.prompts then
-                                    answeredKeeping asking.typed (Session.GiveAll given) "answered" m
-
-                                else
-                                    Task.succeed { m | session = { m.session | ssh = Just { screen | asking = Just { asking | typed = "", given = given } } }, urgent = True }
-
-                            else
-                                Task.succeed (editTyped backspace k m)
-
-                        _ ->
-                            if escape then
-                                answered Session.Decline "not given" m
-
-                            else if enter then
-                                answeredKeeping asking.typed (Session.Give asking.typed) "given" m
-
-                            else if tab && asking.offer then
-                                -- Tab moves between the field and the
-                                -- checkbox (PW10)
-                                Task.succeed { m | session = { m.session | ssh = Just { screen | asking = Just { asking | onCheck = not asking.onCheck } } }, urgent = True }
-
-                            else if asking.onCheck && k.sym == 0x20 then
-                                -- Space ticks the checkbox it is on
-                                Task.succeed { m | session = { m.session | ssh = Just { screen | asking = Just { asking | remember = not asking.remember } } }, urgent = True }
-
-                            else
-                                Task.succeed (editTyped backspace k m)
-
-                Nothing ->
-                    meant Reason.NotOpen
-                        if screen.failed /= Nothing && letter == "r" then
-                            -- the new connection starts outside tmux: one
-                            -- attached with -CC when the old dropped never said
-                            -- %exit, and its state would take the new shell's
-                            -- output and send it the keys as tmux's commands
-                            -- (docs/tmux.md TM93); and none of the old
-                            -- session's modes kept, its screen left in place
-                            -- (docs/tabs.md TB19)
-                            remote.reconnect (ptySize m.session.term.cols m.session.term.rows m.session.term)
-                                |> Task.map
-                                    (\_ -> { m | session = { m.session | ssh = Just { screen | lines = [ "connecting again" ], failed = Nothing, started = False, exitStatus = Nothing, tried = [], changes = [] }, tmux = freshTmux m.config m.session.term screen.command, term = Vt.restarted m.session.term, back = 0, selection = Nothing }, urgent = True }
-                                    )
-
-                        else if (screen.failed /= Nothing && enter) || escape then
-                            -- this tab's session given up: the tab closed, and
-                            -- the window only with its last tab
-                            closeShown m
-
-                        else
-                            Task.succeed m
+                SshScreen.Ignored ->
+                    Task.succeed m
 
 
 {-| The question answered: the answer to the session, and a line said. -}
-sshAnswered : Backend -> Session.Answer -> String -> SshScreen -> (taken m : Model) -> Task Error Model
+sshAnswered : Backend -> Session.Answer -> String -> SshScreen.Screen -> (taken m : Model) -> Task Error Model
 sshAnswered remote answer line screen m =
     remote.answer answer
         |> Task.map
@@ -6648,331 +6368,20 @@ sshAnswered remote answer line screen m =
             )
 
 
-{-| A key typed into the question: a character added, or one taken off. -}
-editTyped : Bool -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken m : Model) -> Model
-editTyped backspace k m =
-    if backspace then
-        updateTyped (String.dropLast 1) m
-
-    else
-        sshTyped (Bytes.toStringLossy k.text) m
-
-
+{-| Text pasted into the question's field. -}
 sshTyped : String -> (taken m : Model) -> Model
 sshTyped text m =
-    updateTyped (\typed -> typed ++ String.fromArray (Array.keepIf (\c -> Char.toCode c >= 32 && Char.toCode c /= 127) (String.toArray text))) m
-
-
-updateTyped : (String -> String) -> (taken m : Model) -> Model
-updateTyped f m =
     when m.session.ssh is
         Just screen ->
-            when screen.asking is
-                Just asking ->
-                    if asking.onCheck then
-                        -- the checkbox has the keys: nothing typed
-                        m
-
-                    else
-                        { m | session = { m.session | ssh = Just { screen | asking = Just { asking | typed = f asking.typed } } }, urgent = True }
+            when SshScreen.edit (\typed -> typed ++ SshScreen.printable text) screen is
+                Just changed ->
+                    { m | session = { m.session | ssh = Just changed }, urgent = True }
 
                 Nothing ->
                     meant Reason.NotOpen m
 
         Nothing ->
             meant Reason.NotSet m
-
-
-{-| A question of the ssh session, or why it failed, as a box over the
-screen (docs/ssh-client.md SC23): what `ownTerm` writes on the screen
-without one. -}
-dialogOf : SshScreen -> Maybe Dialog.Dialog
-dialogOf screen =
-    questionDialog screen
-        |> Maybe.map
-            (\d ->
-                when screen.asking is
-                    Just asking ->
-                        remembering asking d
-
-                    Nothing ->
-                        meant Reason.NotOpen d
-            )
-
-
-{-| A question's box with "Remember" (`docs/saved-secrets.md` PW8, PW10),
-where the question may be remembered: its checkbox, which a click ticks,
-or Tab to it and Space, and a note when a remembered answer was
-refused. -}
-remembering : { ask : Session.Ask, typed : String, given : Array String, offer : Bool, remember : Bool, onCheck : Bool, refused : Bool } -> Dialog.Dialog -> Dialog.Dialog
-remembering asking d =
-    if asking.offer then
-        { d
-            | lines =
-                (if asking.refused then
-                    [ "The remembered one was refused." ]
-
-                 else if not (Remembered.givenAlone (questionOf asking.ask)) && asking.typed /= "" then
-                    [ "The host's key is not the one known, so the remembered one is filled in, and sent only if you press Enter." ]
-
-                 else
-                    []
-                )
-                    ++ d.lines
-            , check = Just { label = "Remember it in Windows' Credential Manager", checked = asking.remember, focused = asking.onCheck }
-        }
-
-    else
-        d
-
-
-questionDialog : SshScreen -> Maybe Dialog.Dialog
-questionDialog screen =
-    when screen.asking is
-        Just asking ->
-            when asking.ask is
-                Session.HostKeyChanged k ->
-                    Just
-                        { title = "THE KEY OF " ++ cleanText k.host ++ " HAS CHANGED"
-                        , lines = changedLines k
-                        , field = Nothing
-                        , swatches = []
-                        , check = Nothing
-                        , buttons = []
-                        , hint = "Esc: don't connect (safe)    O: trust once    A: trust, in place of the old key"
-                        }
-
-                Session.TrustHostKey k ->
-                    Just
-                        { title = "The host " ++ cleanText k.host ++ " is not known"
-                        , lines =
-                            [ "Its " ++ k.algorithm ++ " key's fingerprint:", "    " ++ k.fingerprint ]
-                                ++ (if Array.isEmpty k.knownTypes then
-                                        []
-
-                                    else
-                                        [ "It is known by its " ++ String.join ", " k.knownTypes ++ " key, not this one." ]
-                                   )
-                        , field = Nothing
-                        , swatches = []
-                        , check = Nothing
-                        , buttons = []
-                        , hint = "A: trust and remember    O: trust once    Esc: don't connect"
-                        }
-
-                Session.Password p ->
-                    Just { title = cleanText p.prompt, lines = [], field = Just { typed = asking.typed, hidden = True, caret = String.count asking.typed }, swatches = [], check = Nothing, hint = "Enter: log in    Esc: do not use a password", buttons = [] }
-
-                Session.Passphrase p ->
-                    let
-                        file =
-                            cleanText p.file
-
-                        -- the key's own name, after the last / or \
-                        name =
-                            lastPiece "\\" (lastPiece "/" file)
-                    in
-                    Just { title = "The passphrase for " ++ name, lines = [ file ], field = Just { typed = asking.typed, hidden = True, caret = String.count asking.typed }, swatches = [], check = Nothing, hint = "Enter: unlock the key    Esc: skip this key", buttons = [] }
-
-                Session.Responses r ->
-                    when Array.get (Array.length asking.given) r.prompts is
-                        Just prompt ->
-                            Just
-                                { title =
-                                    if r.name == "" then
-                                        "The server asks"
-
-                                    else
-                                        cleanText r.name
-                                , lines =
-                                    (if r.instruction == "" then
-                                        []
-
-                                     else
-                                        [ cleanText r.instruction ]
-                                    )
-                                        ++ [ cleanText prompt.text ]
-                                , field = Just { typed = asking.typed, hidden = not prompt.echo, caret = String.count asking.typed }
-                                , swatches = []
-                                , check = Nothing
-                                , buttons = []
-                                , hint = "Enter: answer    Esc: do not answer"
-                                }
-
-                        Nothing ->
-                            meant Reason.NoMore Nothing
-
-        Nothing ->
-            meant Reason.NotOpen
-                when screen.failed is
-                    Just why ->
-                        Just { title = "The session could not go on", lines = String.lines why, field = Nothing, swatches = [], check = Nothing, hint = "Enter: close    R: connect again", buttons = [] }
-
-                    Nothing ->
-                        meant Reason.NotOpen Nothing
-
-
-{-| The own screen as a terminal of the window's size: a heading, what has
-happened, then the question or the failure and the keys that answer it. -}
-ownTerm : Model -> Bool -> SshScreen -> Vt.Term
-ownTerm m boxed screen =
-    let
-        dim t =
-            "\u{001B}[2m" ++ t ++ "\u{001B}[0m"
-
-        bold t =
-            "\u{001B}[1m" ++ t ++ "\u{001B}[0m"
-
-        line t =
-            t ++ "\r\n"
-
-        -- what is typed shown as a bullet a character: stars are joined by
-        -- a font's ligatures, as Fira Code's `***` raises its middle one
-        -- (docs/ssh-client.md SC20), and no font joins bullets
-        hidden t =
-            String.repeat (String.count t) "•"
-
-        -- where the cursor goes back to once the screen is written: after
-        -- what is typed, where the next character will show (DECSC)
-        mark =
-            "\u{001B}7"
-
-        asked =
-            when screen.asking is
-                Just asking ->
-                    when asking.ask is
-                        Session.HostKeyChanged k ->
-                            [ line "", line (bold ("THE KEY OF " ++ cleanText k.host ++ " HAS CHANGED.")) ]
-                                ++ Array.map (\l -> line ("  " ++ l)) (changedLines k)
-                                ++ [ line "", line "  Esc: do not connect (the safe choice)    O: trust it this once    A: trust it, in place of the old key" ]
-
-                        Session.TrustHostKey k ->
-                            [ line ""
-                            , line (bold ("The host " ++ cleanText k.host ++ " is not known."))
-                            , line ("  Its " ++ k.algorithm ++ " key's fingerprint:")
-                            , line ("    " ++ k.fingerprint)
-                            , if Array.isEmpty k.knownTypes then
-                                ""
-
-                              else
-                                line ("  It is known by its " ++ String.join ", " k.knownTypes ++ " key, not this one.")
-                            , line ""
-                            , line "  A: trust it and remember it    O: trust it this once    Esc: do not connect"
-                            ]
-
-                        Session.Password p ->
-                            [ line "", line (bold (cleanText p.prompt ++ ": ") ++ hidden asking.typed ++ mark), line "", line (dim "  Enter: log in    Esc: do not use a password") ]
-
-                        Session.Passphrase p ->
-                            [ line "", line (bold ("The passphrase for " ++ cleanText p.file ++ ": ") ++ hidden asking.typed ++ mark), line "", line (dim "  Enter: unlock the key    Esc: do not use this key") ]
-
-                        Session.Responses r ->
-                            let
-                                current =
-                                    Array.get (Array.length asking.given) r.prompts
-
-                                shown =
-                                    when current is
-                                        Just prompt ->
-                                            line
-                                                (bold (cleanText prompt.text)
-                                                    ++ (if prompt.echo then
-                                                            asking.typed
-
-                                                        else
-                                                            hidden asking.typed
-                                                       )
-                                                    ++ mark
-                                                )
-
-                                        Nothing ->
-                                            meant Reason.NoMore ""
-                            in
-                            [ line ""
-                            , if r.name == "" then
-                                ""
-
-                              else
-                                line (bold ("The server asks: " ++ cleanText r.name))
-                            , if r.instruction == "" then
-                                ""
-
-                              else
-                                line (cleanText r.instruction)
-                            , shown
-                            , line ""
-                            , line (dim "  Enter: answer    Esc: do not answer")
-                            ]
-
-                Nothing ->
-                    meant Reason.NotOpen
-                        when screen.failed is
-                            Just why ->
-                                [ line "", line (bold "The session could not go on:") ] ++ Array.map (\l -> line ("  " ++ l)) (String.lines why) ++ [ line "", line "  Enter: close    R: connect again" ]
-
-                            Nothing ->
-                                meant Reason.NotOpen []
-
-        -- the cursor only where something is typed
-        typingAsked =
-            when screen.asking is
-                Just asking ->
-                    when asking.ask is
-                        Session.TrustHostKey _ ->
-                            False
-
-                        Session.HostKeyChanged _ ->
-                            False
-
-                        _ ->
-                            True
-
-                Nothing ->
-                    meant Reason.NotOpen False
-
-        -- a question in a box over the screen is not on it (SC23)
-        question =
-            if boxed then
-                []
-
-            else
-                asked
-
-        typing =
-            not boxed && typingAsked
-
-        text =
-            String.join ""
-                ([ "\u{001B}[2J\u{001B}[H"
-                 , if typing then
-                    "\u{001B}[?25h"
-
-                   else
-                    "\u{001B}[?25l"
-                 , line (bold ("puritty: ssh to " ++ cleanText screen.host))
-                 , line ""
-                 ]
-                    ++ Array.map (\l -> line (dim ("  " ++ l))) (Array.takeLast (max 1 (m.session.term.rows - 12)) screen.lines)
-                    ++ question
-                    -- the cursor back after what is typed (DECRC)
-                    ++ [ if typing then
-                            "\u{001B}8"
-
-                         else
-                            ""
-                       ]
-                )
-    in
-    Vt.new
-        { cols = m.session.term.cols
-        , rows = m.session.term.rows
-        , scrollbackBytes = 0
-        , pageRows = Vt.defaultPageRows
-        , checksums = False
-        , cellWidth = m.session.term.config.cellWidth
-        , cellHeight = m.session.term.config.cellHeight
-        }
-        |> Vt.feed (Bytes.fromString text)
 
 
 handleOne : Backend -> Int -> Array Window.Event -> Window.Event -> (taken m : Model) -> Task Error Model
@@ -8910,7 +8319,7 @@ draw ms m =
 
         shownBelow =
             if ownUp then
-                Maybe.andThen dialogOf m.session.ssh
+                Maybe.andThen SshScreen.dialog m.session.ssh
 
             else if tmuxOn then
                 -- a prompt of tmux's in puritty's look (docs/tmux.md TM25)
@@ -8940,7 +8349,7 @@ draw ms m =
 
         own =
             if ownUp then
-                Maybe.map (ownTerm m boxed) m.session.ssh
+                Maybe.map (SshScreen.asTerm (overlaySize m) boxed) m.session.ssh
 
             else
                 Nothing
@@ -10003,7 +9412,7 @@ behind id incoming ms m =
                         )
 
         Notice told ->
-            if endsSession told (sshOfTab id m) then
+            if SshScreen.endsSession told (sshOfTab id m) then
                 endTab id True m
 
             else
@@ -10021,7 +9430,7 @@ marksOf id m =
 
 
 {-| The ssh screen of the tab `id`, not shown. -}
-sshOfTab : Int -> Model -> Maybe SshScreen
+sshOfTab : Int -> Model -> Maybe SshScreen.Screen
 sshOfTab id m =
     slotOf id m
         |> Maybe.andThen (\slot -> Builder.get slot m.tabs)
@@ -10466,7 +9875,7 @@ askClose m =
     else
         when open is
             Just host ->
-                Task.succeed { m | closing = Just { id = id, why = "Its ssh session to " ++ cleanText host ++ " is open.", window = False }, urgent = True }
+                Task.succeed { m | closing = Just { id = id, why = "Its ssh session to " ++ SshScreen.cleanText host ++ " is open.", window = False }, urgent = True }
 
             Nothing ->
                 meant Reason.NotOpen
@@ -10490,7 +9899,7 @@ askClose m =
                                                                 "A program"
 
                                                              else
-                                                                cleanText name
+                                                                SshScreen.cleanText name
                                                             )
                                                                 ++ " is running in it."
                                                         , window = False
@@ -10594,7 +10003,7 @@ rememberPress p m =
                 Just asking ->
                     let
                         onIt =
-                            dialogOf screen
+                            SshScreen.dialog screen
                                 |> Maybe.map (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y })
                                 |> Maybe.withDefault (meant Reason.NotOpen False)
                     in
@@ -10792,7 +10201,7 @@ askCloseWindow m =
                 [ shown ] ++ busyCandidates 0 m []
         in
         Array.foldl
-            (\t acc -> acc |> Task.andThen (\soFar -> busyWhy t |> Task.map (\why -> soFar ++ Array.mapAndKeepJust identity [ Maybe.map (\w -> cleanText t.label ++ ": " ++ w) why ])))
+            (\t acc -> acc |> Task.andThen (\soFar -> busyWhy t |> Task.map (\why -> soFar ++ Array.mapAndKeepJust identity [ Maybe.map (\w -> SshScreen.cleanText t.label ++ ": " ++ w) why ])))
             (Task.succeed [])
             all
             |> Task.map
@@ -10829,7 +10238,7 @@ askCloseWindow m =
 
 
 {-| What each tab not shown needs for the window's question. -}
-busyCandidates : Int -> Model -> Array { label : String, ssh : Maybe SshScreen, remote : Backend } -> Array { label : String, ssh : Maybe SshScreen, remote : Backend }
+busyCandidates : Int -> Model -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend } -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend }
 busyCandidates i m acc =
     if i >= Builder.length m.tabs then
         acc
@@ -10849,12 +10258,12 @@ busyCandidates i m acc =
 {-| Why closing a tab would end something, or `Nothing` for an idle shell:
 an open ssh session, a program in front of the shell, or that puritty
 could not tell. -}
-busyWhy : { label : String, ssh : Maybe SshScreen, remote : Backend } -> Task x (Maybe String)
+busyWhy : { label : String, ssh : Maybe SshScreen.Screen, remote : Backend } -> Task x (Maybe String)
 busyWhy t =
     when t.ssh is
         Just screen ->
             if screen.started && screen.exitStatus == Nothing && screen.failed == Nothing then
-                Task.succeed (Just ("the ssh session to " ++ cleanText screen.host ++ " is open"))
+                Task.succeed (Just ("the ssh session to " ++ SshScreen.cleanText screen.host ++ " is open"))
 
             else
                 Task.succeed Nothing
@@ -10869,7 +10278,7 @@ busyWhy t =
                                     "a program"
 
                                  else
-                                    cleanText name
+                                    SshScreen.cleanText name
                                 )
                                     ++ " is running"
                             )
@@ -10880,7 +10289,7 @@ busyWhy t =
 {-| Whether a tab's ssh session failed or dropped: its tab stays, with the
 screen that says why and offers to reconnect, and the bar marks it (TB8,
 the survey's must-do 4). -}
-sessionLost : Maybe SshScreen -> Bool
+sessionLost : Maybe SshScreen.Screen -> Bool
 sessionLost ssh =
     when ssh is
         Just screen ->
