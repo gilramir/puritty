@@ -10,6 +10,7 @@ a file each writes, so a step is checked by more than a picture.
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -32,8 +33,13 @@ def main():
     ap.add_argument("--tabs", default="", help="a [tabs] table's lines, as bar = \"always\"")
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
+    # what the last run left: its pictures, its settings, and puritty's
+    # state folder (`.local/state`, its HOME being the work directory)
     for f in WORK.glob("*"):
-        f.unlink()
+        if f.is_dir() and not f.is_symlink():
+            shutil.rmtree(f)
+        else:
+            f.unlink()
     (WORK / "config.toml").write_text('[program]\ncommand = ["/bin/sh"]\n\n[window]\ncolumns = 80\nrows = 24\n'
                                        + (f"\n[tabs]\n{a.tabs.replace(chr(92) + 'n', chr(10))}\n" if a.tabs else ""))
     shot = WORK / "shot.ppm"
