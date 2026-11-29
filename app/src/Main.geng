@@ -51,6 +51,7 @@ import ClosedTabs
 import Config exposing (Config)
 import Console
 import Diag
+import DiagEvents exposing (eventLine, sshLine)
 import Dialog
 import Dict exposing (Dict)
 import Drop
@@ -249,12 +250,11 @@ type alias Model =
     , closedTabs : Builder (Maybe Closed)
     -- the diagnostic log (docs/diagnostics.md DG1): its lines waiting to
     -- be written, puritty's state folder (`Platform.stateFolder`), whose
-    -- `logs` its files go in, the time of the turn the lines are written
-    -- at, and the tab last said to be shown
+    -- `logs` its files go in, and the time of the turn the lines are
+    -- written at
     , diag : Diag.Log
     , stateDir : Maybe String
     , turnMs : Int
-    , loggedTab : Int
     -- whether this turn's race lists the shown tab's read last, as every
     -- other turn's does (docs/tabs.md TB22)
     , shownLast : Bool
@@ -709,7 +709,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , diag = Diag.off
                      , stateDir = stateDir
                      , turnMs = t0
-                     , loggedTab = -1
                      , shownLast = False
                      , clockStart = began - Int64.fromInt startAt
                      , recents = started.recents
@@ -1762,28 +1761,11 @@ step remote ms mIn =
     else
         let
             m =
-                if Diag.isOn m0.diag && m0.session.info.id /= m0.loggedTab then
-                    { m0
-                        | loggedTab = m0.session.info.id
-                        , diag =
-                            Diag.add ms
-                                "tab"
-                                ("shown: tab "
-                                    ++ String.fromInt m0.session.info.id
-                                    ++ " of "
-                                    ++ String.fromInt (tabCount m0)
-                                    ++ (if TmuxMode.isOn m0.session.tmux then
-                                            ", under tmux -CC"
-
-                                        else
-                                            ""
-                                       )
-                                )
-                                m0.diag
-                    }
-
-                else
-                    m0
+                let
+                    shownNow =
+                        { id = m0.session.info.id, count = tabCount m0, tmux = TmuxMode.isOn m0.session.tmux }
+                in
+                { m0 | diag = Diag.tabShown ms shownNow m0.diag }
 
             at =
                 frameAt m
@@ -1963,21 +1945,22 @@ applySettings new m =
 
 {-| `[debug] log` turned on, at the start or while the window runs: a
 file begun in the logs folder, the oldest beyond twenty removed; turned
-off: the last lines written and the log ended. -}
+off: the last lines written and the log ended (`Diag.turned`). -}
 logTurned : Bool -> (taken m : Model) -> Task Error Model
 logTurned was m =
-    if m.config.debugLog && not was && not (Diag.isOn m.diag) then
-        beginLog m
+    when Diag.turned { was = was, now = m.config.debugLog } m.diag is
+        Diag.Begin ->
+            beginLog m
 
-    else if was && not m.config.debugLog then
-        let
-            ended =
-                logLine "end" "the log was turned off" m
-        in
-        writeLog True ended |> Task.map (\next -> { next | diag = Diag.off })
+        Diag.End ->
+            let
+                ended =
+                    logLine "end" "the log was turned off" m
+            in
+            writeLog True ended |> Task.map (\next -> { next | diag = Diag.off })
 
-    else
-        Task.succeed m
+        Diag.Same ->
+            Task.succeed m
 
 
 beginLog : (taken m : Model) -> Task Error Model
@@ -2007,154 +1990,51 @@ beginLog m =
                             dayMs =
                                 ((Time.toHour t.zone t.posix * 60 + Time.toMinute t.zone t.posix) * 60 + Time.toSecond t.zone t.posix) * 1000 + Time.toMillis t.zone t.posix
 
-                            day =
-                                String.padLeft 4 '0' (String.fromInt (Time.toYear t.zone t.posix))
-                                    ++ "-"
-                                    ++ String.padLeft 2 '0' (String.fromInt (monthNumber (Time.toMonth t.zone t.posix)))
-                                    ++ "-"
-                                    ++ String.padLeft 2 '0' (String.fromInt (Time.toDay t.zone t.posix))
-
-                            stamp =
-                                String.replace ":" "" (String.takeFirst 8 (Diag.clock dayMs))
-
-                            name =
-                                "puritty-" ++ day ++ "_" ++ stamp ++ "-" ++ String.padLeft 3 '0' (String.fromInt (modBy 1000 m.turnMs)) ++ ".log"
+                            named =
+                                Diag.fileName { year = Time.toYear t.zone t.posix, month = Diag.monthNumber (Time.toMonth t.zone t.posix), day = Time.toDay t.zone t.posix, dayMs = dayMs, turnMs = m.turnMs }
 
                             path =
-                                dir ++ Platform.pathSeparator ++ name
+                                dir ++ Platform.pathSeparator ++ named.name
                         in
                         clock m.clockStart
                             |> Task.map
                                 (\ms ->
-                                    { m
-                                        | diag =
-                                            Diag.start path
-                                                { ms = ms, dayMs = dayMs }
-                                                ([ "puritty diagnostic log, begun " ++ day ++ " " ++ Diag.clock dayMs ++ " local time"
-                                                 , "file " ++ path
-                                                 , "nothing typed, pasted or shown is written: keys by name, pastes and output by size"
-                                                 ]
-                                                    ++ onlyLines m.config.debugOnly
-                                                    ++ header
-                                                )
-                                                |> Diag.keeping m.config.debugOnly
-                                        , loggedTab = m.session.info.id
-                                    }
+                                    { m | diag = Diag.begin { path = path, ms = ms, dayMs = dayMs, day = named.day, only = m.config.debugOnly, header = header, shownTab = m.session.info.id } }
                                 )
                     )
                 |> Task.andThen (writeLog True)
 
 
-{-| What a log that keeps only a program's questions says at its start
-(`[debug] only`, `docs/diagnostics.md` DG6). -}
-onlyLines : String -> Array String
-onlyLines only =
-    if only == "" then
-        []
-
-    else
-        [ if only == "app" then
-            "keeping only what programs ask the terminal, its answers, and the sequences it ignores"
-
-          else
-            "keeping only what programs ask the terminal, and its answers"
-        , "under tmux -CC, tmux answers its panes' questions itself, so they are not here"
-        ]
-
-
-monthNumber : Time.Month -> Int
-monthNumber month =
-    when month is
-        Time.Jan ->
-            1
-
-        Time.Feb ->
-            2
-
-        Time.Mar ->
-            3
-
-        Time.Apr ->
-            4
-
-        Time.May ->
-            5
-
-        Time.Jun ->
-            6
-
-        Time.Jul ->
-            7
-
-        Time.Aug ->
-            8
-
-        Time.Sep ->
-            9
-
-        Time.Oct ->
-            10
-
-        Time.Nov ->
-            11
-
-        Time.Dec ->
-            12
-
-
-{-| The logs folder's files beyond the newest nineteen removed, so that
-with the new one twenty are kept. Their names sort by time. -}
+{-| The logs folder's files beyond the newest nineteen removed
+(`Diag.pruned`), so that with the new one twenty are kept. -}
 pruneLogs : File.Permission -> Path.Path -> Task Error {}
 pruneLogs fs folder =
     Directory.list fs folder
-        |> Task.map
-            (\entries ->
-                entries
-                    |> Array.map .path
-                    |> Array.keepIf
-                        (\p ->
-                            let
-                                base =
-                                    Path.toString p
-                            in
-                            String.contains "puritty-" base && String.endsWith ".log" base
-                        )
-                    |> Array.sortBy Path.toString
-            )
+        |> Task.map (\entries -> Diag.pruned (Array.map (\e -> Path.toString e.path) entries))
         |> Task.andThen
-            (\logs ->
+            (\old ->
                 Array.foldl
-                    (\p acc -> acc |> Task.andThen (\_ -> File.remove fs p |> Task.onError (\_ -> Task.succeed {})))
+                    (\p acc -> acc |> Task.andThen (\_ -> File.remove fs (Path.fromString p) |> Task.onError (\_ -> Task.succeed {})))
                     (Task.succeed {})
-                    (Array.dropLast 19 logs)
+                    old
             )
         |> Task.onError (\_ -> Task.succeed {})
 
 
-{-| What the log says of the window as it begins. -}
+{-| What the log says of the window as it begins (`Diag.header`, then
+its state). -}
 logHeader : Model -> Array String
 logHeader m =
-    [ (embedderOf m.config).version
-        ++ " on "
-        ++ (if Platform.pathSeparator == "\\" then
-                "Windows"
-
-            else
-                "Linux"
-           )
-    , "window " ++ String.fromInt m.session.term.cols ++ "x" ++ String.fromInt m.windowRows ++ " cells, " ++ String.fromInt (tabCount m) ++ " tabs"
-    , "paste button "
-        ++ (if m.config.pasteButton == 2 then
-                "right"
-
-            else
-                "middle"
-           )
-        ++ ", tmux look "
-        ++ m.config.tmuxLook
-        ++ ", tmux tabs "
-        ++ m.config.tmuxTabs
-    ]
+    Diag.header
+        { version = (embedderOf m.config).version
+        , windows = Platform.pathSeparator == "\\"
+        , cols = m.session.term.cols
+        , rows = m.windowRows
+        , tabs = tabCount m
+        , pasteButton = m.config.pasteButton
+        , tmuxLook = m.config.tmuxLook
+        , tmuxTabs = m.config.tmuxTabs
+        }
         ++ windowState m
 
 
@@ -2162,23 +2042,6 @@ logHeader m =
 logLine : String -> String -> (taken m : Model) -> Model
 logLine tag text m =
     { m | diag = Diag.add m.turnMs tag text m.diag }
-
-
-{-| What the terminal heard of the program for the log (DG6): `probe`
-lines, a question and its answer, and `ignore` lines, a sequence the
-terminal does nothing with. -}
-logHeard : Array String -> (taken m : Model) -> Model
-logHeard heard m =
-    Array.foldl
-        (\line acc ->
-            if String.startsWith "probe " line then
-                logLine "probe" (String.dropFirst 6 line) acc
-
-            else
-                logLine "ignore" (String.dropFirst 8 line) acc
-        )
-        m
-        heard
 
 
 {-| The waiting lines appended to the file, when they are due or `now`
@@ -2238,287 +2101,50 @@ markLog m =
         withCount =
             { m | diag = counted.log }
 
-        n =
-            String.fromInt counted.number
-
         lines =
-            [ "==================== MARK " ++ n ++ " ====================" ]
-                ++ windowState withCount
-                ++ TmuxMode.diagnose withCount.session.tmux
-                ++ [ "==================== END OF MARK " ++ n ++ " =============" ]
+            Diag.mark counted.number (windowState withCount ++ TmuxMode.diagnose withCount.session.tmux)
     in
     writeLog True { withCount | diag = Diag.addAll withCount.turnMs "mark" lines withCount.diag }
 
 
-{-| The window's state for a mark: what decides where keys, pastes and the
-mouse go, and what waits. -}
+{-| The window's state for a mark (`Diag.windowState`): what decides
+where keys, pastes and the mouse go, and what waits. -}
 windowState : Model -> Array String
 windowState m =
     let
-        yes b =
-            if b then
-                "on"
-
-            else
-                "off"
-
         modes =
             m.session.term.modes
     in
-    [ "tab "
-        ++ String.fromInt m.session.info.id
-        ++ " shown of "
-        ++ String.fromInt (tabCount m)
-        ++ ", "
-        ++ (when m.session.info.hostName is
-                Just h ->
-                    "host " ++ h
-
-                Nothing ->
-                    meant Reason.NotSet "no host"
-           )
-    , "focus " ++ yes m.focus.focused ++ ", buttons held " ++ String.fromInt m.held ++ ", shift " ++ yes m.shiftHeld
-    , "paste asked "
-        ++ yes (m.toPaste /= Nothing)
-        ++ ", paste under way "
-        ++ (when m.session.pasting is
-                Just b ->
-                    "yes, "
-                        ++ (if b then
-                                "bracketed"
-
-                            else
-                                "plain"
-                           )
-
-                Nothing ->
-                    meant Reason.NotOpen "no"
-           )
-    , "waiting to be sent " ++ String.fromInt (Outbox.size m.session.out) ++ " bytes"
-    , "terminal: paste-brackets " ++ yes (Dict.get 2004 modes == Just True) ++ ", focus-reports " ++ yes (Dict.get 1004 modes == Just True) ++ ", mouse " ++ yes ((Vt.mouseModes m.session.term).tracking /= Mouse.none) ++ ", alt-screen " ++ yes m.session.term.alt ++ ", view scrolled back " ++ String.fromInt m.session.back
-    , "open: "
-        ++ (when Array.keepIf (\x -> x /= "")
-                [ if m.menu /= Nothing then
-                    "a menu"
-
-                  else
-                    ""
-                , if m.renaming /= Nothing then
-                    "the rename box"
-
-                  else
-                    ""
-                , if m.coloring /= Nothing then
-                    "the color box"
-
-                  else
-                    ""
-                , if m.closing /= Nothing then
-                    "the close question"
-
-                  else
-                    ""
-                , if m.pasteAsk /= Nothing then
-                    "the paste question"
-
-                  else
-                    ""
-                , if Maybe.isJust m.session.choosing then
-                    "the folder chooser"
-
-                  else
-                    ""
-                , if sendingAsks m then
-                    "the conflict question"
-
-                  else
-                    ""
-                , if Maybe.isJust m.dropAsk then
-                    "the question before dropped files are sent"
-
-                  else
-                    ""
-                , if m.startFailed /= Nothing then
-                    "the box saying a tab did not start"
-
-                  else
-                    ""
-                , if m.session.search /= Nothing then
-                    "the search bar"
-
-                  else
-                    ""
-                , if m.session.selection /= Nothing then
-                    "a selection"
-
-                  else
-                    ""
-                ] is
-                [] ->
-                    "nothing"
-
-                open ->
-                    String.join ", " open
-           )
-    , "ssh: "
-        ++ (when m.session.ssh is
-                Just screen ->
-                    "to "
-                        ++ screen.host
-                        ++ (if screen.started then
-                                ", started"
-
-                            else
-                                ", not started"
-                           )
-                        ++ (if screen.asking /= Nothing then
-                                ", asking a question"
-
-                            else
-                                ""
-                           )
-                        ++ (when screen.failed is
-                                Just why ->
-                                    ", failed: " ++ why
-
-                                Nothing ->
-                                    meant Reason.NotOpen ""
-                           )
-
-                Nothing ->
-                    meant Reason.NotSet "none"
-           )
-    ]
-
-
-{-| A window event as the log says it, `Nothing` for those it leaves out
-(the pointer's motions, a key's release, the preedit as it changes). -}
-eventLine : Window.Event -> Maybe { tag : String, text : String }
-eventLine ev =
-    when ev is
-        Window.Key k ->
-            Maybe.map (\t -> { tag = "key", text = t }) (Diag.key k)
-
-        Window.Pointer p ->
-            Maybe.map (\t -> { tag = "mouse", text = t }) (Diag.pointer p)
-
-        Window.Resized r ->
-            Just { tag = "window", text = "size " ++ String.fromInt r.cols ++ "x" ++ String.fromInt r.rows }
-
-        Window.Rescaled c ->
-            Just { tag = "window", text = "cell " ++ String.fromInt c.width ++ "x" ++ String.fromInt c.height ++ " (another monitor's scale)" }
-
-        Window.Focus on ->
-            Just
-                { tag = "window"
-                , text =
-                    if on then
-                        "focus in"
-
-                    else
-                        "focus out"
-                }
-
-        Window.Close ->
-            Just { tag = "window", text = "close asked" }
-
-        Window.Commit text ->
-            Just { tag = "ime", text = "commit " ++ String.fromInt (String.count (Bytes.toStringLossy text)) ++ " characters" }
-
-        Window.PreeditDone ->
-            Just { tag = "ime", text = "preedit done" }
-
-        Window.ImeReady ->
-            Just { tag = "ime", text = "ready" }
-
-        Window.SelectionLost _ ->
-            Just { tag = "select", text = "the selection was taken by another program" }
-
-        Window.Pasted more ->
-            Just
-                { tag = "paste"
-                , text =
-                    "text came"
-                        ++ (if more then
-                                ", more to come"
-
-                            else
-                                ""
-                           )
-                }
-
-        Window.MenuChosen c ->
-            Just { tag = "menu", text = "chosen: menu " ++ String.fromInt c.menu ++ " item " ++ String.fromInt c.index }
-
-        _ ->
-            Nothing
-
-
-{-| What the ssh session said, as the log says it. -}
-sshLine : Session.Notice -> String
-sshLine n =
-    when n is
-        Session.Status st ->
-            "status " ++ st
-
-        Session.Asking _ ->
-            "asks a question"
-
-        Session.Banner b ->
-            "banner, " ++ String.fromInt (String.count b) ++ " characters"
-
-        Session.Started ->
-            "the session started"
-
-        Session.Output b ->
-            "output " ++ String.fromInt (Bytes.length b) ++ " bytes"
-
-        Session.Exited code ->
-            "the program exited, status " ++ Session.statusText code
-
-        Session.Failed why ->
-            "failed: " ++ why
-
-        Session.Ended ->
-            "ended"
-
-        Session.Side side ->
-            "side channel " ++ String.fromInt side.ref ++ ": " ++ sideLine side.event
-
-
-{-| A side channel's event, as the log says it. -}
-sideLine : Connection.Event -> String
-sideLine e =
-    when e is
-        Connection.Started ->
-            "started"
-
-        Connection.Refused why ->
-            "refused: " ++ why
-
-        Connection.SubsystemRefused why ->
-            "subsystem refused: " ++ why
-
-        Connection.Output b ->
-            "output " ++ String.fromInt (Bytes.length b) ++ " bytes"
-
-        Connection.ErrorOutput b ->
-            "error output " ++ String.fromInt (Bytes.length b) ++ " bytes"
-
-        Connection.Exited code ->
-            "exited, status " ++ Session.statusText code
-
-        Connection.Killed k ->
-            "killed by " ++ k.signal
-
-        Connection.Ended ->
-            "ended"
-
-        Connection.KeepaliveUnanswered n ->
-            String.fromInt n ++ " keepalives unanswered"
-
-        Connection.Sent waiting ->
-            "sent; " ++ String.fromInt waiting ++ " bytes wait"
+    Diag.windowState
+        { tab = m.session.info.id
+        , tabs = tabCount m
+        , host = m.session.info.hostName
+        , focused = m.focus.focused
+        , held = m.held
+        , shift = m.shiftHeld
+        , pasteAsked = m.toPaste /= Nothing
+        , pasting = m.session.pasting
+        , waiting = Outbox.size m.session.out
+        , brackets = Dict.get 2004 modes == Just True
+        , focusReports = Dict.get 1004 modes == Just True
+        , mouse = (Vt.mouseModes m.session.term).tracking /= Mouse.none
+        , alt = m.session.term.alt
+        , back = m.session.back
+        , open =
+            { menu = m.menu /= Nothing
+            , renaming = m.renaming /= Nothing
+            , coloring = m.coloring /= Nothing
+            , closing = m.closing /= Nothing
+            , pasteAsk = m.pasteAsk /= Nothing
+            , choosing = Maybe.isJust m.session.choosing
+            , conflict = sendingAsks m
+            , dropAsk = Maybe.isJust m.dropAsk
+            , startFailed = m.startFailed /= Nothing
+            , search = m.session.search /= Nothing
+            , selection = m.session.selection /= Nothing
+            }
+        , ssh = Maybe.map (\s -> { host = s.host, started = s.started, asking = s.asking /= Nothing, failed = s.failed }) m.session.ssh
+        }
 
 
 {-| tmux commands written, each a line in the log (redacted, `Diag.command`). -}
@@ -3282,7 +2908,7 @@ fedTerm said decoder pushedBefore ms m =
                     m.pending
         }
         taken.replies
-        |> logHeard taken.heard
+        |> (\heardBy -> { heardBy | diag = Diag.heard heardBy.turnMs taken.heard heardBy.diag })
         |> (\done -> Array.foldl (\line acc -> logLine "image file" line acc) done said)
 
 

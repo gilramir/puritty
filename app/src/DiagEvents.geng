@@ -1,0 +1,143 @@
+module DiagEvents exposing (eventLine, sideLine, sshLine)
+
+{-| A window's events and an ssh session's notices as the diagnostic log
+says them (`docs/diagnostics.md`; the code review's MA12, `docs/tabs.md`
+TB40), out of `Main`. Apart from `Diag`, which is pure and tested on
+node, since these take the window's and ssh's types, which build only
+natively. -}
+
+import Bytes
+import Diag
+import Ssh.Connection as Connection
+import Ssh.Session as Session
+import Window
+
+
+{-| A window event as the log says it, `Nothing` for those it leaves out
+(the pointer's motions, a key's release, the preedit as it changes). -}
+eventLine : Window.Event -> Maybe { tag : String, text : String }
+eventLine ev =
+    when ev is
+        Window.Key k ->
+            Maybe.map (\t -> { tag = "key", text = t }) (Diag.key k)
+
+        Window.Pointer p ->
+            Maybe.map (\t -> { tag = "mouse", text = t }) (Diag.pointer p)
+
+        Window.Resized r ->
+            Just { tag = "window", text = "size " ++ String.fromInt r.cols ++ "x" ++ String.fromInt r.rows }
+
+        Window.Rescaled c ->
+            Just { tag = "window", text = "cell " ++ String.fromInt c.width ++ "x" ++ String.fromInt c.height ++ " (another monitor's scale)" }
+
+        Window.Focus on ->
+            Just
+                { tag = "window"
+                , text =
+                    if on then
+                        "focus in"
+
+                    else
+                        "focus out"
+                }
+
+        Window.Close ->
+            Just { tag = "window", text = "close asked" }
+
+        Window.Commit text ->
+            Just { tag = "ime", text = "commit " ++ String.fromInt (String.count (Bytes.toStringLossy text)) ++ " characters" }
+
+        Window.PreeditDone ->
+            Just { tag = "ime", text = "preedit done" }
+
+        Window.ImeReady ->
+            Just { tag = "ime", text = "ready" }
+
+        Window.SelectionLost _ ->
+            Just { tag = "select", text = "the selection was taken by another program" }
+
+        Window.Pasted more ->
+            Just
+                { tag = "paste"
+                , text =
+                    "text came"
+                        ++ (if more then
+                                ", more to come"
+
+                            else
+                                ""
+                           )
+                }
+
+        Window.MenuChosen c ->
+            Just { tag = "menu", text = "chosen: menu " ++ String.fromInt c.menu ++ " item " ++ String.fromInt c.index }
+
+        _ ->
+            Nothing
+
+
+{-| What the ssh session said, as the log says it. -}
+sshLine : Session.Notice -> String
+sshLine n =
+    when n is
+        Session.Status st ->
+            "status " ++ st
+
+        Session.Asking _ ->
+            "asks a question"
+
+        Session.Banner b ->
+            "banner, " ++ String.fromInt (String.count b) ++ " characters"
+
+        Session.Started ->
+            "the session started"
+
+        Session.Output b ->
+            "output " ++ String.fromInt (Bytes.length b) ++ " bytes"
+
+        Session.Exited code ->
+            "the program exited, status " ++ Session.statusText code
+
+        Session.Failed why ->
+            "failed: " ++ why
+
+        Session.Ended ->
+            "ended"
+
+        Session.Side side ->
+            "side channel " ++ String.fromInt side.ref ++ ": " ++ sideLine side.event
+
+
+{-| A side channel's event, as the log says it. -}
+sideLine : Connection.Event -> String
+sideLine e =
+    when e is
+        Connection.Started ->
+            "started"
+
+        Connection.Refused why ->
+            "refused: " ++ why
+
+        Connection.SubsystemRefused why ->
+            "subsystem refused: " ++ why
+
+        Connection.Output b ->
+            "output " ++ String.fromInt (Bytes.length b) ++ " bytes"
+
+        Connection.ErrorOutput b ->
+            "error output " ++ String.fromInt (Bytes.length b) ++ " bytes"
+
+        Connection.Exited code ->
+            "exited, status " ++ Session.statusText code
+
+        Connection.Killed k ->
+            "killed by " ++ k.signal
+
+        Connection.Ended ->
+            "ended"
+
+        Connection.KeepaliveUnanswered n ->
+            String.fromInt n ++ " keepalives unanswered"
+
+        Connection.Sent waiting ->
+            "sent; " ++ String.fromInt waiting ++ " bytes wait"

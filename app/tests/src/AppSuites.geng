@@ -51,6 +51,7 @@ import TabBar
 import TabOrder
 import Task exposing (Task)
 import Test.Runner.UnitNode as U
+import Time
 import TmuxTests
 import Toml
 import UInt8
@@ -2409,6 +2410,119 @@ diagnostics =
           }
         , { name = "a log keeping everything keeps every line"
           , test = \_ -> Expect.equal 3 (Array.length (Diag.start "x.log" { ms = 0, dayMs = 0 } [ "begun" ] |> Diag.add 0 "key" "Enter" |> Diag.add 0 "probe" "CSI c").lines)
+          }
+        , { name = "a log's file is named by its local date and time and the clock's last digits (review MA12)"
+          , test =
+                \_ ->
+                    Expect.equal [ { day = "2026-03-07", name = "puritty-2026-03-07_090502-042.log" }, { day = "0999-12-31", name = "puritty-0999-12-31_235959-999.log" } ]
+                        [ Diag.fileName { year = 2026, month = Diag.monthNumber Time.Mar, day = 7, dayMs = ((9 * 60 + 5) * 60 + 2) * 1000 + 300, turnMs = 1042 }
+                        , Diag.fileName { year = 999, month = Diag.monthNumber Time.Dec, day = 31, dayMs = 86399999, turnMs = 999 }
+                        ]
+          }
+        , { name = "a log begins saying when, where, what it never writes and what it keeps, then the header, and takes the tab shown as said"
+          , test =
+                \_ ->
+                    let
+                        begun =
+                            Diag.begin { path = "/s/logs/x.log", ms = 0, dayMs = 0, day = "2026-03-07", only = "probes", header = [ "header" ], shownTab = 3 }
+
+                        again =
+                            Diag.tabShown 10 { id = 3, count = 2, tmux = False } begun
+                    in
+                    Expect.equal
+                        { lines =
+                            [ "start  puritty diagnostic log, begun 2026-03-07 00:00:00.000 local time"
+                            , "start  file /s/logs/x.log"
+                            , "start  nothing typed, pasted or shown is written: keys by name, pastes and output by size"
+                            , "start  keeping only what programs ask the terminal, and its answers"
+                            , "start  under tmux -CC, tmux answers its panes' questions itself, so they are not here"
+                            , "start  header"
+                            ]
+                        , sameTab = 6
+                        }
+                        { lines = Array.map (String.dropFirst 20) begun.lines, sameTab = Array.length again.lines }
+          }
+        , { name = "a tab shown is said once for each change, with the tabs' count and tmux; nothing while the log is off"
+          , test =
+                \_ ->
+                    let
+                        log =
+                            Diag.start "x.log" { ms = 0, dayMs = 0 } []
+                                |> Diag.tabShown 0 { id = 1, count = 2, tmux = False }
+                                |> Diag.tabShown 0 { id = 1, count = 2, tmux = False }
+                                |> Diag.tabShown 0 { id = 2, count = 2, tmux = True }
+                    in
+                    Expect.equal { lines = [ "tab    shown: tab 1 of 2", "tab    shown: tab 2 of 2, under tmux -CC" ], off = 0 }
+                        { lines = Array.map (String.dropFirst 20) log.lines, off = Array.length (Diag.tabShown 0 { id = 1, count = 1, tmux = False } Diag.off).lines }
+          }
+        , { name = "turning the log: on begins a file unless one is being written; off ends it; else nothing"
+          , test =
+                \_ ->
+                    let
+                        logging =
+                            Diag.start "x.log" { ms = 0, dayMs = 0 } []
+                    in
+                    Expect.equal [ Diag.Begin, Diag.Same, Diag.End, Diag.Same, Diag.Same ]
+                        [ Diag.turned { was = False, now = True } Diag.off
+                        , Diag.turned { was = False, now = True } logging
+                        , Diag.turned { was = True, now = False } logging
+                        , Diag.turned { was = True, now = True } logging
+                        , Diag.turned { was = False, now = False } Diag.off
+                        ]
+          }
+        , { name = "what the terminal heard: probe lines and ignore lines, each under its tag"
+          , test =
+                \_ ->
+                    Expect.equal [ "probe  CSI c -> ESC[?62c", "ignore CSI 99 x" ]
+                        (Array.map (String.dropFirst 20) (Diag.heard 0 [ "probe CSI c -> ESC[?62c", "ignored CSI 99 x" ] (Diag.start "x.log" { ms = 0, dayMs = 0 } [])).lines)
+          }
+        , { name = "lines are written when some wait and are due, or at once when forced; none waiting, never"
+          , test =
+                \_ ->
+                    let
+                        waiting =
+                            Diag.add 0 "key" "Enter" (Diag.start "x.log" { ms = 1000, dayMs = 0 } [])
+
+                        none =
+                            (Diag.take 1000 waiting).log
+                    in
+                    Expect.equal [ False, True, True, False ] [ Diag.ready False 1249 waiting, Diag.ready False 1250 waiting, Diag.ready True 1001 waiting, Diag.ready True 5000 none ]
+          }
+        , { name = "a log begun removes puritty's logs beyond the newest nineteen, and nothing else in the folder"
+          , test =
+                \_ ->
+                    let
+                        logs =
+                            Array.map (\i -> "/s/logs/puritty-2026-01-" ++ String.padLeft 2 '0' (String.fromInt i) ++ "_000000-000.log") (Array.range 1 22)
+                    in
+                    Expect.equal [ "/s/logs/puritty-2026-01-01_000000-000.log", "/s/logs/puritty-2026-01-02_000000-000.log", "/s/logs/puritty-2026-01-03_000000-000.log" ]
+                        (Diag.pruned ([ "/s/logs/notes.txt", "/s/logs/other.log" ] ++ Array.reverse logs))
+          }
+        , { name = "the header and the window's state for a mark, framed by its number"
+          , test =
+                \_ ->
+                    let
+                        closed =
+                            { menu = False, renaming = False, coloring = False, closing = False, pasteAsk = False, choosing = False, conflict = False, dropAsk = False, startFailed = False, search = False, selection = False }
+
+                        state =
+                            Diag.windowState
+                                { tab = 2, tabs = 3, host = Just "box", focused = True, held = 0, shift = False, pasteAsked = False, pasting = Just True, waiting = 5, brackets = True, focusReports = False, mouse = False, alt = True, back = 4, open = { closed | menu = True, search = True }, ssh = Just { host = "box", started = True, asking = False, failed = Just "gone" } }
+                    in
+                    Expect.equal
+                        ([ "puritty 0.2.1 on Linux", "window 80x25 cells, 3 tabs", "paste button middle, tmux look own, tmux tabs top" ]
+                            ++ [ "==================== MARK 4 ===================="
+                               , "tab 2 shown of 3, host box"
+                               , "focus on, buttons held 0, shift off"
+                               , "paste asked off, paste under way yes, bracketed"
+                               , "waiting to be sent 5 bytes"
+                               , "terminal: paste-brackets on, focus-reports off, mouse off, alt-screen on, view scrolled back 4"
+                               , "open: a menu, the search bar"
+                               , "ssh: to box, started, failed: gone"
+                               , "==================== END OF MARK 4 ============="
+                               ]
+                        )
+                        (Diag.header { version = "puritty 0.2.1", windows = False, cols = 80, rows = 25, tabs = 3, pasteButton = 1, tmuxLook = "own", tmuxTabs = "top" } ++ Diag.mark 4 state)
           }
         ]
 

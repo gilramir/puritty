@@ -1307,3 +1307,33 @@ read `purittyVersion` out of `app/src/Main.geng` by a pattern, and TB36
 moved it to `Start.geng`: the Windows build had stopped since then
 (`docs/releasing.md` RL14). Both read `Start.geng`; the built
 `puritty.exe`'s version resource says 0.2.1 again.
+
+## TB40 · What the diagnostic log says of the window is `Diag`'s, and the events' lines are `DiagEvents` (2026-11-29)
+
+MA12's DiagLog. The log's part of the model was already a module, `Diag`,
+pure and tested; what was left in `Main` moves into it, so its
+sub-record is `diag : Diag.Log`, which takes in the tab it last said was
+shown (`loggedTab`): `Model` has 69 fields, from 70.
+
+- `Diag.turned` (`Begin`, `End`, `Same`, as `[debug] log` turns),
+  `fileName` (`puritty-YYYY-MM-DD_HHMMSS-mmm.log` and the day, from the
+  local date and time `Main` reads), `monthNumber`, `begin` (the first
+  lines, what `[debug] only` keeps, the header, the tab taken as said),
+  `header`, `windowState` over a summary record `Main` fills (what
+  MA12 asked for, where it read the whole model), `mark`, `tabShown`
+  (once for each change), `heard` (`probe` and `ignore` lines),
+  `ready` (lines due, or forced) and `pruned` (which of the folder's files
+  go: puritty's logs beyond the newest nineteen).
+- `DiagEvents`: `eventLine`, `sshLine`, `sideLine`, a window's events
+  and an ssh session's notices as lines. They take the window's and
+  ssh's types, which build only natively, so they are apart from `Diag`,
+  whose suite runs on node too.
+
+`Main` reads the clock, the date and the folder, and writes and removes
+the files. Eight app tests, 743. **Checked against the binary before**: a
+scratch script on Xvfb starts puritty with 22 old logs and a file of the
+user's in the logs folder, opens a tab, switches back and forth, types a
+command that asks DA1, and marks the log; the log is the same line for
+line from both binaries once the X server's times and how the shell's
+output was split into reads are taken out, and both leave the user's file
+and the newest nineteen old logs.

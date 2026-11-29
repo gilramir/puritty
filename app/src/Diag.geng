@@ -1,19 +1,31 @@
 module Diag exposing
     ( Log
+    , Turned(..)
     , add
     , addAll
+    , begin
     , clock
     , command
     , due
+    , fileName
+    , header
+    , heard
     , isOn
     , keeping
     , key
     , lines
+    , mark
+    , monthNumber
     , nextMark
     , off
     , pointer
+    , pruned
+    , ready
     , start
+    , tabShown
     , take
+    , turned
+    , windowState
     )
 
 {-| The diagnostic log (`docs/diagnostics.md` DG1): what a window did, a
@@ -31,7 +43,10 @@ count, a long quoted argument by its length. The log can then be read
 at work and its lines passed on.
 
 This module is pure: the lines wait in the `Log` until the loop appends
-them to the file (`take`), at most every quarter second.
+them to the file (`take`), at most every quarter second. What the log says
+of the window, its file's name and which old files go are here too (the
+code review's MA12, `docs/tabs.md` TB40); `Main` reads the window into the
+records they take, and writes and removes the files.
 
 -}
 
@@ -39,12 +54,14 @@ import Bitwise
 import Bytes exposing (Bytes)
 import Clock
 import Reason
+import Time
 
 
 {-| Where the lines go (`Nothing` while the log is off), the next line's
 number, the local time of day in milliseconds at `t0`, the time of the
-last line on the loop's clock, the lines not yet written, when they were last written, and the
-marks made. -}
+last line on the loop's clock, the lines not yet written, when they were
+last written, the marks made, what it keeps (`keeping`), and the tab it
+last said was shown, -1 none. -}
 type alias Log =
     { path : Maybe String
     , seq : Int
@@ -54,12 +71,13 @@ type alias Log =
     , writtenAt : Int
     , marks : Int
     , only : String
+    , shownTab : Int
     }
 
 
 off : Log
 off =
-    { path = Nothing, seq = 1, t0 = 0, dayMs = 0, lines = [], writtenAt = 0, marks = 0, only = "" }
+    { path = Nothing, seq = 1, t0 = 0, dayMs = 0, lines = [], writtenAt = 0, marks = 0, only = "", shownTab = -1 }
 
 
 {-| A log begun: its file, the loop's clock and the local time of day
@@ -560,3 +578,347 @@ lines text =
 
     else
         ends + 1
+
+
+{-| What becomes of the log as `[debug] log` is turned, given whether it
+was on and is: a file begun (unless one is already being written), the
+log ended, or nothing. -}
+type Turned
+    = Begin
+    | End
+    | Same
+
+
+turned : { was : Bool, now : Bool } -> Log -> Turned
+turned debug log =
+    if debug.now && not debug.was && not (isOn log) then
+        Begin
+
+    else if debug.was && not debug.now then
+        End
+
+    else
+        Same
+
+
+{-| A log's file's name, and its day as its first line says it, from the
+local date and time of day it begins at and the loop's clock, whose last
+digits keep two windows begun in one second apart:
+`puritty-YYYY-MM-DD_HHMMSS-mmm.log`. -}
+fileName : { year : Int, month : Int, day : Int, dayMs : Int, turnMs : Int } -> { day : String, name : String }
+fileName at =
+    let
+        day =
+            pad 4 at.year ++ "-" ++ pad 2 at.month ++ "-" ++ pad 2 at.day
+
+        stamp =
+            String.replace ":" "" (String.takeFirst 8 (clock at.dayMs))
+    in
+    { day = day, name = "puritty-" ++ day ++ "_" ++ stamp ++ "-" ++ pad 3 (modBy 1000 at.turnMs) ++ ".log" }
+
+
+monthNumber : Time.Month -> Int
+monthNumber month =
+    when month is
+        Time.Jan ->
+            1
+
+        Time.Feb ->
+            2
+
+        Time.Mar ->
+            3
+
+        Time.Apr ->
+            4
+
+        Time.May ->
+            5
+
+        Time.Jun ->
+            6
+
+        Time.Jul ->
+            7
+
+        Time.Aug ->
+            8
+
+        Time.Sep ->
+            9
+
+        Time.Oct ->
+            10
+
+        Time.Nov ->
+            11
+
+        Time.Dec ->
+            12
+
+
+{-| A log begun in its file, at the loop's clock and the local time of
+day, on a day: its first lines say when, where, what is never written and
+what it keeps (`[debug] only`, DG6), then the window's `header`; the tab
+shown is taken as said. -}
+begin : { path : String, ms : Int, dayMs : Int, day : String, only : String, header : Array String, shownTab : Int } -> Log
+begin b =
+    let
+        begun =
+            start b.path
+                { ms = b.ms, dayMs = b.dayMs }
+                ([ "puritty diagnostic log, begun " ++ b.day ++ " " ++ clock b.dayMs ++ " local time"
+                 , "file " ++ b.path
+                 , "nothing typed, pasted or shown is written: keys by name, pastes and output by size"
+                 ]
+                    ++ onlyLines b.only
+                    ++ b.header
+                )
+                |> keeping b.only
+    in
+    { begun | shownTab = b.shownTab }
+
+
+{-| What a log that keeps only a program's questions says at its start. -}
+onlyLines : String -> Array String
+onlyLines only =
+    if only == "" then
+        []
+
+    else
+        [ if only == "app" then
+            "keeping only what programs ask the terminal, its answers, and the sequences it ignores"
+
+          else
+            "keeping only what programs ask the terminal, and its answers"
+        , "under tmux -CC, tmux answers its panes' questions itself, so they are not here"
+        ]
+
+
+{-| What the log says of the window as it begins, before its state
+(`windowState`): the program and the system, the window's size, and the
+settings that decide where a paste and tmux's look go. -}
+header : { version : String, windows : Bool, cols : Int, rows : Int, tabs : Int, pasteButton : Int, tmuxLook : String, tmuxTabs : String } -> Array String
+header w =
+    [ w.version
+        ++ " on "
+        ++ (if w.windows then
+                "Windows"
+
+            else
+                "Linux"
+           )
+    , "window " ++ String.fromInt w.cols ++ "x" ++ String.fromInt w.rows ++ " cells, " ++ String.fromInt w.tabs ++ " tabs"
+    , "paste button "
+        ++ (if w.pasteButton == 2 then
+                "right"
+
+            else
+                "middle"
+           )
+        ++ ", tmux look "
+        ++ w.tmuxLook
+        ++ ", tmux tabs "
+        ++ w.tmuxTabs
+    ]
+
+
+{-| The window's state for a mark and the log's start: what decides where
+keys, pastes and the mouse go, and what waits. `open` is each box, bar
+and question that can be up. -}
+windowState :
+    { tab : Int
+    , tabs : Int
+    , host : Maybe String
+    , focused : Bool
+    , held : Int
+    , shift : Bool
+    , pasteAsked : Bool
+    , pasting : Maybe Bool
+    , waiting : Int
+    , brackets : Bool
+    , focusReports : Bool
+    , mouse : Bool
+    , alt : Bool
+    , back : Int
+    , open : { menu : Bool, renaming : Bool, coloring : Bool, closing : Bool, pasteAsk : Bool, choosing : Bool, conflict : Bool, dropAsk : Bool, startFailed : Bool, search : Bool, selection : Bool }
+    , ssh : Maybe { host : String, started : Bool, asking : Bool, failed : Maybe String }
+    }
+    -> Array String
+windowState w =
+    let
+        yes b =
+            if b then
+                "on"
+
+            else
+                "off"
+
+        ifOpen b name =
+            if b then
+                name
+
+            else
+                ""
+    in
+    [ "tab "
+        ++ String.fromInt w.tab
+        ++ " shown of "
+        ++ String.fromInt w.tabs
+        ++ ", "
+        ++ (when w.host is
+                Just h ->
+                    "host " ++ h
+
+                Nothing ->
+                    meant Reason.NotSet "no host"
+           )
+    , "focus " ++ yes w.focused ++ ", buttons held " ++ String.fromInt w.held ++ ", shift " ++ yes w.shift
+    , "paste asked "
+        ++ yes w.pasteAsked
+        ++ ", paste under way "
+        ++ (when w.pasting is
+                Just b ->
+                    "yes, "
+                        ++ (if b then
+                                "bracketed"
+
+                            else
+                                "plain"
+                           )
+
+                Nothing ->
+                    meant Reason.NotOpen "no"
+           )
+    , "waiting to be sent " ++ String.fromInt w.waiting ++ " bytes"
+    , "terminal: paste-brackets " ++ yes w.brackets ++ ", focus-reports " ++ yes w.focusReports ++ ", mouse " ++ yes w.mouse ++ ", alt-screen " ++ yes w.alt ++ ", view scrolled back " ++ String.fromInt w.back
+    , "open: "
+        ++ (when Array.keepIf (\x -> x /= "")
+                [ ifOpen w.open.menu "a menu"
+                , ifOpen w.open.renaming "the rename box"
+                , ifOpen w.open.coloring "the color box"
+                , ifOpen w.open.closing "the close question"
+                , ifOpen w.open.pasteAsk "the paste question"
+                , ifOpen w.open.choosing "the folder chooser"
+                , ifOpen w.open.conflict "the conflict question"
+                , ifOpen w.open.dropAsk "the question before dropped files are sent"
+                , ifOpen w.open.startFailed "the box saying a tab did not start"
+                , ifOpen w.open.search "the search bar"
+                , ifOpen w.open.selection "a selection"
+                ] is
+                [] ->
+                    "nothing"
+
+                open ->
+                    String.join ", " open
+           )
+    , "ssh: "
+        ++ (when w.ssh is
+                Just screen ->
+                    "to "
+                        ++ screen.host
+                        ++ (if screen.started then
+                                ", started"
+
+                            else
+                                ", not started"
+                           )
+                        ++ (if screen.asking then
+                                ", asking a question"
+
+                            else
+                                ""
+                           )
+                        ++ (when screen.failed is
+                                Just why ->
+                                    ", failed: " ++ why
+
+                                Nothing ->
+                                    meant Reason.NotOpen ""
+                           )
+
+                Nothing ->
+                    meant Reason.NotSet "none"
+           )
+    ]
+
+
+{-| A mark's lines (`[keys] mark_log`, the menu): its number, framing what
+it says of the window. -}
+mark : Int -> Array String -> Array String
+mark number said =
+    let
+        n =
+            String.fromInt number
+    in
+    [ "==================== MARK " ++ n ++ " ====================" ]
+        ++ said
+        ++ [ "==================== END OF MARK " ++ n ++ " =============" ]
+
+
+{-| A tab shown, said once for each change: its id, how many tabs there
+are, and whether it is under tmux -CC; nothing while the log is off or
+the tab is the one last said. -}
+tabShown : Int -> { id : Int, count : Int, tmux : Bool } -> Log -> Log
+tabShown ms tab log =
+    if isOn log && tab.id /= log.shownTab then
+        let
+            said =
+                add ms
+                    "tab"
+                    ("shown: tab "
+                        ++ String.fromInt tab.id
+                        ++ " of "
+                        ++ String.fromInt tab.count
+                        ++ (if tab.tmux then
+                                ", under tmux -CC"
+
+                            else
+                                ""
+                           )
+                    )
+                    log
+        in
+        { said | shownTab = tab.id }
+
+    else
+        log
+
+
+{-| What the terminal heard of the program (DG6), as it says it: `probe`
+lines, a question and its answer, and `ignore` lines, a sequence the
+terminal does nothing with. -}
+heard : Int -> Array String -> Log -> Log
+heard ms said log =
+    Array.foldl
+        (\line acc ->
+            if String.startsWith "probe " line then
+                add ms "probe" (String.dropFirst 6 line) acc
+
+            else
+                add ms "ignore" (String.dropFirst 8 line) acc
+        )
+        log
+        said
+
+
+{-| Whether the waiting lines are written at the loop's time: when some
+wait, and they are due or `force` says so. -}
+ready : Bool -> Int -> Log -> Bool
+ready force ms log =
+    let
+        dueAt =
+            due log
+    in
+    dueAt >= 0 && (force || Clock.reached dueAt ms)
+
+
+{-| Of the logs folder's files, the ones removed as a log begins: puritty's
+logs beyond the newest nineteen, so that with the new one twenty are kept.
+Their names sort by time. -}
+pruned : Array String -> Array String
+pruned files =
+    files
+        |> Array.keepIf (\f -> String.contains "puritty-" f && String.endsWith ".log" f)
+        |> Array.sortBy identity
+        |> Array.dropLast 19
