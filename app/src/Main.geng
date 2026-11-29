@@ -55,6 +55,7 @@ import DiagEvents exposing (eventLine, sshLine)
 import Dialog
 import Dict exposing (Dict)
 import Drop
+import Dropping
 import FolderFile
 import Folders
 import Frame
@@ -134,7 +135,7 @@ type alias Model =
     , urgent : Bool
     , blinkAt : Int
     , picture : PicturePaste.State
-    , dropGather : Array Bytes
+    , drops : Dropping.State
     , note : Maybe Note
     , uploads : Int
     , title : String
@@ -199,9 +200,6 @@ type alias Model =
     -- the recent connections the menus offer, read again when the window
     -- gains the focus (docs/settings-gui.md SG19)
     , recents : Array Recent
-    -- the folder picker's recent folders, and bookmarks of hosts the
-    -- settings have no table for (docs/sftp.md FT32)
-    , folders : Folders.Folders
     -- the computer's time zone, for the folder picker's times
     , zone : Time.Zone
     -- whether the last frame had a question's box over it, so that the
@@ -225,12 +223,6 @@ type alias Model =
     , renaming : Maybe { id : Int, typed : String }
     , coloring : Maybe Int
     , closing : Maybe { id : Int, why : String, window : Bool }
-    , dropAsk : Maybe { folder : Bytes, files : Array Bytes, tab : Int }
-    -- the folder picker's working model, on a pretend host (docs/sftp.md
-    -- FT32), and the places it keeps between openings
-    , picking : Maybe Picking
-    , pickerPlaces : Picker.Places
-    , pendingSend : Maybe { folder : Bytes, files : Array Bytes }
     -- why a new tab did not start, said in a box until it is
     -- dismissed (docs/tabs.md TB16)
     , startFailed : Maybe String
@@ -318,13 +310,6 @@ type alias Tab =
     -- (docs/sftp.md FT29)
     , shellHost : Maybe Bytes
     }
-
-
-{-| The folder picker's working model (docs/sftp.md FT32): the picker, its
-pretend host, the requests not yet given to that host, and how many files
-it was opened for. -}
-type alias Picking =
-    { picker : Picker.Picker, demo : PickerDemo.Demo, queued : Array Picker.Request, count : Int }
 
 
 {-| The folder chooser for files dropped on an ssh tab (docs/sftp.md
@@ -618,7 +603,17 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , urgent = True
                      , blinkAt = -1
                      , picture = PicturePaste.init
-                     , dropGather = []
+                     , drops =
+                        Dropping.init
+                            { picking =
+                                if settings.given.tryPicker then
+                                    Just (demoOpen PickerDemo.files PickerDemo.places)
+
+                                else
+                                    Nothing
+                            , places = PickerDemo.places
+                            , folders = started.folders
+                            }
                      , note = Nothing
                      , uploads = 0
                      , title = ""
@@ -658,15 +653,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , renaming = Nothing
                      , coloring = Nothing
                      , closing = Nothing
-                     , dropAsk = Nothing
-                     , picking =
-                        if settings.given.tryPicker then
-                            Just (demoOpen PickerDemo.files PickerDemo.places)
-
-                        else
-                            Nothing
-                     , pickerPlaces = PickerDemo.places
-                     , pendingSend = Nothing
                      , startFailed = Nothing
                      , barClick = { at = -1000, id = -1 }
                      , saving = Saving.init restoring.dir { columns = config.columns, rows = config.rows }
@@ -679,7 +665,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , shownLast = False
                      , clockStart = began - Int64.fromInt startAt
                      , recents = started.recents
-                     , folders = started.folders
                      , zone = started.zone
                      }
                         |> noteJumpList started.jumped
@@ -1251,7 +1236,7 @@ loop remote m00 =
         -- (mode 1003, docs/phase3-select.md §4), or while there is
         -- something the pointer's shape tells of (`hoverShapes`)
         all =
-            (Vt.mouseModes m00.session.term).tracking == Mouse.any || hoverShapes m00 || Maybe.isJust m00.picking || Maybe.isJust m00.session.choosing
+            (Vt.mouseModes m00.session.term).tracking == Mouse.any || hoverShapes m00 || Maybe.isJust m00.drops.picking || Maybe.isJust m00.session.choosing
     in
     (if all == m00.allMotion then
         Task.succeed m00
@@ -2105,7 +2090,7 @@ windowState m =
             , pasteAsk = m.picture.asking /= Nothing
             , choosing = Maybe.isJust m.session.choosing
             , conflict = sendingAsks m
-            , dropAsk = Maybe.isJust m.dropAsk
+            , dropAsk = Maybe.isJust m.drops.asking
             , startFailed = m.startFailed /= Nothing
             , search = m.session.search /= Nothing
             , selection = m.session.selection /= Nothing
@@ -3322,10 +3307,10 @@ filesDropped list m =
         |> Task.map (\checked -> droppedChecked dropped.others checked m)
 
 
-{-| Files dropped on an ssh tab: on a tmux pane whose folder is known,
-that folder; else the folder chooser, over an SFTP channel of its own
-(FT24), from the host's home. Sending them is item 4's: until then the
-note says where they would have gone. -}
+{-| Files dropped on an ssh tab (`Dropping.onHost`): on a tmux pane whose
+folder is known, that folder, sent at once or asked about first; else the
+folder chooser, over an SFTP channel of its own (FT24), from the host's
+home. -}
 sshDropped : Array Bytes -> (taken m : Model) -> Model
 sshDropped files m0 =
     let
@@ -3350,59 +3335,54 @@ sshDropped files m0 =
                     -- shell may have said its folder (FT29)
                     meant Reason.NotOpen (shellFolder m0)
 
-        why =
-            dropWhere m0
-
         m =
             { m0 | session = { m0.session | tmux = TmuxMode.dragLeft m0.session.tmux }, urgent = True }
     in
-    if m.config.dropUploads == "deny" then
-        noteUp { text = "Dropped files are not sent to the host: [files] drop_uploads is \"deny\"", failed = True, kept = False } m
+    when Dropping.onHost { mode = m.config.dropUploads, picked = picked, known = known, side = Maybe.isJust m.session.remote.side, choosing = Maybe.isJust m.session.choosing } is
+        Dropping.Denied ->
+            noteUp { text = "Dropped files are not sent to the host: [files] drop_uploads is \"deny\"", failed = True, kept = False } m
 
-    else if Maybe.isJust picked then
-        { m | session = { m.session | choosing = Maybe.map (\c -> { c | ending = True }) m.session.choosing }, pendingSend = Maybe.map (\folder -> { folder = folder, files = files }) picked }
+        Dropping.IntoPicked folder ->
+            { m | session = { m.session | choosing = Maybe.map (\c -> { c | ending = True }) m.session.choosing }, drops = Dropping.pend { folder = folder, files = files } m.drops }
 
-    else
-        when known is
-            Just folder ->
-                if m.config.dropUploads == "allow" then
-                    -- sent when this drop's handling is done (`startPending`)
-                    { m | pendingSend = Just { folder = folder, files = files } }
+        Dropping.SendNow folder ->
+            -- sent when this drop's handling is done (`startPending`)
+            { m | drops = Dropping.pend { folder = folder, files = files } m.drops }
 
-                else
-                    -- asked first (docs/sftp.md FT28): the folder is
-                    -- puritty's choice, not the user's
-                    logLine "drop" ("asked: send " ++ String.fromInt (Array.length files) ++ " items to the folder found?") { m | dropAsk = Just { folder = folder, files = files, tab = m.session.info.id } }
+        Dropping.AskFirst folder ->
+            -- asked first (docs/sftp.md FT28): the folder is puritty's
+            -- choice, not the user's
+            logLine "drop" ("asked: send " ++ String.fromInt (Array.length files) ++ " items to the folder found?") { m | drops = Dropping.ask { folder = folder, files = files, tab = m.session.info.id } m.drops }
 
-            Nothing ->
-                -- no folder known: the chooser asks
-                meant Reason.NotYet
-                    (if not (Maybe.isJust m.session.remote.side) then
-                        noteUp { text = "Files can't be sent to this host: this tab's ssh is OpenSSH's (set client = \"built-in\")", failed = True, kept = False } m
+        Dropping.ByOpenSsh ->
+            noteUp { text = "Files can't be sent to this host: this tab's ssh is OpenSSH's (set client = \"built-in\")", failed = True, kept = False } m
 
-                     else if Maybe.isJust m.session.choosing then
-                        noteUp { text = "The folder chooser is open already", failed = True, kept = False } m
+        Dropping.ChooserOpen ->
+            noteUp { text = "The folder chooser is open already", failed = True, kept = False } m
 
-                     else
-                        chooserOpened files Bytes.empty m
-                    )
+        Dropping.OpenChooser ->
+            chooserOpened files Bytes.empty m
 
 
 {-| Files sent once their folder is known (docs/sftp.md FT25): the jobs
 made from them, and the batch begun. -}
 startPending : (taken m : Model) -> Task Error Model
 startPending m0 =
-    when m0.pendingSend is
+    let
+        taken =
+            Dropping.pending m0.drops
+    in
+    when taken.pending is
         Just p ->
             let
                 m =
-                    { m0 | pendingSend = Nothing }
+                    { m0 | drops = taken.state }
             in
             if Maybe.isJust m.session.sending then
                 Task.succeed (noteUp { text = "Files are still being sent; drop these again when they are done", failed = True, kept = False } m)
 
             else
-                Sending.jobsFor m.settings.given.fs { folder = p.folder, paths = p.files, name = hostName m.session.charset }
+                Sending.jobsFor m.settings.given.fs { folder = p.folder, paths = p.files, name = HostCommand.hostName m.session.charset }
                     |> Task.andThen
                         (\j ->
                             let
@@ -3419,31 +3399,6 @@ startPending m0 =
 
         Nothing ->
             meant Reason.NotSet (Task.succeed m0)
-
-
-{-| A local file's name as the host's (FT21's answers): UTF-8 in the
-host's character set; a name not UTF-8 as its bytes to a host in EUC-KR
-or CP949, and refused for a UTF-8 one. -}
-hostName : Charset -> Bytes -> Result String Bytes
-hostName charset local =
-    when Bytes.toString local is
-        Just text ->
-            when inHostCharset charset text is
-                Just b ->
-                    Ok b
-
-                Nothing ->
-                    meant Reason.FromOutside (Err ("its name has characters " ++ charsetName charset ++ " cannot write"))
-
-        Nothing ->
-            -- not UTF-8: already in the host's set, or no name it can take
-            meant Reason.FromOutside
-                (if charset == Charset.Utf8 then
-                    Err "its name is not UTF-8, which this host's UTF-8 can't take"
-
-                 else
-                    Ok local
-                )
 
 
 {-| A step of the batch: its outs done in order, each local read told back
@@ -3699,7 +3654,7 @@ chooserOpened files at m =
 
                     else
                         at
-                , places = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.folders, bookmarks = marks }
+                , places = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = marks }
                 }
 
         begun =
@@ -3783,7 +3738,7 @@ hostMarks host m =
                 |> Maybe.withDefault (meant Reason.NotKnown [])
 
         Nothing ->
-            meant Reason.NotSet (Folders.bookmarksOn host.key m.folders)
+            meant Reason.NotSet (Folders.bookmarksOn host.key m.drops.folders)
 
 
 {-| The picker's bookmarks kept, when they changed while it was up: a
@@ -3835,7 +3790,7 @@ marksKept c picker m =
                 meant Reason.NotKnown
                     (when stateFolder m.stateDir is
                         Just dir ->
-                            FolderFile.marked m.settings.given.fs dir c.host.key now |> Task.map (\folders -> { m | folders = folders })
+                            FolderFile.marked m.settings.given.fs dir c.host.key now |> Task.map (\folders -> { m | drops = Dropping.withFolders folders m.drops })
 
                         Nothing ->
                             meant Reason.NotSet (Task.succeed m)
@@ -3848,7 +3803,7 @@ folderSent : Bytes -> (taken m : Model) -> Task Error Model
 folderSent folder m =
     when stateFolder m.stateDir is
         Just dir ->
-            FolderFile.sentTo m.settings.given.fs dir (folderHost m).key folder |> Task.map (\folders -> { m | folders = folders })
+            FolderFile.sentTo m.settings.given.fs dir (folderHost m).key folder |> Task.map (\folders -> { m | drops = Dropping.withFolders folders m.drops })
 
         Nothing ->
             meant Reason.NotSet (Task.succeed m)
@@ -3987,7 +3942,7 @@ chooserStep s c m0 =
             chooserIo { m | session = { m.session | choosing = Just { c | picker = s.picker, source = asked.source, toSend = Bytes.flatten [ c.toSend, asked.send ] } }, urgent = True }
 
         Picker.Send folder ->
-            chooserClosed c { m | pendingSend = Just { folder = folder, files = c.files } }
+            chooserClosed c { m | drops = Dropping.pend { folder = folder, files = c.files } m.drops }
                 |> Task.andThen (marksKept c s.picker)
                 |> Task.andThen startPending
 
@@ -4016,7 +3971,7 @@ clipAsked clip m =
 {-| Whether a folder picker is up, which a paste goes to. -}
 pickerUp : Model -> Bool
 pickerUp m =
-    Maybe.isJust m.session.choosing || Maybe.isJust m.picking
+    Maybe.isJust m.session.choosing || Maybe.isJust m.drops.picking
 
 
 {-| A key in the folder picker. -}
@@ -4048,43 +4003,13 @@ chooserClosed c m =
 
 
 {-| The question before dropped files are sent to a folder puritty chose
-(`[files] drop_uploads = "ask"`, docs/sftp.md FT28): what, where, and on
-which host. -}
-dropBox : Model -> { folder : Bytes, files : Array Bytes, tab : Int } -> Dialog.Dialog
+(`[files] drop_uploads = "ask"`, docs/sftp.md FT28, `Dropping.box`). -}
+dropBox : Model -> Dropping.Asking -> Dialog.Dialog
 dropBox m a =
-    let
-        names =
-            Array.map (\p -> Bytes.toStringLossy (Path.filenameAsBytes (Path.fromBytes p))) a.files
-
-        shown =
-            Array.takeFirst 5 names |> Array.map (\n -> "  " ++ n)
-
-        more =
-            if Array.length names > 5 then
-                [ "  and " ++ String.fromInt (Array.length names - 5) ++ " more" ]
-
-            else
-                []
-
-        host =
-            hostLabel m
-    in
-    { title =
-        if Array.length names == 1 then
-            "Send this to " ++ host ++ "?"
-
-        else
-            "Send these " ++ String.fromInt (Array.length names) ++ " to " ++ host ++ "?"
-    , lines = shown ++ more ++ [ "into" ] ++ Dialog.wrapPath 56 (fromHost m.session.charset a.folder) ++ [ "Nothing is sent unless you say yes." ]
-    , field = Nothing
-    , swatches = []
-    , check = Nothing
-    , buttons = [ { label = "Send", primary = True }, { label = "Another folder…", primary = False }, { label = "Don't send", primary = False } ]
-    , hint = "Enter: send    C: choose    Esc: don't"
-    }
+    Dropping.box { host = hostLabel m, decode = fromHost m.session.charset, nameOf = \p -> Bytes.toStringLossy (Path.filenameAsBytes (Path.fromBytes p)) } a
 
 
-dropKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> { folder : Bytes, files : Array Bytes, tab : Int } -> (taken m : Model) -> Task Error Model
+dropKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Dropping.Asking -> (taken m : Model) -> Task Error Model
 dropKey k a m =
     when yesNo k is
         Just yes ->
@@ -4102,11 +4027,11 @@ dropKey k a m =
 
 {-| Another folder than the one puritty found: the chooser, at that one
 (FT29). -}
-dropElsewhere : { folder : Bytes, files : Array Bytes, tab : Int } -> (taken m : Model) -> Task Error Model
+dropElsewhere : Dropping.Asking -> (taken m : Model) -> Task Error Model
 dropElsewhere a m0 =
     let
         m =
-            logLine "drop" "question answered: another folder" { m0 | dropAsk = Nothing, urgent = True }
+            logLine "drop" "question answered: another folder" { m0 | drops = Dropping.answered m0.drops, urgent = True }
     in
     if a.tab /= m.session.info.id || Maybe.isJust m.session.choosing then
         Task.succeed (noteUp { text = "The dropped files were not sent", failed = False, kept = False } m)
@@ -4115,7 +4040,7 @@ dropElsewhere a m0 =
         chooserIo (chooserOpened a.files a.folder m)
 
 
-dropPress : Window.PointerEvent -> { folder : Bytes, files : Array Bytes, tab : Int } -> (taken m : Model) -> Task Error Model
+dropPress : Window.PointerEvent -> Dropping.Asking -> (taken m : Model) -> Task Error Model
 dropPress p a m =
     when pressedButton p (dropBox m a) m is
         Just 0 ->
@@ -4133,7 +4058,7 @@ dropPress p a m =
 
 {-| The question answered: on yes the files sent, if their tab is still
 the one shown; on no, nothing. -}
-dropAnswer : Bool -> { folder : Bytes, files : Array Bytes, tab : Int } -> (taken m : Model) -> Task Error Model
+dropAnswer : Bool -> Dropping.Asking -> (taken m : Model) -> Task Error Model
 dropAnswer yes a m0 =
     let
         m =
@@ -4146,16 +4071,17 @@ dropAnswer yes a m0 =
                             "don't"
                        )
                 )
-                { m0 | dropAsk = Nothing, urgent = True }
+                { m0 | drops = Dropping.answered m0.drops, urgent = True }
     in
-    if not yes then
-        Task.succeed (noteUp { text = "The dropped files were not sent", failed = False, kept = False } m)
+    when Dropping.answer yes m.session.info.id a is
+        Dropping.No ->
+            Task.succeed (noteUp { text = "The dropped files were not sent", failed = False, kept = False } m)
 
-    else if a.tab /= m.session.info.id then
-        Task.succeed (noteUp { text = "The dropped files were not sent: their tab is not the one shown now", failed = True, kept = False } m)
+        Dropping.TabGone ->
+            Task.succeed (noteUp { text = "The dropped files were not sent: their tab is not the one shown now", failed = True, kept = False } m)
 
-    else
-        startPending { m | pendingSend = Just { folder = a.folder, files = a.files } }
+        Dropping.Send p ->
+            startPending { m | drops = Dropping.pend p m.drops }
 
 
 {-| Whether the tab's program runs on a host, by puritty's own ssh or
@@ -4212,82 +4138,36 @@ shellFolder m =
             Nothing
 
 
-{-| Where a drop on a tmux pane would have gone, for the note. -}
-dropWhere : Model -> String
-dropWhere m =
-    when TmuxMode.dropTarget m.session.tmux |> Maybe.map .folder is
-        Just (TmuxMode.Folder path) ->
-            "; they would go to " ++ Bytes.toStringLossy path
-
-        Just (TmuxMode.NoFolder why) ->
-            "; " ++ why ++ ", so a folder would be asked"
-
-        Just (TmuxMode.Asking _) ->
-            "; tmux had not yet said the pane's folder"
-
-        Nothing ->
-            -- no tmux pane marked
-            meant Reason.NotOpen ""
-
-
+{-| What files dropped on a tab come to, once each is checked to be there
+(`Dropping.local`): their paths pasted in a tab on this computer, sent in
+one on a host, or why not. -}
 droppedChecked : Int -> Array { path : Bytes, there : Bool } -> (taken m : Model) -> Model
 droppedChecked others checked m =
-    let
-        names =
-            Array.map
-                (\c ->
-                    when Bytes.toString c.path is
-                        Just text ->
-                            Just text
+    when Dropping.local { others = others, charset = m.session.charset, remote = isRemoteTab m, windows = Platform.pathSeparator == "\\" } checked is
+        Dropping.NotAFile somethingElse ->
+            noteUp
+                { text =
+                    if somethingElse then
+                        "What was dropped is not a file on this computer"
 
-                        Nothing ->
-                            -- a name not UTF-8: in the tab's character set
-                            meant Reason.FromOutside
-                                (if m.session.charset == Charset.Utf8 then
-                                    Nothing
+                    else
+                        "The program it was dragged from gave no file on disk to send: a file inside a zip, or an attachment, must be saved first"
+                , failed = True
+                , kept = False
+                }
+                m
 
-                                 else
-                                    Just (fromHost m.session.charset c.path)
-                                )
-                )
-                checked
+        Dropping.Missing path ->
+            noteUp { text = "A dropped file is not there, by the name it was given as: " ++ Bytes.toStringLossy path, failed = True, kept = False } m
 
-        readable =
-            Array.mapAndKeepJust identity names
+        Dropping.ForHost paths ->
+            sshDropped paths m
 
-        pasted =
-            Drop.quoted (Platform.pathSeparator == "\\") readable
-    in
-    if Array.isEmpty checked then
-        noteUp
-            { text =
-                if others > 0 then
-                    "What was dropped is not a file on this computer"
+        Dropping.NotInCharset ->
+            noteUp { text = "A dropped file's name is not in this tab's character set, " ++ charsetName m.session.charset ++ ", and was not pasted", failed = True, kept = False } m
 
-                else
-                    "The program it was dragged from gave no file on disk to send: a file inside a zip, or an attachment, must be saved first"
-            , failed = True
-            , kept = False
-            }
-            m
-
-    else
-        when Array.findFirst (\c -> not c.there) checked is
-            Just missing ->
-                noteUp { text = "A dropped file is not there, by the name it was given as: " ++ Bytes.toStringLossy missing.value.path, failed = True, kept = False } m
-
-            Nothing ->
-                -- every file there
-                meant Reason.NoMore
-                    (if isRemoteTab m then
-                        sshDropped (Array.map .path checked) m
-
-                     else if Array.length readable < Array.length names || (Charset.encode m.session.charset (Bytes.fromString pasted)).replaced > 0 then
-                        noteUp { text = "A dropped file's name is not in this tab's character set, " ++ charsetName m.session.charset ++ ", and was not pasted", failed = True, kept = False } m
-
-                     else
-                        logLine "drop" (String.fromInt (Array.length readable) ++ " paths pasted") (pasteIn False (Bytes.fromString pasted) m)
-                    )
+        Dropping.PastePaths p ->
+            logLine "drop" (String.fromInt p.count ++ " paths pasted") (pasteIn False (Bytes.fromString p.text) m)
 
 
 {-| A picture on its way when the session ended: said, and forgotten. -}
@@ -5038,13 +4918,13 @@ handleOne remote ms rest ev m =
 
         Window.Pointer p ->
             if
-                p.action == 2 && m.held == 0 && not (Maybe.isJust m.picking || Maybe.isJust m.session.choosing) && not
-                                                                                                                    (if TmuxMode.isOn m.session.tmux then
-                                                                                                                        TmuxMode.anyMotion m.session.tmux
+                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing) && not
+                                                                                                                            (if TmuxMode.isOn m.session.tmux then
+                                                                                                                                TmuxMode.anyMotion m.session.tmux
 
-                                                                                                                     else
-                                                                                                                        (Vt.mouseModes m.session.term).tracking == Mouse.any
-                                                                                                                    )
+                                                                                                                             else
+                                                                                                                                (Vt.mouseModes m.session.term).tracking == Mouse.any
+                                                                                                                            )
             then
                 -- a motion with no button held that nothing asked for,
                 -- sent for the pointer's shape alone (TM38); under tmux
@@ -5205,7 +5085,7 @@ handleOne remote ms rest ev m =
                     (\text ->
                         -- a folder picker up takes the paste into its box,
                         -- each piece at the caret (the code review's PS13)
-                        when { choosing = m.session.choosing, picking = m.picking } is
+                        when { choosing = m.session.choosing, picking = m.drops.picking } is
                             { choosing = Just c } ->
                                 chooserStep (Picker.pasted (hostWith m) (Bytes.toStringLossy text) c.picker) c m
                                     |> Task.andThen (handle remote ms rest)
@@ -5252,7 +5132,7 @@ handleOne remote ms rest ev m =
                     )
 
         Window.DragOver d ->
-            if Maybe.isJust m.picking || Maybe.isJust m.session.choosing then
+            if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
                 handle remote ms rest (pickerDragOver { x = d.x, y = d.y } m)
 
             else if TmuxMode.isOn m.session.tmux && isRemoteTab m then
@@ -5273,7 +5153,7 @@ handleOne remote ms rest ev m =
                 handle remote ms rest m
 
         Window.DragLeft ->
-            if Maybe.isJust m.picking || Maybe.isJust m.session.choosing then
+            if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
                 handle remote ms rest (pickerDragLeft m)
 
             else if TmuxMode.dropTarget m.session.tmux /= Nothing then
@@ -5286,21 +5166,29 @@ handleOne remote ms rest ev m =
             Window.dropped
                 |> Task.andThen
                     (\bytes ->
-                        if more then
-                            handle remote ms rest { m | dropGather = Array.pushLast bytes m.dropGather }
+                        let
+                            got =
+                                Dropping.gathered bytes more m.drops
 
-                        else
-                            (if m.settings.given.tryPicker then
-                                -- the working model's: the picker, opened
-                                -- or answered (docs/sftp.md FT32)
-                                Task.succeed (pickerDropped (Bytes.flatten (Array.pushLast bytes m.dropGather)) { m | dropGather = [], turnMs = ms })
+                            gathering =
+                                { m | drops = got.state }
+                        in
+                        when got.list is
+                            Nothing ->
+                                -- more of the list to come
+                                meant Reason.NotYet handle remote ms rest gathering
 
-                             else
-                                filesDropped (Bytes.flatten (Array.pushLast bytes m.dropGather)) { m | dropGather = [], turnMs = ms }
-                                    |> Task.andThen chooserIo
-                                    |> Task.andThen startPending
-                            )
-                                |> Task.andThen (handle remote ms rest)
+                            Just list ->
+                                if gathering.settings.given.tryPicker then
+                                    -- the working model's: the picker, opened
+                                    -- or answered (docs/sftp.md FT32)
+                                    Task.succeed (pickerDropped list { gathering | turnMs = ms })
+
+                                else
+                                    filesDropped list { gathering | turnMs = ms }
+                                        |> Task.andThen chooserIo
+                                        |> Task.andThen startPending
+                                        |> Task.andThen (handle remote ms rest)
                     )
 
         Window.SelectionLost which ->
@@ -6360,7 +6248,7 @@ type Dialog
     = StartFailedUp
     | DropAsking { folder : Bytes, files : Array Bytes, tab : Int }
     | Conflicting Sending.Sending
-    | PickingUp Picking
+    | PickingUp Dropping.Picking
     | ChoosingUp Choosing
     | PasteAsking PicturePaste.Asking
     | ClosingUp { id : Int, why : String, window : Bool }
@@ -6420,7 +6308,7 @@ dialogUp m =
 
 dialogFromDrop : Model -> Dialog
 dialogFromDrop m =
-    when m.dropAsk is
+    when m.drops.asking is
         Just a ->
             DropAsking a
 
@@ -6437,7 +6325,7 @@ dialogFromDrop m =
 
 dialogFromPicker : Model -> Dialog
 dialogFromPicker m =
-    when m.picking is
+    when m.drops.picking is
         Just pk ->
             PickingUp pk
 
@@ -6605,7 +6493,7 @@ draw ms m =
                 Nothing
 
         boxed =
-            dialog /= Nothing || Maybe.isJust m.picking || Maybe.isJust m.session.choosing
+            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing
 
         own =
             if ownUp then
@@ -6673,7 +6561,7 @@ draw ms m =
         -- the folder picker, the working model's or a tab's (docs/sftp.md
         -- FT32)
         pickerDrawn =
-            when m.picking is
+            when m.drops.picking is
                 Just pk ->
                     Just (Picker.draw overlay demoWith Picker.utcText preedit.text pk.picker)
 
@@ -8578,7 +8466,7 @@ demoWith =
     { decode = Bytes.toStringLossy, encode = \s -> Just (Bytes.fromString s) }
 
 
-demoOpen : Array Bytes -> Picker.Places -> Picking
+demoOpen : Array Bytes -> Picker.Places -> Dropping.Picking
 demoOpen files places =
     let
         opened =
@@ -8589,7 +8477,7 @@ demoOpen files places =
 
 {-| What a key or the pointer came to: the picker kept, its requests
 queued for the pretend host; or closed, saying what would have been sent. -}
-pickerStep : Picker.Step -> Picking -> (taken m : Model) -> Task Error Model
+pickerStep : Picker.Step -> Dropping.Picking -> (taken m : Model) -> Task Error Model
 pickerStep s pk m0 =
     let
         m =
@@ -8599,7 +8487,7 @@ pickerStep s pk m0 =
             { pk | picker = s.picker, queued = pk.queued ++ s.requests }
 
         places =
-            m.pickerPlaces
+            m.drops.places
 
         placesKept =
             { places | bookmarks = Picker.bookmarks s.picker }
@@ -8613,7 +8501,7 @@ pickerStep s pk m0 =
     in
     when s.outcome is
         Picker.Stay ->
-            Task.succeed { m | picking = Just next, urgent = True }
+            Task.succeed { m | drops = Dropping.withPicking (Just next) m.drops, urgent = True }
 
         Picker.Send folder ->
             Task.succeed
@@ -8623,9 +8511,8 @@ pickerStep s pk m0 =
                     , kept = False
                     }
                     { m
-                        | picking = Nothing
+                        | drops = Dropping.withPlaces { placesKept | recent = Array.takeFirst 5 (Array.pushFirst folder (Array.keepIf (\r -> r /= folder) placesKept.recent)) } (Dropping.withPicking Nothing m.drops)
                         , urgent = True
-                        , pickerPlaces = { placesKept | recent = Array.takeFirst 5 (Array.pushFirst folder (Array.keepIf (\r -> r /= folder) placesKept.recent)) }
                     }
                 )
 
@@ -8636,7 +8523,7 @@ pickerStep s pk m0 =
                     , failed = False
                     , kept = False
                     }
-                    { m | picking = Nothing, urgent = True, pickerPlaces = placesKept }
+                    { m | drops = Dropping.withPlaces placesKept (Dropping.withPicking Nothing m.drops), urgent = True }
                 )
 
 
@@ -8644,7 +8531,7 @@ pickerStep s pk m0 =
 given to it. -}
 pickerDue : Model -> Int
 pickerDue m =
-    when m.picking is
+    when m.drops.picking is
         Just pk ->
             if Array.isEmpty pk.queued then
                 PickerDemo.due pk.demo
@@ -8660,7 +8547,7 @@ pickerDue m =
 given to the picker. -}
 pickerTick : Int -> (taken m : Model) -> Model
 pickerTick ms m =
-    when m.picking is
+    when m.drops.picking is
         Just pk ->
             let
                 asked =
@@ -8673,7 +8560,7 @@ pickerTick ms m =
                     Array.foldl pickerAnswer { picker = pk.picker, queued = [] } got.answers
             in
             { m
-                | picking = Just { pk | demo = got.demo, picker = applied.picker, queued = applied.queued }
+                | drops = Dropping.withPicking (Just { pk | demo = got.demo, picker = applied.picker, queued = applied.queued }) m.drops
                 , urgent = m.urgent || not (Array.isEmpty got.answers)
             }
 
@@ -8694,9 +8581,9 @@ pickerAnswer a acc =
 the folder picker's. -}
 pickerDragOver : { x : Int, y : Int } -> (taken m : Model) -> Model
 pickerDragOver at m =
-    when m.picking is
+    when m.drops.picking is
         Just pk ->
-            { m | picking = Just { pk | picker = Picker.dragOver at pk.picker }, urgent = True }
+            { m | drops = Dropping.withPicking (Just { pk | picker = Picker.dragOver at pk.picker }) m.drops, urgent = True }
 
         Nothing ->
             meant Reason.NotOpen { m | session = { m.session | choosing = Maybe.map (\c -> { c | picker = Picker.dragOver at c.picker }) m.session.choosing }, urgent = True }
@@ -8705,9 +8592,9 @@ pickerDragOver at m =
 {-| A drag gone from the window, or ended elsewhere. -}
 pickerDragLeft : (taken m : Model) -> Model
 pickerDragLeft m =
-    when m.picking is
+    when m.drops.picking is
         Just pk ->
-            { m | picking = Just { pk | picker = Picker.dragLeft pk.picker }, urgent = True }
+            { m | drops = Dropping.withPicking (Just { pk | picker = Picker.dragLeft pk.picker }) m.drops, urgent = True }
 
         Nothing ->
             meant Reason.NotOpen { m | session = { m.session | choosing = Maybe.map (\c -> { c | picker = Picker.dragLeft c.picker }) m.session.choosing }, urgent = True }
@@ -8721,7 +8608,7 @@ pickerDropped bytes m =
         dropped =
             (Drop.paths bytes).paths
     in
-    when m.picking is
+    when m.drops.picking is
         Just pk ->
             let
                 folder =
@@ -8735,7 +8622,7 @@ pickerDropped bytes m =
                         String.fromInt (Array.length dropped) ++ " dropped files"
 
                 placesNow =
-                    m.pickerPlaces
+                    m.drops.places
             in
             noteUp
                 { text =
@@ -8748,7 +8635,7 @@ pickerDropped bytes m =
                 , failed = False
                 , kept = False
                 }
-                { m | picking = Nothing, urgent = True, pickerPlaces = { placesNow | bookmarks = Picker.bookmarks pk.picker } }
+                { m | drops = Dropping.withPlaces { placesNow | bookmarks = Picker.bookmarks pk.picker } (Dropping.withPicking Nothing m.drops), urgent = True }
 
         Nothing ->
             meant Reason.NotOpen
@@ -8756,5 +8643,5 @@ pickerDropped bytes m =
                     m
 
                  else
-                    { m | picking = Just (demoOpen dropped m.pickerPlaces), urgent = True }
+                    { m | drops = Dropping.withPicking (Just (demoOpen dropped m.drops.places)) m.drops, urgent = True }
                 )

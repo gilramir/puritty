@@ -1,0 +1,303 @@
+module Dropping exposing (Answer(..), Asking, Local(..), OnHost(..), Pending, Picking, State, answer, answered, ask, box, gathered, init, local, onHost, pend, pending, sent, withFolders, withPicking, withPlaces)
+
+{-| Files dropped on the window (docs/sftp.md FT21, FT22, FT25, FT28,
+FT32): the list as its pieces come; on a tab on this computer, the paths
+pasted; on an ssh tab, the folder they go to, found, chosen in the folder
+chooser, or asked about first; the files waiting to be sent once their
+folder is known; and the folder picker's places and its working model.
+Pure (the code review's MA12, docs/tabs.md TB42): `Main` checks the files
+are there, opens the chooser and the channels, and sends. A tab's own
+batch and chooser are the tab's (`Sending`, `PickerSftp`). -}
+
+import Bytes exposing (Bytes)
+import Dialog
+import Drop
+import Folders
+import HostCommand
+import Picker
+import PickerDemo
+import Reason
+import Vt.Charset as Charset exposing (Charset)
+
+
+{-| The folder picker's working model, on a pretend host: the picker, the
+host, the requests not yet given to it, and how many files it was opened
+for. -}
+type alias Picking =
+    { picker : Picker.Picker
+    , demo : PickerDemo.Demo
+    , queued : Array Picker.Request
+    , count : Int
+    }
+
+
+{-| Dropped files to send to a folder puritty found, once the user says
+yes (`[files] drop_uploads = "ask"`), and the tab they were dropped on. -}
+type alias Asking =
+    { folder : Bytes
+    , files : Array Bytes
+    , tab : Int
+    }
+
+
+{-| Dropped files whose folder is known, sent when the drop's handling is
+done. -}
+type alias Pending =
+    { folder : Bytes
+    , files : Array Bytes
+    }
+
+
+{-| The drop's list as its pieces come; the question up; the files to
+send; the folder picker's working model and the places it keeps between
+openings; and the recent folders and the bookmarks of hosts the settings
+have no table for. -}
+type alias State =
+    { gather : Array Bytes
+    , asking : Maybe Asking
+    , pending : Maybe Pending
+    , picking : Maybe Picking
+    , places : Picker.Places
+    , folders : Folders.Folders
+    }
+
+
+init : { picking : Maybe Picking, places : Picker.Places, folders : Folders.Folders } -> State
+init start =
+    { gather = []
+    , asking = Nothing
+    , pending = Nothing
+    , picking = start.picking
+    , places = start.places
+    , folders = start.folders
+    }
+
+
+{-| A piece of the drop's list, with whether more are to come: the list,
+once the last has come. -}
+gathered : Bytes -> Bool -> State -> { state : State, list : Maybe Bytes }
+gathered bytes more state =
+    let
+        got =
+            Array.pushLast bytes state.gather
+    in
+    if more then
+        { state = { state | gather = got }, list = Nothing }
+
+    else
+        { state = { state | gather = [] }, list = Just (Bytes.flatten got) }
+
+
+ask : Asking -> State -> State
+ask asking state =
+    { state | asking = Just asking }
+
+
+answered : State -> State
+answered state =
+    { state | asking = Nothing }
+
+
+pend : Pending -> State -> State
+pend p state =
+    { state | pending = Just p }
+
+
+{-| The files waiting to be sent, taken: none wait after. -}
+pending : State -> { state : State, pending : Maybe Pending }
+pending state =
+    { state = { state | pending = Nothing }, pending = state.pending }
+
+
+{-| Nothing waits: the files were sent, or will not be. -}
+sent : State -> State
+sent state =
+    { state | pending = Nothing }
+
+
+withPicking : Maybe Picking -> State -> State
+withPicking picking state =
+    { state | picking = picking }
+
+
+withPlaces : Picker.Places -> State -> State
+withPlaces places state =
+    { state | places = places }
+
+
+withFolders : Folders.Folders -> State -> State
+withFolders folders state =
+    { state | folders = folders }
+
+
+{-| Where files dropped on an ssh tab go, given `[files] drop_uploads`,
+the folder under them in the folder picker, the folder found (a tmux
+pane's, or the shell's by OSC 7), whether the tab has a channel puritty
+can use and whether the chooser is open: refused (`"deny"`); the
+picker's folder, the user's choice; the folder found, at once
+(`"allow"`) or asked first, since the folder is puritty's choice; none
+found, so the chooser, unless the tab is on OpenSSH's `ssh` or the
+chooser is open already. -}
+type OnHost
+    = Denied
+    | IntoPicked Bytes
+    | SendNow Bytes
+    | AskFirst Bytes
+    | ByOpenSsh
+    | ChooserOpen
+    | OpenChooser
+
+
+onHost : { mode : String, picked : Maybe Bytes, known : Maybe Bytes, side : Bool, choosing : Bool } -> OnHost
+onHost d =
+    if d.mode == "deny" then
+        Denied
+
+    else
+        when d.picked is
+            Just folder ->
+                IntoPicked folder
+
+            Nothing ->
+                meant Reason.NotOpen
+                    (when d.known is
+                        Just folder ->
+                            if d.mode == "allow" then
+                                SendNow folder
+
+                            else
+                                AskFirst folder
+
+                        Nothing ->
+                            -- no folder known: the chooser asks
+                            meant Reason.NotYet
+                                (if not d.side then
+                                    ByOpenSsh
+
+                                 else if d.choosing then
+                                    ChooserOpen
+
+                                 else
+                                    OpenChooser
+                                )
+                    )
+
+
+{-| The question before dropped files are sent to a folder puritty chose:
+what (each file's name, `nameOf` its path), where (the folder in the tab's
+character set, `decode`), and on which host. -}
+box : { host : String, decode : Bytes -> String, nameOf : Bytes -> String } -> Asking -> Dialog.Dialog
+box how a =
+    let
+        names =
+            Array.map how.nameOf a.files
+
+        shown =
+            Array.takeFirst 5 names |> Array.map (\n -> "  " ++ n)
+
+        more =
+            if Array.length names > 5 then
+                [ "  and " ++ String.fromInt (Array.length names - 5) ++ " more" ]
+
+            else
+                []
+    in
+    { title =
+        if Array.length names == 1 then
+            "Send this to " ++ how.host ++ "?"
+
+        else
+            "Send these " ++ String.fromInt (Array.length names) ++ " to " ++ how.host ++ "?"
+    , lines = shown ++ more ++ [ "into" ] ++ Dialog.wrapPath 56 (how.decode a.folder) ++ [ "Nothing is sent unless you say yes." ]
+    , field = Nothing
+    , swatches = []
+    , check = Nothing
+    , buttons = [ { label = "Send", primary = True }, { label = "Another folder…", primary = False }, { label = "Don't send", primary = False } ]
+    , hint = "Enter: send    C: choose    Esc: don't"
+    }
+
+
+{-| The question answered, given the tab shown: no; yes, but the tab is
+another; or yes, the files to send. -}
+type Answer
+    = No
+    | TabGone
+    | Send Pending
+
+
+answer : Bool -> Int -> Asking -> Answer
+answer yes shown a =
+    if not yes then
+        No
+
+    else if a.tab /= shown then
+        TabGone
+
+    else
+        Send { folder = a.folder, files = a.files }
+
+
+{-| What files dropped on a tab come to, given whether each is there, how
+many of the drop's lines were not files, the tab's character set, whether
+it runs on a host and whether this is Windows: nothing that is a file on
+this computer (`NotAFile`, with whether something else was dropped); a
+file not there by its name (`Missing`); the files for the host; a name the
+tab's character set cannot carry; or the paths, quoted for the shell, to
+paste. A name not UTF-8 is read in the tab's character set, so that the
+paste gives the shell the name's own bytes. -}
+type Local
+    = NotAFile Bool
+    | Missing Bytes
+    | ForHost (Array Bytes)
+    | NotInCharset
+    | PastePaths { text : String, count : Int }
+
+
+local : { others : Int, charset : Charset, remote : Bool, windows : Bool } -> Array { path : Bytes, there : Bool } -> Local
+local d checked =
+    let
+        names =
+            Array.map
+                (\c ->
+                    when Bytes.toString c.path is
+                        Just text ->
+                            Just text
+
+                        Nothing ->
+                            -- a name not UTF-8: in the tab's character set
+                            meant Reason.FromOutside
+                                (if d.charset == Charset.Utf8 then
+                                    Nothing
+
+                                 else
+                                    Just (HostCommand.fromHost d.charset c.path)
+                                )
+                )
+                checked
+
+        readable =
+            Array.mapAndKeepJust identity names
+
+        pasted =
+            Drop.quoted d.windows readable
+    in
+    if Array.isEmpty checked then
+        NotAFile (d.others > 0)
+
+    else
+        when Array.findFirst (\c -> not c.there) checked is
+            Just missing ->
+                Missing missing.value.path
+
+            Nothing ->
+                -- every file there
+                meant Reason.NoMore
+                    (if d.remote then
+                        ForHost (Array.map .path checked)
+
+                     else if Array.length readable < Array.length names || (Charset.encode d.charset (Bytes.fromString pasted)).replaced > 0 then
+                        NotInCharset
+
+                     else
+                        PastePaths { text = pasted, count = Array.length readable }
+                    )

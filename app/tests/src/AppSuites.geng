@@ -21,9 +21,11 @@ import Diag
 import Dialog
 import Dict
 import Drop
+import Dropping
 import Expect exposing (Expectation)
 import Explorer
 import FileSuite
+import Folders
 import Frame
 import HostCommand
 import Hosts
@@ -34,6 +36,7 @@ import Links
 import Menu
 import Notices
 import NotifyText
+import PickerDemo
 import PickerTests
 import PicturePaste
 import Platform
@@ -57,6 +60,7 @@ import TmuxTests
 import Toml
 import UInt8
 import Vt
+import Vt.Charset as Charset
 import Words
 
 
@@ -64,7 +68,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, dropping, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -3179,6 +3183,127 @@ picturePaste =
                 \_ ->
                     Expect.equal { sizes = [ "1023 bytes", "1 KB", "1.5 MB" ], path = [ "/very/long/", "folder/", "name.png" ] }
                         { sizes = Array.map Dialog.sizeText [ 1023, 1024, 1572864 ], path = Dialog.wrapPath 12 "/very/long/folder/name.png" }
+          }
+        ]
+
+
+{-| Files dropped: the list gathered, where they go on a host, the question
+and what a drop on a tab comes to, out of Main (review MA12, docs/tabs.md
+TB42). -}
+dropping : U.Suite
+dropping =
+    let
+        start =
+            Dropping.init { picking = Nothing, places = PickerDemo.places, folders = Folders.none }
+
+        folder =
+            Bytes.fromString "/srv/up"
+
+        files =
+            [ Bytes.fromString "/home/me/a.txt", Bytes.fromString "/home/me/b.txt" ]
+
+        here =
+            { others = 0, charset = Charset.Utf8, remote = False, windows = False }
+
+        decide mode picked known side choosing =
+            Dropping.onHost { mode = mode, picked = picked, known = known, side = side, choosing = choosing }
+    in
+    run "Dropping"
+        [ { name = "a drop's list is gathered until the last piece, then given whole and forgotten"
+          , test =
+                \_ ->
+                    let
+                        one =
+                            Dropping.gathered (Bytes.fromString "file:///a\r\n") True start
+
+                        two =
+                            Dropping.gathered (Bytes.fromString "file:///b\r\n") False one.state
+                    in
+                    Expect.equal { lists = [ Nothing, Just "file:///a\r\nfile:///b\r\n" ], left = 0 } { lists = [ Maybe.andThen Bytes.toString one.list, Maybe.andThen Bytes.toString two.list ], left = Array.length two.state.gather }
+          }
+        , { name = "files on a host: refused; the picker's folder; the folder found, sent or asked; none found, the chooser unless it cannot be"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ Dropping.Denied, Dropping.IntoPicked folder, Dropping.SendNow folder, Dropping.AskFirst folder, Dropping.ByOpenSsh, Dropping.ChooserOpen, Dropping.OpenChooser ]
+                        [ decide "deny" (Just folder) (Just folder) True False
+                        , decide "ask" (Just folder) (Just (Bytes.fromString "/other")) True False
+                        , decide "allow" Nothing (Just folder) True False
+                        , decide "ask" Nothing (Just folder) True False
+                        , decide "ask" Nothing Nothing False False
+                        , decide "ask" Nothing Nothing True True
+                        , decide "ask" Nothing Nothing True False
+                        ]
+          }
+        , { name = "the files waiting are taken once; the question answered no, from another tab, or yes"
+          , test =
+                \_ ->
+                    let
+                        waiting =
+                            Dropping.pend { folder = folder, files = files } start
+
+                        taken =
+                            Dropping.pending waiting
+
+                        asking =
+                            { folder = folder, files = files, tab = 4 }
+                    in
+                    Expect.equal
+                        { first = Just { folder = folder, files = files }, again = Nothing, answers = [ Dropping.No, Dropping.TabGone, Dropping.Send { folder = folder, files = files } ] }
+                        { first = taken.pending, again = (Dropping.pending taken.state).pending, answers = [ Dropping.answer False 4 asking, Dropping.answer True 5 asking, Dropping.answer True 4 asking ] }
+          }
+        , { name = "the question names up to five files, the rest counted, the folder and the host"
+          , test =
+                \_ ->
+                    let
+                        seven =
+                            Array.map (\i -> Bytes.fromString ("/d/f" ++ String.fromInt i)) (Array.range 1 7)
+
+                        asked =
+                            Dropping.box { host = "box", decode = Bytes.toStringLossy, nameOf = \p -> String.dropFirst 3 (Bytes.toStringLossy p) } { folder = folder, files = seven, tab = 1 }
+                    in
+                    Expect.equal { title = "Send these 7 to box?", lines = [ "  f1", "  f2", "  f3", "  f4", "  f5", "  and 2 more", "into", "/srv/up", "Nothing is sent unless you say yes." ] } { title = asked.title, lines = asked.lines }
+          }
+        , { name = "a drop on a tab: nothing that is a file; a file not there; the paths quoted to paste; on a host, the files"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ Dropping.NotAFile True
+                        , Dropping.NotAFile False
+                        , Dropping.Missing (Bytes.fromString "/home/me/b.txt")
+                        , Dropping.PastePaths { text = Drop.quoted False [ "/home/me/a.txt", "/home/me/b.txt" ], count = 2 }
+                        , Dropping.ForHost files
+                        ]
+                        [ Dropping.local { here | others = 2 } []
+                        , Dropping.local here []
+                        , Dropping.local here [ { path = Bytes.fromString "/home/me/a.txt", there = True }, { path = Bytes.fromString "/home/me/b.txt", there = False } ]
+                        , Dropping.local here (Array.map (\f -> { path = f, there = True }) files)
+                        , Dropping.local { here | remote = True } (Array.map (\f -> { path = f, there = True }) files)
+                        ]
+          }
+        , { name = "a name not UTF-8 is pasted in an EUC-KR tab as its own bytes, and not at all in a UTF-8 one"
+          , test =
+                \_ ->
+                    let
+                        -- 한 in EUC-KR
+                        euc =
+                            Bytes.fromUInt8s (Array.map UInt8.fromInt [ 0x2F, 0x74, 0x2F, 0xC7, 0xD1 ])
+
+                        there =
+                            [ { path = euc, there = True } ]
+                    in
+                    Expect.equal [ Dropping.PastePaths { text = Drop.quoted False [ "/t/한" ], count = 1 }, Dropping.NotInCharset ]
+                        [ Dropping.local { here | charset = Charset.EucKr } there, Dropping.local here there ]
+          }
+        , { name = "a local file's name for the host: UTF-8 written in its set; not UTF-8, its bytes for EUC-KR and refused for UTF-8"
+          , test =
+                \_ ->
+                    let
+                        euc =
+                            Bytes.fromUInt8s (Array.map UInt8.fromInt [ 0xC7, 0xD1 ])
+                    in
+                    Expect.equal [ Ok euc, Ok euc, Err "its name is not UTF-8, which this host's UTF-8 can't take" ]
+                        [ HostCommand.hostName Charset.EucKr (Bytes.fromString "한"), HostCommand.hostName Charset.EucKr euc, HostCommand.hostName Charset.Utf8 euc ]
           }
         ]
 

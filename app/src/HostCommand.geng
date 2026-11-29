@@ -1,4 +1,4 @@
-module HostCommand exposing (charsetName, doubleQuoted, folder, folderWord, fromHost, inHostCharset, pastedPath, underSh, upload)
+module HostCommand exposing (charsetName, doubleQuoted, folder, folderWord, fromHost, hostName, inHostCharset, pastedPath, underSh, upload)
 
 {-| The shell text puritty makes for a pasted picture (docs/sftp.md FT13,
 FT15, FT16): the commands a host runs over a channel beside the session,
@@ -8,6 +8,7 @@ code review's MA12, docs/tabs.md TB34). Text on its way to a host or back
 from one, in the tab's character set, is here too (docs/sftp.md FT20). -}
 
 import Bytes exposing (Bytes)
+import Reason
 import Vt.Charset as Charset exposing (Charset)
 
 
@@ -126,3 +127,28 @@ charsetName charset =
 
         Charset.Cp949 ->
             "CP949"
+
+
+{-| A local file's name as the host's (FT21's answers): UTF-8 in the
+host's character set; a name not UTF-8 as its bytes to a host in EUC-KR
+or CP949, and refused for a UTF-8 one. -}
+hostName : Charset -> Bytes -> Result String Bytes
+hostName charset local =
+    when Bytes.toString local is
+        Just text ->
+            when inHostCharset charset text is
+                Just b ->
+                    Ok b
+
+                Nothing ->
+                    meant Reason.FromOutside (Err ("its name has characters " ++ charsetName charset ++ " cannot write"))
+
+        Nothing ->
+            -- not UTF-8: already in the host's set, or no name it can take
+            meant Reason.FromOutside
+                (if charset == Charset.Utf8 then
+                    Err "its name is not UTF-8, which this host's UTF-8 can't take"
+
+                 else
+                    Ok local
+                )

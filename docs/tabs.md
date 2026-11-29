@@ -1368,3 +1368,34 @@ script on Xvfb pastes the clipboard's picture with `paste_images` allowed,
 asked and answered Enter, and asked and answered Esc; the files written
 (the same bytes as the picture), what was sent to the program and the
 log's lines are the same from both binaries.
+
+## TB42 · Files dropped are a module, `Dropping`, with their part of the model (2026-11-29)
+
+MA12's Drops. `dropGather` (the list as it comes), `dropAsk` (the
+question), `pendingSend` (the files whose folder is known), `picking`
+and `pickerPlaces` (the folder picker's working model and its places)
+and `folders` (the recent folders and bookmarks) are `drops :
+Dropping.State`: `Model` has 63 fields, from 68. A tab's own batch and
+chooser stay the tab's (`sending`, `choosing`; `Sending`, `PickerSftp`,
+already modules). What `Dropping` answers:
+
+- `gathered`, the list once its last piece has come; `ask`, `answered`,
+  `pend`, `pending` (taken once), `sent`, and `withPicking`,
+  `withPlaces`, `withFolders`, which `Main` replaces the sub-record by;
+- `onHost`: `Denied`, `IntoPicked` (the folder under the drop in the
+  chooser), `SendNow` or `AskFirst` (a folder found, by
+  `drop_uploads`), and with none found `ByOpenSsh`, `ChooserOpen` or
+  `OpenChooser`;
+- `box` and `answer` (`No`, `TabGone`, `Send`);
+- `local`, what a drop on a tab comes to once `Main` has checked each
+  file is there: `NotAFile`, `Missing`, `ForHost`, `NotInCharset`, or
+  `PastePaths`, quoted for the shell, a name not UTF-8 read in the tab's
+  character set.
+
+`hostName`, a local file's name as the host's, is `HostCommand`'s, with
+the rest of the text a host is sent. `dropWhere`, which `sshDropped`
+bound and never read, is gone. Seven app tests, 758. The window gates
+hold what reaches a window: `drop` 28 of 28 (Nemo and Dolphin dropping
+on a local tab, what is pasted and what the log says), `pickerfield`,
+`pointer` 56 of 56 and `sshwindow` 35 of 35, its three drop cases among
+them.
