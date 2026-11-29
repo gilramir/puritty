@@ -138,6 +138,7 @@ could not exercise here, it says `plausible`.
 - What: an entry is family + 16 address bytes. `getaddrinfo("fe80::1%eth0")` answers the scope in `sin6_scope_id`, which is dropped, and `connect` to a link-local address with scope 0 fails with `EINVAL`.
 - Scenario: `ssh fe80::1234%enp3s0` (common for reaching a device with no configured address) fails with kind `Other`, "Invalid argument".
 - Fix: widen the entry by four bytes for the scope id and carry it into `sockaddr_in6`.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS51. An entry carries the IPv6 scope (21 bytes), written by the lookup and read into both `sockaddr_in6`s. A probe connecting to this machine's own `fe80::…%wlp7s0` failed with `Invalid argument` before and connects now; built for Windows it connects to that machine's own link-local address.
 
 ### OS14 · Windows: the refusal of batch files is bypassed by a trailing dot or space
 - Where: OS/Ext/windows/geng_os_process.c:230-233 (`is_batch`: last four characters are `.bat`/`.cmd`), :208-209 (`is_file(program)` for a name with a separator), :504
