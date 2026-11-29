@@ -98,6 +98,7 @@ could not exercise here, it says `plausible`.
 - What: an array over 32 KB (more than about 4,090 entries) is allocated old (`take > CHUNK`), and is scanned for young pointers once, at the next minor collection (`old_object_alloc` pushes it on `N.remembered`). Names stored after that collection are young pointers in an old object that nothing remembers.
 - Scenario: listing a directory large enough that the loop's own allocation (a `Bytes` per name) spans two minor collections (4 MiB nursery budget: on the order of 70,000+ entries, fewer if the nursery was nearly full): the names stored between the first and second collection are freed or moved without the array being updated, and `list` answers dangling `Bytes`. The Windows row was written with this in mind; the Linux one predates it. The same unbarriered pattern, harmless only because the arrays are small, is at OS/Ext/linux/geng_os_env.c:25, :47-49 and OS/Ext/linux/geng_os_process.c:485-499.
 - Fix: `geng_write_barrier(answer, &items[k], items[k])` after each store, as the Windows row does.
+- Fixed: 2026-11-21, geng-lang 9b1377a2 (its own code review's second step), before this review read the code: `list` calls `geng_write_barrier` after each store, as the Windows row does. Found so on 2026-11-29.
 
 ### OS10 · Windows `make_pipe` leaves closed handle values in its out-parameters, and the spawn's cleanup closes them again
 - Where: OS/Ext/windows/geng_os_process.c:343-357 (failure paths `CloseHandle(*ours)` / `CloseHandle(*theirs)` without resetting them), :549-551 and :599-602 (the caller then runs `close_all(&theirs[k], 1)` and `close_all(ours, 3)`)
@@ -126,6 +127,7 @@ could not exercise here, it says `plausible`.
 - What: the comment covers `ECHILD` (the kernel reaped it). But `pidfd_open` exists from Linux 5.3 and `waitid(P_PIDFD)` only from 5.4; on a 5.3 kernel `by_pid` stays 0 and `waitid` answers `EINVAL`, which this takes as an exit with code -1, closing the pidfd and leaving the real child running, unwatched and later a zombie.
 - Scenario: SLES 15 SP2 / Leap 15.2 class kernels (5.3.18): `waitForExit` on a just-started shell answers -1 at once, so every tab "exits" as it opens. The RHEL8 work (§OS36) covered 4.18 through `ENOSYS` on `pidfd_open`; this is the gap between the two calls.
 - Fix: treat only `ECHILD` as "reaped elsewhere"; on `EINVAL`/`ENOSYS` from `waitid` switch the process to `by_pid` (the child's pid is readable from `/proc/self/fdinfo/<pidfd>`, or keep the pid from `posix_spawn` alongside the pidfd).
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS49. A child keeps its pid beside its pidfd; `waitid` answering `EINVAL` or `ENOSYS` is not an exit, and from then on a child is reaped by `waitpid` on its pid, still woken by its pidfd. `GENG_OS_NO_WAITID_PIDFD` forces it: the `os-process` cases pass with it, and the old reading failed all four.
 
 ### OS13 · A scoped IPv6 address loses its scope, so link-local hosts cannot be reached
 - Where: OS/Ext/linux/geng_os_net.c:67-69 (only `sin6_addr` is copied into the 17-byte entry), :175-179 (`sin6_scope_id` left 0); the same at OS/Ext/windows/geng_os_net.c:77-81, :126-128
