@@ -5304,3 +5304,31 @@ Nothing in them changed except where each gets its names. TmuxMode is
 **Tested.** As TM151: the unit gate's tmux suites, explorer and app
 suites; checks 0 new, 0 gone; `tmux-formats` 175 of 175; `tmux-commands`
 0 new.
+
+## TM153 · The tree and the lists page by the rows they show, and a kill takes `Y` (2026-11-29)
+
+The code review's TB18. tmux's `mode_tree_key` moves PPage and NPage by
+the list's height as it is drawn; puritty's tree and lists moved by ten
+whatever their height, and only customize-mode by its own. The tree's
+kill questions took only `y`, where tmux's read the answer's first
+letter lowered, so `Y` kills too.
+
+`modeRows` places the mode as it is drawn now (`modePlace`, over the
+layout's tiled and floating panes) and answers its list's rows: the
+tree's by `treeFrame`, a list's by `modeListHeight`, both as the drawing
+and the pointer take them; 10 while there is no layout. The tree's and a
+list's paging keys move by it. The kill answers compare the lowered
+answer.
+
+Two tests on each tmux version, twelve, 798: choose-buffer over thirty
+buffers in the test window, whose list shows sixteen, PageDown and Enter
+paste `buffer13` (`buffer19` before, ten rows); the tree's `x` then `y`
+or `Y` kills and `n` does not (`Y` did not before). The key is given
+the bytes a window gives it: a key with none is passed over by
+`typedHere`, which is why the first try saw no move at all.
+
+`harness/puppet.py`, puritty attached to real tmux 2.7 to 3.8, passes
+every step on each.
+
+The rest of TB18, one key function shared by the three modes, is part of
+TmuxMode's split (TA21, TB19).

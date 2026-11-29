@@ -5637,6 +5637,28 @@ modePlace s cols rows places m =
         Array.findFirst (\p -> p.id == m.pane) places |> Maybe.map .value
 
 
+{-| How many rows a mode's list shows as it is drawn now, which its paging
+keys move by, as tmux's `mode_tree_key` pages by the list's height (the
+code review's TB18; 10 while there is no layout to place it in). -}
+modeRows : State -> { zoom : Bool, pane : Int } -> (Layout.Pane -> Int) -> Int
+modeRows s open rowsIn =
+    when s.layout is
+        Just cell ->
+            let
+                places =
+                    placedPanes s cell (Layout.tiled cell) ++ placedPanes s cell (Layout.floating cell)
+            in
+            when modePlace s s.canvas.cols s.canvas.rows places open is
+                Just place ->
+                    max 1 (rowsIn place)
+
+                Nothing ->
+                    meant Reason.Gone 10
+
+        Nothing ->
+            meant Reason.NotOpen 10
+
+
 {-| A key while a prompt is open (TM25). A confirmation takes its key, or
 Enter where `-y` says so, and runs its command; any other key says no. A
 command prompt edits its line as tmux's emacs keys do (Left, Right, Home,
@@ -9927,6 +9949,11 @@ listKey k l s =
         moved i st =
             { state = { st | listing = Just { l | selected = clamp 0 (max 0 (count - 1)) i } }, commands = [] }
 
+        -- the rows the list shows, as tmux pages it (TB18)
+        page =
+            clamp 1 16384 <|
+                modeRows s { zoom = l.zoom, pane = l.pane } (\place -> modeListHeight l.previewMode place.h count)
+
         targets =
             l.tagged
 
@@ -9960,15 +9987,15 @@ listKey k l s =
             s
 
     else if name == "PPage" || name == "C-b" then
-        moved (l.selected - 10) s
+        moved (l.selected - page) s
 
     else if name == "NPage" || name == "C-f" then
         moved
-            (if l.selected >= count - 10 then
+            (if l.selected >= count - page then
                 count - 1
 
              else
-                l.selected + 10
+                l.selected + page
             )
             s
 
@@ -11970,10 +11997,10 @@ treeAnswered purpose given s =
     when s.tree is
         Just t ->
             if purpose == 3 then
-                -- kill the chosen row, on `y`
+                -- kill the chosen row, on `y` or `Y`
                 when Array.get t.selected (treeRows t) is
                     Just r ->
-                        if given == "y" then
+                        if String.toLower given == "y" then
                             reloadTree [ killOf (rowTarget r) ] t s
 
                         else
@@ -11983,7 +12010,9 @@ treeAnswered purpose given s =
                         meant Reason.OutOfRange { state = s, commands = [] }
 
             else if purpose == 4 then
-                if given == "y" then
+                -- `y` or `Y`, as tmux's prompts read the answer's first
+                -- letter lowered (TB18)
+                if String.toLower given == "y" then
                     reloadTree (Array.map killOf t.tagged) t s
 
                 else
@@ -12767,8 +12796,10 @@ treeKey k t s =
         moved i st =
             { state = { st | tree = Just { t | selected = clamp 0 (max 0 (count - 1)) i } }, commands = [] }
 
+        -- the rows the tree shows, as tmux pages it (TB18)
         page =
-            10
+            clamp 1 16384 <|
+                modeRows s { zoom = t.zoom, pane = t.pane } (\place -> (treeFrame s.lookTmux place t).shown)
     in
     if name == "q" || name == "Escape" || name == "C-g" then
         { state = { s | tree = Nothing }, commands = [] }

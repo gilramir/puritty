@@ -1509,6 +1509,47 @@ onVersion version =
                         }
                         { zebra = chose "zebra", two = chose "two" }
           }
+        , { name = "choose-buffer pages by the rows its list shows, as tmux does, not by ten (review TB18)"
+          , test =
+                \_ ->
+                    let
+                        made =
+                            start version
+
+                        -- thirty buffers, buffer29 the newest and first; the
+                        -- list in the test window's pane shows sixteen of
+                        -- them, so PageDown goes to the seventeenth (ten went
+                        -- to buffer19); the key with the bytes a window gives
+                        pasted =
+                            attached { made | buffers = Array.map (\i -> "b" ++ String.fromInt i) (Array.range 0 29) }
+                                |> prefixThen "="
+                                |> settle
+                                |> press { mods = 0, sym = 0xFF56, unshifted = 0xFF56, text = Bytes.fromString "\u{001B}[6~" }
+                                |> settle
+                                |> named enterKey
+                                |> settle
+                                |> .world
+                                |> .heard
+                                |> Array.keepIf (String.startsWith "paste-buffer")
+                    in
+                    Expect.equal [ "paste-buffer -p -b 'buffer13'" ] pasted
+          }
+        , { name = "the tree's kill question takes Y as y, as tmux's does (review TB18)"
+          , test =
+                \_ ->
+                    let
+                        killed answer =
+                            attached (start version)
+                                |> prefixThen "s"
+                                |> typeKey "x"
+                                |> typeKey answer
+                                |> settle
+                                |> .world
+                                |> .heard
+                                |> Array.any (String.startsWith "kill-")
+                    in
+                    Expect.equal [ True, True, False ] [ killed "y", killed "Y", killed "n" ]
+          }
         , { name = "C-y at the prompt puts back what C-w cut from 3.0, else the newest buffer up to a control character (TM80)"
           , test =
                 \_ ->

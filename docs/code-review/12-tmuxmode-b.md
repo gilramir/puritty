@@ -187,6 +187,7 @@ finding rests on it.
 - Confidence: confirmed for the duplication; plausible for tmux's page size
 - What: Up/Down/PPage/NPage/Home/End, `t`/`T`/`C-t`, search, filter, `v`, `O`, `r` and the row keys are each handled in three functions. They already differ: the tree pages by a fixed `page = 10` (14459) and the lists by 10 (11604-11612), customize-mode by the list's height (12775-12778), which is what tmux's `mode_tree_key` does for all three; the kill questions take only `"y"` (13629, 13639) where tmux's take `Y` too.
 - Fix: one `modeTreeKey : String -> { count, selected, height } -> ModeTreeAct` shared by the three, each mode handling only its own keys; one set of cell helpers.
+- Fixed in part: 2026-11-29, `docs/tmux.md` TM153. The tree and the lists page by the rows they show (`modeRows`), and the kill questions take `Y`. Twelve tests, which fail on the code before. The shared key function is left for the split (TA21, TB19).
 
 ### TB19 · What would make modules of this half, and what each needs
 - Where: app/src/TmuxMode.geng, 8600-17377
