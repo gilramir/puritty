@@ -1077,3 +1077,25 @@ opened again is the one closed last and its slot is used next; none
 closed is none due; a tab is let go at ten minutes and not a millisecond
 before; and the oldest is found by `Clock`'s difference across the
 clock's start over, where `<` would pick the wrong one.
+
+## TB31 · The left button's selection is a module, `Selecting` (2026-11-28)
+
+MB19's third split. `app/src/Selecting.geng` holds the selection
+(phase3-select.md §14): `start` (a press's cell, word or line),
+`extended` (a drag's head, the first word or line kept on the far side),
+`isClick` and `made` (letting go: nothing, or the text and each row's
+hash), `kept` (after output), `matched` (a search's match, made at once),
+`pointAt` and `highlight`. They are pure over the terminal, the view's
+distance back and the word boundaries; `Main.selecting` keeps the clicks,
+the held buttons and the model, and calls them.
+
+`Selection.mode` was an `Int`, 0, 1 or 2, as MB19 noted; it is a type,
+`ByCells`, `ByWords`, `ByLines`, and `modeOf` turns a press's count into
+one. A search's match was a selection literal in `found`, which wrote
+`mode = 0` by hand; it is `matched` now.
+
+Seven app tests: the three modes; a press by cells and by words; a drag by
+words back past the first word; a click and a made selection's text
+across two rows; kept after a write below it and lost after one over its
+row; the pointer's point clamped and counted back; the highlight from
+the earlier end whichever way the selection was made.

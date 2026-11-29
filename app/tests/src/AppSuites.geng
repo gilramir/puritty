@@ -39,6 +39,7 @@ import RestoreFile exposing (TabColor(..))
 import Schema
 import Screen
 import Search
+import Selecting
 import SettingsGui
 import SettingsWindow
 import TabBar
@@ -56,7 +57,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2523,6 +2524,105 @@ closedTabs =
                 \_ ->
                     -- "a" closed just before the clock starts over, the rest after
                     Expect.equal [ "f", "b", "c", "d", "e" ] (names (kept [ closed "a" (Clock.period - 10), closed "b" 5, closed "c" 6, closed "d" 7, closed "e" 8, closed "f" 9 ]))
+          }
+        ]
+
+
+{-| The left button's selection, out of Main (review MB19, docs/tabs.md
+TB31), over a terminal of 20 by 4 that shows two lines. -}
+selecting : U.Suite
+selecting =
+    let
+        term {} =
+            Vt.new { cols = 20, rows = 4, scrollbackBytes = Vt.scrollbackBytesFor { cols = 20, rows = 100 }, pageRows = Vt.defaultPageRows, checksums = False, cellWidth = 9, cellHeight = 17 }
+                |> Vt.feed (Bytes.fromString "hello world\r\nsecond line")
+
+        bounds =
+            Vt.defaultWordBoundaries
+
+        at row col =
+            { row = row, col = col }
+
+        ends sel =
+            Maybe.map (\s -> { anchor = s.anchor, head = s.head, moved = s.moved }) sel
+    in
+    run "Selecting"
+        [ { name = "the first, second and third press on a cell select by cells, bounds and lines"
+          , test = \_ -> Expect.equal [ Selecting.ByCells, Selecting.ByWords, Selecting.ByLines ] [ Selecting.modeOf 1, Selecting.modeOf 2, Selecting.modeOf 3 ]
+          }
+        , { name = "a press by cells is the cell, not yet moved; by bounds the word, moved, so that letting go makes it"
+          , test =
+                \_ ->
+                    Expect.equal [ Just { anchor = at 0 7, head = at 0 7, moved = False }, Just { anchor = at 0 6, head = at 0 10, moved = True } ]
+                        [ ends (Selecting.start Selecting.ByCells bounds (at 0 7) (term {})), ends (Selecting.start Selecting.ByWords bounds (at 0 7) (term {})) ]
+          }
+        , { name = "a drag by bounds back past the first word keeps that word on the far side"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            term {}
+
+                        dragged =
+                            Selecting.start Selecting.ByWords bounds (at 0 7) t
+                                |> Maybe.map (Selecting.extended bounds (at 0 1) t)
+                    in
+                    Expect.equal (Just { anchor = at 0 10, head = at 0 0, moved = True }) (ends dragged)
+          }
+        , { name = "a press let go where it began is a click; made, the text is the selection's"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            term {}
+
+                        one =
+                            Selecting.start Selecting.ByCells bounds (at 0 1) t
+
+                        two =
+                            Selecting.start Selecting.ByCells bounds (at 0 1) t |> Maybe.map (Selecting.extended bounds (at 1 5) t)
+                    in
+                    Expect.equal { click = Just True, dragged = Just False, text = Just "ello world\nsecond" }
+                        { click = Maybe.map Selecting.isClick one, dragged = Maybe.map Selecting.isClick two, text = Maybe.map (\s -> (Selecting.made s t).text) two }
+          }
+        , { name = "a made selection is kept after a write below it and lost after one over its row"
+          , test =
+                \_ ->
+                    let
+                        made t =
+                            Selecting.start Selecting.ByWords bounds (at 0 1) t |> Maybe.map (\s -> (Selecting.made s t).selection)
+
+                        below =
+                            term {} |> (\t -> { sel = made t, t = Vt.feed (Bytes.fromString "\r\nthird") t })
+
+                        over =
+                            term {} |> (\t -> { sel = made t, t = Vt.feed (Bytes.fromString "\u{001B}[1;1HHELLO") t })
+                    in
+                    Expect.equal [ True, False ] [ Selecting.kept below.sel below.t /= Nothing, Selecting.kept over.sel over.t /= Nothing ]
+          }
+        , { name = "the pointer's point is kept on the screen, and counts the view's distance back"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            term {}
+
+                        p x y =
+                            { x = x, y = y, cellWidth = 9, cellHeight = 17 }
+                    in
+                    Expect.equal [ at 0 0, at 1 10, at 3 19, at -2 0 ] [ Selecting.pointAt (p -5 -5) 0 t, Selecting.pointAt (p 95 20) 0 t, Selecting.pointAt (p 900 900) 0 t, Selecting.pointAt (p 0 0) 2 t ]
+          }
+        , { name = "the highlight runs from the earlier end to the later, whichever way the selection was made"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            term {}
+
+                        backwards =
+                            Selecting.start Selecting.ByCells bounds (at 1 2) t |> Maybe.map (Selecting.extended bounds (at 0 3) t)
+                    in
+                    Expect.equal { from = 3, to = 22 } (Selecting.highlight 0 t backwards)
           }
         ]
 

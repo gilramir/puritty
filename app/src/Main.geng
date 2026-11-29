@@ -88,6 +88,7 @@ import RestoreFile exposing (TabColor(..))
 import Schema
 import Search
 import SecretStore
+import Selecting
 import Sending
 import SessionFile
 import SettingsFile
@@ -299,7 +300,7 @@ type alias Tab =
     -- (docs/phase3-select.md §11)
     , back : Int
     -- the selection (docs/phase3-select.md §14)
-    , selection : Maybe Selection
+    , selection : Maybe Selecting.Selection
     , pasting : Maybe Bool
     -- the last piece of the paste under way ended in CR, so an LF that
     -- begins the next is its CR LF's (the code review's VS5)
@@ -455,25 +456,6 @@ type alias Menu =
     , row : Int
     , col : Int
     , selected : Int
-    }
-
-
-{-| A selection: from `anchor` to `head`, in either order, both included.
-`mode` 0 by cells, 1 by words, 2 by lines; a drag by words or lines keeps
-the first word or line, `first` to `last`, whichever way it goes. `made`
-once the button is let go and its text is the window's PRIMARY; `hashes`
-then holds each of its rows on the screen, so that a write over one takes
-the highlight away. `alt` is the screen it was made on. -}
-type alias Selection =
-    { anchor : Vt.Point
-    , head : Vt.Point
-    , first : Vt.Point
-    , last : Vt.Point
-    , mode : Int
-    , moved : Bool
-    , made : Bool
-    , alt : Bool
-    , hashes : Dict Int Int
     }
 
 
@@ -4343,7 +4325,7 @@ fedTerm said decoder pushedBefore ms m =
 
         -- a selection's highlight goes when its rows are written over
         selection =
-            kept m.session.selection taken.term
+            Selecting.kept m.session.selection taken.term
 
         -- a view scrolled back stays on its rows as more come in below it
         back =
@@ -8285,7 +8267,7 @@ selecting : Int -> Window.PointerEvent -> Int -> (taken m : Model) -> Model
 selecting ms p held m =
     let
         at =
-            pointAt p m
+            Selecting.pointAt p (viewBack m) m.session.term
     in
     if p.button == m.config.pasteButton && p.action == 0 then
         -- the paste button (docs/user/copy-and-paste.md), PRIMARY, or
@@ -8301,31 +8283,8 @@ selecting ms p held m =
                 else
                     1
 
-            span =
-                if count == 2 then
-                    Vt.wordAt m.wordBoundaries at m.session.term
-
-                else if count == 3 then
-                    Vt.lineAt at m.session.term
-
-                else
-                    Just { start = at, end = at }
-
             sel =
-                Maybe.map
-                    (\w ->
-                        { anchor = w.start
-                        , head = w.end
-                        , first = w.start
-                        , last = w.end
-                        , mode = count - 1
-                        , moved = count > 1
-                        , made = False
-                        , alt = m.session.term.alt
-                        , hashes = Dict.empty
-                        }
-                    )
-                    span
+                Selecting.start (Selecting.modeOf count) m.wordBoundaries at m.session.term
         in
         { m | session = { m.session | selection = sel }, held = held, clicks = { at = ms, count = count, cell = at }, urgent = True }
 
@@ -8336,7 +8295,7 @@ selecting ms p held m =
                     { m | held = held }
 
                 else
-                    { m | session = { m.session | selection = Just (extended at s m) }, held = held, urgent = True }
+                    { m | session = { m.session | selection = Just (Selecting.extended m.wordBoundaries at m.session.term s) }, held = held, urgent = True }
 
             Nothing ->
                 meant Reason.NotOpen { m | held = held }
@@ -8347,16 +8306,16 @@ selecting ms p held m =
                 if s.made then
                     { m | held = held }
 
-                else if s.mode == 0 && not s.moved then
+                else if Selecting.isClick s then
                     -- a click: no selection
                     { m | session = { m.session | selection = Nothing }, held = held, urgent = True }
 
                 else
                     let
-                        text =
-                            Vt.selectionText s.anchor s.head m.session.term
+                        done =
+                            Selecting.made s m.session.term
                     in
-                    { m | session = { m.session | selection = Just { s | made = True, hashes = rowHashes s m.session.term } }, held = held, toOwn = Just { which = Window.Primary, text = text } }
+                    { m | session = { m.session | selection = Just done.selection }, held = held, toOwn = Just { which = Window.Primary, text = done.text } }
 
             Nothing ->
                 meant Reason.NotOpen { m | held = held }
@@ -8365,171 +8324,10 @@ selecting ms p held m =
         { m | held = held }
 
 
-{-| A selection being dragged, its head at `at`: by cells, at it; by words
-or lines, the word or line there, the first one kept on the far side. -}
-extended : Vt.Point -> Selection -> Model -> Selection
-extended at s m =
-    if s.mode == 0 then
-        { s | head = at, moved = True }
-
-    else
-        let
-            span =
-                if s.mode == 1 then
-                    Vt.wordAt m.wordBoundaries at m.session.term
-
-                else
-                    Vt.lineAt at m.session.term
-
-            w =
-                Maybe.withDefault (meant Reason.OutOfRange { start = at, end = at }) span
-        in
-        if before w.start s.first then
-            { s | anchor = s.last, head = w.start }
-
-        else
-            { s | anchor = s.first, head = w.end }
-
-
-before : Vt.Point -> Vt.Point -> Bool
-before a b =
-    a.row < b.row || (a.row == b.row && a.col < b.col)
-
-
-{-| The point under the pointer, kept on the screen (a drag past its edge
-does not scroll the view yet). -}
-pointAt : Window.PointerEvent -> Model -> Vt.Point
-pointAt p m =
-    let
-        cw =
-            max 1 p.cellWidth
-
-        ch =
-            max 1 p.cellHeight
-
-        col =
-            clamp 0
-                (m.session.term.cols - 1)
-                (if p.x < 0 then
-                    0
-
-                 else
-                    p.x // cw
-                )
-
-        y =
-            clamp 0
-                (m.session.term.rows - 1)
-                (if p.y < 0 then
-                    0
-
-                 else
-                    p.y // ch
-                )
-    in
-    { row = Vt.rowsPushed m.session.term + y - viewBack m, col = col }
-
-
 {-| How far back the view is drawn: none while the alternate screen is up. -}
 viewBack : Model -> Int
 viewBack m =
     min m.session.back (Vt.scrollbackRows m.session.term)
-
-
-{-| A hash of each of a selection's rows on the screen, by its row. -}
-rowHashes : Selection -> Vt.Term -> Dict Int Int
-rowHashes s t =
-    let
-        pushed =
-            Vt.rowsPushed t
-
-        lo =
-            max pushed (min s.anchor.row s.head.row)
-
-        hi =
-            min (pushed + t.rows - 1) (max s.anchor.row s.head.row)
-    in
-    Array.foldl (\r d -> Dict.set r (Vt.rowsHash r r t) d) Dict.empty (Array.range lo hi)
-
-
-{-| The selection after output: kept while the screen is the one it was
-made on and none of its rows still on the screen changed (rows that have
-scrolled off do not change). -}
-kept : Maybe Selection -> Vt.Term -> Maybe Selection
-kept sel t =
-    when sel is
-        Nothing ->
-            meant Reason.NotOpen Nothing
-
-        Just s ->
-            if s.alt /= t.alt then
-                Nothing
-
-            else if not s.made then
-                sel
-
-            else
-                let
-                    pushed =
-                        Vt.rowsPushed t
-
-                    same =
-                        Dict.foldl (\r h ok -> ok && (r < pushed || Vt.rowsHash r r t == h)) True s.hashes
-                in
-                if same then
-                    sel
-
-                else
-                    Nothing
-
-
-{-| The cells a selection covers on the screen drawn, for the view. -}
-highlightOf : Model -> View.Highlight
-highlightOf m =
-    when m.session.selection is
-        Nothing ->
-            meant Reason.NotOpen View.noHighlight
-
-        Just s ->
-            let
-                a =
-                    if before s.head s.anchor then
-                        s.head
-
-                    else
-                        s.anchor
-
-                b =
-                    if before s.head s.anchor then
-                        s.anchor
-
-                    else
-                        s.head
-
-                top =
-                    Vt.rowsPushed m.session.term - viewBack m
-
-                cols =
-                    m.session.term.cols
-
-                last =
-                    cols * m.session.term.rows - 1
-
-                from =
-                    if a.row < top then
-                        0
-
-                    else
-                        (a.row - top) * cols + a.col
-
-                to =
-                    (b.row - top) * cols + b.col
-            in
-            if to < 0 || from > last then
-                View.noHighlight
-
-            else
-                { from = from, to = min last to }
 
 
 {-| A press of the wheel up or down with Ctrl alone: a zoom's step. -}
@@ -8742,15 +8540,12 @@ found s match m =
         Just mt ->
             let
                 sel =
-                    { anchor = mt.start, head = mt.end, first = mt.start, last = mt.end, mode = 0, moved = True, made = True, alt = m.session.term.alt, hashes = Dict.empty }
-
-                hashes =
-                    rowHashes sel m.session.term
+                    Selecting.matched mt m.session.term
 
                 back =
                     Search.backFor mt.start.row m.session.back m.session.term
             in
-            { m | session = { m.session | search = Just { s | match = Just mt, failed = False }, selection = Just { sel | hashes = hashes }, back = back }, urgent = True }
+            { m | session = { m.session | search = Just { s | match = Just mt, failed = False }, selection = Just sel, back = back }, urgent = True }
 
         Nothing ->
             meant Reason.NoMore { m | session = { m.session | search = Just { s | failed = s.query /= "" } }, urgent = True }
@@ -9064,7 +8859,7 @@ draw ms m =
             viewBack m
 
         highlight =
-            highlightOf m
+            Selecting.highlight (viewBack m) m.session.term m.session.selection
 
         ownUp =
             ownScreenUp m

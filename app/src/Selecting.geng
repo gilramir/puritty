@@ -1,0 +1,271 @@
+module Selecting exposing (Mode(..), Selection, extended, highlight, isClick, kept, made, matched, modeOf, pointAt, start)
+
+{-| A selection made with the left button (docs/phase3-select.md §14):
+started by a press, a second and third on the same cell one by words and
+by lines; its head moved by a drag; made, the window's PRIMARY, when the
+button is let go; kept after output while none of its rows changed; and
+the cells it covers on the screen drawn. Pure over the terminal, the
+view's distance back and the word boundaries; `Main` holds the clicks and
+the model (the code review's MB19, docs/tabs.md TB31). -}
+
+import Dict exposing (Dict)
+import Reason
+import Vt
+import Vt.View as View
+
+
+{-| What a selection goes by: a cell, a word or a line at a time. -}
+type Mode
+    = ByCells
+    | ByWords
+    | ByLines
+
+
+{-| A selection: from `anchor` to `head`, in either order, both included.
+A drag by words or lines keeps the first word or line, `first` to `last`,
+whichever way it goes. `made` once the button is let go and its text is
+the window's PRIMARY; `hashes` then holds each of its rows on the screen,
+so that a write over one takes the highlight away. `alt` is the screen it
+was made on. -}
+type alias Selection =
+    { anchor : Vt.Point
+    , head : Vt.Point
+    , first : Vt.Point
+    , last : Vt.Point
+    , mode : Mode
+    , moved : Bool
+    , made : Bool
+    , alt : Bool
+    , hashes : Dict Int Int
+    }
+
+
+{-| The mode of the `count`th press on one cell: 1 cells, 2 words, 3 lines. -}
+modeOf : Int -> Mode
+modeOf count =
+    if count == 2 then
+        ByWords
+
+    else if count == 3 then
+        ByLines
+
+    else
+        ByCells
+
+
+{-| The span of `mode` at a point: the cell, the word or the line there. -}
+spanAt : Mode -> Array Int -> Vt.Point -> Vt.Term -> Maybe { start : Vt.Point, end : Vt.Point }
+spanAt mode boundaries at t =
+    when mode is
+        ByCells ->
+            Just { start = at, end = at }
+
+        ByWords ->
+            Vt.wordAt boundaries at t
+
+        ByLines ->
+            Vt.lineAt at t
+
+
+{-| A selection begun by a press at `at`: the cell, or the word or line
+there, which counts as moved, so that letting go makes it. Nothing where
+there is no word or line. -}
+start : Mode -> Array Int -> Vt.Point -> Vt.Term -> Maybe Selection
+start mode boundaries at t =
+    spanAt mode boundaries at t
+        |> Maybe.map
+            (\w ->
+                { anchor = w.start
+                , head = w.end
+                , first = w.start
+                , last = w.end
+                , mode = mode
+                , moved = mode /= ByCells
+                , made = False
+                , alt = t.alt
+                , hashes = Dict.empty
+                }
+            )
+
+
+{-| A selection being dragged, its head at `at`: by cells, at it; by
+words or lines, the word or line there, the first one kept on the far
+side. -}
+extended : Array Int -> Vt.Point -> Vt.Term -> Selection -> Selection
+extended boundaries at t s =
+    when s.mode is
+        ByCells ->
+            { s | head = at, moved = True }
+
+        _ ->
+            let
+                w =
+                    Maybe.withDefault (meant Reason.OutOfRange { start = at, end = at }) (spanAt s.mode boundaries at t)
+            in
+            if before w.start s.first then
+                { s | anchor = s.last, head = w.start }
+
+            else
+                { s | anchor = s.first, head = w.end }
+
+
+{-| A press let go where it began, by cells: a click, which selects nothing. -}
+isClick : Selection -> Bool
+isClick s =
+    s.mode == ByCells && not s.moved
+
+
+{-| The selection made as the button is let go, with its text: each of its
+rows on the screen hashed. -}
+made : Selection -> Vt.Term -> { selection : Selection, text : String }
+made s t =
+    { selection = { s | made = True, hashes = rowHashes s t }
+    , text = Vt.selectionText s.anchor s.head t
+    }
+
+
+{-| A search's match selected, made at once, so that it is highlighted
+and a copy takes it. -}
+matched : { start : Vt.Point, end : Vt.Point } -> Vt.Term -> Selection
+matched mt t =
+    let
+        sel =
+            { anchor = mt.start, head = mt.end, first = mt.start, last = mt.end, mode = ByCells, moved = True, made = True, alt = t.alt, hashes = Dict.empty }
+    in
+    { sel | hashes = rowHashes sel t }
+
+
+before : Vt.Point -> Vt.Point -> Bool
+before a b =
+    a.row < b.row || (a.row == b.row && a.col < b.col)
+
+
+{-| The point under the pointer, `back` rows up the scrollback, kept on
+the screen (a drag past its edge does not scroll the view yet). -}
+pointAt : { p | x : Int, y : Int, cellWidth : Int, cellHeight : Int } -> Int -> Vt.Term -> Vt.Point
+pointAt p back t =
+    let
+        cw =
+            max 1 p.cellWidth
+
+        ch =
+            max 1 p.cellHeight
+
+        col =
+            clamp 0
+                (t.cols - 1)
+                (if p.x < 0 then
+                    0
+
+                 else
+                    p.x // cw
+                )
+
+        y =
+            clamp 0
+                (t.rows - 1)
+                (if p.y < 0 then
+                    0
+
+                 else
+                    p.y // ch
+                )
+    in
+    { row = Vt.rowsPushed t + y - back, col = col }
+
+
+{-| A hash of each of a selection's rows on the screen, by its row. -}
+rowHashes : Selection -> Vt.Term -> Dict Int Int
+rowHashes s t =
+    let
+        pushed =
+            Vt.rowsPushed t
+
+        lo =
+            max pushed (min s.anchor.row s.head.row)
+
+        hi =
+            min (pushed + t.rows - 1) (max s.anchor.row s.head.row)
+    in
+    Array.foldl (\r d -> Dict.set r (Vt.rowsHash r r t) d) Dict.empty (Array.range lo hi)
+
+
+{-| The selection after output: kept while the screen is the one it was
+made on and none of its rows still on the screen changed (rows that have
+scrolled off do not change). -}
+kept : Maybe Selection -> Vt.Term -> Maybe Selection
+kept sel t =
+    when sel is
+        Nothing ->
+            meant Reason.NotOpen Nothing
+
+        Just s ->
+            if s.alt /= t.alt then
+                Nothing
+
+            else if not s.made then
+                sel
+
+            else
+                let
+                    pushed =
+                        Vt.rowsPushed t
+
+                    same =
+                        Dict.foldl (\r h ok -> ok && (r < pushed || Vt.rowsHash r r t == h)) True s.hashes
+                in
+                if same then
+                    sel
+
+                else
+                    Nothing
+
+
+{-| The cells a selection covers on the screen drawn `back` rows up, for
+the view. -}
+highlight : Int -> Vt.Term -> Maybe Selection -> View.Highlight
+highlight back t sel =
+    when sel is
+        Nothing ->
+            meant Reason.NotOpen View.noHighlight
+
+        Just s ->
+            let
+                a =
+                    if before s.head s.anchor then
+                        s.head
+
+                    else
+                        s.anchor
+
+                b =
+                    if before s.head s.anchor then
+                        s.anchor
+
+                    else
+                        s.head
+
+                top =
+                    Vt.rowsPushed t - back
+
+                cols =
+                    t.cols
+
+                last =
+                    cols * t.rows - 1
+
+                from =
+                    if a.row < top then
+                        0
+
+                    else
+                        (a.row - top) * cols + a.col
+
+                to =
+                    (b.row - top) * cols + b.col
+            in
+            if to < 0 || from > last then
+                View.noHighlight
+
+            else
+                { from = from, to = min last to }
