@@ -1,0 +1,81 @@
+module HostCommand exposing (doubleQuoted, folder, folderWord, pastedPath, underSh, upload)
+
+{-| The shell text puritty makes for a pasted picture (docs/sftp.md FT13,
+FT15, FT16): the commands a host runs over a channel beside the session,
+under `sh -c` whatever the user's shell, and the path pasted into a
+terminal. Pure, and tested alone, since a host runs what it builds (the
+code review's MA12, docs/tabs.md TB34). -}
+
+
+{-| The paste folder as the host's `sh` reads it, in double quotes: `~/`
+the home there; empty for `~/.cache/puritty/paste`, `$XDG_CACHE_HOME`'s
+when set; whatever else it holds as it is (docs/sftp.md FT15). -}
+folderWord : String -> String
+folderWord dir =
+    if dir == "" then
+        "\"${XDG_CACHE_HOME:-$HOME/.cache}/puritty/paste\""
+
+    else if dir == "~" then
+        "\"$HOME\""
+
+    else if String.startsWith "~/" dir then
+        "\"$HOME/" ++ doubleQuoted (String.dropFirst 2 dir) ++ "\""
+
+    else
+        "\"" ++ doubleQuoted dir ++ "\""
+
+
+{-| A script run under `sh -c`, whatever the user's shell is: in single
+quotes, each `'` in it closed and opened again. -}
+underSh : String -> String
+underSh script =
+    "sh -c '" ++ String.replace "'" "'\\''" script ++ "'"
+
+
+{-| What the host runs to say where its paste folder is, before the user is
+asked (FT16): the folder's path written back, nothing made or changed. -}
+folder : String -> String
+folder dir =
+    underSh ("d=" ++ folderWord dir ++ "; printf \"%s\" \"$d\"")
+
+
+{-| What the host runs to keep a pasted picture (docs/sftp.md FT13, FT15,
+FT16): in `dir`, made if it is not there, the file `name`, chosen by
+puritty so that it can be shown before anything is written, mode 0600.
+Its bytes come from standard input to `NAME.part`, made only if it is not
+there, and it is renamed to `name` once all are there, if nothing has that
+name; its path is written back. puritty's own pictures there more than a
+day old are removed first, those whose names begin `puritty-paste.`, in
+the folder itself, and nothing else, so that a folder of the user's
+choosing is safe. -}
+upload : String -> String -> String
+upload dir name =
+    underSh
+        ("umask 077; d="
+            ++ folderWord dir
+            ++ "; mkdir -p \"$d\" || exit 1; find \"$d\" -maxdepth 1 -type f -name \"puritty-paste.*\" -mmin +1440 -exec rm -f {} + 2>/dev/null; f=\"$d/"
+            ++ doubleQuoted name
+            ++ "\"; p=\"$f.part\"; set -C; cat > \"$p\" || exit 1; if [ -e \"$f\" ]; then rm -f \"$p\"; echo \"$f is there already\" >&2; exit 1; fi; mv \"$p\" \"$f\" && printf \"%s\" \"$f\""
+        )
+
+
+{-| Text inside a shell's double quotes as it is: `\`, `"`, `$` and a
+backquote escaped. -}
+doubleQuoted : String -> String
+doubleQuoted text =
+    text
+        |> String.replace "\\" "\\\\"
+        |> String.replace "\"" "\\\""
+        |> String.replace "$" "\\$"
+        |> String.replace "`" "\\`"
+
+
+{-| A path pasted whole: in double quotes when it has a space, which Claude
+Code takes off. -}
+pastedPath : String -> String
+pastedPath path =
+    if String.contains " " path then
+        "\"" ++ path ++ "\""
+
+    else
+        path

@@ -1148,3 +1148,25 @@ once; Customize tmux after New local window under -CC and not there
 without it; Up and Down round the ends, Enter, any other key; a press on
 an item, on the box's edge, outside it and with another button; a menu
 near the corner kept on the screen.
+
+## TB34 · The shell text for a pasted picture is a module, `HostCommand` (2026-11-28)
+
+MA12 asked for the shell quoting of a pasted picture in "its own tested
+module: it builds commands a host runs". `app/src/HostCommand.geng`
+holds it: `folderWord` (the paste folder inside double quotes, `~` the
+host's home, none the cache's), `underSh` (a script under `sh -c`
+whatever the user's shell), `folder` and `upload` (docs/sftp.md FT13,
+FT15, FT16), `doubleQuoted`, and `pastedPath`, the path pasted into a
+local tab, in double quotes when it has a space.
+
+One change. `upload` wrote the file's name into its double quotes as it
+was. puritty's names are `puritty-paste.` and ten hex digits, so nothing
+went wrong, but the name was the one word of the script not quoted; it
+is `doubleQuoted` now, which leaves those names as they are.
+
+Five app tests pin the text. Each command they pin was also run through
+`sh` as written: the folder with a `'` in it comes back whole; the
+upload writes its file at mode 0600, removes a day-old
+`puritty-paste.*` and keeps the user's own day-old file beside it, and
+run again refuses to replace the file and exits 1; a name with a `$`
+stays as it is.

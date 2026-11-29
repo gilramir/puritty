@@ -24,6 +24,7 @@ import Drop
 import Expect exposing (Expectation)
 import Explorer
 import FileSuite
+import HostCommand
 import Hosts
 import I18Next
 import Int64
@@ -58,7 +59,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2688,6 +2689,37 @@ menu =
           }
         , { name = "a menu opened near the bottom right is moved up and left to stay on the screen"
           , test = \_ -> Expect.equal { row = 19, col = 65, width = 15, height = 5 } (Menu.box (Menu.at 23 79 (Array.takeFirst 3 plain)) 80 24)
+          }
+        ]
+
+
+{-| The shell text a pasted picture makes, out of Main (review MA12,
+docs/tabs.md TB34). Each command here was run through sh as it is
+written, and did what its test says. -}
+hostCommand : U.Suite
+hostCommand =
+    run "HostCommand"
+        [ { name = "the paste folder: the cache's when none is set, ~ the host's home, anything else as it is inside double quotes"
+          , test =
+                \_ ->
+                    Expect.equal [ "\"${XDG_CACHE_HOME:-$HOME/.cache}/puritty/paste\"", "\"$HOME\"", "\"$HOME/my \\$dir \\\"q\\\" \\`x\\` \\\\b\"", "\"/srv/~x\"" ]
+                        [ HostCommand.folderWord "", HostCommand.folderWord "~", HostCommand.folderWord "~/my $dir \"q\" `x` \\b", HostCommand.folderWord "/srv/~x" ]
+          }
+        , { name = "a script is run under sh -c, a single quote in it closed and opened again"
+          , test = \_ -> Expect.equal "sh -c 'd=\"/it'\\''s\"; printf \"%s\" \"$d\"'" (HostCommand.folder "/it's")
+          }
+        , { name = "the upload makes the folder, removes only puritty's day-old pictures, and writes the file without replacing one"
+          , test =
+                \_ ->
+                    Expect.equal
+                        "sh -c 'umask 077; d=\"$HOME/up\"; mkdir -p \"$d\" || exit 1; find \"$d\" -maxdepth 1 -type f -name \"puritty-paste.*\" -mmin +1440 -exec rm -f {} + 2>/dev/null; f=\"$d/puritty-paste.ab.png\"; p=\"$f.part\"; set -C; cat > \"$p\" || exit 1; if [ -e \"$f\" ]; then rm -f \"$p\"; echo \"$f is there already\" >&2; exit 1; fi; mv \"$p\" \"$f\" && printf \"%s\" \"$f\"'"
+                        (HostCommand.upload "~/up" "puritty-paste.ab.png")
+          }
+        , { name = "a file name is quoted too, though puritty's are hex"
+          , test = \_ -> Expect.equal True (String.contains "f=\"$d/a\\$b\"" (HostCommand.upload "" "a$b"))
+          }
+        , { name = "a pasted path is in double quotes only when it has a space"
+          , test = \_ -> Expect.equal [ "/tmp/a.png", "\"/tmp/my pics/a.png\"" ] [ HostCommand.pastedPath "/tmp/a.png", HostCommand.pastedPath "/tmp/my pics/a.png" ]
           }
         ]
 

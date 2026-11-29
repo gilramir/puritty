@@ -57,6 +57,7 @@ import Dict exposing (Dict)
 import Drop
 import FolderFile
 import Folders
+import HostCommand
 import Hosts
 import ImageFile
 import Int64
@@ -4434,69 +4435,6 @@ imagePasted png m =
                                 )
 
 
-{-| The paste folder as the host's `sh` reads it, in double quotes: `~/`
-the home there; empty for `~/.cache/puritty/paste`, `$XDG_CACHE_HOME`'s
-when set; whatever else it holds as it is (docs/sftp.md FT15). -}
-folderWord : String -> String
-folderWord folder =
-    if folder == "" then
-        "\"${XDG_CACHE_HOME:-$HOME/.cache}/puritty/paste\""
-
-    else if folder == "~" then
-        "\"$HOME\""
-
-    else if String.startsWith "~/" folder then
-        "\"$HOME/" ++ doubleQuoted (String.dropFirst 2 folder) ++ "\""
-
-    else
-        "\"" ++ doubleQuoted folder ++ "\""
-
-
-{-| A script run under `sh -c`, whatever the user's shell is: in single
-quotes, each `'` in it closed and opened again. -}
-underSh : String -> String
-underSh script =
-    "sh -c '" ++ String.replace "'" "'\\''" script ++ "'"
-
-
-{-| What the host runs to say where its paste folder is, before the user is
-asked (FT16): the folder's path written back, nothing made or changed. -}
-folderCommand : String -> String
-folderCommand folder =
-    underSh ("d=" ++ folderWord folder ++ "; printf \"%s\" \"$d\"")
-
-
-{-| What the host runs to keep a pasted picture (docs/sftp.md FT13, FT15,
-FT16): in `folder`, made if it is not there, the file `name`, chosen by
-puritty so that it can be shown before anything is written, mode 0600.
-Its bytes come from standard input to `NAME.part`, made only if it is not
-there, and it is renamed to `name` once all are there, if nothing has that
-name; its path is written back. puritty's own pictures there more than a
-day old are removed first, those whose names begin `puritty-paste.`, in
-the folder itself, and nothing else, so that a folder of the user's
-choosing is safe. -}
-uploadCommand : String -> String -> String
-uploadCommand folder name =
-    underSh
-        ("umask 077; d="
-            ++ folderWord folder
-            ++ "; mkdir -p \"$d\" || exit 1; find \"$d\" -maxdepth 1 -type f -name \"puritty-paste.*\" -mmin +1440 -exec rm -f {} + 2>/dev/null; f=\"$d/"
-            ++ name
-            ++ "\"; p=\"$f.part\"; set -C; cat > \"$p\" || exit 1; if [ -e \"$f\" ]; then rm -f \"$p\"; echo \"$f is there already\" >&2; exit 1; fi; mv \"$p\" \"$f\" && printf \"%s\" \"$f\""
-        )
-
-
-{-| Text inside a shell's double quotes as it is: `\`, `"`, `$` and a
-backquote escaped. -}
-doubleQuoted : String -> String
-doubleQuoted text =
-    text
-        |> String.replace "\\" "\\\\"
-        |> String.replace "\"" "\\\""
-        |> String.replace "$" "\\$"
-        |> String.replace "`" "\\`"
-
-
 {-| Whether the shown tab's ssh session is up, so that a channel can be
 opened beside it. -}
 sideUp : Model -> Bool
@@ -4538,7 +4476,7 @@ uploadImage side png m =
                         sendImage side png name m
 
                     else
-                        when inHostCharset m.session.charset (folderCommand (pasteFolderOf m)) is
+                        when inHostCharset m.session.charset (HostCommand.folder (pasteFolderOf m)) is
                             Nothing ->
                                 meant Reason.FromOutside (Task.succeed (noteUp { text = unwritable m, failed = True, kept = False } m))
 
@@ -4562,7 +4500,7 @@ sendImage side png name m =
         ref =
             m.uploads + 1
     in
-    when inHostCharset m.session.charset (uploadCommand (pasteFolderOf m) name) is
+    when inHostCharset m.session.charset (HostCommand.upload (pasteFolderOf m) name) is
         Nothing ->
             meant Reason.FromOutside (Task.succeed (noteUp { text = unwritable m, failed = True, kept = False } m))
 
@@ -4731,7 +4669,7 @@ uploadDone u m =
                     m
 
             Nothing ->
-                meant Reason.NotOpen pasteIn False (Bytes.fromString (quotedPath path)) (noteUp { text = "Pasted the picture as " ++ path, failed = False, kept = False } m)
+                meant Reason.NotOpen pasteIn False (Bytes.fromString (HostCommand.pastedPath path)) (noteUp { text = "Pasted the picture as " ++ path, failed = False, kept = False } m)
 
     else
         noteUp
@@ -5798,17 +5736,6 @@ droppedChecked others checked m =
                     )
 
 
-{-| A path pasted whole: in double quotes when it has a space, which Claude
-Code takes off. -}
-quotedPath : String -> String
-quotedPath path =
-    if String.contains " " path then
-        "\"" ++ path ++ "\""
-
-    else
-        path
-
-
 {-| A picture on its way when the session ended: said, and forgotten. -}
 uploadLost : (taken m : Model) -> Model
 uploadLost m =
@@ -5857,7 +5784,7 @@ writeLocal file png m =
             (\written ->
                 when written is
                     Ok _ ->
-                        pasteIn False (Bytes.fromString (quotedPath (Path.toString file))) (noteUp { text = "Pasted the picture as " ++ Path.toString file, failed = False, kept = False } m)
+                        pasteIn False (Bytes.fromString (HostCommand.pastedPath (Path.toString file))) (noteUp { text = "Pasted the picture as " ++ Path.toString file, failed = False, kept = False } m)
 
                     Err why ->
                         meant Reason.Refused noteUp { text = "The picture could not be written: " ++ why, failed = True, kept = False } m
