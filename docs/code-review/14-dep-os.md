@@ -81,6 +81,7 @@ could not exercise here, it says `plausible`.
 - What: `readlink("/proc/self/exe")` is answered as it is. For a replaced binary the kernel's text is `/usr/bin/puritty (deleted)`, which is not "where it was" and names no file.
 - Scenario: puritty is upgraded by the package manager while running (the old inode is unlinked). Opening the settings window spawns `Os.Env.executable`'s path (/home/gram/prj/puritty/app/src/SettingsProgram.geng:719, /home/gram/prj/puritty/app/src/Main.geng:3568) and fails with `NotFound` on a path the user never typed, until puritty is restarted. The same suffix comes back from `Os.Process.directory` (OS/Ext/linux/geng_os_process.c:575-589) when a shell's working directory was removed, and "open a new tab where the user is" then fails on `/x/y (deleted)`.
 - Fix: for self re-exec, spawn `/proc/self/exe` itself (it execs the running image even when unlinked) or strip the suffix after checking the link's target does not exist; for `directory`, answer `Nothing` when the target ends in ` (deleted)` and does not exist. Correct the doc sentence either way.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. A path ending " (deleted)" with nothing at it answers `/proc/self/exe`, which a spawn runs as the program's own image; `Process.directory` answers none for a removed directory. A probe removing its own file and starting itself: the suffix and a failed spawn before, `/proc/self/exe` and the child running now.
 
 ### OS8 · `File.move` mis-decodes a failure about its second path
 - Where: OS/Os/File.geng:149-152 (`Row.attempt "move" (Just from)`); OS/Ext/linux/geng_os_file.c:174 and OS/Ext/windows/geng_os_file.c:231 (`return geng_os_fail(wait, ... + GENG_OS_SECOND)`); OS/Os/Internal/Row.geng `attemptBetween` is the only decoder of `GENG_OS_SECOND`
@@ -90,6 +91,7 @@ could not exercise here, it says `plausible`.
 - What: the C row adds `GENG_OS_SECOND` (1 << 20) when `to` holds a NUL (Linux) or is not WTF-8 (Windows), but the Geng side uses `Row.attempt`, which hands the raw code to `geng_os_error_kind`/`detail`.
 - Scenario: `move { from = ok, to = <bytes with NUL> }` fails with kind `Other`, path `from`, detail "Unknown error 1048575" (Windows: "Windows error 1048574") where `InvalidPath` about `to` is meant.
 - Fix: use `Row.attemptBetween "move" from to`, as `copy` does; the row already reports rename(2)'s own failures without the offset, so they stay about `from`.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. `move` decodes with `attemptBetween`; `accept/os-filesystem` holds a NUL in `to` failing `InvalidPath` about `to`.
 
 ### OS9 · Linux `Directory.list` stores young names into its answer without the write barrier
 - Where: OS/Ext/linux/geng_os_directory.c:121-131 (`items[k] = geng_os_bytes(...)`, `items[count] = kinds`); compare OS/Ext/windows/geng_os_directory.c:141-177, which calls `geng_write_barrier` after each store
@@ -109,6 +111,7 @@ could not exercise here, it says `plausible`.
 - What: when `CreateFileW` or `geng_overlapped_bind` fails inside `make_pipe`, the handles are closed but `*ours` (and in the bind case `*theirs`) still hold the closed values, which are neither `INVALID_HANDLE_VALUE` nor `NULL`, so the spawn's error path calls `CloseHandle` on them a second time.
 - Scenario: a rare failure (handle quota, a squatter on the predictable pipe name making `CreateFileW` answer `ERROR_PIPE_BUSY`). Between the two closes the lookup thread, a console-read thread or the thread pool can be given the same handle value, and the second close then closes a socket or pipe that belongs to something else.
 - Fix: set `*ours = *theirs = INVALID_HANDLE_VALUE` on every failure path of `make_pipe`.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. `make_pipe` leaves both ends `INVALID_HANDLE_VALUE` on every failure. By reading.
 
 ### OS11 · Windows `Os.Random.bytes` spins forever if `rand_s` fails, and `makeTemporary` ignores the failure
 - Where: OS/Ext/windows/geng_os_random.c:17 (`while (rand_s(&word) != 0) {}`); OS/Ext/windows/geng_os_directory.c:273-277 (`rand_s(&r); tail[k] = letters[r % 62];`)
@@ -177,6 +180,7 @@ could not exercise here, it says `plausible`.
 - What: the child's `names` were split by the child's own (non-verbatim) rules, but its bytes are pasted after a `\\?\` base, where `/` is not a separator and `.`/`..` are ordinary names. The result keeps the base's `verbatim = True`, so `names` and `bytes` disagree: `==`, `components`, `parent` and `filename` describe one path and `toBytes` hands the system another.
 - Scenario: `File.realPath` answers verbatim paths on Windows (OS/Ext/windows/geng_os_file.c:301-316). `Path.append (Path.fromString "sub/file.png") real` then has names `[.., "sub", "file.png"]` and bytes `\\?\C:\dir\sub/file.png`, which Windows reads as one component holding a `/` and refuses with `ERROR_INVALID_NAME`.
 - Fix: when the base is verbatim and the child is not, write the child's names joined by `\` (as `plain` does) instead of its bytes as written.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. A child that is not verbatim is written onto a verbatim base as its names joined by `\`; `accept/os-path-windows` holds `\\?\C:\dir\sub\file.png`, and its built paths read back as themselves (not so before).
 
 ### OS18 · Windows `writeFile` and `open … CreateOrEmpty` fail on an existing hidden or system file
 - Where: OS/Ext/windows/geng_os_file.c:193 (`open_file(p, GENERIC_WRITE, CREATE_ALWAYS, 0)`), :799-801
@@ -186,6 +190,7 @@ could not exercise here, it says `plausible`.
 - What: `CreateFileW` with `CREATE_ALWAYS` and `FILE_ATTRIBUTE_NORMAL` answers `ERROR_ACCESS_DENIED` when the existing file has the Hidden or System attribute and the call does not name it. Linux has no counterpart.
 - Scenario: a user hides their settings file (or a synced-profile tool does): saving settings fails with `PermissionDenied` though the file is theirs and writable.
 - Fix: open with `OPEN_ALWAYS` and truncate (`SetEndOfFile`), as Rust's `File::create` does since the same report.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. `writeFile` and `open … CreateOrEmpty` open with `OPEN_ALWAYS` and then empty, as Rust does. On a Windows 11 machine a hidden file: "Access is denied" before, written and still hidden now.
 
 ### OS19 · Happy Eyeballs waits a full delay again after a failure while another attempt is in flight
 - Where: OS/Os/Net.geng:304-309 (a fresh `Process.sleep attemptDelay` each turn), :328-343 (`Failed` → `eyeballs` again)
@@ -195,6 +200,7 @@ could not exercise here, it says `plausible`.
 - What: the doc (Net.geng:74-78) says each address is "started 250 ms after the one before unless that one failed sooner". The next address starts at once only when no attempt is left in flight (`Array.isEmpty state.flying` → `startNext`). With another attempt still in flight, a failure re-enters `eyeballs`, which starts a new 250 ms sleep, so the next address waits a whole delay from the failure, and every further failure resets it.
 - Scenario: first address black-holed (SYN dropped), second refused after 5 ms, third reachable: the third starts 255 ms later than RFC 8305 §5 has it. Small, but it is per failed address.
 - Fix: on `Failed`, call `startNext` when anything is waiting (a failed attempt is the signal to start the next), or carry the timer's deadline in the state instead of restarting it.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. A failure starts the next address at once when one waits. By reading.
 
 ### OS20 · `makeTemporary` takes a prefix with separators in it
 - Where: OS/Ext/linux/geng_os_directory.c:182-193; OS/Ext/windows/geng_os_directory.c:262-283
@@ -204,6 +210,7 @@ could not exercise here, it says `plausible`.
 - What: the prefix is pasted after `TMPDIR/` as it is. `"../x"` makes the directory outside the temporary directory, and `"a/b"` fails with `NotFound` about a path the caller did not write. The doc says "in `temporary`".
 - Scenario: a prefix built from a name (a host, a session title) holding `/` or `..`.
 - Fix: refuse a prefix holding a separator (and `\`/`:` on Windows) with `InvalidPath`.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. A prefix holding a separator fails `InvalidPath`; `accept/os-filesystem` holds it on Linux and Windows.
 
 ### OS21 · A pipe or socket write costs four system calls
 - Where: OS/Ext/linux/geng_os_file.c:434-451 (`write_pipe`: `sigpending`, `pthread_sigmask`, `write`, `pthread_sigmask`, and `sigtimedwait` on `EPIPE`)
@@ -213,6 +220,7 @@ could not exercise here, it says `plausible`.
 - What: every write on a pty master, a child's pipe or an ssh connection brackets `write(2)` with three signal calls so that `EPIPE` does not raise `SIGPIPE`. The path is hot in the sense that it runs per keystroke and per outgoing ssh packet (an SFTP upload is thousands of them per second).
 - Scenario: cost, not wrong output: roughly 3 extra syscalls per packet on uploads.
 - Fix: for sockets use `send(fd, data, n, MSG_NOSIGNAL)` (one call); a pty master never raises `SIGPIPE` (it fails `EIO`), so it needs no guard; keep the mask dance for real pipes only.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS53. A socket is written with `send(MSG_NOSIGNAL)`, a pty's master plainly, a pipe with the mask. 200 writes over loopback: 828 calls before, 200 `sendto` now.
 
 ---
 
