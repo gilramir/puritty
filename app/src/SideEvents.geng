@@ -1,0 +1,47 @@
+module SideEvents exposing (pictureTold)
+
+{-| A side channel's events (`Ssh.Connection.Event`) as the modules that
+heed them read them, so that those modules need no ssh and are tested on
+node too (the code review's MA12, docs/tabs.md TB44). Native, and tested
+natively (`app/tests/native/src/SshSuites.geng`). -}
+
+import PicturePaste
+import Ssh.Connection as Connection
+
+
+{-| An event on the channel carrying a pasted picture, as its upload
+heeds it: a command's channel asks for no subsystem, so a subsystem
+refused is a refusal like any other; a channel's start, the bytes it
+sent and its keepalives change nothing. -}
+pictureTold : Connection.Event -> PicturePaste.Told
+pictureTold event =
+    when event is
+        Connection.Output b ->
+            PicturePaste.Output b
+
+        Connection.ErrorOutput b ->
+            PicturePaste.ErrorOutput b
+
+        Connection.Refused why ->
+            PicturePaste.Refused why
+
+        Connection.SubsystemRefused why ->
+            PicturePaste.Refused why
+
+        Connection.Exited status ->
+            PicturePaste.Exited status
+
+        Connection.Killed _ ->
+            PicturePaste.Killed
+
+        Connection.Ended ->
+            PicturePaste.Ended
+
+        Connection.Started ->
+            PicturePaste.Other
+
+        Connection.KeepaliveUnanswered _ ->
+            PicturePaste.Other
+
+        Connection.Sent _ ->
+            PicturePaste.Other

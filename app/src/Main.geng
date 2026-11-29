@@ -98,6 +98,7 @@ import Sending
 import SessionFile
 import SettingsFile
 import SettingsSource exposing (Read(..), Settings, readSettings, reloadDelayMs)
+import SideEvents
 import Source exposing (Source)
 import Ssh.Connection as Connection
 import Ssh.Session as Session
@@ -3189,31 +3190,7 @@ uploaded : { ref : Int, event : Connection.Event } -> (taken m : Model) -> Model
 uploaded side m =
     let
         said =
-            when side.event is
-                Connection.Output b ->
-                    PicturePaste.Output b
-
-                Connection.ErrorOutput b ->
-                    PicturePaste.ErrorOutput b
-
-                Connection.Refused why ->
-                    PicturePaste.Refused why
-
-                Connection.SubsystemRefused why ->
-                    -- a command's channel asks for no subsystem
-                    PicturePaste.Refused why
-
-                Connection.Exited status ->
-                    PicturePaste.Exited status
-
-                Connection.Killed _ ->
-                    PicturePaste.Killed
-
-                Connection.Ended ->
-                    PicturePaste.Ended
-
-                _ ->
-                    PicturePaste.Other
+            SideEvents.pictureTold side.event
     in
     when PicturePaste.told { ref = side.ref, told = said } m.session.upload is
         PicturePaste.Kept upload ->

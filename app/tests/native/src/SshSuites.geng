@@ -1,0 +1,358 @@
+module SshSuites exposing (diagEvents, sshScreen)
+
+{-| The suites over ssh's and the window's own types, natively, where the
+ssh and window packages are: puritty's ssh screen (`SshScreen`, the code
+review's MB19, docs/tabs.md TB32) and the diagnostic log's lines for the
+window's events and the session's notices (`DiagEvents`, TB40), with the
+side channel's events as a picture's upload reads them (`SideEvents`).
+node's build has `stub/SshSuites.geng`, the same tests passed over, so
+that both count the same (docs/tabs.md TB44). -}
+
+import Bytes exposing (Bytes)
+import DiagEvents
+import Expect exposing (Expectation)
+import PicturePaste
+import Remembered
+import SideEvents
+import Ssh.Connection as Connection
+import Ssh.Session as Session
+import SshScreen
+import Task
+import Test.Runner.UnitNode as U
+import Vt
+import Window
+
+
+suiteOf : String -> Array (U.Test {}) -> U.Suite
+suiteOf name tests =
+    U.suite
+        { name = name
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests = tests
+        }
+
+
+pure : String -> ({} -> Expectation) -> U.Test {}
+pure name expect =
+    U.test name (\_ -> Task.succeed (expect {}))
+
+
+screenOf : Maybe String -> SshScreen.Screen
+screenOf command =
+    { host = "box", command = command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] }
+
+
+termOf : {} -> Vt.Term
+termOf _ =
+    Vt.new { cols = 40, rows = 4, scrollbackBytes = 0, pageRows = Vt.defaultPageRows, checksums = False, cellWidth = 9, cellHeight = 17 }
+
+
+{-| The screen after each notice, the terminal behind it empty. -}
+after : Array Session.Notice -> SshScreen.Screen -> SshScreen.Screen
+after notices screen =
+    Array.foldl (\n s -> SshScreen.noticed n (termOf {}) s) screen notices
+
+
+asked : Session.Ask -> SshScreen.Screen
+asked ask =
+    after [ Session.Asking ask ] (screenOf Nothing)
+
+
+{-| A key by its keysym and its text. -}
+press : Int -> String -> { sym : Int, text : Bytes }
+press sym text =
+    { sym = sym, text = Bytes.fromString text }
+
+
+letterKey : String -> { sym : Int, text : Bytes }
+letterKey l =
+    press (Maybe.withDefault 0 (Maybe.map Char.toCode (Array.first (String.toArray l)))) l
+
+
+enterKey : { sym : Int, text : Bytes }
+enterKey =
+    press 0xFF0D ""
+
+
+escapeKey : { sym : Int, text : Bytes }
+escapeKey =
+    press 0xFF1B ""
+
+
+nothingKept : Remembered.Question -> Maybe Remembered.Kept
+nothingKept _ =
+    Nothing
+
+
+{-| The screen a key leaves, or the screen as it was for an answer, a
+reconnect, a close or nothing. -}
+changedTo : SshScreen.Screen -> SshScreen.Keyed -> SshScreen.Screen
+changedTo was keyed =
+    when keyed is
+        SshScreen.Changed s ->
+            s
+
+        _ ->
+            was
+
+
+{-| What a key comes to, without the screen an answer carries. -}
+outcome : SshScreen.Keyed -> String
+outcome keyed =
+    when keyed is
+        SshScreen.Answer a ->
+            "answer " ++ answerText a.answer ++ ": " ++ a.line
+
+        SshScreen.Changed _ ->
+            "changed"
+
+        SshScreen.Reconnect ->
+            "reconnect"
+
+        SshScreen.Close ->
+            "close"
+
+        SshScreen.Ignored ->
+            "ignored"
+
+
+answerText : Session.Answer -> String
+answerText answer =
+    when answer is
+        Session.Trust t ->
+            if t.remember then
+                "trust, remembered"
+
+            else
+                "trust, once"
+
+        Session.Give s ->
+            "give " ++ s
+
+        Session.GiveAll all ->
+            "give all " ++ String.join "," all
+
+        Session.Decline ->
+            "decline"
+
+
+{-| Keys typed one after another on a screen, each on the screen the last
+left: what the last came to. -}
+typedThen : Array { sym : Int, text : Bytes } -> SshScreen.Screen -> SshScreen.Keyed
+typedThen keys screen =
+    let
+        go =
+            Array.foldl
+                (\k acc ->
+                    let
+                        keyed =
+                            SshScreen.key nothingKept k acc.screen
+                    in
+                    { screen = changedTo acc.screen keyed, last = keyed }
+                )
+                { screen = screen, last = SshScreen.Ignored }
+                keys
+    in
+    go.last
+
+
+sshScreen : U.Suite
+sshScreen =
+    let
+        password =
+            Session.Password { prompt = "Password:", account = "me@box", keyKnown = True }
+
+        trust =
+            Session.TrustHostKey { host = "box", algorithm = "ssh-ed25519", fingerprint = "SHA256:abc", knownTypes = [] }
+
+        changedKey =
+            Session.HostKeyChanged { host = "box", algorithm = "ssh-ed25519", fingerprint = "SHA256:abc", lineNumbers = [ 3 ] }
+
+        twoPrompts =
+            Session.Responses { name = "", instruction = "", prompts = [ { text = "Code:", echo = True }, { text = "PIN:", echo = False } ], account = "me@box", keyKnown = True }
+
+        plain =
+            screenOf Nothing
+
+        failed =
+            { plain | failed = Just "the connection ended" }
+    in
+    suiteOf "SshScreen"
+        [ pure "a status and a banner are lines on the screen, what cannot be shown as ?"
+            (\_ ->
+                Expect.equal [ "connecting to box?[31m", "| welcome", "| ?bell" ]
+                    (after [ Session.Status "connecting to box\u{001B}[31m", Session.Banner "welcome\n\u{0007}bell\n" ] (screenOf Nothing)).lines
+            )
+        , pure "the screen keeps its last 200 lines"
+            (\_ ->
+                let
+                    many =
+                        after (Array.map (\i -> Session.Status (String.fromInt i)) (Array.range 1 250)) (screenOf Nothing)
+                in
+                Expect.equal { count = 200, first = Just "51" } { count = Array.length many.lines, first = Array.first many.lines }
+            )
+        , pure "a login shell's exit ends the session: the screen keeps no failure, and the tab closes"
+            (\_ ->
+                let
+                    ran =
+                        after [ Session.Started, Session.Exited 3 ] (screenOf Nothing)
+                in
+                Expect.equal { failed = Nothing, ends = True } { failed = (after [ Session.Ended ] ran).failed, ends = SshScreen.endsSession Session.Ended (Just ran) }
+            )
+        , pure "a command that ends with a status other than 0 keeps its screen, saying so"
+            (\_ ->
+                let
+                    ran =
+                        after [ Session.Started, Session.Exited 2 ] (screenOf (Just "tmux -CC attach"))
+                in
+                Expect.equal { failed = Just "the command \"tmux -CC attach\"\nended with status 2", ends = False }
+                    { failed = (after [ Session.Ended ] ran).failed, ends = SshScreen.endsSession Session.Ended (Just ran) }
+            )
+        , pure "a session that ends with no exit status, or one that failed, keeps its screen to reconnect"
+            (\_ ->
+                Expect.equal [ Just "the connection ended", Just "refused ?" ]
+                    [ (after [ Session.Started, Session.Ended ] (screenOf Nothing)).failed
+                    , (after [ Session.Failed "refused \u{001B}", Session.Ended ] (screenOf Nothing)).failed
+                    ]
+            )
+        , pure "a host's key: a remembers it, o trusts it once, Escape or n declines, and Enter does nothing"
+            (\_ ->
+                Expect.equal [ "answer trust, remembered: the key is trusted and remembered", "answer trust, once: the key is trusted this once", "answer decline: the key is not trusted", "answer decline: the key is not trusted", "ignored" ]
+                    (Array.map (\k -> outcome (SshScreen.key nothingKept k (asked trust))) [ letterKey "a", letterKey "o", escapeKey, letterKey "n", enterKey ])
+            )
+        , pure "a changed host key is trusted only by a letter: Enter does nothing"
+            (\_ ->
+                Expect.equal [ "ignored", "answer trust, remembered: the changed key is trusted, in place of the old one", "answer decline: the changed key is not trusted" ]
+                    (Array.map (\k -> outcome (SshScreen.key nothingKept k (asked changedKey))) [ enterKey, letterKey "a", escapeKey ])
+            )
+        , pure "a password typed, a character taken back, given by Enter; Escape declines"
+            (\_ ->
+                Expect.equal [ "answer give pw: given", "answer decline: not given" ]
+                    [ outcome (typedThen [ letterKey "p", letterKey "w", letterKey "x", press 0xFF08 "", enterKey ] (asked password))
+                    , outcome (typedThen [ letterKey "p", escapeKey ] (asked password))
+                    ]
+            )
+        , pure "control characters typed into a question are left out"
+            (\_ -> Expect.equal "ab" (SshScreen.printable "a\u{0007}\u{007F}b"))
+        , pure "two prompts: the first answer kept and the field cleared, both given by the second Enter"
+            (\_ ->
+                let
+                    first =
+                        typedThen [ letterKey "1", enterKey ] (asked twoPrompts)
+                in
+                Expect.equal { first = "changed", given = Just [ "1" ], both = "answer give all 1,2: answered" }
+                    { first = outcome first
+                    , given = Maybe.map .given (changedTo (asked twoPrompts) first).asking
+                    , both = outcome (typedThen [ letterKey "1", enterKey, letterKey "2", enterKey ] (asked twoPrompts))
+                    }
+            )
+        , pure "a password that may be remembered: Tab to the checkbox, Space ticks it, a key typed there is not typed, and Enter keeps it at the login"
+            (\_ ->
+                let
+                    kept =
+                        { target = "puritty:box", user = "me" }
+
+                    pw =
+                        asked password
+
+                    offering =
+                        { pw | asking = Maybe.map (\a -> { a | offer = True, typed = "pw" }) pw.asking }
+
+                    onCheck =
+                        changedTo offering (SshScreen.key (\_ -> Just kept) (press 0xFF09 "") offering)
+
+                    ticked =
+                        changedTo onCheck (SshScreen.key (\_ -> Just kept) (press 0x20 " ") onCheck)
+
+                    given =
+                        SshScreen.key (\_ -> Just kept) enterKey ticked
+                in
+                Expect.equal { typedOnCheck = "ignored", changes = [ { target = "puritty:box", user = "me", secret = Just "pw" } ], said = "answer give pw: given" }
+                    { typedOnCheck = outcome (SshScreen.key (\_ -> Just kept) (letterKey "z") ticked)
+                    , changes =
+                        when given is
+                            SshScreen.Answer a ->
+                                a.screen.changes
+
+                            _ ->
+                                []
+                    , said = outcome given
+                    }
+            )
+        , pure "with no question: after a failure R connects again and Enter closes; Escape closes whenever; else nothing"
+            (\_ ->
+                Expect.equal [ "reconnect", "close", "close", "ignored", "ignored" ]
+                    [ outcome (SshScreen.key nothingKept (letterKey "r") failed)
+                    , outcome (SshScreen.key nothingKept enterKey failed)
+                    , outcome (SshScreen.key nothingKept escapeKey (screenOf Nothing))
+                    , outcome (SshScreen.key nothingKept enterKey (screenOf Nothing))
+                    , outcome (SshScreen.key nothingKept (letterKey "x") failed)
+                    ]
+            )
+        , pure "connecting again clears the old session's state and says so"
+            (\_ ->
+                let
+                    again =
+                        SshScreen.reconnecting { failed | started = True, exitStatus = Just 1, lines = [ "old" ] }
+                in
+                Expect.equal { lines = [ "connecting again" ], failed = Nothing, started = False, exitStatus = Nothing } { lines = again.lines, failed = again.failed, started = again.started, exitStatus = again.exitStatus }
+            )
+        ]
+
+
+diagEvents : U.Suite
+diagEvents =
+    suiteOf "DiagEvents"
+        [ pure "a window's events as the log says them; a motion, none"
+            (\_ ->
+                Expect.equal
+                    [ Just { tag = "window", text = "size 80x24" }
+                    , Just { tag = "window", text = "focus out" }
+                    , Just { tag = "window", text = "close asked" }
+                    , Just { tag = "ime", text = "commit 2 characters" }
+                    , Just { tag = "paste", text = "text came, more to come" }
+                    , Just { tag = "menu", text = "chosen: menu 1 item 4" }
+                    ]
+                    [ DiagEvents.eventLine (Window.Resized { cols = 80, rows = 24 })
+                    , DiagEvents.eventLine (Window.Focus False)
+                    , DiagEvents.eventLine Window.Close
+                    , DiagEvents.eventLine (Window.Commit (Bytes.fromString "한글"))
+                    , DiagEvents.eventLine (Window.Pasted True)
+                    , DiagEvents.eventLine (Window.MenuChosen { menu = 1, index = 4 })
+                    ]
+            )
+        , pure "an ssh session's notices as the log says them: sizes, not what was said"
+            (\_ ->
+                Expect.equal
+                    [ "status connecting", "banner, 5 characters", "output 3 bytes", "the program exited, status 2", "ended", "side channel 7: refused: no sftp", "side channel 7: killed by TERM", "side channel 7: 2 keepalives unanswered" ]
+                    [ DiagEvents.sshLine (Session.Status "connecting")
+                    , DiagEvents.sshLine (Session.Banner "hello")
+                    , DiagEvents.sshLine (Session.Output (Bytes.fromString "abc"))
+                    , DiagEvents.sshLine (Session.Exited 2)
+                    , DiagEvents.sshLine Session.Ended
+                    , DiagEvents.sshLine (Session.Side { ref = 7, event = Connection.Refused "no sftp" })
+                    , DiagEvents.sshLine (Session.Side { ref = 7, event = Connection.Killed { signal = "TERM", message = "" } })
+                    , DiagEvents.sshLine (Session.Side { ref = 7, event = Connection.KeepaliveUnanswered 2 })
+                    ]
+            )
+        , pure "a side channel's events as a picture's upload reads them: a subsystem refused is refused, and a start, a send or a keepalive changes nothing"
+            (\_ ->
+                Expect.equal
+                    [ PicturePaste.Output (Bytes.fromString "p"), PicturePaste.Refused "x", PicturePaste.Refused "y", PicturePaste.Exited 1, PicturePaste.Killed, PicturePaste.Ended, PicturePaste.Other, PicturePaste.Other, PicturePaste.Other ]
+                    (Array.map SideEvents.pictureTold
+                        [ Connection.Output (Bytes.fromString "p")
+                        , Connection.Refused "x"
+                        , Connection.SubsystemRefused "y"
+                        , Connection.Exited 1
+                        , Connection.Killed { signal = "KILL", message = "" }
+                        , Connection.Ended
+                        , Connection.Started
+                        , Connection.Sent 10
+                        , Connection.KeepaliveUnanswered 1
+                        ]
+                    )
+            )
+        ]

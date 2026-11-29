@@ -1,0 +1,49 @@
+module SshSuites exposing (diagEvents, sshScreen)
+
+{-| On node, where there is no ssh package nor a window: the native suites'
+tests (`native/src/SshSuites.geng`), each passed over, so that both count
+the same. -}
+
+import Expect
+import Task
+import Test.Runner.UnitNode as U
+
+
+passedOver : String -> Array String -> U.Suite
+passedOver name tests =
+    U.suite
+        { name = name
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests = Array.map (\t -> U.test t (\_ -> Task.succeed Expect.pass)) tests
+        }
+
+
+sshScreen : U.Suite
+sshScreen =
+    passedOver "SshScreen"
+        [ "a status and a banner are lines on the screen, what cannot be shown as ?"
+        , "the screen keeps its last 200 lines"
+        , "a login shell's exit ends the session: the screen keeps no failure, and the tab closes"
+        , "a command that ends with a status other than 0 keeps its screen, saying so"
+        , "a session that ends with no exit status, or one that failed, keeps its screen to reconnect"
+        , "a host's key: a remembers it, o trusts it once, Escape or n declines, and Enter does nothing"
+        , "a changed host key is trusted only by a letter: Enter does nothing"
+        , "a password typed, a character taken back, given by Enter; Escape declines"
+        , "control characters typed into a question are left out"
+        , "two prompts: the first answer kept and the field cleared, both given by the second Enter"
+        , "a password that may be remembered: Tab to the checkbox, Space ticks it, a key typed there is not typed, and Enter keeps it at the login"
+        , "with no question: after a failure R connects again and Enter closes; Escape closes whenever; else nothing"
+        , "connecting again clears the old session's state and says so"
+        ]
+
+
+diagEvents : U.Suite
+diagEvents =
+    passedOver "DiagEvents"
+        [ "a window's events as the log says them; a motion, none"
+        , "an ssh session's notices as the log says them: sizes, not what was said"
+        , "a side channel's events as a picture's upload reads them: a subsystem refused is refused, and a start, a send or a keepalive changes nothing"
+        ]

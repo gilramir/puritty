@@ -1122,7 +1122,9 @@ the store), `rememberChanges` (it writes it), `sshAnswered` and the
 reconnect, which starts a new tmux state and a restarted terminal.
 
 The module has no unit tests. `Ssh.Session` is `runtime = "os"`, and
-the app's suite runs on node too. The window gate `harness/sshwindow.py`
+the app's suite runs on node too. (Wrong: the suite runs natively on
+Linux and Windows as well, and native-only suites already had their
+place; TB44 gives the module thirteen.) The window gate `harness/sshwindow.py`
 drives the screen against a local sshd: 35 cases among them a changed
 key trusted once and in place of the old, a declined key, a passphrase
 typed, pasted and wrong then right, a reconnect, and a command that
@@ -1281,7 +1283,8 @@ handed in. The files are still `Main`'s (`Restore`, `LastWindow`); what
 
 The state directory and the window's files hold the system's handles
 (`Os.Path`, `Restore.Window`'s lock), and the app's suites run on node
-too, so they are type parameters of `Saving.State`: `Main` holds
+too, so they are type parameters of `Saving.State` (the premise is
+wrong, TB44, but the parameters keep the module free of the system): `Main` holds
 `Saving.State Path.Path Restore.Window`, and the tests strings. Eight app
 tests, 735. `bench/tabs/restore.py` holds every path of it on Xvfb (a
 killed window restored, one closed by its button kept or forgotten, two
@@ -1327,7 +1330,7 @@ shown (`loggedTab`): `Model` has 69 fields, from 70.
 - `DiagEvents`: `eventLine`, `sshLine`, `sideLine`, a window's events
   and an ssh session's notices as lines. They take the window's and
   ssh's types, which build only natively, so they are apart from `Diag`,
-  whose suite runs on node too.
+  whose suite runs on node too; their tests are native, TB44.
 
 `Main` reads the clock, the date and the folder, and writes and removes
 the files. Eight app tests, 743. **Checked against the binary before**: a
@@ -1438,3 +1441,36 @@ fold for a free slot matches the slot's tab, so that the empty slot is a
 lines. The window gates over tabs pass: `reopenfail`, `hiddenbell`,
 `tabpaste`, `closedterm`, `screens`, and `bench/tabs/show.py`,
 `keys.py`, `reopen.py` and `color.py`.
+
+## TB44 · Native-only unit tests for the ssh screen, the log's event lines and a side channel's events (2026-11-29)
+
+TB32, TB38, TB40 and TB41 said a module over ssh's or the window's types
+could not have unit tests, since the app's suite runs on node. That was
+wrong, and Gilbert asked. The suite runs three ways (`harness/units.py`:
+`app node`, `app linux`, `app windows`), and the two native builds
+already take `app/tests/native/src` (`windows` takes it too) with the
+ssh, os and window packages, where `FileSuite` has long held the tests
+that need them; node's build takes `app/tests/stub` instead, the same
+tests passed over, so that the three count the same.
+
+`SshSuites` is a second such pair. `sshScreen`, thirteen tests over
+`SshScreen`, which only `sshwindow` held before (Xvfb and a local sshd,
+minutes): status and banner lines, what cannot be shown as `?`, the last
+200 kept; a login shell's exit ending the session, a command's status
+other than 0 keeping the screen with why, a drop or a failure kept to
+reconnect; a host key remembered, trusted once or declined, and a changed
+one never trusted by Enter; a password typed, taken back, given or
+declined; two prompts answered; the remember checkbox reached by Tab,
+ticked by Space, and kept at the login; R, Enter and Escape with no
+question; reconnecting. `diagEvents`, three: the window's events and the
+session's notices as the log says them, and a side channel's events as a
+picture's upload reads them, which moves out of `Main` into `SideEvents`
+to be tested, every event named, so that a new one is a compile error
+there and not an event quietly passed over. 779 app tests.
+
+On node these sixteen pass without running, as `FileSuite`'s do: only
+the Linux and Windows runs hold them, and a name changed in one file and
+not the stub's still counts the same. **Checked that they run**: one
+expectation broken on purpose (R after a failure answered as a close)
+failed Linux and Windows, 778 of 779, and passed node, 779.
+
