@@ -35,6 +35,7 @@ import Menu
 import Notices
 import NotifyText
 import PickerTests
+import PicturePaste
 import Platform
 import Putty
 import Recent
@@ -63,7 +64,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -3061,6 +3062,123 @@ saving =
                 \_ ->
                     Expect.equal [ Saving.StartSaving, Saving.StopSaving { dir = "state", window = "w1" }, Saving.Same, Saving.Same ]
                         [ Saving.turned { was = False, now = True } fresh, Saving.turned { was = True, now = False } owned, Saving.turned { was = True, now = False } fresh, Saving.turned { was = True, now = True } owned ]
+          }
+        ]
+
+
+{-| A pasted picture: gathered, routed, its upload's answer and the
+question, out of Main (review MA12, docs/tabs.md TB41). -}
+picturePaste : U.Suite
+picturePaste =
+    let
+        png =
+            Bytes.fromString "PNG"
+
+        upload =
+            { ref = 7, size = 3, out = Bytes.empty, err = Bytes.empty, status = Nothing, asking = Nothing, cut = False }
+
+        feed events u0 =
+            Array.foldl
+                (\e acc ->
+                    when acc is
+                        PicturePaste.Kept u ->
+                            PicturePaste.told e u
+
+                        done ->
+                            done
+                )
+                (PicturePaste.Kept (Just u0))
+                events
+
+        how =
+            { decode = Bytes.toStringLossy, statusText = String.fromInt, on = "on box", tab = 2 }
+
+        asking =
+            { png = png, path = "/home/me/.cache/puritty/paste/p.png", to = PicturePaste.ToHost "p.png", on = "on box", tab = 2 }
+    in
+    run "PicturePaste"
+        [ { name = "a picture's pieces are gathered until the last, then given whole and forgotten"
+          , test =
+                \_ ->
+                    let
+                        one =
+                            PicturePaste.piece (Bytes.fromString "ab") True PicturePaste.init
+
+                        two =
+                            PicturePaste.piece (Bytes.fromString "cd") False one.state
+                    in
+                    Expect.equal [ Nothing, Just "abcd" ] [ Maybe.andThen Bytes.toString one.picture, Maybe.andThen Bytes.toString two.picture ]
+          }
+        , { name = "where a picture goes: none, refused, beside the session, OpenSSH's tab, or this computer"
+          , test =
+                \_ ->
+                    Expect.equal [ PicturePaste.NoPicture, PicturePaste.Denied, PicturePaste.BySide, PicturePaste.ByOpenSsh, PicturePaste.Local ]
+                        [ PicturePaste.route { picture = Bytes.empty, mode = "allow", side = True, remoteTab = True }
+                        , PicturePaste.route { picture = png, mode = "deny", side = True, remoteTab = True }
+                        , PicturePaste.route { picture = png, mode = "ask", side = True, remoteTab = True }
+                        , PicturePaste.route { picture = png, mode = "ask", side = False, remoteTab = True }
+                        , PicturePaste.route { picture = png, mode = "ask", side = False, remoteTab = False }
+                        ]
+          }
+        , { name = "a picture for a host waits for one still being sent and for a connection; then is sent, or its folder asked first"
+          , test =
+                \_ ->
+                    Expect.equal [ PicturePaste.Busy, PicturePaste.NotConnected, PicturePaste.SendNow, PicturePaste.AskFolder ]
+                        [ PicturePaste.sending { busy = True, up = False, mode = "allow" }
+                        , PicturePaste.sending { busy = False, up = False, mode = "allow" }
+                        , PicturePaste.sending { busy = False, up = True, mode = "allow" }
+                        , PicturePaste.sending { busy = False, up = True, mode = "ask" }
+                        ]
+          }
+        , { name = "the upload keeps its output and status, and is done when its channel ends; another channel's events change nothing"
+          , test =
+                \_ ->
+                    Expect.equal (PicturePaste.Done { upload | out = Bytes.fromString "/tmp/p.png\n", status = Just 0 })
+                        (feed [ { ref = 7, told = PicturePaste.Output (Bytes.fromString "/tmp/") }, { ref = 9, told = PicturePaste.Output (Bytes.fromString "x") }, { ref = 7, told = PicturePaste.Output (Bytes.fromString "p.png\n") }, { ref = 7, told = PicturePaste.Exited 0 }, { ref = 7, told = PicturePaste.Ended } ] upload)
+          }
+        , { name = "an answer past the most kept is cut, and nothing after is heard (review MA25)"
+          , test =
+                \_ ->
+                    let
+                        big =
+                            Bytes.fromString (String.repeat 3000 "a")
+                    in
+                    Expect.equal (PicturePaste.Kept (Just { upload | out = big, cut = True }))
+                        (feed [ { ref = 7, told = PicturePaste.Output big }, { ref = 7, told = PicturePaste.ErrorOutput big }, { ref = 7, told = PicturePaste.Ended } ] upload)
+          }
+        , { name = "a finished upload: the folder's path makes the question naming the file; a file's path is pasted; a failure says why"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ PicturePaste.AskWith asking
+                        , PicturePaste.PastePath "/tmp/p.png"
+                        , PicturePaste.Failed "The picture could not be sent to the host: no space left"
+                        , PicturePaste.Failed "The picture could not be sent to the host: its command ended with status 2"
+                        , PicturePaste.Failed "The picture could not be sent to the host: the channel closed"
+                        ]
+                        [ PicturePaste.finished how { upload | out = Bytes.fromString "/home/me/.cache/puritty/paste\n", status = Just 0, asking = Just { png = png, name = "p.png" } }
+                        , PicturePaste.finished how { upload | out = Bytes.fromString " /tmp/p.png\n", status = Just 0 }
+                        , PicturePaste.finished how { upload | err = Bytes.fromString "no space\nleft\n", status = Just 1 }
+                        , PicturePaste.finished how { upload | status = Just 2 }
+                        , PicturePaste.finished how upload
+                        ]
+          }
+        , { name = "the question names the picture's size and its whole path; its answer by the tab shown"
+          , test =
+                \_ ->
+                    Expect.equal
+                        { lines = [ "The picture (3 bytes) is to be written on box as", "/home/me/.cache/puritty/paste/p.png", "and that file's name pasted. Nothing is written unless you say yes." ]
+                        , answers = [ PicturePaste.No, PicturePaste.TabGone, PicturePaste.SendToHost "p.png", PicturePaste.WriteLocal "/tmp/paste-5-1.png" ]
+                        }
+                        { lines = (PicturePaste.box asking).lines
+                        , answers = [ PicturePaste.answer False 2 asking, PicturePaste.answer True 3 asking, PicturePaste.answer True 2 asking, PicturePaste.answer True 2 { asking | to = PicturePaste.ToLocal ("/tmp/" ++ PicturePaste.localName 5 1) } ]
+                        }
+          }
+        , { name = "sizes as a person reads them, and a long path broken after a slash, its file's name whole"
+          , test =
+                \_ ->
+                    Expect.equal { sizes = [ "1023 bytes", "1 KB", "1.5 MB" ], path = [ "/very/long/", "folder/", "name.png" ] }
+                        { sizes = Array.map Dialog.sizeText [ 1023, 1024, 1572864 ], path = Dialog.wrapPath 12 "/very/long/folder/name.png" }
           }
         ]
 

@@ -1,4 +1,4 @@
-module Dialog exposing (Button, Check, Dialog, Swatch, buttonAt, checkAt, contrast, draw, noteBar, noteBarAt, scrollbar, scrollbarHit, searchBar, swatchAt)
+module Dialog exposing (Button, Check, Dialog, Swatch, buttonAt, checkAt, chunked, contrast, draw, noteBar, noteBarAt, scrollbar, scrollbarHit, searchBar, sizeText, swatchAt, wrapPath)
 
 {-| A question asked over the terminal (`docs/ssh-client.md` SC23), as
 ChromeOS's Terminal asks for a password: a box in the middle of the
@@ -852,3 +852,64 @@ noteBarAt size text at =
             h - bh - size.cellHeight - px 6
     in
     at.x >= bx && at.x < bx + bw && at.y >= by && at.y < by + bh
+
+
+{-| A size as a person reads it: bytes, KB or MB. -}
+sizeText : Int -> String
+sizeText n =
+    if n < 1024 then
+        String.fromInt n ++ " bytes"
+
+    else if n < 1048576 then
+        String.fromInt (n // 1024) ++ " KB"
+
+    else
+        String.fromInt (n // 1048576) ++ "." ++ String.fromInt (modBy 1048576 n * 10 // 1048576) ++ " MB"
+
+
+{-| A path in lines of at most `most` characters, broken after a `/`
+where it can be, so that the end of it, the file's name, is never what a
+box's edge cuts off (the box holds about 60). -}
+wrapPath : Int -> String -> Array String
+wrapPath most path =
+    let
+        parts =
+            String.split "/" path
+
+        n =
+            Array.length parts
+
+        pieces =
+            Array.indexedMap
+                (\i part ->
+                    if i < n - 1 then
+                        part ++ "/"
+
+                    else
+                        part
+                )
+                parts
+
+        out =
+            Array.foldl
+                (\piece acc ->
+                    if acc.line == "" || String.count acc.line + String.count piece <= most then
+                        { done = acc.done, line = acc.line ++ piece }
+
+                    else
+                        { done = acc.done ++ [ acc.line ], line = piece }
+                )
+                { done = [], line = "" }
+                pieces
+    in
+    Array.flatten (Array.map (chunked most) (out.done ++ [ out.line ]))
+
+
+{-| Text in pieces of `most` characters, the last shorter. -}
+chunked : Int -> String -> Array String
+chunked most piece =
+    if most < 1 || String.count piece <= most then
+        [ piece ]
+
+    else
+        [ String.takeFirst most piece ] ++ chunked most (String.dropFirst most piece)

@@ -261,8 +261,9 @@ SUITES = [
         # picker's copy, paste and pasted text; 688 since TB19: Cells; 693
         # since MB19: TabBar; 698: ClosedTabs; 705: Selecting; 710 since
         # MA12: Menu; 715: HostCommand; 720: Frame; 727: Notices;
-        # 735: Saving; 743: Diag's file, lines and state (TB40)
-        743,
+        # 735: Saving; 743: Diag's file, lines and state (TB40); 751:
+        # PicturePaste
+        751,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

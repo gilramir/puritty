@@ -1337,3 +1337,34 @@ command that asks DA1, and marks the log; the log is the same line for
 line from both binaries once the X server's times and how the shell's
 output was split into reads are taken out, and both leave the user's file
 and the newest nineteen old logs.
+
+## TB41 · A pasted picture is a module, `PicturePaste`, with its own part of the model (2026-11-29)
+
+MA12's PicturePaste, the rest of it (TB34 took its shell text).
+`imagePaste` (the pieces as they come) and `pasteAsk` (the question) are
+`picture : PicturePaste.State`: `Model` has 68 fields, from 69. `uploads`
+stays the window's, since it numbers every side channel (drops and the
+folder chooser's too), and each tab keeps its own `upload`, the channel
+being that tab's. What `PicturePaste` answers:
+
+- `piece` (gathered until the last, then whole), `dropped`;
+- `route` (`NoPicture`, `Denied`, `BySide`, `ByOpenSsh`, `Local`) and
+  `sending` (`Busy`, `NotConnected`, `SendNow`, `AskFolder`), which
+  `Main` turns into its notes and channels; `localName`;
+- `told`, the upload over a channel's events: `Main` reads ssh's
+  `Connection.Event` into `PicturePaste.Told`, so that the module and
+  its tests need no ssh; `Kept` or `Done`, kept to `mostAnswer` (MA25);
+- `finished`: `AskWith` the question naming the file, `PastePath`, or
+  `Failed` and why, the host's text read in the tab's character set
+  through a function `Main` hands in, as is ssh's `statusText`;
+- `box` and `answer` (`No`, `TabGone`, `WriteLocal`, `SendToHost`).
+
+`sizeText`, `wrapPath` and `chunked`, which the drop question uses too,
+are `Dialog`'s. Eight app tests, 751. `sshwindow`'s eight picture cases
+hold the host's side (allowed, OpenSSH's tab, denied, a folder, asked
+and answered yes and no, EUC-KR, an endless answer). **Checked against
+the binary before** for a local tab, which no gate covered: a scratch
+script on Xvfb pastes the clipboard's picture with `paste_images` allowed,
+asked and answered Enter, and asked and answered Esc; the files written
+(the same bytes as the picture), what was sent to the program and the
+log's lines are the same from both binaries.

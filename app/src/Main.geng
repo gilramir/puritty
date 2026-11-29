@@ -80,6 +80,7 @@ import Outbox exposing (Outbox)
 import Picker
 import PickerDemo
 import PickerSftp
+import PicturePaste
 import Platform
 import Process as Sleep
 import Reason
@@ -132,7 +133,7 @@ type alias Model =
     , pending : Int
     , urgent : Bool
     , blinkAt : Int
-    , imagePaste : ImagePaste
+    , picture : PicturePaste.State
     , dropGather : Array Bytes
     , note : Maybe Note
     , uploads : Int
@@ -224,9 +225,6 @@ type alias Model =
     , renaming : Maybe { id : Int, typed : String }
     , coloring : Maybe Int
     , closing : Maybe { id : Int, why : String, window : Bool }
-    -- a pasted picture waiting for the user's yes before it is written
-    -- (docs/sftp.md FT16)
-    , pasteAsk : Maybe PasteAsk
     , dropAsk : Maybe { folder : Bytes, files : Array Bytes, tab : Int }
     -- the folder picker's working model, on a pretend host (docs/sftp.md
     -- FT32), and the places it keeps between openings
@@ -309,7 +307,7 @@ type alias Tab =
     -- scrollback search, while its bar is open (docs/phase3-select.md §23)
     , search : Maybe Search.State
     , syncSince : Int
-    , upload : Maybe Upload
+    , upload : Maybe PicturePaste.Upload
     -- files dropped on the tab, on their way to its host, and the folder
     -- chooser for them (docs/sftp.md FT24, FT25, FT26): the tab's, kept
     -- with it when another is shown, since each talks to its own session
@@ -320,22 +318,6 @@ type alias Tab =
     -- (docs/sftp.md FT29)
     , shellHost : Maybe Bytes
     }
-
-
-{-| A picture pasted into a tab's ssh session (`docs/sftp.md` FT13), on its
-way to the host over a channel beside the session: the channel's number,
-the picture's size, and what the command on the host wrote and how it
-ended. -}
-type alias Upload =
-    { ref : Int, size : Int, out : Bytes, err : Bytes, status : Maybe Int, asking : Maybe { png : Bytes, name : String }, cut : Bool }
-
-
-{-| A pasted picture to be written once the user says yes
-(`[clipboard] paste_images = "ask"`, docs/sftp.md FT16): its bytes, the
-path it will have, shown in the question, where it goes, `on` that place
-as the question says it, and the tab it was pasted in. -}
-type alias PasteAsk =
-    { png : Bytes, path : String, to : PasteTo, on : String, tab : Int }
 
 
 {-| The folder picker's working model (docs/sftp.md FT32): the picker, its
@@ -370,20 +352,6 @@ another, one `puritty ssh` reached, by `user@host:port`, whose are in the
 state folder. `key` is how that folder's file names it. -}
 type alias FolderHost =
     { key : Folders.Host, saved : Maybe String }
-
-
-{-| Where an asked-about picture goes: to the ssh host's paste folder,
-by the file's name there, or to a file on this computer. -}
-type PasteTo
-    = ToHost String
-    | ToLocal Path.Path
-
-
-{-| A picture pasted from the clipboard (FT13), gathered as its pieces
-come. -}
-type ImagePaste
-    = NoImagePaste
-    | Gathering (Array Bytes)
 
 
 {-| A line at the window's bottom right saying what puritty did or could
@@ -649,7 +617,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , pending = -1
                      , urgent = True
                      , blinkAt = -1
-                     , imagePaste = NoImagePaste
+                     , picture = PicturePaste.init
                      , dropGather = []
                      , note = Nothing
                      , uploads = 0
@@ -690,7 +658,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , renaming = Nothing
                      , coloring = Nothing
                      , closing = Nothing
-                     , pasteAsk = Nothing
                      , dropAsk = Nothing
                      , picking =
                         if settings.given.tryPicker then
@@ -2135,7 +2102,7 @@ windowState m =
             , renaming = m.renaming /= Nothing
             , coloring = m.coloring /= Nothing
             , closing = m.closing /= Nothing
-            , pasteAsk = m.pasteAsk /= Nothing
+            , pasteAsk = m.picture.asking /= Nothing
             , choosing = Maybe.isJust m.session.choosing
             , conflict = sendingAsks m
             , dropAsk = Maybe.isJust m.dropAsk
@@ -3093,19 +3060,6 @@ noteDue m =
             meant Reason.NotOpen -1
 
 
-{-| A size as a person reads it: bytes, KB or MB. -}
-sizeText : Int -> String
-sizeText n =
-    if n < 1024 then
-        String.fromInt n ++ " bytes"
-
-    else if n < 1048576 then
-        String.fromInt (n // 1024) ++ " KB"
-
-    else
-        String.fromInt (n // 1048576) ++ "." ++ String.fromInt (modBy 1048576 n * 10 // 1048576) ++ " MB"
-
-
 {-| The clipboard's picture, PNG, pasted as a file's name where the tab's
 program runs: over a channel beside an ssh session, to the host's paste
 folder; on Linux, for a local tab, to a folder of puritty's
@@ -3114,39 +3068,40 @@ bracketed paste, which Claude Code in WSL takes as the cue to read the
 clipboard itself, as Windows Terminal sends it. A tab on OpenSSH's `ssh`
 has no channel puritty can use, and says so. No picture: nothing. With
 `[clipboard] paste_images = "deny"`, nothing written and that said; with
-"ask", the file's path asked about first (docs/sftp.md FT16).
+"ask", the file's path asked about first (docs/sftp.md FT16,
+`PicturePaste.route`).
 -}
 imagePasted : Bytes -> (taken m : Model) -> Task Error Model
 imagePasted png m =
-    if Bytes.isEmpty png then
-        Task.succeed (logLine "paste" "the clipboard holds no text and no picture" m)
+    when PicturePaste.route { picture = png, mode = m.config.pasteImages, side = Maybe.isJust m.session.remote.side, remoteTab = isRemoteTab m } is
+        PicturePaste.NoPicture ->
+            Task.succeed (logLine "paste" "the clipboard holds no text and no picture" m)
 
-    else if m.config.pasteImages == "deny" then
-        Task.succeed (noteUp { text = "The clipboard holds a picture, which is not pasted: paste_images is \"deny\"", failed = True, kept = False } m)
+        PicturePaste.Denied ->
+            Task.succeed (noteUp { text = "The clipboard holds a picture, which is not pasted: paste_images is \"deny\"", failed = True, kept = False } m)
 
-    else
-        when m.session.remote.side is
-            Just side ->
-                uploadImage side png m
+        PicturePaste.BySide ->
+            when m.session.remote.side is
+                Just side ->
+                    uploadImage side png m
 
-            Nothing ->
-                -- a tab with no ssh session of puritty's: on this computer, or
-                -- OpenSSH's ssh
-                meant Reason.NotOpen
-                    if isRemoteTab m then
-                        Task.succeed (noteUp { text = "The picture can't be pasted: this tab's ssh is OpenSSH's, which puritty can't send a file through here (set client = \"built-in\")", failed = True, kept = False } m)
+                Nothing ->
+                    meant Reason.NotOpen Task.succeed m
 
-                    else
-                        Os.Env.getEnvironmentVariables
-                            |> Task.andThen
-                                (\vars ->
-                                    when Platform.pasteDirectory vars is
-                                        Just dir ->
-                                            localImage dir png m
+        PicturePaste.ByOpenSsh ->
+            Task.succeed (noteUp { text = "The picture can't be pasted: this tab's ssh is OpenSSH's, which puritty can't send a file through here (set client = \"built-in\")", failed = True, kept = False } m)
 
-                                        Nothing ->
-                                            meant Reason.NotSet Task.succeed (emptyPaste m)
-                                )
+        PicturePaste.Local ->
+            Os.Env.getEnvironmentVariables
+                |> Task.andThen
+                    (\vars ->
+                        when Platform.pasteDirectory vars is
+                            Just dir ->
+                                localImage dir png m
+
+                            Nothing ->
+                                meant Reason.NotSet Task.succeed (emptyPaste m)
+                    )
 
 
 {-| Whether the shown tab's ssh session is up, so that a channel can be
@@ -3166,44 +3121,46 @@ sideUp m =
 {-| A picture for an ssh session's host, under a name of puritty's
 (`puritty-paste.` and ten random hex digits): sent at once with
 `paste_images = "allow"`; with "ask", the host asked for its folder's path
-first, so that the question can name the file (FT16). -}
+first, so that the question can name the file (FT16,
+`PicturePaste.sending`). -}
 uploadImage : (Session.Input -> Task Error {}) -> Bytes -> (taken m : Model) -> Task Error Model
 uploadImage side png m =
-    if m.session.upload /= Nothing then
-        Task.succeed (noteUp { text = "A picture is still being sent to the host; paste again when it is done", failed = True, kept = False } m)
+    when PicturePaste.sending { busy = m.session.upload /= Nothing, up = sideUp m, mode = m.config.pasteImages } is
+        PicturePaste.Busy ->
+            Task.succeed (noteUp { text = "A picture is still being sent to the host; paste again when it is done", failed = True, kept = False } m)
 
-    else if not (sideUp m) then
-        Task.succeed (noteUp { text = "The picture can't be pasted: the tab is not connected", failed = True, kept = False } m)
+        PicturePaste.NotConnected ->
+            Task.succeed (noteUp { text = "The picture can't be pasted: the tab is not connected", failed = True, kept = False } m)
 
-    else
-        Os.Random.bytes 5
-            |> Task.andThen
-                (\random ->
-                    let
-                        name =
-                            "puritty-paste." ++ Bytes.toHexString { padding = False } random ++ ".png"
+        how ->
+            Os.Random.bytes 5
+                |> Task.andThen
+                    (\random ->
+                        let
+                            name =
+                                "puritty-paste." ++ Bytes.toHexString { padding = False } random ++ ".png"
 
-                        ref =
-                            m.uploads + 1
-                    in
-                    if m.config.pasteImages == "allow" then
-                        sendImage side png name m
+                            ref =
+                                m.uploads + 1
+                        in
+                        if how == PicturePaste.SendNow then
+                            sendImage side png name m
 
-                    else
-                        when inHostCharset m.session.charset (HostCommand.folder (pasteFolderOf m)) is
-                            Nothing ->
-                                meant Reason.FromOutside (Task.succeed (noteUp { text = unwritable m, failed = True, kept = False } m))
+                        else
+                            when inHostCharset m.session.charset (HostCommand.folder (pasteFolderOf m)) is
+                                Nothing ->
+                                    meant Reason.FromOutside (Task.succeed (noteUp { text = unwritable m, failed = True, kept = False } m))
 
-                            Just command ->
-                                side (Session.OpenExec { ref = ref, command = command })
-                                    |> Task.andThen (\_ -> side (Session.SideEof ref))
-                                    |> Task.map
-                                        (\_ ->
-                                            logLine "paste"
-                                                "the host asked where its paste folder is"
-                                                { m | session = { m.session | upload = Just { ref = ref, size = Bytes.length png, out = Bytes.empty, err = Bytes.empty, status = Nothing, asking = Just { png = png, name = name }, cut = False } }, uploads = ref }
-                                        )
-                )
+                                Just command ->
+                                    side (Session.OpenExec { ref = ref, command = command })
+                                        |> Task.andThen (\_ -> side (Session.SideEof ref))
+                                        |> Task.map
+                                            (\_ ->
+                                                logLine "paste"
+                                                    "the host asked where its paste folder is"
+                                                    { m | session = { m.session | upload = Just { ref = ref, size = Bytes.length png, out = Bytes.empty, err = Bytes.empty, status = Nothing, asking = Just { png = png, name = name }, cut = False } }, uploads = ref }
+                                            )
+                    )
 
 
 {-| The picture sent to the host as `name` in its paste folder, over a
@@ -3229,7 +3186,7 @@ sendCommand side ref command png m =
         |> Task.andThen (\_ -> side (Session.SideEof ref))
         |> Task.map
             (\_ ->
-                noteUp { text = "Sending the picture (" ++ sizeText (Bytes.length png) ++ ") to the host", failed = False, kept = True }
+                noteUp { text = "Sending the picture (" ++ Dialog.sizeText (Bytes.length png) ++ ") to the host", failed = False, kept = True }
                     { m | session = { m.session | upload = Just { ref = ref, size = Bytes.length png, out = Bytes.empty, err = Bytes.empty, status = Nothing, asking = Nothing, cut = False } }, uploads = ref }
             )
 
@@ -3241,13 +3198,6 @@ pasteFolderOf m =
     m.session.info.host
         |> Maybe.andThen .pasteFolder
         |> Maybe.withDefault (meant Reason.NotSet m.config.pasteFolder)
-
-
-{-| The most of a paste command's answer kept, its output and its errors
-together: a path and an error line are far less. -}
-mostAnswer : Int
-mostAnswer =
-    4096
 
 
 {-| What the channel carrying a picture told, and the channel closed when
@@ -3265,7 +3215,7 @@ uploadedThen side m =
             if u.cut then
                 let
                     note =
-                        "The host answered more than " ++ sizeText mostAnswer ++ " to the paste command, not a path: the picture was not pasted"
+                        "The host answered more than " ++ Dialog.sizeText PicturePaste.mostAnswer ++ " to the paste command, not a path: the picture was not pasted"
 
                     ended =
                         noteUp { text = note, failed = True, kept = False } { next | session = { next.session | upload = Nothing } }
@@ -3284,126 +3234,59 @@ uploadedThen side m =
             meant Reason.NotOpen (Task.succeed next)
 
 
-{-| What the channel carrying a picture told: its output kept, and at its
-end the file's path pasted, or why it could not be. Past `mostAnswer`
-nothing more is kept and the upload is marked `cut`. -}
+{-| What the channel carrying a picture told (`PicturePaste.told`): its
+output kept, and at its end the file's path pasted, or why it could not
+be (`PicturePaste.finished`). -}
 uploaded : { ref : Int, event : Connection.Event } -> (taken m : Model) -> Model
 uploaded side m =
     let
-        within u more =
-            let
-                sizes =
-                    { out = Bytes.length u.out, err = Bytes.length u.err, more = Bytes.length more }
-            in
-            -- each held to the most first, so that their sum is small
-            if sizes.out > mostAnswer || sizes.err > mostAnswer || sizes.more > mostAnswer then
-                Nothing
-
-            else if sizes.out + sizes.err + sizes.more > mostAnswer then
-                Nothing
-
-            else
-                Just more
-    in
-    when m.session.upload is
-        Just u ->
-            if u.ref /= side.ref || u.cut then
-                m
-
-            else
-                when side.event is
-                    Connection.Output b ->
-                        when within u b is
-                            Just more ->
-                                { m | session = { m.session | upload = Just { u | out = Bytes.flatten [ u.out, more ] } } }
-
-                            Nothing ->
-                                meant Reason.FromOutside { m | session = { m.session | upload = Just { u | cut = True } } }
-
-                    Connection.ErrorOutput b ->
-                        when within u b is
-                            Just more ->
-                                { m | session = { m.session | upload = Just { u | err = Bytes.flatten [ u.err, more ] } } }
-
-                            Nothing ->
-                                meant Reason.FromOutside { m | session = { m.session | upload = Just { u | cut = True } } }
-
-                    Connection.Refused why ->
-                        { m | session = { m.session | upload = Just { u | err = Bytes.flatten [ u.err, Bytes.fromString why ] } } }
-
-                    Connection.SubsystemRefused why ->
-                        -- a command's channel asks for no subsystem
-                        { m | session = { m.session | upload = Just { u | err = Bytes.flatten [ u.err, Bytes.fromString why ] } } }
-
-                    Connection.Exited status ->
-                        { m | session = { m.session | upload = Just { u | status = Just status } } }
-
-                    Connection.Killed _ ->
-                        { m | session = { m.session | upload = Just { u | status = Just 255 } } }
-
-                    Connection.Ended ->
-                        uploadDone u { m | session = { m.session | upload = Nothing } }
-
-                    _ ->
-                        m
-
-        Nothing ->
-            meant Reason.NotOpen m
-
-
-uploadDone : Upload -> (taken m : Model) -> Model
-uploadDone u m =
-    let
-        -- in the host's character set, as the tab reads it (FT20)
-        path =
-            String.trim (fromHost m.session.charset u.out)
-
         said =
-            String.trim (fromHost m.session.charset u.err)
+            when side.event is
+                Connection.Output b ->
+                    PicturePaste.Output b
+
+                Connection.ErrorOutput b ->
+                    PicturePaste.ErrorOutput b
+
+                Connection.Refused why ->
+                    PicturePaste.Refused why
+
+                Connection.SubsystemRefused why ->
+                    -- a command's channel asks for no subsystem
+                    PicturePaste.Refused why
+
+                Connection.Exited status ->
+                    PicturePaste.Exited status
+
+                Connection.Killed _ ->
+                    PicturePaste.Killed
+
+                Connection.Ended ->
+                    PicturePaste.Ended
+
+                _ ->
+                    PicturePaste.Other
     in
-    if u.status == Just 0 && path /= "" then
-        when u.asking is
-            Just a ->
-                -- the folder's path: the question, naming the file
-                -- (docs/sftp.md FT16)
-                askPaste
-                    { png = a.png
-                    , path =
-                        (if String.endsWith "/" path then
-                            path
+    when PicturePaste.told { ref = side.ref, told = said } m.session.upload is
+        PicturePaste.Kept upload ->
+            { m | session = { m.session | upload = upload } }
 
-                         else
-                            path ++ "/"
-                        )
-                            ++ a.name
-                    , to = ToHost a.name
-                    , on = "on " ++ hostLabel m
-                    , tab = m.session.info.id
-                    }
-                    m
+        PicturePaste.Done u ->
+            let
+                next =
+                    { m | session = { m.session | upload = Nothing } }
+            in
+            when PicturePaste.finished { decode = fromHost next.session.charset, statusText = Session.statusText, on = "on " ++ hostLabel next, tab = next.session.info.id } u is
+                PicturePaste.AskWith a ->
+                    -- the folder's path: the question, naming the file
+                    -- (docs/sftp.md FT16)
+                    askPaste a next
 
-            Nothing ->
-                meant Reason.NotOpen pasteIn False (Bytes.fromString (HostCommand.pastedPath path)) (noteUp { text = "Pasted the picture as " ++ path, failed = False, kept = False } m)
+                PicturePaste.PastePath path ->
+                    pasteIn False (Bytes.fromString (HostCommand.pastedPath path)) (noteUp { text = "Pasted the picture as " ++ path, failed = False, kept = False } next)
 
-    else
-        noteUp
-            { text =
-                "The picture could not be sent to the host: "
-                    ++ (if said /= "" then
-                            String.join " " (String.lines said)
-
-                        else
-                            when u.status is
-                                Just status ->
-                                    "its command ended with status " ++ Session.statusText status
-
-                                Nothing ->
-                                    meant Reason.FromOutside "the channel closed"
-                       )
-            , failed = True
-            , kept = False
-            }
-            m
+                PicturePaste.Failed why ->
+                    noteUp { text = why, failed = True, kept = False } next
 
 
 unwritable : Model -> String
@@ -4192,7 +4075,7 @@ dropBox m a =
 
         else
             "Send these " ++ String.fromInt (Array.length names) ++ " to " ++ host ++ "?"
-    , lines = shown ++ more ++ [ "into" ] ++ wrapPath 56 (fromHost m.session.charset a.folder) ++ [ "Nothing is sent unless you say yes." ]
+    , lines = shown ++ more ++ [ "into" ] ++ Dialog.wrapPath 56 (fromHost m.session.charset a.folder) ++ [ "Nothing is sent unless you say yes." ]
     , field = Nothing
     , swatches = []
     , check = Nothing
@@ -4430,13 +4313,13 @@ localImage dir png m0 =
             { m0 | uploads = n }
 
         file =
-            Path.append (Path.fromString ("paste-" ++ String.fromInt m.turnMs ++ "-" ++ String.fromInt n ++ ".png")) (Path.fromString dir)
+            Path.append (Path.fromString (PicturePaste.localName m.turnMs n)) (Path.fromString dir)
     in
     if m.config.pasteImages == "allow" then
         writeLocal file png m
 
     else
-        Task.succeed (askPaste { png = png, path = Path.toString file, to = ToLocal file, on = "on this computer", tab = m.session.info.id } m)
+        Task.succeed (askPaste { png = png, path = Path.toString file, to = PicturePaste.ToLocal (Path.toString file), on = "on this computer", tab = m.session.info.id } m)
 
 
 {-| A local tab's picture written to `file`, its folder made first, and
@@ -4464,79 +4347,14 @@ writeLocal file png m =
 
 {-| The question before a pasted picture is written (docs/sftp.md FT16):
 up, and in the log with the path it names. -}
-askPaste : PasteAsk -> (taken m : Model) -> Model
+askPaste : PicturePaste.Asking -> (taken m : Model) -> Model
 askPaste a m =
-    logLine "paste" ("asked: write " ++ a.path ++ " " ++ a.on ++ "?") { m | pasteAsk = Just a, urgent = True }
-
-
-{-| The question: where the picture is to be written, by the file's whole
-path, and the buttons that answer. -}
-pasteBox : PasteAsk -> Dialog.Dialog
-pasteBox a =
-    { title = "Paste the picture as a file?"
-    , lines =
-        [ "The picture (" ++ sizeText (Bytes.length a.png) ++ ") is to be written " ++ a.on ++ " as" ]
-            ++ wrapPath 56 a.path
-            ++ [ "and that file's name pasted. Nothing is written unless you say yes." ]
-    , field = Nothing
-    , swatches = []
-    , check = Nothing
-    , buttons = [ { label = "Paste", primary = True }, { label = "Don't paste", primary = False } ]
-    , hint = "Enter: paste it    Esc: don't"
-    }
-
-
-{-| A path in lines of at most `most` characters, broken after a `/`
-where it can be, so that the end of it, the file's name, is never what a
-box's edge cuts off (the box holds about 60). -}
-wrapPath : Int -> String -> Array String
-wrapPath most path =
-    let
-        parts =
-            String.split "/" path
-
-        n =
-            Array.length parts
-
-        pieces =
-            Array.indexedMap
-                (\i part ->
-                    if i < n - 1 then
-                        part ++ "/"
-
-                    else
-                        part
-                )
-                parts
-
-        out =
-            Array.foldl
-                (\piece acc ->
-                    if acc.line == "" || String.count acc.line + String.count piece <= most then
-                        { done = acc.done, line = acc.line ++ piece }
-
-                    else
-                        { done = acc.done ++ [ acc.line ], line = piece }
-                )
-                { done = [], line = "" }
-                pieces
-    in
-    Array.flatten (Array.map (chunked most) (out.done ++ [ out.line ]))
-
-
-{-| Text in pieces of `most` characters, the last shorter. -}
-chunked : Int -> String -> Array String
-chunked most text =
-    if most < 1 || String.count text <= most then
-        [ text ]
-
-    else
-        [ String.takeFirst most text ] ++ chunked most (String.dropFirst most text)
+    logLine "paste" ("asked: write " ++ a.path ++ " " ++ a.on ++ "?") { m | picture = PicturePaste.ask a m.picture, urgent = True }
 
 
 {-| A key while the paste question is up: Enter or y writes the picture,
 Escape or n does not; any other key, nothing. -}
-pasteKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> PasteAsk -> (taken m : Model) -> Task Error Model
+pasteKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> PicturePaste.Asking -> (taken m : Model) -> Task Error Model
 pasteKey k a m =
     when yesNo k is
         Just yes ->
@@ -4548,9 +4366,9 @@ pasteKey k a m =
 
 {-| A press while the paste question is up: its buttons answer it, and
 nothing reaches the terminal under it. -}
-pastePress : Window.PointerEvent -> PasteAsk -> (taken m : Model) -> Task Error Model
+pastePress : Window.PointerEvent -> PicturePaste.Asking -> (taken m : Model) -> Task Error Model
 pastePress p a m =
-    when pressedButton p (pasteBox a) m is
+    when pressedButton p (PicturePaste.box a) m is
         Just i ->
             pasteAnswer (i == 0) a m
 
@@ -4562,7 +4380,7 @@ pastePress p a m =
 {-| The paste question answered: on yes the picture written where the
 question said, if its tab is still the one shown and, for a host, still
 connected; on no, nothing written. -}
-pasteAnswer : Bool -> PasteAsk -> (taken m : Model) -> Task Error Model
+pasteAnswer : Bool -> PicturePaste.Asking -> (taken m : Model) -> Task Error Model
 pasteAnswer yes a m0 =
     let
         m =
@@ -4575,30 +4393,29 @@ pasteAnswer yes a m0 =
                             "don't paste"
                        )
                 )
-                { m0 | pasteAsk = Nothing, urgent = True }
+                { m0 | picture = PicturePaste.answered m0.picture, urgent = True }
     in
-    if not yes then
-        Task.succeed (noteUp { text = "The picture was not pasted", failed = False, kept = False } m)
+    when PicturePaste.answer yes m.session.info.id a is
+        PicturePaste.No ->
+            Task.succeed (noteUp { text = "The picture was not pasted", failed = False, kept = False } m)
 
-    else if a.tab /= m.session.info.id then
-        Task.succeed (noteUp { text = "The picture was not pasted: its tab is no longer the one shown", failed = True, kept = False } m)
+        PicturePaste.TabGone ->
+            Task.succeed (noteUp { text = "The picture was not pasted: its tab is no longer the one shown", failed = True, kept = False } m)
 
-    else
-        when a.to is
-            ToLocal file ->
-                writeLocal file a.png m
+        PicturePaste.WriteLocal file ->
+            writeLocal (Path.fromString file) a.png m
 
-            ToHost name ->
-                when m.session.remote.side is
-                    Just side ->
-                        if sideUp m && m.session.upload == Nothing then
-                            sendImage side a.png name m
+        PicturePaste.SendToHost name ->
+            when m.session.remote.side is
+                Just side ->
+                    if sideUp m && m.session.upload == Nothing then
+                        sendImage side a.png name m
 
-                        else
-                            Task.succeed (noteUp { text = "The picture was not pasted: the tab is no longer connected", failed = True, kept = False } m)
+                    else
+                        Task.succeed (noteUp { text = "The picture was not pasted: the tab is no longer connected", failed = True, kept = False } m)
 
-                    Nothing ->
-                        meant Reason.NotOpen Task.succeed (noteUp { text = "The picture was not pasted: the tab is no longer connected", failed = True, kept = False } m)
+                Nothing ->
+                    meant Reason.NotOpen Task.succeed (noteUp { text = "The picture was not pasted: the tab is no longer connected", failed = True, kept = False } m)
 
 
 {-| A picture pasted in a local tab on Windows: an empty bracketed paste,
@@ -5419,19 +5236,19 @@ handleOne remote ms rest ev m =
                     (\bytes ->
                         let
                             got =
-                                when m.imagePaste is
-                                    Gathering pieces ->
-                                        Array.pushLast bytes pieces
+                                PicturePaste.piece bytes more m.picture
 
-                                    _ ->
-                                        [ bytes ]
+                            gathered =
+                                { m | picture = got.state }
                         in
-                        if more then
-                            handle remote ms rest { m | imagePaste = Gathering got }
+                        when got.picture is
+                            Nothing ->
+                                -- more of the picture to come
+                                meant Reason.NotYet handle remote ms rest gathered
 
-                        else
-                            toAsker False (imagePasted (Bytes.flatten got)) { m | imagePaste = NoImagePaste, turnMs = ms }
-                                |> Task.andThen (handle remote ms rest)
+                            Just png ->
+                                toAsker False (imagePasted png) { gathered | turnMs = ms }
+                                    |> Task.andThen (handle remote ms rest)
                     )
 
         Window.DragOver d ->
@@ -5545,7 +5362,7 @@ owned remote ms rest m =
                                                         "the clipboard"
                                                    )
                                             )
-                                            { m | toPaste = Nothing, imagePaste = NoImagePaste, pasteTab = Just m.session.info.id }
+                                            { m | toPaste = Nothing, picture = PicturePaste.dropped m.picture, pasteTab = Just m.session.info.id }
                                         )
                                 )
 
@@ -6545,7 +6362,7 @@ type Dialog
     | Conflicting Sending.Sending
     | PickingUp Picking
     | ChoosingUp Choosing
-    | PasteAsking PasteAsk
+    | PasteAsking PicturePaste.Asking
     | ClosingUp { id : Int, why : String, window : Bool }
     | EntryAsking
     | RenamingUp { id : Int, typed : String }
@@ -6640,7 +6457,7 @@ dialogFromChooser m =
 
 dialogFromPaste : Model -> Dialog
 dialogFromPaste m =
-    when m.pasteAsk is
+    when m.picture.asking is
         Just a ->
             PasteAsking a
 
@@ -6743,7 +6560,7 @@ draw ms m =
                     Nothing
 
                 PasteAsking a ->
-                    Just (pasteBox a)
+                    Just (PicturePaste.box a)
 
                 ClosingUp c ->
                     Just (closeBox c)

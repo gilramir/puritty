@@ -1,0 +1,351 @@
+module PicturePaste exposing (Answer(..), Asking, Finished(..), Heard(..), Route(..), Sending(..), State, To(..), Told(..), Upload, answer, answered, ask, box, dropped, finished, init, localName, mostAnswer, piece, route, sending, told)
+
+{-| A picture pasted from the clipboard (docs/sftp.md FT13, FT15, FT16):
+gathered as its pieces come; where it goes, a host over a channel beside
+the ssh session or a file of puritty's on this computer; the question
+before it is written, with `[clipboard] paste_images = "ask"`; and what
+the channel carrying it answers, a path to paste or why it could not be.
+Pure (the code review's MA12, docs/tabs.md TB41): `Main` reads the
+clipboard, opens the channels, writes the files and pastes the path. The
+upload itself is the tab's, since it is that tab's channel. -}
+
+import Bytes exposing (Bytes)
+import Dialog
+import Reason
+
+
+{-| The picture's pieces while more are to come, and the question up. -}
+type alias State =
+    { pieces : Maybe (Array Bytes)
+    , asking : Maybe Asking
+    }
+
+
+init : State
+init =
+    { pieces = Nothing
+    , asking = Nothing
+    }
+
+
+{-| A piece of the clipboard's picture, with whether more are to come:
+the picture, once the last has come. -}
+piece : Bytes -> Bool -> State -> { state : State, picture : Maybe Bytes }
+piece bytes more state =
+    let
+        got =
+            when state.pieces is
+                Just pieces ->
+                    Array.pushLast bytes pieces
+
+                Nothing ->
+                    meant Reason.NotYet [ bytes ]
+    in
+    if more then
+        { state = { state | pieces = Just got }, picture = Nothing }
+
+    else
+        { state = { state | pieces = Nothing }, picture = Just (Bytes.flatten got) }
+
+
+{-| A paste asked for afresh: any pieces of an earlier picture dropped. -}
+dropped : State -> State
+dropped state =
+    { state | pieces = Nothing }
+
+
+{-| Where a picture is written: on the host under a name in its paste
+folder, or to a file on this computer. -}
+type To
+    = ToHost String
+    | ToLocal String
+
+
+{-| A pasted picture to be written once the user says yes: its bytes,
+the path it will have, shown in the question, where it goes, `on` that
+place as the question says it, and the tab it was pasted in. -}
+type alias Asking =
+    { png : Bytes
+    , path : String
+    , to : To
+    , on : String
+    , tab : Int
+    }
+
+
+ask : Asking -> State -> State
+ask asking state =
+    { state | asking = Just asking }
+
+
+answered : State -> State
+answered state =
+    { state | asking = Nothing }
+
+
+{-| What a pasted picture comes to: nothing in the clipboard; refused by
+`paste_images = "deny"`; a channel beside the tab's ssh session; a tab on
+OpenSSH's `ssh`, which has none puritty can use; or this computer. -}
+type Route
+    = NoPicture
+    | Denied
+    | BySide
+    | ByOpenSsh
+    | Local
+
+
+route : { picture : Bytes, mode : String, side : Bool, remoteTab : Bool } -> Route
+route r =
+    if Bytes.isEmpty r.picture then
+        NoPicture
+
+    else if r.mode == "deny" then
+        Denied
+
+    else if r.side then
+        BySide
+
+    else if r.remoteTab then
+        ByOpenSsh
+
+    else
+        Local
+
+
+{-| A picture for a host: refused while one is still being sent or the
+tab is not connected; else sent at once (`"allow"`), or the host asked
+for its paste folder's path first, so that the question can name the
+file (`"ask"`). -}
+type Sending
+    = Busy
+    | NotConnected
+    | SendNow
+    | AskFolder
+
+
+sending : { busy : Bool, up : Bool, mode : String } -> Sending
+sending s =
+    if s.busy then
+        Busy
+
+    else if not s.up then
+        NotConnected
+
+    else if s.mode == "allow" then
+        SendNow
+
+    else
+        AskFolder
+
+
+{-| A picture's file on this computer, by the turn's time and the count
+of uploads, so that two never share a name. -}
+localName : Int -> Int -> String
+localName turnMs count =
+    "paste-" ++ String.fromInt turnMs ++ "-" ++ String.fromInt count ++ ".png"
+
+
+{-| A channel carrying a picture to a host: its reference, the picture's
+size, what the command printed and its errors, its exit status once it
+has one, the picture and its name while the host is only asked where its
+folder is, and whether its answer went past `mostAnswer`. -}
+type alias Upload =
+    { ref : Int
+    , size : Int
+    , out : Bytes
+    , err : Bytes
+    , status : Maybe Int
+    , asking : Maybe { png : Bytes, name : String }
+    , cut : Bool
+    }
+
+
+{-| The most of a paste command's answer kept, its output and its errors
+together: a path and an error line are far less. -}
+mostAnswer : Int
+mostAnswer =
+    4096
+
+
+{-| What a side channel told, as far as a picture's upload heeds it
+(`Main` reads ssh's events into these). -}
+type Told
+    = Output Bytes
+    | ErrorOutput Bytes
+    | Refused String
+    | Exited Int
+    | Killed
+    | Ended
+    | Other
+
+
+{-| What the upload is after a channel's event: still under way, or done
+(the channel ended), to be read for its answer. -}
+type Heard
+    = Kept (Maybe Upload)
+    | Done Upload
+
+
+{-| A channel's event for the tab's upload: its output and errors kept, up
+to `mostAnswer` together, past which nothing more is and the upload is
+`cut`; its status; and at its end, done. Another channel's event, or one
+after the upload was cut, changes nothing. -}
+told : { ref : Int, told : Told } -> Maybe Upload -> Heard
+told event upload =
+    let
+        within u more =
+            let
+                sizes =
+                    { out = Bytes.length u.out, err = Bytes.length u.err, more = Bytes.length more }
+            in
+            -- each held to the most first, so that their sum is small
+            if sizes.out > mostAnswer || sizes.err > mostAnswer || sizes.more > mostAnswer then
+                Nothing
+
+            else if sizes.out + sizes.err + sizes.more > mostAnswer then
+                Nothing
+
+            else
+                Just more
+    in
+    when upload is
+        Just u ->
+            if u.ref /= event.ref || u.cut then
+                Kept upload
+
+            else
+                when event.told is
+                    Output b ->
+                        when within u b is
+                            Just more ->
+                                Kept (Just { u | out = Bytes.flatten [ u.out, more ] })
+
+                            Nothing ->
+                                meant Reason.FromOutside (Kept (Just { u | cut = True }))
+
+                    ErrorOutput b ->
+                        when within u b is
+                            Just more ->
+                                Kept (Just { u | err = Bytes.flatten [ u.err, more ] })
+
+                            Nothing ->
+                                meant Reason.FromOutside (Kept (Just { u | cut = True }))
+
+                    Refused why ->
+                        Kept (Just { u | err = Bytes.flatten [ u.err, Bytes.fromString why ] })
+
+                    Exited status ->
+                        Kept (Just { u | status = Just status })
+
+                    Killed ->
+                        Kept (Just { u | status = Just 255 })
+
+                    Ended ->
+                        Done u
+
+                    Other ->
+                        Kept upload
+
+        Nothing ->
+            meant Reason.NotOpen (Kept Nothing)
+
+
+{-| What a finished upload comes to, its output and errors read in the
+tab's character set (`decode`): the host's paste folder's path, and so
+the question naming the file; the file's path, to paste; or why the
+picture could not be sent. -}
+type Finished
+    = AskWith Asking
+    | PastePath String
+    | Failed String
+
+
+finished : { decode : Bytes -> String, statusText : Int -> String, on : String, tab : Int } -> Upload -> Finished
+finished how u =
+    let
+        path =
+            String.trim (how.decode u.out)
+
+        said =
+            String.trim (how.decode u.err)
+    in
+    if u.status == Just 0 && path /= "" then
+        when u.asking is
+            Just a ->
+                AskWith
+                    { png = a.png
+                    , path =
+                        (if String.endsWith "/" path then
+                            path
+
+                         else
+                            path ++ "/"
+                        )
+                            ++ a.name
+                    , to = ToHost a.name
+                    , on = how.on
+                    , tab = how.tab
+                    }
+
+            Nothing ->
+                meant Reason.NotOpen (PastePath path)
+
+    else
+        Failed
+            ("The picture could not be sent to the host: "
+                ++ (if said /= "" then
+                        String.join " " (String.lines said)
+
+                    else
+                        when u.status is
+                            Just status ->
+                                "its command ended with status " ++ how.statusText status
+
+                            Nothing ->
+                                meant Reason.FromOutside "the channel closed"
+                   )
+            )
+
+
+{-| The question: where the picture is to be written, by the file's whole
+path, and the buttons that answer. -}
+box : Asking -> Dialog.Dialog
+box a =
+    { title = "Paste the picture as a file?"
+    , lines =
+        [ "The picture (" ++ Dialog.sizeText (Bytes.length a.png) ++ ") is to be written " ++ a.on ++ " as" ]
+            ++ Dialog.wrapPath 56 a.path
+            ++ [ "and that file's name pasted. Nothing is written unless you say yes." ]
+    , field = Nothing
+    , swatches = []
+    , check = Nothing
+    , buttons = [ { label = "Paste", primary = True }, { label = "Don't paste", primary = False } ]
+    , hint = "Enter: paste it    Esc: don't"
+    }
+
+
+{-| The question answered, given the tab shown: no; yes, but its tab is
+no longer the one shown; or yes, written to this computer or sent to the
+host (`Main` checks that the host is still connected). -}
+type Answer
+    = No
+    | TabGone
+    | WriteLocal String
+    | SendToHost String
+
+
+answer : Bool -> Int -> Asking -> Answer
+answer yes shown a =
+    if not yes then
+        No
+
+    else if a.tab /= shown then
+        TabGone
+
+    else
+        when a.to is
+            ToLocal file ->
+                WriteLocal file
+
+            ToHost name ->
+                SendToHost name
