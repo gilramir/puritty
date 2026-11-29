@@ -40,6 +40,7 @@ import Putty
 import Recent
 import Remembered
 import RestoreFile exposing (TabColor(..))
+import Saving
 import Schema
 import Screen
 import Search
@@ -61,7 +62,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2864,6 +2865,88 @@ notices =
                             , Notices.keySound False { action = 1, sym = 0x61 } True
                             ]
                         }
+          }
+        ]
+
+
+{-| When a window's tabs are saved, what is saved and what becomes of it,
+out of Main (review MA12, docs/tabs.md TB38). Strings stand for the state
+directory and the window's files. -}
+saving : U.Suite
+saving =
+    let
+        fresh : Saving.State String String
+        fresh =
+            Saving.init (Just "state") { columns = 80, rows = 24 }
+
+        owned =
+            Saving.took "w1" 1000 fresh
+
+        looked =
+            Saving.saved 1000 (Just "text") owned
+
+        tabs =
+            [ { name = "a", color = HostsColor, directory = Just "/tmp" } ]
+
+        target =
+            Just { dir = "state", window = "w1" }
+    in
+    run "Saving"
+        [ { name = "nothing is due before the window has its files; once it has, at once; then five seconds after each look"
+          , test = \_ -> Expect.equal [ False, True, False, True ] [ Saving.due 1000 fresh, Saving.due 1000 owned, Saving.due 5999 looked, Saving.due 6000 looked ]
+          }
+        , { name = "a look keeps what it wrote, or what was written before when it wrote nothing"
+          , test = \_ -> Expect.equal [ "text", "text" ] [ looked.written, (Saving.saved 6000 Nothing looked).written ]
+          }
+        , { name = "a look just before the clock starts over is due five seconds later, across it (review MA13)"
+          , test =
+                \_ ->
+                    let
+                        late =
+                            Saving.saved (Clock.period - 1000) Nothing owned
+                    in
+                    Expect.equal [ False, True ] [ Saving.due 3999 late, Saving.due 4000 late ]
+          }
+        , { name = "where the tabs are saved: none without the files or without a state directory, and none once forgotten"
+          , test =
+                \_ ->
+                    Expect.equal [ Nothing, target, Nothing, Nothing ]
+                        [ Saving.target fresh, Saving.target owned, Saving.target (Saving.forgotten owned), Saving.target (Saving.took "w1" 0 (Saving.init Nothing { columns = 80, rows = 24 })) ]
+          }
+        , { name = "the window saved at its normal size, kept while it is maximized, with whether it is"
+          , test =
+                \_ ->
+                    let
+                        big =
+                            Saving.resized { maximized = True, any = True } { columns = 200, rows = 60 } owned
+
+                        normal =
+                            Saving.resized { maximized = False, any = False } { columns = 100, rows = 30 } big
+                    in
+                    Expect.equal
+                        [ { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = tabs }
+                        , { host = Just "h", columns = 100, rows = 30, maximized = False, shown = 0, tabs = tabs }
+                        ]
+                        [ Saving.windowState { host = Nothing, shown = 0, tabs = tabs } big, Saving.windowState { host = Just "h", shown = 0, tabs = tabs } normal ]
+          }
+        , { name = "the next window's state is LastWindow's text of the same"
+          , test = \_ -> Expect.equal (LastWindow.toText { maximized = False, columns = 80, rows = 24 }) (Saving.lastWindow owned)
+          }
+        , { name = "at the end: lost, saved again; closed by its button, saved if the last; its tabs ended, forgotten; nothing without files"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            { dir = "state", window = "w1" }
+                    in
+                    Expect.equal [ Saving.SaveAgain t, Saving.SaveIfLast t, Saving.Forget t, Saving.NoneSaved ]
+                        [ Saving.atEnd { lost = True, byButton = True } owned, Saving.atEnd { lost = False, byButton = True } owned, Saving.atEnd { lost = False, byButton = False } owned, Saving.atEnd { lost = True, byButton = False } fresh ]
+          }
+        , { name = "restore turned on starts saving; off forgets what was saved, if anything; unchanged does nothing"
+          , test =
+                \_ ->
+                    Expect.equal [ Saving.StartSaving, Saving.StopSaving { dir = "state", window = "w1" }, Saving.Same, Saving.Same ]
+                        [ Saving.turned { was = False, now = True } fresh, Saving.turned { was = True, now = False } owned, Saving.turned { was = True, now = False } fresh, Saving.turned { was = True, now = True } owned ]
           }
         ]
 

@@ -1257,3 +1257,32 @@ twice, a fourth notification after 3 s, `done` and two bells; the
 diagnostic log's `notice`, `status` and `bell` lines are the same, line
 for line, from the binary built before this change and after it, and the
 same over two runs of each.
+
+## TB38 · When the tabs are saved, and what becomes of them, is a module, `Saving` (2026-11-29)
+
+The second of TB36's sub-records. `saving` is `Saving.State`, which takes
+in `maximized` and `normalSize` (WP8): `Model` has 70 fields, from 72.
+`byButton` stays the model's, since the window's closing sets it, and is
+handed in. The files are still `Main`'s (`Restore`, `LastWindow`); what
+`Saving` answers:
+
+- `took` (a saved window claimed, or files made new: due at once),
+  `forgotten`, `target` (the state directory and the files, while the
+  window has both), `due` (five seconds after the last look, across the
+  clock's start over) and `saved` (what a look wrote, or the text
+  before when it wrote nothing);
+- `windowState`, the saved window from its host, the shown tab's place
+  and each tab's name, color and directory, which `Main` reads from the
+  backends; `lastWindow`, `LastWindow`'s text; `resized`, the normal size
+  kept while the window is maximized;
+- `atEnd`: `SaveAgain` a lost window, `SaveIfLast` one closed by its
+  button, `Forget` one whose tabs ended, `NoneSaved`; and `turned`, for
+  `[tabs] restore` turned on or off.
+
+The state directory and the window's files hold the system's handles
+(`Os.Path`, `Restore.Window`'s lock), and the app's suites run on node
+too, so they are type parameters of `Saving.State`: `Main` holds
+`Saving.State Path.Path Restore.Window`, and the tests strings. Eight app
+tests, 735. `bench/tabs/restore.py` holds every path of it on Xvfb (a
+killed window restored, one closed by its button kept or forgotten, two
+windows, a host window), and `maximized` the normal size.

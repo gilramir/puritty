@@ -87,6 +87,7 @@ import RecentFile
 import Remembered
 import Restore
 import RestoreFile exposing (TabColor(..))
+import Saving
 import Search
 import SecretStore
 import Selecting
@@ -240,7 +241,7 @@ type alias Model =
     -- was last written; when to look again (-1 never); and whether the
     -- window was closed by its button, which is remembered only when
     -- no other window is open
-    , saving : { dir : Maybe Path.Path, window : Maybe Restore.Window, written : String, at : Int }
+    , saving : Saving.State Path.Path Restore.Window
     , byButton : Bool
     , quietUntil : Int
     -- tabs closed lately, to open again (docs/tabs.md TB11): five
@@ -259,11 +260,6 @@ type alias Model =
     -- the system's clock when the window began, which every time the
     -- window keeps is counted from (`clock`)
     , clockStart : Int64
-    -- whether the window is maximized, asked at each resize, and its size
-    -- when it last was not, which the next window opens with
-    -- (docs/window-state.md WP8)
-    , maximized : Bool
-    , normalSize : { columns : Int, rows : Int }
     }
 
 
@@ -487,12 +483,9 @@ rememberWindow m =
             let
                 fs =
                     m.settings.given.fs
-
-                text =
-                    LastWindow.toText { maximized = m.maximized, columns = m.normalSize.columns, rows = m.normalSize.rows }
             in
             Directory.createAll fs folder
-                |> Task.andThen (\_ -> File.writeFile fs (Bytes.fromString text) (Path.append (Path.fromString LastWindow.fileName) folder))
+                |> Task.andThen (\_ -> File.writeFile fs (Bytes.fromString (Saving.lastWindow m.saving)) (Path.append (Path.fromString LastWindow.fileName) folder))
                 |> Task.map (\_ -> {})
                 |> Task.onError (\_ -> Task.succeed {})
                 |> Task.map (\_ -> m)
@@ -708,7 +701,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , pendingSend = Nothing
                      , startFailed = Nothing
                      , barClick = { at = -1000, id = -1 }
-                     , saving = { dir = restoring.dir, window = Nothing, written = "", at = -1 }
+                     , saving = Saving.init restoring.dir { columns = config.columns, rows = config.rows }
                      , byButton = False
                      , quietUntil = -1
                      , closedTabs = Builder.empty ClosedTabs.slots
@@ -718,8 +711,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , loggedTab = -1
                      , shownLast = False
                      , clockStart = began - Int64.fromInt startAt
-                     , maximized = False
-                     , normalSize = { columns = config.columns, rows = config.rows }
                      , recents = started.recents
                      , folders = started.folders
                      , zone = started.zone
@@ -777,35 +768,33 @@ finish remote m0 =
 
 
 {-| What becomes of the window's saved tabs as it ends (docs/tabs.md
-TB10). A window lost, as at logout, keeps them, saved once more. One
-closed by its button keeps them only when no other window is open, since
-closing the last is quitting. One whose last tab ended forgets them. -}
+TB10, `Saving.atEnd`): saved once more, kept only when no other window is
+open, or forgotten. -}
 savedAtEnd : (taken m : Model) -> Task Error Model
 savedAtEnd m =
-    when { dir = m.saving.dir, window = m.saving.window } is
-        { dir = Just dir, window = Just w } ->
-            let
-                fs =
-                    m.settings.given.fs
-            in
-            if m.lost then
-                saveNow 0 m
+    let
+        fs =
+            m.settings.given.fs
+    in
+    when Saving.atEnd { lost = m.lost, byButton = m.byButton } m.saving is
+        Saving.SaveAgain _ ->
+            saveNow 0 m
 
-            else if m.byButton then
-                Restore.others fs dir w
-                    |> Task.andThen
-                        (\open ->
-                            if open then
-                                Restore.forget fs dir w |> Task.map (\_ -> m)
+        Saving.SaveIfLast t ->
+            Restore.others fs t.dir t.window
+                |> Task.andThen
+                    (\open ->
+                        if open then
+                            Restore.forget fs t.dir t.window |> Task.map (\_ -> m)
 
-                            else
-                                saveNow 0 m
-                        )
+                        else
+                            saveNow 0 m
+                    )
 
-            else
-                Restore.forget fs dir w |> Task.map (\_ -> m)
+        Saving.Forget t ->
+            Restore.forget fs t.dir t.window |> Task.map (\_ -> m)
 
-        _ ->
+        Saving.NoneSaved ->
             Task.succeed m
 
 
@@ -1054,7 +1043,7 @@ restoreInto restoring m =
                     m.session.info
 
                 named =
-                    { m | session = { m.session | info = { info | name = first.name, color = first.color } }, saving = { dir = restoring.dir, window = Just c.window, written = "", at = m.last }, quietUntil = Clock.after m.last 3000 }
+                    { m | session = { m.session | info = { info | name = first.name, color = first.color } }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
 
                 firstId =
                     info.id
@@ -1142,9 +1131,7 @@ startSaving m =
                         (\made ->
                             when made is
                                 Ok w ->
-                                    -- due at once: the clock's 0 is a time like any
-                                    -- other, as far as 12.4 days ahead (review MA13)
-                                    Task.succeed { m | saving = { dir = Just dir, window = Just w, written = "", at = m.turnMs } }
+                                    Task.succeed { m | saving = Saving.took w m.turnMs m.saving }
 
                                 Err e ->
                                     meant Reason.Refused Console.writeErr ("puritty: the tabs cannot be saved to restore them: " ++ Os.Error.toString e ++ "\n") |> Task.map (\_ -> m)
@@ -1162,24 +1149,24 @@ look, and only when they changed (docs/tabs.md TB10): the shown tab's
 directory and the others' are read each time, so a `cd` is kept too. -}
 saveIfDue : Int -> (taken m : Model) -> Task Error Model
 saveIfDue ms m =
-    if m.saving.at < 0 || not (Clock.passed 5000 m.saving.at ms) then
-        Task.succeed m
+    if Saving.due ms m.saving then
+        saveNow ms m
 
     else
-        saveNow ms m
+        Task.succeed m
 
 
 saveNow : Int -> (taken m : Model) -> Task Error Model
 saveNow ms m =
     let
-        saving =
-            m.saving
-
         fs =
             m.settings.given.fs
+
+        before =
+            m.saving.written
     in
-    when { dir = saving.dir, window = saving.window } is
-        { dir = Just dir, window = Just w } ->
+    when Saving.target m.saving is
+        Just t ->
             stateOf m
                 |> Task.andThen
                     (\state ->
@@ -1187,23 +1174,23 @@ saveNow ms m =
                             text =
                                 RestoreFile.encode state
                         in
-                        (if text == saving.written then
-                            Task.succeed saving.written
+                        if text == before then
+                            Task.succeed Nothing
 
-                         else
-                            Restore.save fs dir w text
-                                |> Task.map (\_ -> text)
-                                |> Task.onError (\_ -> Task.succeed saving.written)
-                        )
+                        else
+                            Restore.save fs t.dir t.window text
+                                |> Task.map (\_ -> Just text)
+                                |> Task.onError (\_ -> Task.succeed Nothing)
                     )
-                |> Task.andThen (\written -> Task.succeed { m | saving = { saving | written = written, at = Clock.after ms 5000 } })
+                |> Task.map (\written -> { m | saving = Saving.saved ms written m.saving })
 
-        _ ->
-            Task.succeed m
+        Nothing ->
+            meant Reason.NotSet Task.succeed m
 
 
-{-| The window as it is saved: its host, its size, which tab is shown,
-and each tab's name, color and, in a local window, directory. -}
+{-| The window as it is saved (`Saving.windowState`): its host, its size,
+which tab is shown, and each tab's name, color and, in a local window,
+directory. -}
 stateOf : Model -> Task Error RestoreFile.State
 stateOf m =
     let
@@ -1214,7 +1201,10 @@ stateOf m =
             m.session.info.hostName == Nothing
 
         header =
-            { host = m.session.info.hostName, columns = m.normalSize.columns, rows = m.normalSize.rows, shown = shownAt m }
+            { host = m.session.info.hostName, shown = shownAt m }
+
+        saving =
+            m.saving
 
         directoryOf remote =
             if local then
@@ -1227,7 +1217,7 @@ stateOf m =
         (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d } soFar)))
         (Task.succeed [])
         (savedTabsOf m)
-        |> Task.map (\tabs -> { host = header.host, columns = header.columns, rows = header.rows, maximized = m.maximized, shown = header.shown, tabs = tabs })
+        |> Task.map (\tabs -> Saving.windowState { host = header.host, shown = header.shown, tabs = tabs } saving)
 
 
 {-| Each tab in the bar's order: its name, its color, its backend. -}
@@ -2559,23 +2549,15 @@ sendCommands commands m0 =
 from now; turned off: what it saved is forgotten (docs/tabs.md TB10). -}
 restoreTurned : Bool -> (taken m : Model) -> Task Error Model
 restoreTurned was m =
-    let
-        saving =
-            m.saving
-    in
-    if m.config.tabsRestore && not was then
-        startSaving m
+    when Saving.turned { was = was, now = m.config.tabsRestore } m.saving is
+        Saving.StartSaving ->
+            startSaving m
 
-    else if was && not m.config.tabsRestore then
-        when { dir = saving.dir, window = saving.window } is
-            { dir = Just dir, window = Just w } ->
-                Restore.forget m.settings.given.fs dir w |> Task.map (\_ -> { m | saving = { saving | window = Nothing, written = "", at = -1 } })
+        Saving.StopSaving t ->
+            Restore.forget m.settings.given.fs t.dir t.window |> Task.map (\_ -> { m | saving = Saving.forgotten m.saving })
 
-            _ ->
-                Task.succeed m
-
-    else
-        Task.succeed m
+        Saving.Same ->
+            Task.succeed m
 
 
 applyLook : Config -> (taken m : Model) -> Task Error Model
@@ -5456,13 +5438,7 @@ handleOne remote ms rest ev m =
                         relayout size.cols
                             { m
                                 | windowRows = size.rows
-                                , maximized = state.maximized
-                                , normalSize =
-                                    if state.any then
-                                        m.normalSize
-
-                                    else
-                                        { columns = size.cols, rows = size.rows }
+                                , saving = Saving.resized state { columns = size.cols, rows = size.rows } m.saving
                             }
                     )
                 |> Task.andThen (\next -> handle next.session.remote ms rest next)

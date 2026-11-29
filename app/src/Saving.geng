@@ -1,0 +1,175 @@
+module Saving exposing (End(..), State, Turned(..), atEnd, due, forgotten, init, lastWindow, resized, saved, target, took, turned, windowState)
+
+{-| How a window's tabs are kept to restore (docs/tabs.md TB10) and the
+window's own state for the next one (docs/window-state.md WP8): when the
+tabs are saved, what is saved, and what becomes of it as the window ends
+or `[tabs] restore` is turned (the code review's MA12, docs/tabs.md TB38).
+Pure: the files are `Main`'s, through `Restore` and `LastWindow`. The
+state directory and the window's files are type parameters, a path and
+`Restore.Window`, which hold the system's handles, so that this module and
+its tests need no system. -}
+
+import Clock
+import LastWindow
+import Reason
+import RestoreFile exposing (TabColor)
+
+
+{-| The state directory, none for a window that is not kept; the
+window's files once it has them; what was last written, so that a save
+that changes nothing writes nothing; when to look again, -1 never; and
+whether the window is maximized, asked at each resize, with its size when
+it last was not, which the next window opens with. -}
+type alias State dir window =
+    { dir : Maybe dir
+    , window : Maybe window
+    , written : String
+    , at : Int
+    , maximized : Bool
+    , normalSize : { columns : Int, rows : Int }
+    }
+
+
+{-| A window starting, in a state directory or none, at a size. -}
+init : Maybe dir -> { columns : Int, rows : Int } -> State dir window
+init dir size =
+    { dir = dir
+    , window = Nothing
+    , written = ""
+    , at = -1
+    , maximized = False
+    , normalSize = size
+    }
+
+
+{-| The window's files taken, made new or a saved window's claimed: what
+they hold is compared from nothing, and a save is due at once (the
+clock's 0 is a time like any other, review MA13). -}
+took : window -> Int -> State dir window -> State dir window
+took window now state =
+    { state | window = Just window, written = "", at = now }
+
+
+{-| The window's files forgotten: nothing is saved from now. -}
+forgotten : State dir window -> State dir window
+forgotten state =
+    { state | window = Nothing, written = "", at = -1 }
+
+
+{-| Where the tabs are saved: the state directory and the window's files,
+while the window has both. -}
+target : State dir window -> Maybe { dir : dir, window : window }
+target state =
+    when { dir = state.dir, window = state.window } is
+        { dir = Just dir, window = Just window } ->
+            Just { dir = dir, window = window }
+
+        _ ->
+            -- no state directory, or no files yet
+            Nothing
+
+
+{-| Whether the tabs are looked at again: five seconds after the last
+look, never while `at` is -1. -}
+due : Int -> State dir window -> Bool
+due now state =
+    state.at >= 0 && Clock.passed 5000 state.at now
+
+
+{-| A look at the tabs at a time, with the text written, or `Nothing`
+when nothing was (it was the same, or the write failed): the next look
+five seconds on. -}
+saved : Int -> Maybe String -> State dir window -> State dir window
+saved now written state =
+    -- nothing written: the text was the same, or the write failed, and
+    -- what is on disk is what was written before
+    { state | written = Maybe.withDefault (meant Reason.Refused state.written) written, at = Clock.after now 5000 }
+
+
+{-| The window as it is saved, given its host, the place of the tab shown
+and each tab's name, color and directory: its size the normal one, as the
+next window opens. -}
+windowState : { host : Maybe String, shown : Int, tabs : Array { name : String, color : TabColor, directory : Maybe String } } -> State dir window -> RestoreFile.State
+windowState w state =
+    { host = w.host
+    , columns = state.normalSize.columns
+    , rows = state.normalSize.rows
+    , maximized = state.maximized
+    , shown = w.shown
+    , tabs = w.tabs
+    }
+
+
+{-| The window's state for the next window, as `LastWindow` writes it. -}
+lastWindow : State dir window -> String
+lastWindow state =
+    LastWindow.toText { maximized = state.maximized, columns = state.normalSize.columns, rows = state.normalSize.rows }
+
+
+{-| A resize, with whether the window is maximized now and whether it is
+in any such state: its normal size kept while it is. -}
+resized : { maximized : Bool, any : Bool } -> { columns : Int, rows : Int } -> State dir window -> State dir window
+resized now size state =
+    { state
+        | maximized = now.maximized
+        , normalSize =
+            if now.any then
+                state.normalSize
+
+            else
+                size
+    }
+
+
+{-| What becomes of the saved tabs as the window ends: a window lost, as
+at logout, keeps them, saved once more; one closed by its button keeps
+them, saved, only when no other window is open, since closing the last is
+quitting; one whose last tab ended forgets them. Nothing for a window
+that saves none. -}
+type End dir window
+    = SaveAgain { dir : dir, window : window }
+    | SaveIfLast { dir : dir, window : window }
+    | Forget { dir : dir, window : window }
+    | NoneSaved
+
+
+atEnd : { lost : Bool, byButton : Bool } -> State dir window -> End dir window
+atEnd how state =
+    when target state is
+        Just t ->
+            if how.lost then
+                SaveAgain t
+
+            else if how.byButton then
+                SaveIfLast t
+
+            else
+                Forget t
+
+        Nothing ->
+            meant Reason.NotSet NoneSaved
+
+
+{-| `[tabs] restore` as it was and is: turned on, the window starts
+saving; turned off, what it saved is forgotten; else nothing. -}
+type Turned dir window
+    = StartSaving
+    | StopSaving { dir : dir, window : window }
+    | Same
+
+
+turned : { was : Bool, now : Bool } -> State dir window -> Turned dir window
+turned restore state =
+    if restore.now && not restore.was then
+        StartSaving
+
+    else if restore.was && not restore.now then
+        when target state is
+            Just t ->
+                StopSaving t
+
+            Nothing ->
+                meant Reason.NotSet Same
+
+    else
+        Same
