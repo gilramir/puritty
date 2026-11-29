@@ -293,3 +293,14 @@ Measured, 2026-11-19, from commit `76a427b`: the unit gate passed 17 of
 Windows exe signed on beelink1 and every smoke run ending by itself. The
 release was made with `gh release create` without `--draft` and is
 GitHub's latest, with nine files.
+
+## RL14 · The version is in `app/src/Start.geng` (2026-11-29)
+
+`purittyVersion` moved from `Main.geng` to `Start.geng` with the rest of
+how puritty starts (`docs/tabs.md` TB36), and the two scripts that read
+it from the file by name did not follow: `app/build-windows.sh`, which
+writes it into the Windows version resource, stopped with "no
+purittyVersion in app/src/Main.geng", and `scripts/prerelease.sh`'s
+check of a release's tag against it would have found none. Both read
+`app/src/Start.geng` now. The sections above that name `Main.geng` say
+where it was then.

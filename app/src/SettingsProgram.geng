@@ -218,9 +218,9 @@ fontOf read =
 there is none. -}
 recentsOf : Asked -> Task x (Array Recent)
 recentsOf r =
-    when Platform.stateDirectory r.vars is
+    when Platform.stateFolder r.vars is
         Just dir ->
-            RecentFile.load r.fs (RecentFile.folder dir)
+            RecentFile.load r.fs (Path.fromString dir)
 
         Nothing ->
             meant Reason.NotSet Task.succeed []
@@ -254,9 +254,9 @@ showRecents fs dir most =
 from the state folder; none when there is none. -}
 lastPage : Asked -> Task x (Maybe String)
 lastPage r =
-    when Platform.stateDirectory r.vars is
+    when Platform.stateFolder r.vars is
         Just dir ->
-            SessionFile.page r.fs (RecentFile.folder dir)
+            SessionFile.page r.fs (Path.fromString dir)
 
         Nothing ->
             meant Reason.NotSet Task.succeed Nothing
@@ -316,7 +316,7 @@ first r given read cell w shotPath lang =
                         Nothing ->
                             meant Reason.NotSet m
                )
-    , stateDir = Maybe.map RecentFile.folder (Platform.stateDirectory r.vars)
+    , stateDir = Maybe.map Path.fromString (Platform.stateFolder r.vars)
     , cell = { width = cell.width, height = cell.height }
     , lang = lang
     , hits = []

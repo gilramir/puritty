@@ -248,10 +248,11 @@ type alias Model =
     -- slots, each a tab as it was with where it was and when it closed
     , closedTabs : Builder (Maybe Closed)
     -- the diagnostic log (docs/diagnostics.md DG1): its lines waiting to
-    -- be written, the folder its files go in, the time of the turn the
-    -- lines are written at, and the tab last said to be shown
+    -- be written, puritty's state folder (`Platform.stateFolder`), whose
+    -- `logs` its files go in, the time of the turn the lines are written
+    -- at, and the tab last said to be shown
     , diag : Diag.Log
-    , logDir : Maybe String
+    , stateDir : Maybe String
     , turnMs : Int
     , loggedTab : Int
     -- whether this turn's race lists the shown tab's read last, as every
@@ -478,7 +479,7 @@ main =
 its normal size (WP8); nothing said when it cannot be. -}
 rememberWindow : (taken m : Model) -> Task Error Model
 rememberWindow m =
-    when stateFolder m.logDir is
+    when stateFolder m.stateDir is
         Just folder ->
             let
                 fs =
@@ -503,10 +504,10 @@ drawn is written to its file as a picture, for the reload gate
 `PURITTY_CLOCK_START` says, so that a test can start it just before it
 starts over (RE11). -}
 run : Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
-run imeLog shotPath startAt charset config cell remote starter settings problems opener restoring logDir =
+run imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir =
     -- the recent connections, for the menus and the taskbar's jump list
     -- (docs/settings-gui.md SG19), this window's own among them
-    loadRecents settings.given.fs logDir config
+    loadRecents settings.given.fs stateDir config
         |> Task.andThen
             (\recents ->
                 RecentFile.jumpList recents
@@ -514,7 +515,7 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
                     -- (docs/sftp.md FT32)
                     |> Task.andThen
                         (\jumped ->
-                            (when stateFolder logDir is
+                            (when stateFolder stateDir is
                                 Just dir ->
                                     FolderFile.load settings.given.fs dir
 
@@ -523,7 +524,7 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
                             )
                                 -- the folder picker's times in the computer's zone
                                 |> Task.andThen (\folders -> Time.here |> Task.map (\zone -> { folders = folders, zone = zone }))
-                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring logDir)
+                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
                         )
             )
 
@@ -531,8 +532,8 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
 {-| The recent connections in the state folder, as many as the settings
 keep (`[connections] recent`); none without a state folder. -}
 loadRecents : File.Permission -> Maybe String -> Config -> Task x (Array Recent)
-loadRecents fs logDir config =
-    when stateFolder logDir is
+loadRecents fs stateDir config =
+    when stateFolder stateDir is
         Just dir ->
             RecentFile.load fs dir |> Task.map (Array.takeFirst (max 0 config.recentConnections))
 
@@ -569,7 +570,7 @@ hex8 n =
 
 
 runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
-runWith started imeLog shotPath startAt charset config cell remote starter settings problems opener restoring logDir =
+runWith started imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir =
     -- puritty's own text (its questions, the search bar, the tab
     -- bar) in the interface font, as the settings window's is, apart
     -- from the terminal's (docs/tabs.md TB5)
@@ -578,7 +579,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
         |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (Menu.items config started.recents)))
         -- this window counted among those open, a session begun when it is
         -- the only one (SG16)
-        |> Task.andThen (\_ -> sessionMark SessionFile.begin settings.given.fs logDir)
+        |> Task.andThen (\_ -> sessionMark SessionFile.begin settings.given.fs stateDir)
         |> Task.andThen (\_ -> clockNow)
         |> Task.andThen
             (\began ->
@@ -706,7 +707,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , quietUntil = -1
                      , closedTabs = Builder.empty ClosedTabs.slots
                      , diag = Diag.off
-                     , logDir = logDir
+                     , stateDir = stateDir
                      , turnMs = t0
                      , loggedTab = -1
                      , shownLast = False
@@ -725,7 +726,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
         -- `finish` needs the model, which the failure does not carry
         |> Task.onError
             (\why ->
-                sessionMark SessionFile.end settings.given.fs logDir
+                sessionMark SessionFile.end settings.given.fs stateDir
                     |> Task.andThen (\_ -> Task.fail why)
             )
         |> Task.andThen (\m -> finish m.session.remote m)
@@ -733,8 +734,8 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
 
 {-| `SessionFile.begin` or `end` in the state folder, when there is one. -}
 sessionMark : (File.Permission -> Path.Path -> Task Never {}) -> File.Permission -> Maybe String -> Task x {}
-sessionMark mark fs logDir =
-    when stateFolder logDir is
+sessionMark mark fs stateDir =
+    when stateFolder stateDir is
         Just dir ->
             mark fs dir |> Task.mapError never
 
@@ -749,7 +750,7 @@ finish remote m0 =
     rememberWindow m0
         |> Task.andThen savedAtEnd
         -- this window no longer counted among those open (SG16)
-        |> Task.andThen (\m -> sessionMark SessionFile.end m.settings.given.fs m.logDir |> Task.map (\_ -> m))
+        |> Task.andThen (\m -> sessionMark SessionFile.end m.settings.given.fs m.stateDir |> Task.map (\_ -> m))
         |> Task.andThen
             (\m ->
                 writeLog True
@@ -1981,7 +1982,7 @@ logTurned was m =
 
 beginLog : (taken m : Model) -> Task Error Model
 beginLog m =
-    when m.logDir is
+    when Maybe.map Platform.logsIn m.stateDir is
         Nothing ->
             meant Reason.NotSet Task.succeed m
 
@@ -2866,7 +2867,7 @@ popupItems m =
 one: the system menu made again when they changed. -}
 refreshRecents : (taken m : Model) -> Task x Model
 refreshRecents m =
-    loadRecents m.settings.given.fs m.logDir m.config
+    loadRecents m.settings.given.fs m.stateDir m.config
         |> Task.andThen
             (\recents ->
                 if recents == m.recents then
@@ -4323,7 +4324,7 @@ marksKept c picker m =
             Nothing ->
                 -- a host the settings have no table for
                 meant Reason.NotKnown
-                    (when stateFolder m.logDir is
+                    (when stateFolder m.stateDir is
                         Just dir ->
                             FolderFile.marked m.settings.given.fs dir c.host.key now |> Task.map (\folders -> { m | folders = folders })
 
@@ -4336,7 +4337,7 @@ marksKept c picker m =
 recent folders. -}
 folderSent : Bytes -> (taken m : Model) -> Task Error Model
 folderSent folder m =
-    when stateFolder m.logDir is
+    when stateFolder m.stateDir is
         Just dir ->
             FolderFile.sentTo m.settings.given.fs dir (folderHost m).key folder |> Task.map (\folders -> { m | folders = folders })
 

@@ -16,9 +16,9 @@ mkdir -p ../../.harness-work/windows
 ICON=$(realpath ../../.harness-work/windows)/icon.res.o
 # the icon and a version resource (the code review's W17: with none,
 # Explorer's Details, SmartScreen and a crash report named no product or
-# version), the version Main.geng's purittyVersion, as prerelease.sh reads it
-VERSION=$(sed -n 's/^    "\([0-9][0-9.]*\)"$/\1/p' ../src/Main.geng | head -1)
-[ -n "$VERSION" ] || { echo "build-windows: no purittyVersion in app/src/Main.geng" >&2; exit 1; }
+# version), the version Start.geng's purittyVersion, as prerelease.sh reads it
+VERSION=$(sed -n 's/^    "\([0-9][0-9.]*\)"$/\1/p' ../src/Start.geng | head -1)
+[ -n "$VERSION" ] || { echo "build-windows: no purittyVersion in app/src/Start.geng" >&2; exit 1; }
 COMMAS=$(echo "$VERSION.0.0.0" | cut -d. -f1-4 | tr . ,)
 RC=../../.harness-work/windows/puritty.rc
 {

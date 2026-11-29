@@ -1,4 +1,4 @@
-module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logDirectory, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedPrimary, sshConfig, start, stateDirectory, variable)
+module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedPrimary, sshConfig, start, stateDirectory, stateFolder, variable)
 
 {-| What puritty does differently on Windows and on Linux, other than its
 window (`docs/windows.md` WS10, V55): this module is `app/windows`'s, and
@@ -42,18 +42,25 @@ settingsDirectory vars =
     Maybe.map (\d -> d ++ "\\puritty") (variable "APPDATA" vars)
 
 
+{-| puritty's state folder, which the others are in (the code review's
+MA12): `%LOCALAPPDATA%\puritty`, which stays on this machine. -}
+stateFolder : Dict String String -> Maybe String
+stateFolder vars =
+    Maybe.map (\d -> d ++ "\\puritty") (variable "LOCALAPPDATA" vars)
+
+
 {-| Where each window's tabs are kept to restore them (docs/tabs.md TB10):
-`%LOCALAPPDATA%\puritty\windows`, which stays on this machine. -}
+the state folder's `windows`. -}
 stateDirectory : Dict String String -> Maybe String
 stateDirectory vars =
-    Maybe.map (\d -> d ++ "\\puritty\\windows") (variable "LOCALAPPDATA" vars)
+    Maybe.map (\d -> d ++ "\\windows") (stateFolder vars)
 
 
-{-| Where the diagnostic logs are written (docs/diagnostics.md DG1):
-`%LOCALAPPDATA%\puritty\logs`. -}
-logDirectory : Dict String String -> Maybe String
-logDirectory vars =
-    Maybe.map (\d -> d ++ "\\puritty\\logs") (variable "LOCALAPPDATA" vars)
+{-| Where the diagnostic logs are written (docs/diagnostics.md DG1): the
+state folder's `logs`. -}
+logsIn : String -> String
+logsIn folder =
+    folder ++ "\\logs"
 
 
 pathSeparator : String

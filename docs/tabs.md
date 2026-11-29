@@ -1286,3 +1286,24 @@ too, so they are type parameters of `Saving.State`: `Main` holds
 tests, 735. `bench/tabs/restore.py` holds every path of it on Xvfb (a
 killed window restored, one closed by its button kept or forgotten, two
 windows, a host window), and `maximized` the normal size.
+
+## TB39 · puritty's state folder is asked for, not cut from another path (2026-11-29)
+
+MA12's last point: the state folder was found by cutting a word off
+another folder's path, in three places that had to agree, `Start`'s
+`stateFolder` dropping `logs` from the logs folder,
+`Platform.logDirectory` dropping `windows` from the restore folder and
+putting `logs` in its place, and `RecentFile.folder` dropping `windows`.
+Each platform's `Platform` now answers `stateFolder`
+(`$XDG_STATE_HOME/puritty` or `~/.local/state/puritty`;
+`%LOCALAPPDATA%\puritty`), and `stateDirectory` (the saved windows) and
+`logsIn` (the logs) are made from it. `Start` hands the state folder to
+`Main`'s `run`, and the model keeps it, `stateDir`, where it kept the
+logs folder; `RecentFile.folder` and `Platform.logDirectory` are gone.
+The paths are the same strings as before on both systems.
+
+**Found on the way:** `app/build-windows.sh` and `scripts/prerelease.sh`
+read `purittyVersion` out of `app/src/Main.geng` by a pattern, and TB36
+moved it to `Start.geng`: the Windows build had stopped since then
+(`docs/releasing.md` RL14). Both read `Start.geng`; the built
+`puritty.exe`'s version resource says 0.2.1 again.

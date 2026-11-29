@@ -20,9 +20,9 @@ guide is [`user/diagnostics.md`](user/diagnostics.md).
   writes a last line and stops. One file a window, since a window is a
   process: `puritty-YYYY-MM-DD_HHMMSS-mmm.log` in
   `%LOCALAPPDATA%\puritty\logs` or `$XDG_STATE_HOME/puritty/logs`
-  (`Platform.logDirectory`), beside the restore folder (TB10). Opening a
-  file removes the folder's oldest beyond the newest nineteen, so twenty
-  are kept.
+  (`Platform.logsIn` of `Platform.stateFolder`), beside the restore
+  folder (TB10). Opening a file removes the folder's oldest beyond the
+  newest nineteen, so twenty are kept.
 - **A line** is its number (six digits), the local time of day to the
   millisecond, a tag of six columns and the text. The number is what a
   user quotes ("lines 900 to 960") and what a reader asks for; the time

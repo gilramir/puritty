@@ -44,7 +44,7 @@ import Window
 `run`, given the IME log's switch, the screenshot's path, the clock's
 start, the first tab's character set, the settings, the cell's size, the
 backend, the tabs' starter, the settings' source, their problems, the
-program that opens links, the saved window and the log's folder. -}
+program that opens links, the saved window and puritty's state folder. -}
 type alias Run =
     Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
 
@@ -243,7 +243,7 @@ terminalMain run mode env =
 
                                                             Ok config ->
                                                                 say (got.problems ++ chosen.problems)
-                                                                    |> Task.andThen (\_ -> rememberStart ctx.fs (Maybe.map RecentFile.folder (Platform.stateDirectory ctx.vars)) config (recentOf mode asked config))
+                                                                    |> Task.andThen (\_ -> rememberStart ctx.fs (Maybe.map Path.fromString (Platform.stateFolder ctx.vars)) config (recentOf mode asked config))
                                                                     |> Task.andThen (\_ -> start run ctx.cp ctx.vars given (got.problems ++ chosen.problems) config { dir = stateDir, claimed = Nothing })
                                     )
                         )
@@ -506,20 +506,21 @@ openWindow run cp vars given problems locale config restoring =
 {-| Where the last window's state is kept: puritty's state folder, which
 holds the logs' folder (WP8). -}
 lastWindowFile : Maybe String -> Maybe Path.Path
-lastWindowFile logDir =
-    Maybe.map (\folder -> Path.append (Path.fromString LastWindow.fileName) folder) (stateFolder logDir)
+lastWindowFile dir =
+    Maybe.map (\folder -> Path.append (Path.fromString LastWindow.fileName) folder) (stateFolder dir)
 
 
+{-| puritty's state folder (`Platform.stateFolder`) as a path. -}
 stateFolder : Maybe String -> Maybe Path.Path
-stateFolder logDir =
-    Maybe.map (\d -> Path.fromString (String.dropLast (String.count "logs") d)) logDir
+stateFolder dir =
+    Maybe.map Path.fromString dir
 
 
 {-| How the last window was when it closed, unless this one is restored
 with its own; none the first time. -}
 lastWindow : File.Permission -> Dict String String -> Restoring -> Task x (Maybe LastWindow.Last)
 lastWindow fs vars restoring =
-    when { file = lastWindowFile (Platform.logDirectory vars), claimed = restoring.claimed } is
+    when { file = lastWindowFile (Platform.stateFolder vars), claimed = restoring.claimed } is
         { file = Just file, claimed = Nothing } ->
             File.readFile fs file
                 |> Task.map (\b -> Bytes.toString b |> Maybe.andThen LastWindow.fromText)
@@ -610,7 +611,7 @@ begin run cp vars given problems locale config cell restoring =
                                     , charset = localCharset
                                     }
                             in
-                            run (Dict.member "PURITTY_IME_LOG" vars) (Dict.get "PURITTY_SHOT" vars) (clockFrom vars) charset config cell started.remote starter { given = given, locale = locale, events = w.events, at = -1 } (problems ++ started.problems) opener restoring (Platform.logDirectory vars)
+                            run (Dict.member "PURITTY_IME_LOG" vars) (Dict.get "PURITTY_SHOT" vars) (clockFrom vars) charset config cell started.remote starter { given = given, locale = locale, events = w.events, at = -1 } (problems ++ started.problems) opener restoring (Platform.stateFolder vars)
                         )
             )
 
