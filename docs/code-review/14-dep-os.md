@@ -116,6 +116,7 @@ could not exercise here, it says `plausible`.
 - What: the Linux row answers `getrandom`'s `errno`; the Windows row has no failure path at all and retries without bound on the scheduler's thread. `makeTemporary` goes the other way and uses `r = 0` when the call fails, so every name is `prefix` + "aaaaaa".
 - Scenario: `rand_s` failing persistently (it wraps `RtlGenRandom`; rare, but it is the one case a key generator must not hide): the window hangs with no error instead of the ssh client reporting that it cannot make a key.
 - Fix: answer the error after the first failure (`Os.Random.bytes` already has `Task Error`), and treat a failed `rand_s` in `makeTemporary` as the row's failure.
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS47. A failed `rand_s` fails `Os.Random.bytes` at once, with a code of its own (kind `Other`, "the system's random generator failed"), and `makeTemporary` fails the same way. By reading: no case can make `rand_s` fail.
 
 ### OS12 · `reap` reads any `waitid` failure as "the child has exited"
 - Where: OS/Ext/linux/geng_os_process.c:688-702 (`if (r == 0 && info.si_pid == 0) return 0; child->exited = 1; child->code = r == 0 && ... : -1;`)
@@ -143,6 +144,7 @@ could not exercise here, it says `plausible`.
 - What: Win32 strips trailing dots and spaces from a path's last component, so `C:\x\run.bat.` and `C:\x\run.cmd ` pass `is_file`, fail `is_batch`, and `CreateProcessW` runs the batch file through `cmd.exe` with a command line quoted by the C runtime's rules. This is the hole Rust closed after the first BatBadBut fix (CVE-2024-43402).
 - Scenario: only when the program's name comes from somewhere less trusted than its arguments are meant to be; with it, an argument such as `"&calc"` becomes a command. puritty's program names are the user's own settings, so exposure is small.
 - Fix: test the extension after trimming trailing dots and spaces (or on `GetFullPathNameW`'s answer).
+- Fixed: 2026-11-29, geng-lang `m3-os.md` §OS48. `is_batch` takes trailing dots and spaces off before testing the extension, as Rust does. Run on a Windows 11 machine: before, `run.bat.` and `run.bat ` ran the batch file; after, all three names are refused. `accept/os-process-run-windows` holds the rows (Wine refused them before too).
 
 ### OS15 · Closing a handle does not cancel the reads and writes parked on it (Linux)
 - Where: OS/Ext/linux/geng_os_file.c:584-593 (`close` sets `h->fd = -1` and closes), :335-338 (`pending_wait` registers the descriptor's number with `geng_io_wait`)
