@@ -263,8 +263,9 @@ SUITES = [
         # MA12: Menu; 715: HostCommand; 720: Frame; 727: Notices;
         # 735: Saving; 743: Diag's file, lines and state (TB40); 751:
         # PicturePaste; 758: Dropping; 763: Tabs; 779: SshScreen and
-        # DiagEvents, natively (TB44)
-        779,
+        # DiagEvents, natively (TB44); 781: the bar fitted (TB45); 785:
+        # chords of shifted characters, other layouts, the keypad (TB46)
+        785,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

@@ -90,22 +90,115 @@ shortTitle title =
 
 {-| The marks placed from the bar's left, two pixels apart: each as wide
 as its text measures by `width`, at most 400 pixels of it, and a cell
-either side. -}
-place : (String -> Int) -> Int -> Array Mark -> Array Placed
-place width cellWidth marks =
-    Array.foldl
-        (\t acc ->
-            let
-                w =
-                    min 400 (width t.label) + 2 * cellWidth
-            in
-            { x = acc.x + w + 2
-            , out = Array.pushLast { id = t.id, label = t.label, x = acc.x, w = w, active = t.active, bell = t.bell, activity = t.activity, lost = t.lost, color = t.color } acc.out
-            }
-        )
-        { x = 2, out = [] }
-        marks
-        |> .out
+either side. When they do not fit the bar, `barWidth` pixels, every name
+is cut to one width, the widest first, with "…", none to fewer than six
+cells; and when even that does not fit, the bar is moved left so that the
+shown tab is wholly in it (the code review's MB8, docs/tabs.md TB45). The
+tabs past an edge are drawn there, cut off, and a press finds them where
+they are drawn. -}
+place : (String -> Int) -> Int -> Int -> Array Mark -> Array Placed
+place width cellWidth barWidth marks =
+    let
+        texts =
+            Array.map (\t -> min 400 (width t.label)) marks
+
+        count =
+            Array.length marks
+
+        -- the gaps, and a cell either side of each name
+        around =
+            2 + count * (2 * cellWidth + 2)
+
+        cap =
+            capFor (max 0 (barWidth - around)) (6 * cellWidth) texts
+
+        fitted =
+            Array.map
+                (\t ->
+                    let
+                        name =
+                            fit width cap t.label
+                    in
+                    { t | label = name }
+                )
+                marks
+
+        laid =
+            Array.foldl
+                (\t acc ->
+                    let
+                        w =
+                            min cap (min 400 (width t.label)) + 2 * cellWidth
+                    in
+                    { x = acc.x + w + 2
+                    , out = Array.pushLast { id = t.id, label = t.label, x = acc.x, w = w, active = t.active, bell = t.bell, activity = t.activity, lost = t.lost, color = t.color } acc.out
+                    }
+                )
+                { x = 2, out = [] }
+                fitted
+
+        shift =
+            when Array.findFirst .active laid.out is
+                Just shown ->
+                    max 0 (shown.value.x + shown.value.w + 2 - barWidth)
+
+                Nothing ->
+                    meant Reason.NotOpen 0
+    in
+    Array.map (\t -> { t | x = t.x - shift }) laid.out
+
+
+{-| The widest a name may be for names `texts` wide to fit `room` pixels
+between them: as wide as the widest when they all fit, else the one width
+that cutting every wider name to it makes them fit, and never less than
+`least`. -}
+capFor : Int -> Int -> Array Int -> Int
+capFor room least texts =
+    let
+        sorted =
+            Array.sort texts
+
+        go left remaining widths =
+            when Array.popFirst widths is
+                Nothing ->
+                    -- every name fits whole
+                    meant Reason.NoMore 400
+
+                Just { first, rest } ->
+                    if first * remaining <= left then
+                        go (left - first) (remaining - 1) rest
+
+                    else
+                        left // max 1 remaining
+    in
+    max least (go room (Array.length sorted) sorted)
+
+
+{-| A name cut to at most `cap` pixels by `width`, with "…" where it was
+cut. -}
+fit : (String -> Int) -> Int -> String -> String
+fit width cap name =
+    if width name <= cap then
+        name
+
+    else
+        let
+            cut k =
+                if k <= 0 then
+                    "…"
+
+                else
+                    let
+                        tried =
+                            String.takeFirst k name ++ "…"
+                    in
+                    if width tried <= cap then
+                        tried
+
+                    else
+                        cut (k - 1)
+        in
+        cut (String.count name - 1)
 
 
 {-| The tab a press at `x` lands on. -}

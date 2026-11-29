@@ -2224,9 +2224,16 @@ words =
         ]
 
 
-pressed : Int -> Int -> Int -> { mods : Int, sym : Int, unshifted : Int }
+pressed : Int -> Int -> Int -> { mods : Int, sym : Int, unshifted : Int, consumed : Int, keycode : Int }
 pressed mods sym unshifted =
-    { mods = mods, sym = sym, unshifted = unshifted }
+    { mods = mods, sym = sym, unshifted = unshifted, consumed = 0, keycode = 0 }
+
+
+{-| A key with the modifiers its character consumed, and its X keycode
+(evdev's and 8). -}
+pressedAt : Int -> Int -> Int -> Int -> Int -> { mods : Int, sym : Int, unshifted : Int, consumed : Int, keycode : Int }
+pressedAt mods sym unshifted consumed keycode =
+    { mods = mods, sym = sym, unshifted = unshifted, consumed = consumed, keycode = keycode }
 
 
 {-| The `[keys]` table's names (docs/tabs.md TB6). -}
@@ -2278,6 +2285,49 @@ chords =
 
                         _ ->
                             Expect.fail "not read"
+          }
+        , { name = "a chord of a character made with Shift, Ctrl+Plus, is that key with Shift when Shift made it; not Ctrl and the unshifted key (review MA24)"
+          , test =
+                \_ ->
+                    when Chord.parse "Ctrl+Plus" is
+                        Ok (Just c) ->
+                            Expect.equal [ True, False, False ]
+                                [ Chord.matches c (pressedAt 3 0x2B 0x3D 1 21), Chord.matches c (pressedAt 3 0x2B 0x3D 0 21), Chord.matches c (pressedAt 2 0x3D 0x3D 0 21) ]
+
+                        _ ->
+                            Expect.fail "not read"
+          }
+        , { name = "a + alone is the plus key"
+          , test = \_ -> Expect.equal (Ok (Just "Plus")) (Chord.parse "+" |> Result.map (Maybe.map Chord.show))
+          }
+        , { name = "a letter chord on a Russian layout is the key where the letter is on a US one; on AZERTY, the key marked with it"
+          , test =
+                \_ ->
+                    when { c = Chord.parse "Ctrl+Shift+C", q = Chord.parse "Ctrl+Q" } is
+                        { c = Ok (Just c), q = Ok (Just q) } ->
+                            Expect.equal [ True, False, True, False ]
+                                [ -- the C key typing Cyrillic es
+                                  Chord.matches c (pressedAt 3 0x06D3 0x0441 0 54)
+                                -- another Cyrillic key
+                                , Chord.matches c (pressedAt 3 0x06C1 0x0430 0 38)
+                                -- AZERTY: q typed by the key where US has A
+                                , Chord.matches q (pressedAt 2 0x71 0x71 0 38)
+                                -- AZERTY: a typed by the key where US has Q
+                                , Chord.matches q (pressedAt 2 0x61 0x61 0 24)
+                                ]
+
+                        _ ->
+                            Expect.fail "not read"
+          }
+        , { name = "the keypad's Enter, Home, End and Delete are the main block's"
+          , test =
+                \_ ->
+                    Expect.equal [ Ok (Just True), Ok (Just True), Ok (Just True), Ok (Just True) ]
+                        [ Chord.parse "Ctrl+Enter" |> Result.map (Maybe.map (\c -> Chord.matches c (pressed 2 0xFF8D 0)))
+                        , Chord.parse "Shift+Home" |> Result.map (Maybe.map (\c -> Chord.matches c (pressed 1 0xFF95 0)))
+                        , Chord.parse "Shift+End" |> Result.map (Maybe.map (\c -> Chord.matches c (pressed 1 0xFF9C 0)))
+                        , Chord.parse "Ctrl+Delete" |> Result.map (Maybe.map (\c -> Chord.matches c (pressed 2 0xFF9F 0)))
+                        ]
           }
         , { name = "the keypad's Insert and PageUp are Insert and PageUp"
           , test =
@@ -2560,7 +2610,7 @@ tabBar =
 
         placed =
             -- five pixels a character, as the stub's text at size 10
-            TabBar.place (\shown -> 5 * String.count shown) 8 [ mark 1 "ab", mark 2 "abcd" ]
+            TabBar.place (\shown -> 5 * String.count shown) 8 1000 [ mark 1 "ab", mark 2 "abcd" ]
 
         none =
             { name = "", host = Nothing, bell = False }
@@ -2589,6 +2639,41 @@ tabBar =
           }
         , { name = "a tab not shown is three fifths its color and two the bar's"
           , test = \_ -> Expect.equal [ 0x990000, 0x0F0F0F ] [ TabBar.mix 0xFF0000 0, TabBar.mix 0 0x262626 ]
+          }
+        , { name = "tabs too wide for the bar: the long names cut to one width with an ellipsis, a short one kept, all in the bar (review MB8)"
+          , test =
+                \_ ->
+                    let
+                        cut =
+                            TabBar.place (\shown -> 5 * String.count shown) 8 300 [ mark 1 "ab", mark 2 (String.repeat 30 "x"), mark 3 (String.repeat 30 "y") ]
+                    in
+                    Expect.equal
+                        [ { label = "ab", x = 2, w = 26 }, { label = String.repeat 22 "x" ++ "…", x = 30, w = 131 }, { label = String.repeat 22 "y" ++ "…", x = 163, w = 131 } ]
+                        (Array.map (\t -> { label = t.label, x = t.x, w = t.w }) cut)
+          }
+        , { name = "tabs that do not fit even cut to six cells: the bar moved so the shown tab is wholly in it, and a press there finds it"
+          , test =
+                \_ ->
+                    let
+                        many =
+                            Array.map
+                                (\i ->
+                                    let
+                                        tab =
+                                            mark i "abcdefghijkl"
+                                    in
+                                    { tab | active = i == 6 }
+                                )
+                                (Array.range 1 6)
+
+                        moved =
+                            TabBar.place (\shown -> 5 * String.count shown) 8 150 many
+
+                        front =
+                            Array.findFirst .active moved |> Maybe.map (\f -> { x = f.value.x, w = f.value.w, label = f.value.label })
+                    in
+                    Expect.equal { shown = Just { x = 87, w = 61, label = "abcdefgh…" }, pressed = Just 6 }
+                        { shown = front, pressed = TabBar.at 100 moved |> Maybe.map .id }
           }
         ]
 

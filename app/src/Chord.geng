@@ -9,6 +9,7 @@ punctuation character. An empty name is no key at all.
 
 import Bitwise
 import Reason
+import Vt.KeyTables as KeyTables
 
 
 {-| The modifiers as the window's key records carry them (Shift 1, Ctrl 2,
@@ -32,9 +33,12 @@ parse text =
 
     else
         let
-            -- "Ctrl++" is Ctrl and the plus key
+            -- "Ctrl++" is Ctrl and the plus key, and "+" alone the plus key
             parts =
-                if String.endsWith "++" trimmed then
+                if trimmed == "+" then
+                    [ "+" ]
+
+                else if String.endsWith "++" trimmed then
                     Array.pushLast "+" (String.split "+" (String.dropLast 2 trimmed))
 
                 else
@@ -236,17 +240,65 @@ showName name =
 {-| Whether a key record is the chord: the same modifiers exactly, and the
 same key, a letter in either case, and a punctuation key by the key its
 unshifted character is, so that `Ctrl+Shift+Comma` is the comma key with
-Shift even where Shift makes it `<`. Insert is the keypad's Insert too. -}
-matches : Chord -> { k | mods : Int, sym : Int, unshifted : Int } -> Bool
+Shift even where Shift makes it `<`. The keypad's Insert, PageUp,
+PageDown, Enter, Home, End and Delete are the main block's too.
+
+And, as the code review's MA24 asked (`docs/tabs.md` TB46): a chord
+naming a character a key makes with Shift (`Ctrl+Plus`, `+` being Shift
+and `=` on a US layout; a digit on AZERTY) matches that key with Shift,
+when the key's Shift went into making the character; and a letter chord
+matches, on a layout whose letters are not Latin (Russian, Greek), the
+key where that letter is on a US one, read from its keycode. A key that
+typed a Latin letter is matched by that letter alone, so that on AZERTY
+`Ctrl+Q` is the key marked Q and not the one where US has it. -}
+matches : Chord -> { k | mods : Int, sym : Int, unshifted : Int, consumed : Int, keycode : Int } -> Bool
 matches c k =
-    Bitwise.and k.mods 15 == c.mods
-        && (k.sym == c.sym
-                || (c.sym >= 0x41 && c.sym <= 0x5A && k.sym == c.sym + 0x20)
-                || (c.sym > 0x20 && c.sym < 0x7F && k.unshifted == lowerOf c.sym)
-                || (c.sym == 0xFF63 && k.sym == 0xFF9E)
-                || (c.sym == 0xFF55 && k.sym == 0xFF9A)
-                || (c.sym == 0xFF56 && k.sym == 0xFF9B)
-           )
+    let
+        mods =
+            Bitwise.and k.mods 15
+
+        letter =
+            c.sym >= 0x41 && c.sym <= 0x5A
+
+        printable =
+            c.sym > 0x20 && c.sym < 0x7F
+
+        latin s =
+            (s >= 0x41 && s <= 0x5A) || (s >= 0x61 && s <= 0x7A)
+
+        -- the key's place, as the character it makes on a US layout
+        position =
+            if k.keycode >= 8 then
+                KeyTables.codepoint (KeyTables.evdevKey (k.keycode - 8))
+
+            else
+                0
+
+        sameKey =
+            k.sym == c.sym
+                || (letter && k.sym == c.sym + 0x20)
+                || (printable && k.unshifted == lowerOf c.sym)
+                || (letter && not (latin k.sym) && position == c.sym + 0x20)
+                || keypad c.sym k.sym
+
+        -- the chord's character is the key's with Shift, which made it
+        shifted =
+            printable && not letter && k.sym == c.sym && Bitwise.and c.mods 1 == 0 && Bitwise.and k.consumed 1 /= 0
+    in
+    sameKey && (mods == c.mods || (shifted && Bitwise.and mods 14 == c.mods))
+
+
+{-| A keypad key named by its main block's: Insert, PageUp, PageDown,
+Return, Home, End and Delete. -}
+keypad : Int -> Int -> Bool
+keypad main pressed =
+    (main == 0xFF63 && pressed == 0xFF9E)
+        || (main == 0xFF55 && pressed == 0xFF9A)
+        || (main == 0xFF56 && pressed == 0xFF9B)
+        || (main == 0xFF0D && pressed == 0xFF8D)
+        || (main == 0xFF50 && pressed == 0xFF95)
+        || (main == 0xFF57 && pressed == 0xFF9C)
+        || (main == 0xFFFF && pressed == 0xFF9F)
 
 
 lowerOf : Int -> Int

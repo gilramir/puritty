@@ -1474,3 +1474,48 @@ not the stub's still counts the same. **Checked that they run**: one
 expectation broken on purpose (R after a failure answered as a close)
 failed Linux and Windows, 778 of 779, and passed node, 779.
 
+
+## TB45 · A bar of more tabs than fit: the names cut to one width, and the bar moved to the shown tab (2026-11-29)
+
+The code review's MB8. The tabs were laid out from the bar's left, each
+as wide as its name (to 400 pixels) and a cell either side, with no
+regard for the window's width: an 80-column window with a dozen tabs
+named by their shells drew the tabs from the sixth on outside it, the
+shown one among them after Ctrl+Shift+T, which could then be neither
+seen nor clicked.
+
+`TabBar.place` takes the bar's width. When the tabs do not fit, every
+name wider than one cap is cut to it with "…", the cap the widest that
+makes them fit (the short names kept whole), never less than six cells;
+and when even that does not fit, the bar is moved left so that the shown
+tab is wholly in it. The tabs past an edge are drawn there, cut off by
+it, and `TabBar.at` finds a press where they are drawn. Two app tests,
+781: three names in 300 pixels, a short one kept and two cut to 22
+characters; six that do not fit even cut, the shown last one moved to
+87-148 of 150, and a press at 100 on it. On Xvfb, an 80-column window
+with twelve tabs titled `user@host: ~/projects/dirN`: every name cut to
+`user@ho…`, and the shown tab at the bar's right.
+
+## TB46 · A key binding on a character made with Shift, a letter on a layout that is not Latin, a `+` alone, and the keypad's keys (2026-11-29)
+
+The code review's MA24. A chord matched a key with exactly its
+modifiers and the same keysym, or the same unshifted character:
+
+- `Ctrl+Plus` never matched, since `+` is Shift and `=` on a US layout:
+  the key came with Shift held, or as `=`. A chord naming a printable
+  character that is not a letter now matches the key making it with
+  Shift, when the key's Shift went into the character (`consumed`).
+- A letter chord, `Ctrl+Shift+C` (copy) among them, never matched on a
+  Russian or a Greek layout, whose keys make no Latin letters. A letter
+  chord now matches, when the key made no Latin letter, the key where
+  that letter is on a US layout, read from its keycode
+  (`Vt.KeyTables.codepoint` of `evdevKey`). A key that made a Latin
+  letter is matched by that letter alone, so that on AZERTY `Ctrl+Q` is
+  the key marked Q and not the one where US has it.
+- `"+"` alone was two empty names, refused; it is the plus key.
+- The keypad's Enter, Home, End and Delete are the main block's, as its
+  Insert, PageUp and PageDown were.
+
+Four app tests, 785. On Xvfb with `setxkbmap -layout ru`, Ctrl+Shift and
+the key where US has T (Cyrillic ie): the build before opened no tab,
+this one opens the second.

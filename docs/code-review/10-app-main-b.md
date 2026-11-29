@@ -81,6 +81,7 @@ finding is from reading the code and its callers.
 - What: `barTabs` lays the tabs out from x = 2, each `min 400 (Text.width ...) + 2 * cw` wide, with no regard for `m.term.cols * cw`; `tabBar` draws them all and `barPress` hit-tests the same positions. Nothing shrinks, scrolls or elides. `docs/tabs.md` says nothing of a bar that does not fit.
 - Scenario: an 80-column window with a dozen tabs titled by their shells (`user@host: ~/some/dir`, up to 24 characters each): the tabs from the fifth or sixth on, the shown one among them after Ctrl+Shift+T, are drawn outside the window. The user cannot see which tab is shown, nor its bell and activity marks, nor click it.
 - Fix: when the sum of widths passes the window's, shrink the labels evenly to a floor, and past that scroll the bar so that the shown tab is in view.
+- Fixed: 2026-11-29, `docs/tabs.md` TB45. `TabBar.place` takes the bar's width: names cut evenly to fit, not below six cells, then the bar moved so the shown tab is in it; the hit test uses the same places. Two app tests, and a picture of twelve tabs in 80 columns.
 
 ### MB9 · `lineEnds` builds each pasted piece as an `Array UInt8`, a `pushLast` a byte
 - Where: app/src/Main.geng:7364-7390
