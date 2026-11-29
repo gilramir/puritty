@@ -1,10 +1,14 @@
-module HostCommand exposing (doubleQuoted, folder, folderWord, pastedPath, underSh, upload)
+module HostCommand exposing (charsetName, doubleQuoted, folder, folderWord, fromHost, inHostCharset, pastedPath, underSh, upload)
 
 {-| The shell text puritty makes for a pasted picture (docs/sftp.md FT13,
 FT15, FT16): the commands a host runs over a channel beside the session,
 under `sh -c` whatever the user's shell, and the path pasted into a
 terminal. Pure, and tested alone, since a host runs what it builds (the
-code review's MA12, docs/tabs.md TB34). -}
+code review's MA12, docs/tabs.md TB34). Text on its way to a host or back
+from one, in the tab's character set, is here too (docs/sftp.md FT20). -}
+
+import Bytes exposing (Bytes)
+import Vt.Charset as Charset exposing (Charset)
 
 
 {-| The paste folder as the host's `sh` reads it, in double quotes: `~/`
@@ -79,3 +83,46 @@ pastedPath path =
 
     else
         path
+
+
+{-| Text for a command on the host, in the tab's character set, as typed
+keys are sent (docs/sftp.md FT20): `Nothing` when a character has no form
+there, rather than a `?` in a folder's name. -}
+inHostCharset : Charset -> String -> Maybe Bytes
+inHostCharset charset text =
+    let
+        encoded =
+            Charset.encode charset (Bytes.fromString text)
+    in
+    if encoded.replaced == 0 then
+        Just encoded.bytes
+
+    else
+        Nothing
+
+
+{-| What the host's command printed, in the tab's character set, as text. -}
+fromHost : Charset -> Bytes -> String
+fromHost charset bytes =
+    when charset is
+        Charset.Utf8 ->
+            Bytes.toStringLossy bytes
+
+        Charset.EucKr ->
+            Bytes.toStringLossy (Charset.decode Charset.decoder bytes).bytes
+
+        Charset.Cp949 ->
+            Bytes.toStringLossy (Charset.decode Charset.decoder bytes).bytes
+
+
+charsetName : Charset -> String
+charsetName charset =
+    when charset is
+        Charset.Utf8 ->
+            "UTF-8"
+
+        Charset.EucKr ->
+            "EUC-KR"
+
+        Charset.Cp949 ->
+            "CP949"

@@ -1188,3 +1188,43 @@ Five app tests: none, a frame's time and at once; a held frame waiting
 for its timeout, urgent or not; a frame due across the clock's start
 over; each of the seven things that stop a blink; `soonestOf` passing
 over the times that are none.
+
+## TB36 · How puritty starts is a module, `Start`; the rest of MA12 splits `Model` by sub-record (2026-11-29)
+
+**The plan for what is left** (Gilbert, 2026-11-29). The groups still in
+`Main` read and write the model, so each is split with the part of the
+model it owns: a sub-record per module (`m.notices : Notices.State`, say),
+with the module's functions pure, the state and what they read in, the
+new state and a list of effects out, which `Main` carries out, as
+`SshScreen.Keyed` and `Menu.Picked` are. A module gives back its whole
+sub-record, so `Main` replaces the field and needs no nested update. Not
+chosen: `Model` left flat with each function typed by an extensible
+record, since nearly every function left takes the model (`taken m :
+Model`) and `taken` is refused on a type-parameter record (TB30); and
+`Model` cut into window, session and dialogs as whole types, a rewrite.
+The order: Start, Notices, Saving, DiagLog, the rest of PicturePaste,
+Drops, Tabs. Tabs is last, holding the tabs' builders; it stays in the
+plan unless trying it shows it costs more than it gives. The dialogs stay
+as `dialogUp` chooses them: several can wait at once, a window's and a
+tab's, so one `Maybe Dialog` would lose one. Each step is measured on the
+checks' baseline, `inplace` and the app's suites.
+
+**Start.** `app/src/Start.geng` is the command line (`cli`), the settings
+window's process (`settingsMain`), `terminalMain` with the settings read,
+the host list, the saved window claimed and the settings it starts with,
+the window opened, and the first tab's backend (`sshBackend`,
+`ptyBackend`, `controlled`, `userMaster`, `spawnFirst`). None of it
+touches the model: `begin` ends by calling `Main`'s `run`, which makes
+one, and since `Start` cannot import `Main`, `run` is handed down as a
+`Run` from `main`, which stays in `Main` and only says which start a
+command line asks for. `Starter`, `Restoring` and `Mode` move with it,
+and `say`, `pixelsOf`, `stateFolder` and `purittyVersion`, which `Main`
+uses too, are `Start`'s. The text sent to a host or read from one in the
+tab's character set (`inHostCharset`, `fromHost`, `charsetName`) is
+`HostCommand`'s. `Main` is 9,394 lines, from 10,273; `Start` 880. A
+move: no test is new, and the gates that start puritty every way hold
+it: the unit gate 21 of 21, checks 0 new and 0 gone; `hosts` 13 of 13
+(the host list, `--host`), `sshwindow` 35 of 35 (the built-in client),
+`settings` 20 of 20 (`puritty settings`), `reopenfail`, and
+`bench/tabs/restore.py` (saved windows, `puritty restore` with none
+waiting).

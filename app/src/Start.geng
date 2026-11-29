@@ -1,0 +1,880 @@
+module Start exposing (Mode(..), Restoring, Run, Starter, firstDirectory, pixelsOf, purittyVersion, say, settingsMain, stateFolder, terminalMain)
+
+{-| How puritty starts (the code review's MA12, docs/tabs.md TB36): its
+command line, its settings read, the host list or the saved window it
+opens, the window, and the backend its first tab runs on, a program on a
+pseudo-terminal (on Windows a ConPTY) or ssh. None of it needs the model:
+it ends by calling the `Run` it is given, `Main`'s, which makes one. -}
+
+import Argparse.Parser
+import Argparse.PrettyPrinter as PP
+import Argparse.Program
+import Backend exposing (Backend, Incoming(..))
+import Bytes exposing (Bytes)
+import Config exposing (Config)
+import Console
+import Dict exposing (Dict)
+import HostCommand exposing (charsetName, inHostCharset)
+import Hosts
+import LastWindow
+import Os.Env
+import Os.Error
+import Os.File as File
+import Os.Net as Net
+import Os.Path as Path
+import Os.Process as Process exposing (Connection(..))
+import Os.Random
+import Platform
+import Reason
+import Recent exposing (Recent)
+import RecentFile
+import Restore
+import RestoreFile exposing (TabColor(..))
+import SettingsProgram
+import SettingsSource exposing (Given, Read(..), Settings, overridden, readSettings, settingsFile, watchSettings)
+import Ssh.Session as Session
+import SshAgents
+import Task exposing (Task)
+import Text
+import Vt.Charset as Charset exposing (Charset)
+import Window
+
+
+{-| What makes the model and runs the window once it is open: `Main`'s
+`run`, given the IME log's switch, the screenshot's path, the clock's
+start, the first tab's character set, the settings, the cell's size, the
+backend, the tabs' starter, the settings' source, their problems, the
+program that opens links, the saved window and the log's folder. -}
+type alias Run =
+    Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
+
+
+{-| How a tab is started: a local program at a size, with the character set
+of a local tab; or a session to a host, as the window's first was. -}
+type alias Starter =
+    { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path } -> Task String Backend
+    , ssh : Config.Host -> Task String { remote : Backend, problems : Array String }
+    , charset : Charset
+    }
+
+
+clockFrom : Dict String String -> Int
+clockFrom vars =
+    Dict.get "PURITTY_CLOCK_START" vars
+        |> Maybe.andThen String.toInt
+        |> Maybe.withDefault (meant Reason.NotSet 0)
+
+
+type Command
+    = Run { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool }
+
+
+{-| What the first word asked for (`docs/settings.md` ST11, V64): nothing
+(the settings' `start`), a local shell, or a quick connect. -}
+type Mode
+    = Plain
+    | Shell
+    | Ssh String
+    | HostList
+    | RestoreOne
+
+
+cli : Argparse.Parser.Command (Array String) { config : Maybe Path.Path, title : Maybe String, host : Maybe String, tryPicker : Bool } Command
+cli =
+    { word = ""
+    , arguments =
+        Argparse.Parser.zeroOrMoreArgs
+            { value = { label = "program", fn = Just, examples = [ "htop", "vim notes.txt" ] }
+            , help = "The program to run, and its arguments; $SHELL (on Windows PowerShell) when none is given"
+            }
+    , flags =
+        Argparse.Parser.initFlags (\config title host tryPicker -> { config = config, title = title, host = host, tryPicker = tryPicker })
+            |> Argparse.Parser.flag (Argparse.Parser.LongOnly "config") (Argparse.Parser.pathParser Path.fromString) "The settings file, instead of ~/.config/puritty/config.toml (on Windows %APPDATA%\\puritty\\config.toml)"
+            |> Argparse.Parser.flag (Argparse.Parser.LongOnly "title") Argparse.Parser.stringParser "The window's title while the program has set none"
+            |> Argparse.Parser.flag (Argparse.Parser.LongOnly "host") Argparse.Parser.stringParser "A host of the settings, connected to with ssh; a name they do not have is ssh's own (an alias of ~/.ssh/config)"
+            |> Argparse.Parser.toggle (Argparse.Parser.LongOnly "try-folder-picker") "The folder picker's working model, on a pretend host: drop files on the window to open it again"
+    , commonDescription = Nothing
+    , summary = "Runs a program on a terminal in an X window:"
+    , example = PP.words "puritty --title notes -- vim -O a.txt b.txt"
+    , builder = \program flags -> Run { config = flags.config, title = flags.title, host = flags.host, program = program, tryPicker = flags.tryPicker }
+    }
+
+
+{-| puritty's version: what `--version` and XTVERSION say. A release's tag
+must be it (`scripts/prerelease.sh` refuses one that is not; 0.1.1 went
+out saying 0.1.0, `docs/releasing.md` RL10). -}
+purittyVersion : String
+purittyVersion =
+    "0.2.1"
+
+
+settingsMain : Os.Env.Environment -> Task Never {}
+settingsMain env =
+    Argparse.Program.runRootWithContext env
+        { name = "puritty settings"
+        , version = purittyVersion
+        , command = settingsCli
+        , init =
+            \_ ->
+                Task.map3 (\cp fs more -> { cp = cp, fs = fs, vars = more.vars, self = more.self })
+                    Process.initialize
+                    File.initialize
+                    (Task.map2 (\vars self -> { vars = vars, self = self })
+                        Os.Env.getEnvironmentVariables
+                        (Os.Env.executable |> Task.map Just |> Task.onError (\_ -> Task.succeed Nothing))
+                    )
+        , onCommand =
+            \_ ctx (Settings asked) ->
+                SettingsProgram.run
+                    { fs = ctx.fs
+                    , vars = ctx.vars
+                    , config = asked
+                    , launcher = False
+                    , opener = Maybe.map (\self -> { cp = ctx.cp, program = Path.toString self, config = Maybe.map Path.toString asked }) ctx.self
+                    }
+                    |> Task.map (\_ -> {})
+                    |> Task.mapError (\why -> Argparse.Program.ExitMessageValue { message = "puritty settings: " ++ why, value = 2 })
+        }
+
+
+type SettingsCommand
+    = Settings (Maybe Path.Path)
+
+
+settingsCli : Argparse.Parser.Command {} (Maybe Path.Path) SettingsCommand
+settingsCli =
+    { word = ""
+    , arguments = Argparse.Parser.noArgs
+    , flags =
+        Argparse.Parser.initFlags identity
+            |> Argparse.Parser.flag (Argparse.Parser.LongOnly "config") (Argparse.Parser.pathParser Path.fromString) "The settings file, instead of ~/.config/puritty/config.toml (on Windows %APPDATA%\\puritty\\config.toml)"
+    , commonDescription = Nothing
+    , summary = "Opens the settings window, whose changes every puritty window takes at once:"
+    , example = PP.words "puritty settings"
+    , builder = \_ config -> Settings config
+    }
+
+
+terminalMain : Run -> Mode -> Os.Env.Environment -> Task Never {}
+terminalMain run mode env =
+    Argparse.Program.runRootWithContext env
+        { name = "puritty"
+        , version = purittyVersion
+        , command = cli
+        , init =
+            \_ ->
+                Task.map3 (\cp fs vars -> { cp = cp, fs = fs, vars = vars }) Process.initialize File.initialize Os.Env.getEnvironmentVariables
+        , onCommand =
+            \_ ctx (Run asked) ->
+                let
+                    given =
+                        { file = settingsFile ctx.vars asked.config
+                        , fs = ctx.fs
+                        , title = asked.title
+                        , program = asked.program
+                        , tryPicker = asked.tryPicker
+                        }
+                in
+                readSettings given
+                    |> Task.andThen
+                        (\read ->
+                            let
+                                got =
+                                    when read is
+                                        Gave r ->
+                                            r
+
+                                        Unread why ->
+                                            { config = overridden given Config.defaults, problems = [ why ++ "; the defaults are used" ] }
+
+                                chosen =
+                                    choose mode asked got.config
+
+                                listing =
+                                    Array.isEmpty asked.program
+                                        && asked.host == Nothing
+                                        && (mode == HostList || (mode == Plain && got.config.start == "hosts"))
+
+                                -- the state directory, for a window whose tabs can
+                                -- be restored: not one started with a program
+                                -- (docs/tabs.md TB10)
+                                stateDir =
+                                    if Array.isEmpty asked.program then
+                                        Maybe.map Path.fromString (Platform.stateDirectory ctx.vars)
+
+                                    else
+                                        Nothing
+
+                                -- a plain start with restoring on, or `puritty
+                                -- restore`, claims a saved window
+                                claiming =
+                                    when stateDir is
+                                        Just dir ->
+                                            if asked.host == Nothing && (mode == RestoreOne || (mode == Plain && got.config.tabsRestore)) then
+                                                Restore.claim ctx.fs dir
+
+                                            else
+                                                Task.succeed Nothing
+
+                                        Nothing ->
+                                            meant Reason.NotSet Task.succeed Nothing
+                            in
+                            claiming
+                                |> Task.andThen
+                                    (\claimed ->
+                                        when claimed is
+                                            Just c ->
+                                                say got.problems
+                                                    |> Task.andThen (\_ -> start run ctx.cp ctx.vars given got.problems (restoredConfig c.state got.config) { dir = stateDir, claimed = Just c })
+
+                                            Nothing ->
+                                                meant Reason.NoMore
+                                                    if mode == RestoreOne then
+                                                        -- none waits: nothing to open
+                                                        Task.succeed {}
+
+                                                    else if listing then
+                                                        hostList run ctx.cp ctx.fs ctx.vars given asked got
+
+                                                    else
+                                                        when chosen.config is
+                                                            Err why ->
+                                                                meant Reason.FromOutside Task.fail why
+
+                                                            Ok config ->
+                                                                say (got.problems ++ chosen.problems)
+                                                                    |> Task.andThen (\_ -> rememberStart ctx.fs (Maybe.map RecentFile.folder (Platform.stateDirectory ctx.vars)) config (recentOf mode asked config))
+                                                                    |> Task.andThen (\_ -> start run ctx.cp ctx.vars given (got.problems ++ chosen.problems) config { dir = stateDir, claimed = Nothing })
+                                    )
+                        )
+                    |> Task.mapError (\why -> Argparse.Program.ExitMessageValue { message = "puritty: " ++ why, value = 2 })
+        }
+
+
+{-| How a window's tabs are kept to restore (docs/tabs.md TB10): the
+state directory, none for a window that is not kept, and the saved window
+this one opens again, if it does. -}
+type alias Restoring =
+    { dir : Maybe Path.Path
+    , claimed : Maybe { window : Restore.Window, state : RestoreFile.State }
+    }
+
+
+{-| The settings a restored window starts with: its host's session, as
+`--host` gives, and its size. -}
+restoredConfig : RestoreFile.State -> Config -> Config
+restoredConfig state config =
+    let
+        base =
+            when state.host is
+                Just name ->
+                    Hosts.session config
+                        (if Array.any (\h -> h.name == name) config.hosts then
+                            Hosts.named name config
+
+                         else
+                            Hosts.quick name |> Maybe.withDefault (meant Reason.NotKnown Hosts.named name config)
+                        )
+
+                Nothing ->
+                    meant Reason.NotSet config
+    in
+    { base | columns = clamp 10 1000 state.columns, rows = clamp 3 1000 state.rows }
+
+
+{-| The connection a window starts as, kept among the recent ones the host
+list offers (`docs/settings-gui.md` SG14): what `puritty ssh` was given, a
+host `--host` or `start` names; none for a shell or a program. -}
+recentOf : Mode -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> Config -> Maybe Recent
+recentOf mode asked config =
+    if not (Array.isEmpty asked.program) then
+        Nothing
+
+    else
+        when mode is
+            Ssh target ->
+                Just (Recent.Quick (String.trim target))
+
+            Plain ->
+                when asked.host is
+                    Just name ->
+                        Just (Recent.Saved name)
+
+                    Nothing ->
+                        meant Reason.NotSet
+                            (if String.startsWith "host:" config.start then
+                                Just (Recent.Saved (String.dropFirst 5 config.start))
+
+                             else
+                                Nothing
+                            )
+
+            _ ->
+                Nothing
+
+
+rememberStart : File.Permission -> Maybe Path.Path -> Config -> Maybe Recent -> Task x {}
+rememberStart fs dir config recent =
+    when { dir = dir, recent = recent } is
+        { dir = Just d, recent = Just r } ->
+            RecentFile.remember fs d config.recentConnections r
+
+        _ ->
+            Task.succeed {}
+
+
+{-| What the window runs (`docs/settings.md` ST11, V64): a program on the
+command line, else what the first word or `--host` asked, else what
+`start` says. A host's session takes its look and title (`Hosts.session`),
+under `--title` when one is given. -}
+choose : Mode -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> Config -> { config : Result String Config, problems : Array String }
+choose mode asked config =
+    let
+        titled c =
+            { c | title = Maybe.withDefault (meant Reason.NotSet c.title) asked.title }
+
+        to h =
+            { config = Ok (titled (Hosts.session config h)), problems = [] }
+    in
+    if not (Array.isEmpty asked.program) then
+        { config = Ok config, problems = [] }
+
+    else
+        when mode is
+            Shell ->
+                { config = Ok config, problems = [] }
+
+            Ssh target ->
+                when Hosts.quick target is
+                    Just h ->
+                        to h
+
+                    Nothing ->
+                        meant Reason.FromOutside { config = Err ("\"" ++ target ++ "\" is not where to connect, as user@host:port"), problems = [] }
+
+            Plain ->
+                when asked.host is
+                    Just name ->
+                        to (Hosts.named name config)
+
+                    Nothing ->
+                        meant Reason.NotSet
+                            if String.startsWith "host:" config.start then
+                                to (Hosts.named (String.dropFirst 5 config.start) config)
+
+                            else
+                                { config = Ok config, problems = [] }
+
+            HostList ->
+                { config = Ok config, problems = [] }
+
+            RestoreOne ->
+                -- only a claimed window starts, from its own settings
+                { config = Ok config, problems = [] }
+
+
+{-| The host list (V64, V65): the settings window on its Hosts page, whose
+Connect makes the same window the host's session, its font the host's. -}
+hostList : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> { config : Config, problems : Array String } -> Task String {}
+hostList run cp fs vars given asked got =
+    SettingsProgram.run { fs = fs, vars = vars, config = asked.config, launcher = True, opener = Nothing }
+        |> Task.andThen
+            (\outcome ->
+                when outcome is
+                    SettingsProgram.Closed ->
+                        Task.succeed {}
+
+                    SettingsProgram.Session h ->
+                        becomeSession run cp fs vars given asked got (Hosts.session got.config h)
+
+                    SettingsProgram.LocalShell ->
+                        -- the local shell the list offers (SG15)
+                        becomeSession run cp fs vars given asked got got.config
+            )
+
+
+{-| The host list's window becoming the session chosen in it, a host's or
+the local shell: its font, the session's size or the last window's,
+maximized as it was (WP8), and the session begun. -}
+becomeSession : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> { config : Config, problems : Array String } -> Config -> Task String {}
+becomeSession run cp fs vars given asked got chosen =
+    let
+        config =
+            { chosen | title = Maybe.withDefault (meant Reason.NotSet chosen.title) asked.title }
+    in
+    Platform.locale vars
+        |> Task.andThen
+            (\locale ->
+                Window.setFont { font = config.font, lang = Maybe.withDefault (meant Reason.NotSet locale.language) config.language, points = config.points, glyphCap = config.glyphCacheMb * 1024 * 1024 }
+                    |> Task.andThen
+                        (\done ->
+                            when done is
+                                Ok cell ->
+                                    -- the host list's window, the settings
+                                    -- window's shape, becomes a terminal's
+                                    -- (SG11)
+                                    lastWindow fs vars { dir = Nothing, claimed = Nothing }
+                                        |> Task.andThen
+                                            (\last ->
+                                                let
+                                                    sized =
+                                                        when last is
+                                                            Just l ->
+                                                                { config | columns = l.columns, rows = l.rows }
+
+                                                            Nothing ->
+                                                                -- the first window: the settings' size
+                                                                meant Reason.NotSet config
+                                                in
+                                                -- the terminal's gap around its cells, which the
+                                                -- settings window has none of (docs/renderer.md R20),
+                                                -- before the size, which counts it
+                                                Window.setPadding { x = sized.padding, y = sized.paddingVertical }
+                                                    |> Task.andThen (\_ -> Window.resize { cols = sized.columns, rows = sized.rows })
+                                                    |> Task.andThen (\_ -> Window.setMaximized (Maybe.map .maximized last |> Maybe.withDefault (meant Reason.NotSet False)))
+                                                    |> Task.andThen (\_ -> Text.ligatures sized.ligatures)
+                                                    |> Task.andThen (\_ -> begin run cp vars given got.problems locale sized cell { dir = Nothing, claimed = Nothing })
+                                            )
+
+                                Err why ->
+                                    meant Reason.Refused Task.fail ("cannot open the session's font: " ++ why)
+                        )
+            )
+
+
+start : Run -> Process.Permission -> Dict String String -> Given -> Array String -> Config -> Restoring -> Task String {}
+start run cp vars given problems config restoring =
+    Platform.locale vars
+        |> Task.andThen (\locale -> startIn run cp vars given problems locale config restoring)
+
+
+startIn : Run -> Process.Permission -> Dict String String -> Given -> Array String -> Platform.Locale -> Config -> Restoring -> Task String {}
+startIn run cp vars given problems locale config0 restoring =
+    lastWindow given.fs vars restoring
+        |> Task.andThen
+            (\last ->
+                let
+                    -- the last window's normal size and state (WP8); a
+                    -- restored window's own, which restoredConfig gave
+                    config =
+                        when { last = last, claimed = restoring.claimed } is
+                            { last = Just l, claimed = Nothing } ->
+                                { config0 | columns = l.columns, rows = l.rows }
+
+                            _ ->
+                                -- the first window, or a restored one's own
+                                config0
+
+                    maximized =
+                        when restoring.claimed is
+                            Just c ->
+                                c.state.maximized
+
+                            Nothing ->
+                                -- not a restored window: the last one's state
+                                meant Reason.NotSet (Maybe.map .maximized last |> Maybe.withDefault (meant Reason.NotSet False))
+                in
+                Window.startMaximized maximized
+                    |> Task.andThen (\_ -> openWindow run cp vars given problems locale config restoring)
+            )
+
+
+openWindow : Run -> Process.Permission -> Dict String String -> Given -> Array String -> Platform.Locale -> Config -> Restoring -> Task String {}
+openWindow run cp vars given problems locale config restoring =
+    Window.open
+        { cols = config.columns
+        , rows = config.rows
+        , font = config.font
+        , points = config.points
+        , lang = Maybe.withDefault (meant Reason.NotSet locale.language) config.language
+        , glyphCap = config.glyphCacheMb * 1024 * 1024
+        , title = config.title
+        , padding = { x = config.padding, y = config.paddingVertical }
+        }
+        |> Task.andThen
+            (\opened ->
+                when opened is
+                    Err why ->
+                        meant Reason.Refused Task.fail ("cannot open the window: " ++ why)
+
+                    Ok cell ->
+                        Text.ligatures config.ligatures
+                            |> Task.andThen (\_ -> begin run cp vars given problems locale config cell restoring)
+            )
+
+
+{-| Where the last window's state is kept: puritty's state folder, which
+holds the logs' folder (WP8). -}
+lastWindowFile : Maybe String -> Maybe Path.Path
+lastWindowFile logDir =
+    Maybe.map (\folder -> Path.append (Path.fromString LastWindow.fileName) folder) (stateFolder logDir)
+
+
+stateFolder : Maybe String -> Maybe Path.Path
+stateFolder logDir =
+    Maybe.map (\d -> Path.fromString (String.dropLast (String.count "logs") d)) logDir
+
+
+{-| How the last window was when it closed, unless this one is restored
+with its own; none the first time. -}
+lastWindow : File.Permission -> Dict String String -> Restoring -> Task x (Maybe LastWindow.Last)
+lastWindow fs vars restoring =
+    when { file = lastWindowFile (Platform.logDirectory vars), claimed = restoring.claimed } is
+        { file = Just file, claimed = Nothing } ->
+            File.readFile fs file
+                |> Task.map (\b -> Bytes.toString b |> Maybe.andThen LastWindow.fromText)
+                |> Task.onError (\_ -> Task.succeed Nothing)
+
+        _ ->
+            Task.succeed Nothing
+
+
+{-| A session in the window, open with this cell: the program started on a
+terminal of its size, and the loop. -}
+begin : Run -> Process.Permission -> Dict String String -> Given -> Array String -> Platform.Locale -> Config -> Window.Cell -> Restoring -> Task String {}
+begin run cp vars given problems locale config cell restoring =
+    let
+        -- the command, or the platform's programs, the
+        -- first of them that starts
+        commands =
+            if Array.isEmpty config.command then
+                Array.map (\program -> [ program ]) (Platform.programs vars)
+
+            else
+                [ config.command ]
+
+        options =
+            -- the pty's IUTF8 says whether the program's bytes are UTF-8;
+            -- a restored local tab in its directory (TB10)
+            Process.defaultSpawnOptions (Terminal { columns = config.columns, rows = config.rows, widthInPixels = pixelsOf config.columns cell.width, heightInPixels = pixelsOf config.rows cell.height, utf8 = charset == Charset.Utf8 })
+                |> (\o -> { o | workingDirectory = firstDirectory restoring })
+
+        charset =
+            Charset.fromName (Maybe.withDefault (meant Reason.NotSet locale.charset) config.charset)
+    in
+    Task.map2 (\events self -> { events = events, self = self })
+        (watchSettings given)
+        (Os.Env.executable |> Task.map Just |> Task.onError (\_ -> Task.succeed Nothing))
+        |> Task.andThen
+            (\w ->
+                let
+                    opener =
+                        Maybe.map
+                            (\self ->
+                                { cp = cp
+                                , program = Path.toString self
+                                , args =
+                                    when given.file is
+                                        Just f ->
+                                            if f.required then
+                                                [ "settings", "--config", Path.toString f.path ]
+
+                                            else
+                                                [ "settings" ]
+
+                                        Nothing ->
+                                            meant Reason.NotSet [ "settings" ]
+                                }
+                            )
+                            w.self
+                in
+                (when config.remote is
+                    Just host ->
+                        sshBackend vars config cell charset host
+
+                    Nothing ->
+                        meant Reason.NotSet
+                            ptyBackend cp vars config commands { options | environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) }
+                                |> Task.map (\remote -> { remote = remote, problems = [] })
+                )
+                    |> Task.andThen
+                        (\started ->
+                            let
+                                -- how a new tab starts (docs/tabs.md TB1): the
+                                -- program at the window's size, or another
+                                -- session to the host
+                                localCharset =
+                                    Charset.fromName (Maybe.withDefault (meant Reason.NotSet locale.charset) config.charset)
+
+                                starter =
+                                    { local =
+                                        \size ->
+                                            ptyBackend cp
+                                                vars
+                                                config
+                                                commands
+                                                (Process.defaultSpawnOptions (Terminal { columns = size.columns, rows = size.rows, widthInPixels = size.widthInPixels, heightInPixels = size.heightInPixels, utf8 = localCharset == Charset.Utf8 })
+                                                    |> (\o -> { o | workingDirectory = size.directory, environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) })
+                                                )
+                                    , ssh = \host -> sshBackend vars config cell charset host
+                                    , charset = localCharset
+                                    }
+                            in
+                            run (Dict.member "PURITTY_IME_LOG" vars) (Dict.get "PURITTY_SHOT" vars) (clockFrom vars) charset config cell started.remote starter { given = given, locale = locale, events = w.events, at = -1 } (problems ++ started.problems) opener restoring (Platform.logDirectory vars)
+                        )
+            )
+
+
+{-| The built-in ssh client's session to a host (`docs/ssh-client.md`
+SC18): its options from `~/.ssh/config` with the host entry's over them,
+the home, the local user and the agent's socket from the environment. -}
+sshBackend : Dict String String -> Config -> Window.Cell -> Charset -> Config.Host -> Task String { remote : Backend, problems : Array String }
+sshBackend vars config cell charset host =
+    -- the host's command in its character set (docs/sftp.md FT20)
+    (when host.command is
+        Just text ->
+            when inHostCharset (Maybe.withDefault (meant Reason.NotSet charset) (Maybe.map Charset.fromName host.charset)) text is
+                Just bytes ->
+                    Task.succeed (Just bytes)
+
+                Nothing ->
+                    meant Reason.FromOutside (Task.fail ("the host's command has characters " ++ charsetName (Maybe.withDefault (meant Reason.NotSet charset) (Maybe.map Charset.fromName host.charset)) ++ " cannot write"))
+
+        Nothing ->
+            meant Reason.NotSet (Task.succeed Nothing)
+    )
+        |> Task.andThen (\command -> Task.map2 (\net fs -> { permissions = { net = net, fs = fs }, command = command }) Net.initialize File.initialize)
+        |> Task.andThen
+            (\given ->
+                let
+                    permissions =
+                        given.permissions
+
+                    -- an empty local user is let through: the host, the
+                    -- config or a Match may give the user, and one that
+                    -- is still empty is refused below
+                    localUser =
+                        Dict.get "USER" vars |> Maybe.withDefault (meant Reason.FromOutside Dict.get "USERNAME" vars |> Maybe.withDefault (meant Reason.FromOutside ""))
+                in
+                homeOf vars
+                    |> Task.andThen
+                        (\home ->
+                            SshAgents.agents vars
+                                |> Task.andThen
+                                    (\agents ->
+                                        Session.optionsFor permissions
+                                            { host = host.host
+                                            , user = host.user
+                                            , port = host.port
+                                            , identity = host.identity
+                                            , jump = Hosts.jumpSpec config host
+                                            , command = given.command
+                                            , home = home
+                                            , localUser = localUser
+                                            , environment = vars
+                                            , agents = agents
+                                            , terminal = Just { term = "xterm-256color", columns = config.columns, rows = config.rows, widthInPixels = pixelsOf config.columns cell.width, heightInPixels = pixelsOf config.rows cell.height, utf8 = charset == Charset.Utf8 }
+                                            }
+                                            |> Task.andThen
+                                                (\resolved ->
+                                                    if Array.any (\o -> o.user == "") (Array.pushFirst resolved.options resolved.jumps) then
+                                                        Task.fail "no user to log in as: the host gives none, nor does ~/.ssh/config, and neither USER nor USERNAME is set"
+
+                                                    else
+                                                        Backend.ssh permissions { options = resolved.options, jumps = resolved.jumps }
+                                                            |> Task.map (\remote -> { remote = remote, problems = Array.map (\p -> "~/.ssh/config: " ++ p) resolved.problems })
+                                                )
+                                    )
+                        )
+            )
+
+
+{-| The home the ssh client finds `~/.ssh` in: `HOME`, or Windows'
+`USERPROFILE`; with neither, the connection is refused, since `~/.ssh`
+would be read from the root. -}
+homeOf : Dict String String -> Task String String
+homeOf vars =
+    let
+        set name =
+            Dict.get name vars
+                |> Maybe.andThen
+                    (\v ->
+                        if v == "" then
+                            Nothing
+
+                        else
+                            Just v
+                    )
+    in
+    when set "HOME" is
+        Just home ->
+            Task.succeed home
+
+        Nothing ->
+            meant Reason.FromOutside
+                when set "USERPROFILE" is
+                    Just home ->
+                        Task.succeed home
+
+                    Nothing ->
+                        meant Reason.FromOutside (Task.fail "neither HOME nor USERPROFILE is set, so ~/.ssh cannot be found")
+
+
+{-| A program on a terminal as its tab's backend; for a host of OpenSSH's
+`ssh` on Linux, with side channels through its connection (`controlled`,
+docs/sftp.md FT31). -}
+ptyBackend : Process.Permission -> Dict String String -> Config -> Array (Array String) -> Process.SpawnOptions -> Task String Backend
+ptyBackend cp vars config commands options =
+    controlled cp vars config commands
+        |> Task.mapError Os.Error.toString
+        |> Task.andThen
+            (\c ->
+                spawnFirst cp c.commands options
+                    |> Task.mapError Os.Error.toString
+                    |> Task.andThen
+                        (\child ->
+                            when Backend.pty child is
+                                Nothing ->
+                                    -- started with no terminal, which a spawn with one never is
+                                    meant Reason.FromOutside (Task.fail "the program has no terminal")
+
+                                Just remote ->
+                                    when c.via is
+                                        Just via ->
+                                            Backend.withSshHelpers cp via remote
+
+                                        Nothing ->
+                                            -- a program on this computer, or ssh on Windows
+                                            meant Reason.NotSet (Task.succeed remote)
+                        )
+            )
+
+
+{-| The command of a tab of a host that OpenSSH's `ssh` connects to (FT31),
+made a `ControlMaster` on a socket of puritty's, one a tab, so that files
+can go through its connection with no second login; and the options of
+the helpers that do. A host whose own `~/.ssh/config` sets a master up
+already (`ssh -G` says `controlmaster` is not `no`, and a `controlpath`)
+keeps it: the helpers go through the user's socket, and the tab is not
+changed, since another socket would be a second login, a second factor
+included. Not on Windows, whose OpenSSH has no `ControlMaster`; not for a
+program that is not a host's `ssh`. -}
+controlled : Process.Permission -> Dict String String -> Config -> Array (Array String) -> Task Os.Error.Error { commands : Array (Array String), via : Maybe { options : Array Bytes, host : Bytes } }
+controlled cp vars config commands =
+    let
+        host =
+            config.hostName |> Maybe.andThen (\n -> Array.findFirst (\h -> h.name == n) config.hosts |> Maybe.map .value)
+
+        none =
+            Task.succeed { commands = commands, via = Nothing }
+    in
+    when { host = host, first = Array.first commands } is
+        { host = Just h, first = Just command } ->
+            if Platform.pathSeparator == "\\" || Maybe.isJust config.remote || Array.first command /= Just "ssh" then
+                none
+
+            else
+                let
+                    options =
+                        Hosts.sshOptions config h
+
+                    shared =
+                        [ "-o", "ControlMaster=no", "-o", "BatchMode=yes" ]
+                in
+                -- `--` before the host, as `Hosts.sshCommand` has it (the code
+                -- review's ST23)
+                Process.run cp "ssh" ([ "-G" ] ++ options ++ [ "--", h.host ]) Process.defaultRunOptions
+                    |> Task.map (\r -> userMaster (Bytes.toStringLossy r.stdout))
+                    |> Task.onError (\_ -> Task.succeed False)
+                    |> Task.andThen
+                        (\own ->
+                            if own then
+                                Task.succeed { commands = commands, via = Just { options = Array.map Bytes.fromString (shared ++ options), host = Bytes.fromString h.host } }
+
+                            else
+                                Os.Random.bytes 5
+                                    |> Task.map
+                                        (\random ->
+                                            let
+                                                name =
+                                                    "/puritty-" ++ Bytes.toHexString { padding = False } random
+
+                                                -- OpenSSH adds 17 characters to the path while it
+                                                -- makes the socket, and Linux takes 108 in all
+                                                -- (FT11): a runtime folder too deep for that, /tmp
+                                                socket =
+                                                    when Dict.get "XDG_RUNTIME_DIR" vars is
+                                                        Just dir ->
+                                                            if String.count dir + String.count name > 88 then
+                                                                "/tmp" ++ name
+
+                                                            else
+                                                                dir ++ name
+
+                                                        Nothing ->
+                                                            meant Reason.NotSet ("/tmp" ++ name)
+                                            in
+                                            { commands = [ [ "ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=" ++ socket, "-o", "ControlPersist=no" ] ++ Array.dropFirst 1 command ]
+                                            , via = Just { options = Array.map Bytes.fromString ([ "-S", socket ] ++ shared ++ options), host = Bytes.fromString h.host }
+                                            }
+                                        )
+                        )
+
+        _ ->
+            none
+
+
+{-| Whether `ssh -G`'s answer has the user's own master: `controlmaster`
+not `no` or `false`, and a `controlpath` not `none`. -}
+userMaster : String -> Bool
+userMaster said =
+    let
+        value name =
+            String.lines said
+                |> Array.findFirst (\l -> String.startsWith (name ++ " ") l)
+                |> Maybe.map (\f -> String.trim (String.dropFirst (String.count name + 1) f.value))
+    in
+    when { master = value "controlmaster", path = value "controlpath" } is
+        { master = Just m, path = Just p } ->
+            m /= "no" && m /= "false" && p /= "none" && p /= ""
+
+        _ ->
+            False
+
+
+{-| The first of the commands that starts: one that is not found gives way
+to the next, and the last one's failure is the answer. -}
+spawnFirst : Process.Permission -> Array (Array String) -> Process.SpawnOptions -> Task Os.Error.Error Process.Child
+spawnFirst cp commands options =
+    when Array.popFirst commands is
+        Nothing ->
+            meant Reason.NoMore Task.fail { kind = Os.Error.NotFound, operation = "spawn", path = Nothing, detail = "no program to run" }
+
+        Just { first, rest } ->
+            Process.spawn cp (Maybe.withDefault (meant Reason.NotSet "") (Array.first first)) (Array.dropFirst 1 first) options
+                |> Task.onError
+                    (\err ->
+                        if err.kind == Os.Error.NotFound && not (Array.isEmpty rest) then
+                            spawnFirst cp rest options
+
+                        else
+                            Task.fail err
+                    )
+
+
+{-| `cells` cells of `cell` pixels, at most 65,535. -}
+pixelsOf : Int -> Int -> Int
+pixelsOf cells cell =
+    clamp 0 65535 (clamp 0 32767 cells * clamp 0 4096 cell)
+
+
+{-| Where the first tab of a restored local window starts. -}
+firstDirectory : Restoring -> Maybe Path.Path
+firstDirectory restoring =
+    restoring.claimed
+        |> Maybe.andThen
+            (\c ->
+                if c.state.host == Nothing then
+                    Array.first c.state.tabs
+
+                else
+                    Nothing
+            )
+        |> Maybe.andThen .directory
+        |> Maybe.map Path.fromString
+
+
+{-| Each problem with the settings on standard error. -}
+say : Array String -> Task x {}
+say problems =
+    Array.foldl (\p t -> t |> Task.andThen (\_ -> Console.writeErr ("puritty: " ++ p ++ "\n"))) (Task.succeed {}) problems
