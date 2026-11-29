@@ -65,6 +65,7 @@ import Keys
 import LastWindow
 import Links
 import Menu
+import Notices
 import Notify
 import Open
 import Os.Directory as Directory
@@ -145,17 +146,10 @@ type alias Model =
     , held : Int
     , mouseLast : Maybe Mouse.Cell
     , allMotion : Bool
-    -- every terminal's bells added up when the bell last sounded, so
-    -- that a turn whose total rose rings it (docs/sounds.md SN6)
-    , bellsHeard : Int
-    -- each tab's Program Status Protocol state when last looked at, and
-    -- whether the window asked for attention for one (OSC 7501,
-    -- docs/claude-code.md CL7)
-    , statusSeen : Dict Int String
-    , attentionAsked : Bool
-    -- when the next desktop notification may be shown (CL8): at most one
-    -- every 3 s; -1 any time
-    , noticeAt : Int
+    -- the bell, the tabs' states and the desktop notifications: what
+    -- has been rung, seen and shown (`Notices`; docs/sounds.md SN6,
+    -- docs/claude-code.md CL7, CL8)
+    , notices : Notices.State
     -- an OSC 8 link Ctrl+clicked, to open in the turn's end (CL9); and a
     -- file link shown in the note bar, which a second Ctrl+click on it
     -- before `until` opens (review W1)
@@ -674,10 +668,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , held = 0
                      , mouseLast = Nothing
                      , allMotion = False
-                     , bellsHeard = 0
-                     , statusSeen = Dict.empty
-                     , attentionAsked = False
-                     , noticeAt = -1
+                     , notices = Notices.init
                      , toOpen = Nothing
                      , linkAsked = Nothing
                      , pointerShown = Window.TextPointer
@@ -1324,8 +1315,7 @@ loop remote m00 =
 
 {-| The bell (docs/sounds.md SN6): when any terminal rang since the last
 turn, puritty's own or another tab's or a tmux pane's, the sound
-`[sound] bell` names, once however many came. A total that fell (a tab
-closed) is taken as it is. -}
+`[sound] bell` names, once however many came (`Notices.bells`). -}
 bellRung : (taken m : Model) -> Task Error Model
 bellRung m =
     let
@@ -1346,24 +1336,24 @@ bellRung m =
                     )
                     0
 
-        total =
-            m.session.term.bells + others + TmuxMode.bells m.session.tmux
+        heard =
+            Notices.bells (m.session.term.bells + others + TmuxMode.bells m.session.tmux) m.notices
 
-        sound =
-            Config.bellSound m.config.soundBell
+        rung =
+            { m | notices = heard.state }
     in
-    if total == m.bellsHeard then
-        Task.succeed m
+    if not heard.rings then
+        Task.succeed rung
 
-    else if total > m.bellsHeard then
-        when sound is
+    else
+        when Config.bellSound rung.config.soundBell is
             Just id ->
                 Window.sound id
                     |> Task.map
                         (\taken ->
                             logLine "bell"
                                 ("rang: "
-                                    ++ m.config.soundBell
+                                    ++ rung.config.soundBell
                                     ++ (if taken then
                                             ", played"
 
@@ -1371,14 +1361,11 @@ bellRung m =
                                             ", not played (no audio, or a sound still playing)"
                                        )
                                 )
-                                { m | bellsHeard = total }
+                                rung
                         )
 
             Nothing ->
-                meant Reason.NotSet Task.succeed (logLine "bell" "rang: none chosen" { m | bellsHeard = total })
-
-    else
-        Task.succeed { m | bellsHeard = total }
+                meant Reason.NotSet Task.succeed (logLine "bell" "rang: none chosen" rung)
 
 
 {-| Each tab's Program Status Protocol state (OSC 7501), the shown tab's
@@ -1405,57 +1392,43 @@ tabStates m =
 
 {-| A tab that has come to wait on the user, or finished or failed
 (OSC 7501's `blocked`, `done`, `error`), while the user is not looking at
-it (the window not focused, or the tab not shown): the window asks for
-attention and the bell's sound rings, once for that change. The window
-stops asking once it has the focus (docs/claude-code.md CL7). -}
+it: the window asks for attention and the bell's sound rings, once for
+that change, and stops asking once it has the focus (docs/claude-code.md
+CL7, `Notices.noticed`). -}
 statusNoticed : (taken m : Model) -> Task Error Model
 statusNoticed m =
     let
-        states =
-            tabStates m
-
-        pressing s =
-            s == "blocked" || s == "done" || s == "error"
-
-        news =
-            Array.keepIf (\t -> pressing t.state && Dict.get t.id m.statusSeen /= Just t.state && (not m.focus.focused || t.id /= m.session.info.id)) states
-
-        seen =
-            Array.foldl (\t d -> Dict.set t.id t.state d) Dict.empty states
+        looked =
+            Notices.noticed { focused = m.focus.focused, shown = m.session.info.id } (tabStates m) m.notices
 
         noted =
-            { m | statusSeen = seen }
+            { m | notices = looked.state }
     in
-    when Array.first news is
-        Just first ->
+    when looked.attention is
+        Notices.Ask first ->
             Window.attention True
                 |> Task.andThen
                     (\_ ->
-                        when Config.bellSound m.config.soundBell is
+                        when Config.bellSound noted.config.soundBell is
                             Just id ->
                                 Window.sound id |> Task.map (\_ -> {})
 
                             Nothing ->
                                 meant Reason.NotSet Task.succeed {}
                     )
-                |> Task.map (\_ -> logLine "status" ("tab " ++ String.fromInt first.id ++ " is " ++ first.state ++ ": attention asked") { noted | attentionAsked = True })
+                |> Task.map (\_ -> logLine "status" ("tab " ++ String.fromInt first.id ++ " is " ++ first.state ++ ": attention asked") noted)
 
-        Nothing ->
-            -- nothing new: the attention asked for taken back once the
-            -- window has the focus
-            meant Reason.NoMore
-                (if m.attentionAsked && m.focus.focused then
-                    Window.attention False |> Task.map (\_ -> { noted | attentionAsked = False })
+        Notices.Release ->
+            Window.attention False |> Task.map (\_ -> noted)
 
-                 else
-                    Task.succeed noted
-                )
+        Notices.Unchanged ->
+            Task.succeed noted
 
 
 {-| The desktop notifications programs asked for (OSC 9, 777, 99;
 docs/claude-code.md CL8), taken from every tab's terminal, one with no
 title given its tab's; the newest shown, at most one every 3 s, the others
-dropped and said in the log. -}
+dropped and said in the log (`Notices.shown`). -}
 noticesShown : (taken m : Model) -> Task Error Model
 noticesShown m0 =
     let
@@ -1484,43 +1457,48 @@ noticesShown m0 =
 
         all =
             titled label own.notices ++ others.notices
+
+        decided =
+            Notices.shown { on = m.config.desktopNotifications, now = m.turnMs } all m.notices
+
+        next =
+            { m | notices = decided.state }
     in
-    when Array.last all is
-        Just newest ->
-            if not m.config.desktopNotifications then
-                -- `[notifications] desktop = false`: taken, not shown
-                Task.succeed (logLine "notice" (String.fromInt (Array.length all) ++ " not shown: desktop notifications are off") m)
+    when decided.showing is
+        Notices.Off count ->
+            -- `[notifications] desktop = false`: taken, not shown
+            Task.succeed (logLine "notice" (String.fromInt count ++ " not shown: desktop notifications are off") next)
 
-            else if m.noticeAt < 0 || Clock.passed 3000 m.noticeAt m.turnMs then
-                Notify.show (Maybe.map .cp m.settingsWindow) newest
-                    |> Task.map
-                        (\shown ->
-                            let
-                                said =
-                                    when shown is
-                                        Ok _ ->
-                                            "shown: " ++ String.fromInt (String.count newest.title) ++ " and " ++ String.fromInt (String.count newest.body) ++ " characters"
+        Notices.Show { newest, dropped } ->
+            Notify.show (Maybe.map .cp next.settingsWindow) newest
+                |> Task.map
+                    (\result ->
+                        let
+                            said =
+                                when result is
+                                    Ok _ ->
+                                        "shown: " ++ String.fromInt (String.count newest.title) ++ " and " ++ String.fromInt (String.count newest.body) ++ " characters"
 
-                                        Err why ->
-                                            meant Reason.Refused ("not shown: " ++ why)
-                            in
-                            logLine "notice"
-                                (said
-                                    ++ (if Array.length all > 1 then
-                                            ", " ++ String.fromInt (Array.length all - 1) ++ " older dropped"
+                                    Err why ->
+                                        meant Reason.Refused ("not shown: " ++ why)
+                        in
+                        logLine "notice"
+                            (said
+                                ++ (if dropped > 0 then
+                                        ", " ++ String.fromInt dropped ++ " older dropped"
 
-                                        else
-                                            ""
-                                       )
-                                )
-                                { m | noticeAt = Clock.after m.turnMs 3000 }
-                        )
+                                    else
+                                        ""
+                                   )
+                            )
+                            next
+                    )
 
-            else
-                Task.succeed (logLine "notice" (String.fromInt (Array.length all) ++ " dropped: one was shown less than 3 s ago") m)
+        Notices.TooSoon count ->
+            Task.succeed (logLine "notice" (String.fromInt count ++ " dropped: one was shown less than 3 s ago") next)
 
-        Nothing ->
-            meant Reason.NoMore Task.succeed m
+        Notices.NoneCame ->
+            Task.succeed next
 
 
 {-| The hidden tabs' notices taken, from tab `i` on, each titled with its
@@ -1555,46 +1533,6 @@ noticesFrom i tabs acc =
 
             _ ->
                 meant Reason.Gone noticesFrom (i + 1) tabs acc
-
-
-{-| The mark a Program Status Protocol state puts before a title: working,
-waiting on the user, done, failed (docs/claude-code.md CL7). -}
-statusMark : String -> String
-statusMark state =
-    when state is
-        "working" ->
-            "◔ "
-
-        "blocked" ->
-            "◉ "
-
-        "done" ->
-            "✓ "
-
-        "error" ->
-            "✗ "
-
-        _ ->
-            ""
-
-
-{-| The key sound for a key that sends something (`[sound] keys`,
-`feature-plan.md` §3): Enter's own, any other key's; none for a release or
-a key that sends nothing (a modifier alone). -}
-keySound : Config -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bytes -> Task x {}
-keySound config k bytes =
-    if config.soundKeys && k.action /= 0 && not (Bytes.isEmpty bytes) then
-        Window.sound
-            (if k.sym == 0xFF0D || k.sym == 0xFF8D then
-                1
-
-             else
-                0
-            )
-            |> Task.map (\_ -> {})
-
-    else
-        Task.succeed {}
 
 
 {-| The pointer's shape (docs/phase3-select.md §21): the arrow while the
@@ -6704,7 +6642,15 @@ key remote ms rest k m =
             { focused = m.focus.focused, blinkOn = True }
 
         clicked =
-            keySound m.config k bytes
+            (when Notices.keySound m.config.soundKeys k (not (Bytes.isEmpty bytes)) is
+                Just id ->
+                    Window.sound id |> Task.map (\_ -> {})
+
+                Nothing ->
+                    -- key sounds off (`[sound] keys`), or a key that sends
+                    -- nothing
+                    meant Reason.NotSet Task.succeed {}
+            )
     in
     clicked
         |> Task.andThen
@@ -7345,7 +7291,7 @@ draw ms m =
                 ""
 
              else
-                statusMark (Vt.programStatus m.session.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet ""))
+                Notices.statusMark (Vt.programStatus m.session.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet ""))
             )
                 ++ (if tmuxOn then
                         TmuxMode.title tmux
@@ -7682,7 +7628,7 @@ labelsOf i m acc =
             m
             (when Builder.get i m.tabs |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, label = statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title, bell = t.info.bell, activity = t.info.activity, lost = sessionLost t.ssh, color = tabColorOf m.config t.info } acc
+                    Array.pushLast { id = t.info.id, label = Notices.statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title, bell = t.info.bell, activity = t.info.activity, lost = sessionLost t.ssh, color = tabColorOf m.config t.info } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -7986,7 +7932,7 @@ openTabWith with m =
                                         -- MB14)
                                         when with.kept is
                                             Just c ->
-                                                keepClosed c { failed | bellsHeard = failed.bellsHeard - c.tab.term.bells }
+                                                keepClosed c { failed | notices = Notices.closed c.tab.term.bells failed.notices }
 
                                             Nothing ->
                                                 meant Reason.NotSet failed
@@ -8198,7 +8144,7 @@ reopenTab m =
             in
             -- its bells were rung when it was open: counted as heard,
             -- so that it does not ring them again (TB17)
-            openTabWith { directory = directory, name = name, color = color, kept = Just c } { m | closedTabs = out.kept, bellsHeard = m.bellsHeard + c.tab.term.bells }
+            openTabWith { directory = directory, name = name, color = color, kept = Just c } { m | closedTabs = out.kept, notices = Notices.reopened c.tab.term.bells m.notices }
 
         Nothing ->
             meant Reason.NoMore (Task.succeed { m | closedTabs = out.kept })
@@ -8419,7 +8365,7 @@ barTabs m =
         -- the shown tab's Program Status mark, read here: the closure
         -- below may only read the model's fields (CL7)
         shownMark =
-            statusMark (Vt.programStatus m.session.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet ""))
+            Notices.statusMark (Vt.programStatus m.session.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet ""))
 
         one id =
             if id == m.session.info.id then

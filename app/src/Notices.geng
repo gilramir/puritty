@@ -1,0 +1,167 @@
+module Notices exposing (Attention(..), Showing(..), State, bells, closed, init, keySound, noticed, reopened, shown, statusMark)
+
+{-| What puritty tells the user of the terminals they are not looking at
+(the code review's MA12, docs/tabs.md TB37): the bell, once a turn however
+many rang (docs/sounds.md SN6); a tab that has come to wait on the user,
+or finished or failed, by its Program Status Protocol state (OSC 7501,
+docs/claude-code.md CL7); and the desktop notifications programs ask for
+(OSC 9, 777, 99; CL8), at most one every 3 s. Pure: each function answers
+the new state and what is to be done, and `Main`, which holds the
+terminals and the window, does it. -}
+
+import Clock
+import Dict exposing (Dict)
+import Reason
+
+
+{-| Every terminal's bells added up when the bell last sounded, so that a
+turn whose total rose rings it; each tab's state when last looked at, by
+its id; whether the window asks for attention; and when the next desktop
+notification may be shown, -1 any time. -}
+type alias State =
+    { bellsHeard : Int
+    , statusSeen : Dict Int String
+    , attentionAsked : Bool
+    , noticeAt : Int
+    }
+
+
+init : State
+init =
+    { bellsHeard = 0
+    , statusSeen = Dict.empty
+    , attentionAsked = False
+    , noticeAt = -1
+    }
+
+
+{-| The bells, given every terminal's total this turn: whether the bell
+rings, once however many came. A total that fell (a tab closed) is taken
+as it is. -}
+bells : Int -> State -> { state : State, rings : Bool }
+bells total state =
+    { state = { state | bellsHeard = total }, rings = total > state.bellsHeard }
+
+
+{-| A tab closed: its bells no longer counted as heard (the code review's
+MB14). -}
+closed : Int -> State -> State
+closed tabBells state =
+    { state | bellsHeard = state.bellsHeard - tabBells }
+
+
+{-| A closed tab opened again: its bells were rung when it was open, so
+they are counted as heard and not rung again (TB17). -}
+reopened : Int -> State -> State
+reopened tabBells state =
+    { state | bellsHeard = state.bellsHeard + tabBells }
+
+
+{-| What the window does of the tabs' states: ask for attention, for the
+first tab that came to wait, finish or fail; take the asking back; or
+nothing. -}
+type Attention
+    = Ask { id : Int, state : String }
+    | Release
+    | Unchanged
+
+
+{-| Each tab's state this turn, with whether the window has the focus and
+which tab is shown: a tab whose state became `blocked`, `done` or `error`
+while the user is not looking at it (the window not focused, or the tab
+not shown) asks for attention, once for that change; once the window has
+the focus, the asking is taken back. -}
+noticed : { focused : Bool, shown : Int } -> Array { id : Int, state : String } -> State -> { state : State, attention : Attention }
+noticed look states state =
+    let
+        pressing s =
+            s == "blocked" || s == "done" || s == "error"
+
+        news =
+            Array.keepIf (\t -> pressing t.state && Dict.get t.id state.statusSeen /= Just t.state && (not look.focused || t.id /= look.shown)) states
+
+        seen =
+            { state | statusSeen = Array.foldl (\t d -> Dict.set t.id t.state d) Dict.empty states }
+    in
+    when Array.first news is
+        Just first ->
+            { state = { seen | attentionAsked = True }, attention = Ask first }
+
+        Nothing ->
+            meant Reason.NoMore
+                (if state.attentionAsked && look.focused then
+                    { state = { seen | attentionAsked = False }, attention = Release }
+
+                 else
+                    { state = seen, attention = Unchanged }
+                )
+
+
+{-| What becomes of the desktop notifications taken this turn: none came;
+all taken and none shown, since they are turned off; the newest shown and
+how many older ones are dropped; or all dropped, one having been shown
+less than 3 s ago. -}
+type Showing
+    = NoneCame
+    | Off Int
+    | Show { newest : { title : String, body : String }, dropped : Int }
+    | TooSoon Int
+
+
+{-| The notifications taken this turn, oldest first, at a time, with
+whether they are turned on (`[notifications] desktop`). A notification
+shown makes the next wait 3 s, whether or not the desktop took it. -}
+shown : { on : Bool, now : Int } -> Array { title : String, body : String } -> State -> { state : State, showing : Showing }
+shown at notices state =
+    when Array.last notices is
+        Just newest ->
+            if not at.on then
+                { state = state, showing = Off (Array.length notices) }
+
+            else if state.noticeAt < 0 || Clock.passed 3000 state.noticeAt at.now then
+                { state = { state | noticeAt = Clock.after at.now 3000 }, showing = Show { newest = newest, dropped = Array.length notices - 1 } }
+
+            else
+                { state = state, showing = TooSoon (Array.length notices) }
+
+        Nothing ->
+            meant Reason.NoMore { state = state, showing = NoneCame }
+
+
+{-| The mark a Program Status Protocol state puts before a title: working,
+waiting on the user, done, failed. -}
+statusMark : String -> String
+statusMark state =
+    when state is
+        "working" ->
+            "◔ "
+
+        "blocked" ->
+            "◉ "
+
+        "done" ->
+            "✓ "
+
+        "error" ->
+            "✗ "
+
+        _ ->
+            ""
+
+
+{-| The key sound for a key that sends something (`[sound] keys`,
+`feature-plan.md` §3), given whether key sounds are on, the key's action
+and keysym and whether it sends anything: Enter's own (1), any other
+key's (0); none for a release or a key that sends nothing (a modifier
+alone). -}
+keySound : Bool -> { k | action : Int, sym : Int } -> Bool -> Maybe Int
+keySound on k sends =
+    if on && k.action /= 0 && sends then
+        if k.sym == 0xFF0D || k.sym == 0xFF8D then
+            Just 1
+
+        else
+            Just 0
+
+    else
+        Nothing

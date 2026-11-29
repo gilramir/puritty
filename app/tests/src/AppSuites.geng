@@ -32,6 +32,7 @@ import Int64
 import LastWindow
 import Links
 import Menu
+import Notices
 import NotifyText
 import PickerTests
 import Platform
@@ -60,7 +61,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array U.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, TmuxTests.tmuxMode, Explorer.explorer, PickerTests.picker ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -2754,6 +2755,115 @@ frame =
           }
         , { name = "the soonest of several times passes over the ones that are none, and is none when all are"
           , test = \_ -> Expect.equal [ 20, -1, Clock.period - 5 ] [ Clock.soonestOf [ -1, 30, 20, -1, 25 ], Clock.soonestOf [ -1, -1 ], Clock.soonestOf [ 4, Clock.period - 5, -1 ] ]
+          }
+        ]
+
+
+{-| The bell, the tabs' states and the desktop notifications, out of Main
+(review MA12, docs/tabs.md TB37). -}
+notices : U.Suite
+notices =
+    let
+        rung =
+            Notices.bells 2 Notices.init
+
+        again =
+            Notices.bells 2 rung.state
+
+        fell =
+            Notices.bells 1 again.state
+
+        away =
+            { focused = False, shown = 1 }
+
+        here =
+            { focused = True, shown = 1 }
+
+        blocked =
+            Notices.noticed away [ { id = 1, state = "working" }, { id = 2, state = "blocked" } ] Notices.init
+
+        stillBlocked =
+            Notices.noticed away [ { id = 1, state = "working" }, { id = 2, state = "blocked" } ] blocked.state
+
+        focusedAgain =
+            Notices.noticed here [ { id = 1, state = "working" }, { id = 2, state = "blocked" } ] stillBlocked.state
+
+        one =
+            { title = "a", body = "1" }
+
+        two =
+            { title = "b", body = "2" }
+
+        first =
+            Notices.shown { on = True, now = 1000 } [ one, two ] Notices.init
+
+        wrapped =
+            Notices.shown { on = True, now = Clock.period - 1000 } [ one ] Notices.init
+    in
+    run "Notices"
+        [ { name = "a total of bells that rose rings once; the same total does not; one that fell does not and is taken"
+          , test = \_ -> Expect.equal { rings = [ True, False, False ], heard = 1 } { rings = [ rung.rings, again.rings, fell.rings ], heard = fell.state.bellsHeard }
+          }
+        , { name = "a closed tab's bells are no longer heard, and a reopened one's are heard again, so it does not ring them"
+          , test =
+                \_ ->
+                    let
+                        five =
+                            { init | bellsHeard = 5 }
+
+                        init =
+                            Notices.init
+
+                        back =
+                            Notices.reopened 3 (Notices.closed 3 five)
+                    in
+                    Expect.equal { closed = 2, reopened = 5, rings = False } { closed = (Notices.closed 3 five).bellsHeard, reopened = back.bellsHeard, rings = (Notices.bells 5 back).rings }
+          }
+        , { name = "a hidden tab come to wait asks for attention once; the window focused takes it back"
+          , test = \_ -> Expect.equal [ Notices.Ask { id = 2, state = "blocked" }, Notices.Unchanged, Notices.Release ] [ blocked.attention, stillBlocked.attention, focusedAgain.attention ]
+          }
+        , { name = "the shown tab of a focused window done asks nothing; a hidden one does; working is not pressing"
+          , test =
+                \_ ->
+                    Expect.equal [ Notices.Unchanged, Notices.Ask { id = 2, state = "error" }, Notices.Unchanged ]
+                        [ (Notices.noticed here [ { id = 1, state = "done" } ] Notices.init).attention
+                        , (Notices.noticed here [ { id = 1, state = "done" }, { id = 2, state = "error" } ] Notices.init).attention
+                        , (Notices.noticed away [ { id = 2, state = "working" } ] Notices.init).attention
+                        ]
+          }
+        , { name = "notifications: none came; off, all taken; the newest shown and the older dropped; within 3 s all dropped; after, shown"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ Notices.NoneCame, Notices.Off 2, Notices.Show { newest = two, dropped = 1 }, Notices.TooSoon 1, Notices.Show { newest = one, dropped = 0 } ]
+                        [ (Notices.shown { on = True, now = 1000 } [] Notices.init).showing
+                        , (Notices.shown { on = False, now = 1000 } [ one, two ] Notices.init).showing
+                        , first.showing
+                        , (Notices.shown { on = True, now = 3999 } [ one ] first.state).showing
+                        , (Notices.shown { on = True, now = 4000 } [ one ] first.state).showing
+                        ]
+          }
+        , { name = "a notification shown just before the clock starts over holds the next 3 s across it"
+          , test =
+                \_ ->
+                    Expect.equal [ Notices.TooSoon 1, Notices.Show { newest = one, dropped = 0 } ]
+                        [ (Notices.shown { on = True, now = 1000 } [ one ] wrapped.state).showing
+                        , (Notices.shown { on = True, now = 2000 } [ one ] wrapped.state).showing
+                        ]
+          }
+        , { name = "a state's mark before a title, and the key sounds: Enter's, another key's, none for a release, a key that sends nothing or sounds off"
+          , test =
+                \_ ->
+                    Expect.equal { marks = [ "◔ ", "◉ ", "✓ ", "✗ ", "" ], sounds = [ Just 1, Just 0, Nothing, Nothing, Nothing ] }
+                        { marks = Array.map Notices.statusMark [ "working", "blocked", "done", "error", "idle" ]
+                        , sounds =
+                            [ Notices.keySound True { action = 1, sym = 0xFF0D } True
+                            , Notices.keySound True { action = 1, sym = 0x61 } True
+                            , Notices.keySound True { action = 0, sym = 0x61 } True
+                            , Notices.keySound True { action = 1, sym = 0xFFE1 } False
+                            , Notices.keySound False { action = 1, sym = 0x61 } True
+                            ]
+                        }
           }
         ]
 

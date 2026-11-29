@@ -1228,3 +1228,32 @@ it: the unit gate 21 of 21, checks 0 new and 0 gone; `hosts` 13 of 13
 `settings` 20 of 20 (`puritty settings`), `reopenfail`, and
 `bench/tabs/restore.py` (saved windows, `puritty restore` with none
 waiting).
+
+## TB37 · The bell, the tabs' states and the desktop notifications are a module, `Notices`, with its own part of the model (2026-11-29)
+
+The first of TB36's sub-records. `Model`'s `bellsHeard`, `statusSeen`,
+`attentionAsked` and `noticeAt` are `notices : Notices.State`, 72 fields
+from 75. `app/src/Notices.geng` decides and `Main` does:
+
+- `bells` takes every terminal's total of bells this turn, which `Main`
+  adds up over the tabs and their tmux panes, and says whether the bell
+  rings; `closed` and `reopened` take a tab's bells out of what was heard
+  and put them back (MB14, TB17).
+- `noticed` takes each tab's OSC 7501 state, with whether the window has
+  the focus and which tab is shown, and answers `Ask` the first tab come
+  to wait, finish or fail, `Release` or `Unchanged`; `Main` asks the
+  window for attention, rings, and logs.
+- `shown` takes the notifications `Main` took from the terminals, and
+  answers `NoneCame`, `Off`, `Show` the newest with how many older are
+  dropped, or `TooSoon`, 3 s after the last, across the clock's start
+  over (MA13).
+- `statusMark` and `keySound`, the key's sound as a number or none.
+
+`Main` replaces the sub-record whole (`{ m | notices = looked.state }`)
+and changes none of its fields itself. Seven app tests, 727. **Checked
+against the binary before**: a scratch script on Xvfb has a hidden tab
+send two notifications at once, a third 1 s later, OSC 7501 `blocked`
+twice, a fourth notification after 3 s, `done` and two bells; the
+diagnostic log's `notice`, `status` and `bell` lines are the same, line
+for line, from the binary built before this change and after it, and the
+same over two runs of each.
