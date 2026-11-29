@@ -38,9 +38,17 @@ def fills(rows):
     if not rows:
         return "no picture"
     px = lambda row, x: tuple(row[x * 3:x * 3 + 3])
+    # the bar is found by the window's middle column: it is inset from
+    # the window's edges, the bottom's too, whose margin is the
+    # terminal's background
+    mid = len(rows[0]) // 6
     top = len(rows)
-    while top > 0 and px(rows[top - 1], 0) == BAR:
+    while top > 0 and px(rows[top - 1], mid) != BAR:
         top -= 1
+    while top > 0 and px(rows[top - 1], mid) == BAR:
+        top -= 1
+    if top + 4 >= len(rows):
+        return "no bar"
     row = rows[top + 4]
     runs = []
     for x in range(len(row) // 3):
@@ -49,7 +57,9 @@ def fills(rows):
             runs[-1][1] += 1
         else:
             runs.append([c, 1])
-    return " ".join(f"#{bytes(c).hex()}x{n}" for c, n in runs if n >= 6 and c != BAR)
+    # the margins, at the row's two ends, are not the bar's
+    inner = runs[1:-1] if len(runs) > 2 else runs
+    return " ".join(f"#{bytes(c).hex()}x{n}" for c, n in inner if n >= 6 and c != BAR)
 
 
 def config(port, keys, tab):
@@ -122,15 +132,18 @@ def main():
         time.sleep(3.0)
         snap("01-two-prod-tabs", "two tabs of prod, red, the second shown")
         # the menu by the right button on the first tab, its "Tab color…"
-        # (the fifth item), and 4 in the box: green
+        # (the sixth item, after "New tab" and "New local window"), and 4
+        # in the box: green
         geometry = subprocess.run([xdo, "getwindowgeometry", win[0]], env=env, capture_output=True, text=True).stdout
         size = geometry.split("Geometry: ")[1].split()[0].split("x")
         pos = geometry.split("Position: ")[1].split()[0].split(",")
-        xd("mousemove", str(int(pos[0]) + 12), str(int(pos[1]) + int(size[1]) - 6))
+        # the first tab's middle: the bar is inset from the window's
+        # edges, so its last rows and first columns are margin
+        xd("mousemove", str(int(pos[0]) + 30), str(int(pos[1]) + int(size[1]) - 12))
         xd("click", "3")
         time.sleep(0.6)
         snap("02-menu", "the menu over the first tab")
-        for _ in range(4):
+        for _ in range(5):
             xd("key", "Down")
         xd("key", "Return")
         time.sleep(0.6)
