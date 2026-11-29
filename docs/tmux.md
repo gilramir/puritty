@@ -5332,3 +5332,49 @@ every step on each.
 
 The rest of TB18, one key function shared by the three modes, is part of
 TmuxMode's split (TA21, TB19).
+
+## TM154 · The modes stack as tmux stacks a pane's, and a question's purpose and a drag's kind are types (2026-11-29)
+
+The code review's TB17. The tree, a list and customize-mode were three
+`Maybe`s, and each of seven places that sends a key or a click to a mode
+took them in a fixed order, the tree first. Drawing took the reverse: all
+three were drawn, customize-mode last. So with `choose-tree \; choose-buffer`
+on one key (or customize-mode opened from the menu over the tree), the
+list was drawn over the tree while Enter chose in the tree.
+
+tmux keeps a pane's modes as a stack (`window_pane_set_mode`, 2.9 to 3.8):
+a mode opened goes on top; one already under another comes up as it was;
+one already on top is left alone, its new arguments too; leaving the top
+one shows the one under it. Before 2.9 (2.7's and 2.8's) a pane holds one
+mode, and opening another while it is open does nothing. `choose-tree`
+and the others only call it (3.8's `cmd-choose-tree.c`), so a mode refused
+is a command that did nothing, and the rest of the line runs.
+
+`State.modeOrder` holds the kinds opened (`ModeKind`), the latest first;
+`shownMode` is the first kind in it whose mode is open, as `Shown`
+(`ShownTree`, `ShownList`, `ShownCustomize`, `NoMode`), which the seven
+places match on. Closing a mode needs no change to the order, since a
+kind counts only while its field is open. A mode is drawn when it is the
+latest open on its pane (`onTop`). The three openers ask `modeOpening`,
+which answers `Fresh`, `Raised` or `Refused` by the version and the modes
+open on the pane; choose-buffer's and choose-client's lists are two modes
+in tmux, and puritty keeps one list, so the other kind replaces it, as
+before. Not done: tmux's stack is per pane, and puritty keeps one mode of
+each kind for the window, so a tree opened on a second pane replaces the
+first's; and copy-mode and the clock, which tmux stacks with these, are
+outside this order.
+
+The rest of TB17: a mode's question was a number, `purpose`, from 0 to
+24, compared in four places, an unknown one falling through to the tree's
+filter. It is `TmuxPrompt.Purpose`: `Plain`, or `Tree`, `List` or
+`Customize` with each mode's own questions (`TreeAsk`, `ListAsk`,
+`CustomizeAsk`), and the answer is a `when`. A drag's kind was 0 to 7; it
+is `DragKind` (`MoveBox`, `BoxBottomRight`, `TiledRight`, `TiledBelow`,
+`BoxRight`, `BoxBottom`, `BoxLeft`, `BoxBottomLeft`), and the drag's
+commands and its pointer shape are `when`s over it.
+
+One test on each of the six versions (805): a key bound to
+`choose-tree \; choose-buffer`, then Enter, pastes from 2.9's on and
+the next Enter chooses in the tree; on 2.7 the first Enter is the tree's.
+With the fixed order put back it fails on 3.8. puppet.py against real
+tmux: 48 of 48 steps on each of its six versions.

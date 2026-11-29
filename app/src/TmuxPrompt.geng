@@ -1,4 +1,4 @@
-module TmuxPrompt exposing (Asking, askedInPane, caretWord, completed, completionMatches, editLine, incrementally, insert, isIncremental, noTime, oldBackward, oldForward, opening, stepTo, targetCompleted, targetWord, viBackward, viEnd, viForward, wordReplaced)
+module TmuxPrompt exposing (Asking, CustomizeAsk(..), ListAsk(..), Purpose(..), TreeAsk(..), askedInPane, caretWord, completed, completionMatches, editLine, incrementally, insert, isIncremental, noTime, oldBackward, oldForward, opening, stepTo, targetCompleted, targetWord, viBackward, viEnd, viForward, wordReplaced)
 
 {-| A prompt of tmux's that puritty asks (TM25): the question and what is
 typed, the line edited as tmux's emacs and vi keys edit it, the word
@@ -28,7 +28,7 @@ type alias Asking =
     , caret : Int
     , edited : Bool
     , recall : String
-    , purpose : Int
+    , purpose : Purpose
     -- what C-w last cut, which C-y puts back from 3.0 (TM80)
     , cut : String
     -- the names Tab matched and could not choose between, shown after
@@ -46,7 +46,7 @@ opening : Syntax.Ask -> String -> { asking : Asking, expand : Array { command : 
 opening question after =
     let
         start =
-            { ask = question, after = after, step = 0, answers = [], label = "", chars = [], caret = 0, edited = False, recall = "", purpose = 0, cut = "", matches = [], commandMode = False }
+            { ask = question, after = after, step = 0, answers = [], label = "", chars = [], caret = 0, edited = False, recall = "", purpose = Plain, cut = "", matches = [], commandMode = False }
 
         opened =
             stepTo 0 [] start
@@ -795,3 +795,39 @@ window `%`), so each `%` is written `%%`, which strftime gives back. -}
 noTime : String -> String
 noTime text =
     String.replace "%" "%%" text
+
+
+{-| What a question is for: a prompt of tmux's own (`Plain`), or a mode's
+own question, whose answer the mode takes (the code review's TB17, where
+it was a number compared in four places, and an unknown one filtered the
+tree). -}
+type Purpose
+    = Plain
+    | Tree TreeAsk
+    | List ListAsk
+    | Customize CustomizeAsk
+
+
+{-| The tree's questions (TM45, TM46): a search, a filter, the chosen
+row's kill, the tagged rows' kill, and a command for each. -}
+type TreeAsk
+    = TreeSearch
+    | TreeFilter
+    | TreeKill
+    | TreeKillTagged
+    | TreeCommand
+
+
+{-| A list's questions (TM55): a search and a filter. -}
+type ListAsk
+    = ListSearch
+    | ListFilter
+
+
+{-| customize-mode's questions (TM62): a value, a yes or no, a search and
+a filter. -}
+type CustomizeAsk
+    = CustomizeValue
+    | CustomizeYesNo
+    | CustomizeSearch
+    | CustomizeFilter

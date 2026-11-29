@@ -276,6 +276,10 @@ type alias State =
     -- puritty shows for `choose-tree`
     , paneModes : Dict Int String
     , dayAt : Maybe { clock : Int, ms : Int }
+    -- the modes open, the latest first, as tmux stacks a pane's (TM154);
+    -- a kind is shown while its field is open, so closing one needs no
+    -- change here
+    , modeOrder : Array ModeKind
     , tree : Maybe Tree
     -- choose-buffer's or choose-client's list, drawn by puritty (TM55)
     , listing : Maybe Listing
@@ -498,15 +502,124 @@ type alias Sel =
     }
 
 
+{-| The modes puritty draws, which tmux stacks on a pane (TM154). -}
+type ModeKind
+    = TreeMode
+    | ListMode
+    | CustomizeMode
+
+
+{-| The mode that takes the keys: the latest opened that is still open
+(the code review's TB17, where the tree took them over a list or
+customize-mode opened after it). -}
+type Shown
+    = ShownTree Tree
+    | ShownList Listing
+    | ShownCustomize Customizing
+    | NoMode
+
+
+{-| The kinds in the order they were opened, the latest first; the fixed
+order after them reaches a mode opened before the order was kept. -}
+modeKinds : State -> Array ModeKind
+modeKinds s =
+    s.modeOrder ++ [ TreeMode, ListMode, CustomizeMode ]
+
+
+{-| A kind open, and on which pane. -}
+modePane : State -> ModeKind -> Maybe Int
+modePane s kind =
+    when kind is
+        TreeMode ->
+            Maybe.map .pane s.tree
+
+        ListMode ->
+            Maybe.map .pane s.listing
+
+        CustomizeMode ->
+            Maybe.map .pane s.customizing
+
+
+{-| The mode the keys go to. -}
+shownMode : State -> Shown
+shownMode s =
+    let
+        open kind =
+            when kind is
+                TreeMode ->
+                    Maybe.map ShownTree s.tree
+
+                ListMode ->
+                    Maybe.map ShownList s.listing
+
+                CustomizeMode ->
+                    Maybe.map ShownCustomize s.customizing
+    in
+    when Array.first (Array.mapAndKeepJust open (modeKinds s)) is
+        Just m ->
+            m
+
+        Nothing ->
+            meant Reason.NotOpen NoMode
+
+
+{-| Whether a kind open on `pane` is the latest there, which is what tmux
+shows of the pane. -}
+onTop : State -> ModeKind -> Int -> Bool
+onTop s kind pane =
+    Array.findFirst (\k -> modePane s k == Just pane) (modeKinds s)
+        |> Maybe.map (\f -> f.value == kind)
+        |> Maybe.withDefault (meant Reason.NotOpen False)
+
+
+{-| What opening a mode does (`window_pane_set_mode`): before 2.9, nothing
+while the pane has one; from 2.9, nothing when it is the pane's latest,
+and when it is under another, it comes up as it was. `same` is whether
+the open one of the kind is the one asked for (a list of the other kind is
+a different mode, and replaces the one list kept). -}
+type Opening
+    = Fresh
+    | Raised
+    | Refused
+
+
+modeOpening : State -> Int -> ModeKind -> Bool -> Opening
+modeOpening s pane kind same =
+    let
+        here =
+            Array.keepIf (\k -> modePane s k == Just pane) (modeKinds s)
+    in
+    when Array.first here is
+        Nothing ->
+            meant Reason.NotOpen Fresh
+
+        Just top ->
+            if s.version /= 0 && s.version < 29 then
+                Refused
+
+            else if top == kind && same then
+                Refused
+
+            else if Array.member kind here && same then
+                Raised
+
+            else
+                Fresh
+
+
+{-| A kind made the latest. -}
+raised : ModeKind -> Array ModeKind -> Array ModeKind
+raised kind order =
+    Array.pushFirst kind (Array.keepIf (\k -> k /= kind) order)
+
+
 {-| A drag of a floating pane's box, or of the line beside or below a
 tiled pane (TM20): from where, the pane as it was, and what was last sent,
-so that a motion within a cell sends nothing. `kind`: 0 the box moved (its
-top edge), 1 the box's bottom right corner, 2 the line right of a tiled
-pane, 3 the line below it, and the box's other edges (TM38): 4 the right,
-5 the bottom, 6 the left, 7 the bottom left corner. -}
+so that a motion within a cell sends nothing, and what is dragged
+(`DragKind`). -}
 type alias Drag =
     { pane : Int
-    , kind : Int
+    , kind : DragKind
     , col : Int
     , row : Int
     , x : Int
@@ -615,6 +728,7 @@ idle _ =
     , copyAsked = Dict.empty
     , paneModes = Dict.empty
     , dayAt = Nothing
+    , modeOrder = []
     , tree = Nothing
     , listing = Nothing
     , commandNames = []
@@ -4404,14 +4518,14 @@ paint s0 =
                 -- customize-mode) on the mode's last row, or its first with
                 -- the status line at the top (`mode_tree_draw_prompt`, TM66)
                 modeOpen =
-                    when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-                        { tree = Just t, listing = _, customizing = _ } ->
+                    when shownMode s is
+                        ShownTree t ->
                             Just { zoom = t.zoom, pane = t.pane }
 
-                        { tree = Nothing, listing = Just l, customizing = _ } ->
+                        ShownList l ->
                             Just { zoom = l.zoom, pane = l.pane }
 
-                        { tree = Nothing, listing = Nothing, customizing = Just c } ->
+                        ShownCustomize c ->
                             Just { zoom = c.zoom, pane = c.pane }
 
                         _ ->
@@ -4560,7 +4674,9 @@ paint s0 =
                 treeDrawn =
                     when s.tree is
                         Just t ->
-                            if t.loaded < 3 then
+                            -- under another mode on its pane, as tmux shows
+                            -- a pane's latest (TM154)
+                            if t.loaded < 3 || not (onTop s TreeMode t.pane) then
                                 []
 
                             else
@@ -4582,7 +4698,7 @@ paint s0 =
                 listingDrawn =
                     when s.listing is
                         Just l ->
-                            if not l.loaded then
+                            if not l.loaded || not (onTop s ListMode l.pane) then
                                 []
 
                             else
@@ -4604,7 +4720,7 @@ paint s0 =
                 customizeDrawn =
                     when s.customizing is
                         Just c ->
-                            if c.loaded < c.asked && Array.isEmpty c.data.keys then
+                            if (c.loaded < c.asked && Array.isEmpty c.data.keys) || not (onTop s CustomizeMode c.pane) then
                                 []
 
                             else
@@ -5230,10 +5346,10 @@ promptKind s a =
     if not (Command.promptHistoryKept s.caps) then
         "all"
 
-    else if Array.member a.purpose [ 1, 2, 11, 12, 23, 24 ] then
+    else if Array.member a.purpose [ TmuxPrompt.Tree TmuxPrompt.TreeSearch, TmuxPrompt.Tree TmuxPrompt.TreeFilter, TmuxPrompt.List TmuxPrompt.ListSearch, TmuxPrompt.List TmuxPrompt.ListFilter, TmuxPrompt.Customize TmuxPrompt.CustomizeSearch, TmuxPrompt.Customize TmuxPrompt.CustomizeFilter ] then
         "search"
 
-    else if a.purpose /= 0 then
+    else if a.purpose /= TmuxPrompt.Plain then
         "command"
 
     else
@@ -5281,17 +5397,17 @@ typedHere k bytes ms s =
                 { state = { s | view = viewKey (Maybe.withDefault (meant Reason.NotKnown "") (lookupName k)) k v, clock = ms }, commands = [] }
 
             { asking = Nothing, menu = Nothing, numbers = Nothing, view = Nothing } ->
-                when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-                    { tree = Just t, listing = _, customizing = _ } ->
+                when shownMode s is
+                    ShownTree t ->
                         previewAfter (treeKey k t { s | clock = ms })
 
-                    { tree = Nothing, listing = Just l, customizing = _ } ->
+                    ShownList l ->
                         listPreviewAfter (listKey k l { s | clock = ms })
 
-                    { tree = Nothing, listing = Nothing, customizing = Just c } ->
+                    ShownCustomize c ->
                         customizeKey k c { s | clock = ms }
 
-                    { tree = Nothing, listing = Nothing, customizing = Nothing } ->
+                    NoMode ->
                         keyByTable k bytes ms { s | clock = ms }
 
 
@@ -6347,70 +6463,71 @@ answer given a s =
             else
                 Dict.set kind (Array.pushLast given own) s.history
     in
-    if a.purpose >= 21 then
-        -- customize-mode's own question (TM62); a yes or no is not kept
-        customizeAnswered a.purpose
-            given
-            { s
-                | asking = Nothing
-                , history =
-                    if a.purpose == 22 then
-                        s.history
+    when a.purpose is
+        TmuxPrompt.Customize asked ->
+            -- customize-mode's own question (TM62); a yes or no is not kept
+            customizeAnswered asked
+                given
+                { s
+                    | asking = Nothing
+                    , history =
+                        if asked == TmuxPrompt.CustomizeYesNo then
+                            s.history
+
+                        else
+                            history
+                }
+
+        TmuxPrompt.List asked ->
+            -- a list's own question (TM55)
+            listAnswered asked given { s | asking = Nothing, history = history }
+
+        TmuxPrompt.Tree asked ->
+            -- the tree's own question (TM45); a kill's y is not kept for Up
+            treeAnswered asked
+                given
+                { s
+                    | asking = Nothing
+                    , history =
+                        if asked == TmuxPrompt.TreeKill || asked == TmuxPrompt.TreeKillTagged then
+                            s.history
+
+                        else
+                            history
+                }
+
+        TmuxPrompt.Plain ->
+            when a.ask is
+                Syntax.Prompt p ->
+                    if a.step + 1 < Array.length p.prompts then
+                        let
+                            next =
+                                stepTo (a.step + 1) answers a
+                        in
+                        sendAsking next.expand { s | asking = Just next.asking, history = history }
 
                     else
-                        history
-            }
+                        let
+                            line =
+                                when p.template is
+                                    Just t ->
+                                        Syntax.fill t answers
 
-    else if a.purpose >= 11 then
-        -- a list's own question (TM55)
-        listAnswered a.purpose given { s | asking = Nothing, history = history }
+                                    Nothing ->
+                                        meant Reason.NotSet given
+                        in
+                        closePrompt
+                            (if String.trim line == "" then
+                                []
 
-    else if a.purpose /= 0 then
-        -- the tree's own question (TM45); a kill's y is not kept for Up
-        treeAnswered a.purpose
-            given
-            { s
-                | asking = Nothing
-                , history =
-                    if a.purpose == 3 || a.purpose == 4 then
-                        s.history
+                             else
+                                [ line ]
+                            )
+                            a
+                            { s | history = history }
 
-                    else
-                        history
-            }
-
-    else
-        when a.ask is
-            Syntax.Prompt p ->
-                if a.step + 1 < Array.length p.prompts then
-                    let
-                        next =
-                            stepTo (a.step + 1) answers a
-                    in
-                    sendAsking next.expand { s | asking = Just next.asking, history = history }
-
-                else
-                    let
-                        line =
-                            when p.template is
-                                Just t ->
-                                    Syntax.fill t answers
-
-                                Nothing ->
-                                    meant Reason.NotSet given
-                    in
-                    closePrompt
-                        (if String.trim line == "" then
-                            []
-
-                         else
-                            [ line ]
-                        )
-                        a
-                        { s | history = history }
-
-            Syntax.Confirm _ ->
-                closePrompt [] a s
+                Syntax.Confirm _ ->
+                    closePrompt [] a s
 
 
 {-| The prompt closed: `run`, then the commands after it, each said at the
@@ -7052,10 +7169,10 @@ pointerHere how p s0 =
                                     { pane = q.id
                                     , kind =
                                         if q.x + q.w == col then
-                                            2
+                                            TiledRight
 
                                         else
-                                            3
+                                            TiledBelow
                                     , col = col
                                     , row = row
                                     , x = q.x
@@ -7280,14 +7397,14 @@ modeClick : Window.PointerEvent -> Int -> Int -> Int -> Int -> Int -> Array Layo
 modeClick p ms col row cols rows places s =
     let
         open =
-            when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-                { tree = Just t, listing = _, customizing = _ } ->
+            when shownMode s is
+                ShownTree t ->
                     Just { zoom = t.zoom, pane = t.pane }
 
-                { tree = Nothing, listing = Just l, customizing = _ } ->
+                ShownList l ->
                     Just { zoom = l.zoom, pane = l.pane }
 
-                { tree = Nothing, listing = Nothing, customizing = Just c } ->
+                ShownCustomize c ->
                     Just { zoom = c.zoom, pane = c.pane }
 
                 _ ->
@@ -7370,8 +7487,8 @@ modeClick p ms col row cols rows places s =
                     Just (OnWheel (p.button == 4))
 
                 else
-                    when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-                        { tree = Just t, listing = _, customizing = _ } ->
+                    when shownMode s is
+                        ShownTree t ->
                             let
                                 f =
                                     treeFrame s.lookTmux place t
@@ -7411,7 +7528,7 @@ modeClick p ms col row cols rows places s =
                             -- off the list: the preview, or nothing
                             Just (Maybe.withDefault (meant Reason.OutOfRange inPreview) (onList f.list f.top f.shown (Array.length (treeRows t))))
 
-                        { tree = Nothing, listing = Just l, customizing = _ } ->
+                        ShownList l ->
                             let
                                 count =
                                     Array.length (listRows l)
@@ -7430,7 +7547,7 @@ modeClick p ms col row cols rows places s =
                             -- opens the outside menu for the right button
                             Just (Maybe.withDefault (meant Reason.OutOfRange (offList p.button)) (onList place top height count))
 
-                        { tree = Nothing, listing = Nothing, customizing = Just c } ->
+                        ShownCustomize c ->
                             let
                                 a =
                                     if s.lookTmux then
@@ -7567,14 +7684,14 @@ modeMenuOpen outside col row r =
             r.state
 
         found =
-            when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-                { tree = Just t, listing = _, customizing = _ } ->
+            when shownMode s is
+                ShownTree t ->
                     Just { kind = "tree", pane = t.pane, name = Array.get t.selected (treeRows t) |> Maybe.map .name |> Maybe.withDefault (meant Reason.OutOfRange "") }
 
-                { tree = Nothing, listing = Just l, customizing = _ } ->
+                ShownList l ->
                     Just { kind = l.kind, pane = l.pane, name = Array.get l.selected (listRows l) |> Maybe.map .name |> Maybe.withDefault (meant Reason.OutOfRange "") }
 
-                { tree = Nothing, listing = Nothing, customizing = Just c } ->
+                ShownCustomize c ->
                     Just { kind = "customize", pane = c.pane, name = Array.get c.at (customizeShown c).shown |> Maybe.map (\l -> l.entry.name) |> Maybe.withDefault (meant Reason.OutOfRange "") }
 
                 _ ->
@@ -7729,14 +7846,14 @@ keyNamed name =
 again, as the keys that move it do. -}
 modeRowChosen : Int -> (taken s : State) -> { state : State, commands : Array String }
 modeRowChosen i s =
-    when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-        { tree = Just t, listing = _, customizing = _ } ->
+    when shownMode s is
+        ShownTree t ->
             previewAfter { state = { s | tree = Just { t | selected = clamp 0 (max 0 (Array.length (treeRows t) - 1)) i } }, commands = [] }
 
-        { tree = Nothing, listing = Just l, customizing = _ } ->
+        ShownList l ->
             listPreviewAfter { state = { s | listing = Just { l | selected = clamp 0 (max 0 (Array.length (listRows l) - 1)) i } }, commands = [] }
 
-        { tree = Nothing, listing = Nothing, customizing = Just c } ->
+        ShownCustomize c ->
             customizeDetailAsk { s | customizing = Just (customizeAt (customizeHeight s c) i c.view.offset c) }
 
         _ ->
@@ -7746,14 +7863,14 @@ modeRowChosen i s =
 {-| A key given to the mode open, as typed (`keyed`'s modes). -}
 modeKeyed : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken s : State) -> { state : State, commands : Array String }
 modeKeyed k s =
-    when { tree = s.tree, listing = s.listing, customizing = s.customizing } is
-        { tree = Just t, listing = _, customizing = _ } ->
+    when shownMode s is
+        ShownTree t ->
             previewAfter (treeKey k t s)
 
-        { tree = Nothing, listing = Just l, customizing = _ } ->
+        ShownList l ->
             listPreviewAfter (listKey k l s)
 
-        { tree = Nothing, listing = Nothing, customizing = Just c } ->
+        ShownCustomize c ->
             customizeKey k c s
 
         _ ->
@@ -7784,11 +7901,25 @@ textKey text =
     { action = 0, keycode = 0, mods = 0, consumed = 0, unshifted = 0, sym = 0, text = Bytes.fromString text }
 
 
+{-| What a drag takes hold of (TM20, TM38): a floating pane's box by its
+top edge, its corners too, which moves it; the box's bottom right corner,
+right edge, bottom, left edge or bottom left corner, which resize it from
+there; or the line right of a tiled pane or below it. (The code review's
+TB17: these were the numbers 0 to 7.) -}
+type DragKind
+    = MoveBox
+    | BoxBottomRight
+    | TiledRight
+    | TiledBelow
+    | BoxRight
+    | BoxBottom
+    | BoxLeft
+    | BoxBottomLeft
+
+
 {-| Which edge of a floating pane's box a cell on it is, as a drag's
-`kind`: the top edge, its corners too, moves the box (0); the bottom right
-corner (1), the right edge (4), the bottom (5), the left (6) and the
-bottom left corner (7) resize it from there. -}
-boxEdge : Layout.Pane -> Int -> Int -> Int
+`kind`. -}
+boxEdge : Layout.Pane -> Int -> Int -> DragKind
 boxEdge q col row =
     let
         bottom =
@@ -7801,45 +7932,51 @@ boxEdge q col row =
             col == q.x + q.w
     in
     if row == q.y - 1 then
-        0
+        MoveBox
 
     else if bottom && right then
-        1
+        BoxBottomRight
 
     else if bottom && left then
-        7
+        BoxBottomLeft
 
     else if bottom then
-        5
+        BoxBottom
 
     else if right then
-        4
+        BoxRight
 
     else
-        6
+        BoxLeft
 
 
 {-| The pointer's shape for a drag's kind: a move, a width (the line right
 of a pane, a box's left or right edge), a height, or both. -}
-dragShape : Int -> Window.Pointer
+dragShape : DragKind -> Window.Pointer
 dragShape kind =
     when kind is
-        0 ->
+        MoveBox ->
             Window.MovePointer
 
-        1 ->
+        BoxBottomRight ->
             Window.ResizeDownRightPointer
 
-        7 ->
+        BoxBottomLeft ->
             Window.ResizeDownLeftPointer
 
-        3 ->
+        TiledBelow ->
             Window.ResizeHeightPointer
 
-        5 ->
+        BoxBottom ->
             Window.ResizeHeightPointer
 
-        _ ->
+        TiledRight ->
+            Window.ResizeWidthPointer
+
+        BoxRight ->
+            Window.ResizeWidthPointer
+
+        BoxLeft ->
             Window.ResizeWidthPointer
 
 
@@ -7889,10 +8026,10 @@ pointerShape select p s =
                         |> Maybe.map
                             (\found ->
                                 if found.value.x + found.value.w == col then
-                                    2
+                                    TiledRight
 
                                 else
-                                    3
+                                    TiledBelow
                             )
             in
             Just
@@ -8909,23 +9046,31 @@ runLine ctx line s =
                                     listPreviewAfter (openListing ctx l s)
 
                                 { tree = Just t, list = _, popup = _, custom = _ } ->
-                                    let
-                                        opened =
-                                            sendAsking
-                                                (treeQueries s.version
-                                                    ++ (if t.filter == "" then
-                                                            []
+                                    when modeOpening s ctx.pane TreeMode True is
+                                        Fresh ->
+                                            let
+                                                opened =
+                                                    sendAsking
+                                                        (treeQueries s.version
+                                                            ++ (if t.filter == "" then
+                                                                    []
 
-                                                        else
-                                                            [ filterQuery t.filter ]
-                                                       )
-                                                )
-                                                { s | said = "", tree = Just { sessions = [], windows = [], panes = [], loaded = 0, open = Dict.empty, openWindows = Dict.empty, selected = 0, start = t.start, filter = t.filter, passing = Nothing, noMatches = False, search = "", previewMode = 1, info = False, sort = 0, reversed = False, tagged = [], reload = Nothing, template = t.template, pane = ctx.pane, zoom = t.zoom, preview = noPreview } }
+                                                                else
+                                                                    [ filterQuery t.filter ]
+                                                               )
+                                                        )
+                                                        { s | said = "", modeOrder = raised TreeMode s.modeOrder, tree = Just { sessions = [], windows = [], panes = [], loaded = 0, open = Dict.empty, openWindows = Dict.empty, selected = 0, start = t.start, filter = t.filter, passing = Nothing, noMatches = False, search = "", previewMode = 1, info = False, sort = 0, reversed = False, tagged = [], reload = Nothing, template = t.template, pane = ctx.pane, zoom = t.zoom, preview = noPreview } }
 
-                                        ran =
-                                            runLine ctx t.after opened.state
-                                    in
-                                    { state = ran.state, commands = opened.commands ++ ran.commands }
+                                                ran =
+                                                    runLine ctx t.after opened.state
+                                            in
+                                            { state = ran.state, commands = opened.commands ++ ran.commands }
+
+                                        Raised ->
+                                            runLine ctx t.after { s | said = "", modeOrder = raised TreeMode s.modeOrder }
+
+                                        Refused ->
+                                            runLine ctx t.after s
 
                                 { tree = Nothing, list = Nothing, popup = Nothing, custom = Nothing } ->
                                     plainLines ctx fixed s
@@ -9710,6 +9855,26 @@ openPopup ctx pop s =
 openListing : Context -> { kind : String, filter : String, zoom : Bool, template : String, after : String } -> (taken s : State) -> { state : State, commands : Array String }
 openListing ctx l s =
     let
+        -- the same list, choose-buffer's or choose-client's; the other
+        -- replaces it, since one is kept
+        same =
+            Maybe.map .kind s.listing == Just l.kind
+    in
+    when modeOpening s ctx.pane ListMode same is
+        Fresh ->
+            freshListing ctx l { s | modeOrder = raised ListMode s.modeOrder }
+
+        Raised ->
+            runLine ctx l.after { s | said = "", modeOrder = raised ListMode s.modeOrder }
+
+        Refused ->
+            runLine ctx l.after s
+
+
+{-| A list opened afresh. -}
+freshListing : Context -> { kind : String, filter : String, zoom : Bool, template : String, after : String } -> (taken s : State) -> { state : State, commands : Array String }
+freshListing ctx l s =
+    let
         opened =
             sendAsking
                 ([ listQuery s.version l.kind ]
@@ -10061,7 +10226,7 @@ listKey k l s =
         }
 
     else if name == "/" || name == "?" || name == "C-s" then
-        { state = { s | asking = Just (treePrompt s.version 11 "(search) " "") }, commands = [] }
+        { state = { s | asking = Just (prompted s.version (TmuxPrompt.List TmuxPrompt.ListSearch) "(search) " "") }, commands = [] }
 
     else if name == "n" then
         searchOrAsk True l s
@@ -10070,7 +10235,7 @@ listKey k l s =
         searchOrAsk False l s
 
     else if name == "f" then
-        { state = { s | asking = Just (treePrompt s.version 12 "(filter) " l.filter) }, commands = [] }
+        { state = { s | asking = Just (prompted s.version (TmuxPrompt.List TmuxPrompt.ListFilter) "(filter) " l.filter) }, commands = [] }
 
     else if name == "Enter" || name == "KPEnter" || name == "C-m" || (buffer && name == "p") then
         when at is
@@ -10229,12 +10394,12 @@ searchOrAsk forward l s =
             sendAsking (Array.map (\name -> { command = Command.showBuffer name, expect = ForListContent name }) missing) { s | listing = Just l }
 
 
-{-| The list's own questions answered: a search (11) or a filter (12). -}
-listAnswered : Int -> String -> (taken s : State) -> { state : State, commands : Array String }
+{-| The list's own questions answered: a search or a filter. -}
+listAnswered : TmuxPrompt.ListAsk -> String -> (taken s : State) -> { state : State, commands : Array String }
 listAnswered purpose given s =
     when s.listing is
         Just l ->
-            if purpose == 11 then
+            if purpose == TmuxPrompt.ListSearch then
                 searchOrAsk True { l | search = given } s
 
             else if given == "" then
@@ -10442,6 +10607,20 @@ type alias Customizing =
 puritty's menu: everything asked of tmux, then the commands after it. -}
 openCustomize : Context -> { filter : String, zoom : Bool, noPreview : Bool, yes : Bool, after : String } -> (taken s : State) -> { state : State, commands : Array String }
 openCustomize ctx o s =
+    when modeOpening s ctx.pane CustomizeMode True is
+        Fresh ->
+            freshCustomize ctx o { s | modeOrder = raised CustomizeMode s.modeOrder }
+
+        Raised ->
+            runLine ctx o.after { s | said = "", modeOrder = raised CustomizeMode s.modeOrder }
+
+        Refused ->
+            runLine ctx o.after s
+
+
+{-| customize-mode opened afresh. -}
+freshCustomize : Context -> { filter : String, zoom : Bool, noPreview : Bool, yes : Bool, after : String } -> (taken s : State) -> { state : State, commands : Array String }
+freshCustomize ctx o s =
     let
         start =
             Customize.startView
@@ -11255,13 +11434,13 @@ customizeKey k c s =
                         rebuilt (withView { v | open = Array.foldl (\e acc -> Dict.set e.id (name == "M-+") acc) v.open tops }) s
 
                     else if name == "/" || name == "?" || name == "C-s" then
-                        { state = { s | asking = Just (customizePrompt newer 23 "(search) " "" False) }, commands = [] }
+                        { state = { s | asking = Just (customizePrompt newer TmuxPrompt.CustomizeSearch "(search) " "" False) }, commands = [] }
 
                     else if name == "n" || name == "N" then
                         customizeSearch (name == "n") c s
 
                     else if name == "f" then
-                        { state = { s | asking = Just (customizePrompt newer 24 "(filter) " v.filter False) }, commands = [] }
+                        { state = { s | asking = Just (customizePrompt newer TmuxPrompt.CustomizeFilter "(filter) " v.filter False) }, commands = [] }
 
                     else if name == "c" then
                         rebuilt (withView { v | filter = "", passing = Nothing, noMatches = False }) s
@@ -11329,10 +11508,10 @@ customizeActWith name tagged c s =
                             Just
                                 (customizePrompt newer
                                     (if p.single then
-                                        22
+                                        TmuxPrompt.CustomizeYesNo
 
                                      else
-                                        21
+                                        TmuxPrompt.CustomizeValue
                                     )
                                     p.label
                                     p.first
@@ -11365,11 +11544,11 @@ customizeOutcome a c s =
 {-| A question of customize-mode's (TM62): asked in the pane's last row on
 3.8 (`mode_tree_set_prompt`), at the status line on 3.6; a yes-or-no one
 answered by a key. -}
-customizePrompt : Bool -> Int -> String -> String -> Bool -> Asking
+customizePrompt : Bool -> TmuxPrompt.CustomizeAsk -> String -> String -> Bool -> Asking
 customizePrompt inPane purpose label first single =
     let
         q =
-            treePrompt 0 purpose label first
+            prompted 0 (TmuxPrompt.Customize purpose) label first
     in
     { q
         | ask =
@@ -11390,9 +11569,9 @@ customizePrompt inPane purpose label first single =
     }
 
 
-{-| customize-mode's questions answered: a value (21), a yes or no (22),
-a search (23), a filter (24). -}
-customizeAnswered : Int -> String -> (taken s : State) -> { state : State, commands : Array String }
+{-| customize-mode's questions answered: a value, a yes or no, a search,
+a filter. -}
+customizeAnswered : TmuxPrompt.CustomizeAsk -> String -> (taken s : State) -> { state : State, commands : Array String }
 customizeAnswered purpose given s =
     when s.customizing is
         Just c ->
@@ -11400,11 +11579,11 @@ customizeAnswered purpose given s =
                 v =
                     c.view
             in
-            if purpose == 21 || purpose == 22 then
+            if purpose == TmuxPrompt.CustomizeValue || purpose == TmuxPrompt.CustomizeYesNo then
                 when c.prompt is
                     Just p ->
                         customizeOutcome
-                            (if purpose == 22 then
+                            (if purpose == TmuxPrompt.CustomizeYesNo then
                                 Customize.confirmed c.table c.data p given
 
                              else
@@ -11416,7 +11595,7 @@ customizeAnswered purpose given s =
                     Nothing ->
                         meant Reason.NotOpen { state = s, commands = [] }
 
-            else if purpose == 23 then
+            else if purpose == TmuxPrompt.CustomizeSearch then
                 if given == "" then
                     { state = { s | customizing = Just { c | view = { v | search = "" } } }, commands = [] }
 
@@ -11990,13 +12169,13 @@ filterTrue value =
     value /= "" && value /= "0"
 
 
-{-| The tree's own questions answered (TM45): a search (1) goes to the
-next row that matches; a filter (2) is asked of tmux. -}
-treeAnswered : Int -> String -> (taken s : State) -> { state : State, commands : Array String }
+{-| The tree's own questions answered (TM45): a search goes to the
+next row that matches; a filter is asked of tmux. -}
+treeAnswered : TmuxPrompt.TreeAsk -> String -> (taken s : State) -> { state : State, commands : Array String }
 treeAnswered purpose given s =
     when s.tree is
         Just t ->
-            if purpose == 3 then
+            if purpose == TmuxPrompt.TreeKill then
                 -- kill the chosen row, on `y` or `Y`
                 when Array.get t.selected (treeRows t) is
                     Just r ->
@@ -12009,7 +12188,7 @@ treeAnswered purpose given s =
                     Nothing ->
                         meant Reason.OutOfRange { state = s, commands = [] }
 
-            else if purpose == 4 then
+            else if purpose == TmuxPrompt.TreeKillTagged then
                 -- `y` or `Y`, as tmux's prompts read the answer's first
                 -- letter lowered (TB18)
                 if String.toLower given == "y" then
@@ -12018,7 +12197,7 @@ treeAnswered purpose given s =
                 else
                     { state = s, commands = [] }
 
-            else if purpose == 5 then
+            else if purpose == TmuxPrompt.TreeCommand then
                 -- the command for each tagged row, or the chosen one, `%%`
                 -- its target
                 let
@@ -12035,7 +12214,7 @@ treeAnswered purpose given s =
                 else
                     reloadTree (Array.map (\target -> Syntax.fill (Syntax.tokens given) [ target ]) targets) t s
 
-            else if purpose == 1 then
+            else if purpose == TmuxPrompt.TreeSearch then
                 { state = { s | tree = Just (searchTree s.version True { t | search = given }) }, commands = [] }
 
             else if given == "" then
@@ -12934,7 +13113,7 @@ treeKey k t s =
                         else
                             "Kill session " ++ r.name ++ "? "
                 in
-                { state = { s | asking = Just (treeQuestion s.version 3 question Syntax.Single) }, commands = [] }
+                { state = { s | asking = Just (treeQuestion s.version TmuxPrompt.TreeKill question Syntax.Single) }, commands = [] }
 
             Nothing ->
                 meant Reason.OutOfRange { state = s, commands = [] }
@@ -12944,7 +13123,7 @@ treeKey k t s =
             { state = s, commands = [] }
 
         else
-            { state = { s | asking = Just (treeQuestion s.version 4 ("Kill " ++ String.fromInt (Array.length t.tagged) ++ " tagged? ") Syntax.Single) }, commands = [] }
+            { state = { s | asking = Just (treeQuestion s.version TmuxPrompt.TreeKillTagged ("Kill " ++ String.fromInt (Array.length t.tagged) ++ " tagged? ") Syntax.Single) }, commands = [] }
 
     else if name == ":" then
         { state =
@@ -12952,7 +13131,7 @@ treeKey k t s =
                 | asking =
                     Just
                         (treeQuestion s.version
-                            5
+                            TmuxPrompt.TreeCommand
                             (if Array.isEmpty t.tagged then
                                 "(current) "
 
@@ -13100,7 +13279,7 @@ treeKey k t s =
         { state = { s | view = Just (viewOf (Array.map Bytes.fromString (treeHelp s.version))) }, commands = [] }
 
     else if name == "/" || name == "?" || name == "C-s" then
-        { state = { s | asking = Just (treePrompt s.version 1 "(search) " "") }, commands = [] }
+        { state = { s | asking = Just (treePrompt s.version TmuxPrompt.TreeSearch "(search) " "") }, commands = [] }
 
     else if name == "n" then
         { state = { s | tree = Just (searchTree s.version True t) }, commands = [] }
@@ -13109,7 +13288,7 @@ treeKey k t s =
         { state = { s | tree = Just (searchTree s.version False t) }, commands = [] }
 
     else if name == "f" then
-        { state = { s | asking = Just (treePrompt s.version 2 "(filter) " t.filter) }, commands = [] }
+        { state = { s | asking = Just (treePrompt s.version TmuxPrompt.TreeFilter "(filter) " t.filter) }, commands = [] }
 
     else if name == "Enter" || name == "KPEnter" || name == "C-m" then
         chooseRow at t s
@@ -13174,8 +13353,14 @@ treeHelp version =
 
 {-| A question of the tree's own, asked at the status line as tmux asks
 it (TM45): a search (1) or a filter (2), with its first text. -}
-treePrompt : Int -> Int -> String -> String -> Asking
-treePrompt version purpose label first =
+treePrompt : Int -> TmuxPrompt.TreeAsk -> String -> String -> Asking
+treePrompt version asked label first =
+    prompted version (TmuxPrompt.Tree asked) label first
+
+
+{-| A mode's question at its line, for any mode. -}
+prompted : Int -> TmuxPrompt.Purpose -> String -> String -> Asking
+prompted version purpose label first =
     { ask = Syntax.Prompt { prompts = [ label ], inputs = [ first ], entry = Syntax.Text, template = Nothing, incremental = False, inPane = modeAsksInPane version, kind = "" }
     , after = ""
     , step = 0
@@ -13192,10 +13377,10 @@ treePrompt version purpose label first =
     }
 
 
-{-| A question the tree asks (TM46): kill the row (3), kill the tagged
-rows (4), or a command for them (5); at the status line before 3.8, in the
+{-| A question the tree asks (TM46): kill the row, kill the tagged
+rows, or a command for them; at the status line before 3.8, in the
 mode on 3.8 (TM66). -}
-treeQuestion : Int -> Int -> String -> Syntax.Entry -> Asking
+treeQuestion : Int -> TmuxPrompt.TreeAsk -> String -> Syntax.Entry -> Asking
 treeQuestion version purpose label entry =
     let
         q =
@@ -15175,43 +15360,45 @@ dragged col row released d s =
 
         -- the commands of one line
         line =
-            if d.kind == 2 then
-                -- a tiled pane's width; tmux takes the room from its neighbor
-                [ Command.resizePane target (Just (max 1 (d.w + dx))) Nothing ]
+            when d.kind is
+                TiledRight ->
+                    -- a tiled pane's width; tmux takes the room from its
+                    -- neighbor
+                    [ Command.resizePane target (Just (max 1 (d.w + dx))) Nothing ]
 
-            else if d.kind == 3 then
-                [ Command.resizePane target Nothing (Just (max 1 (d.h + dy))) ]
+                TiledBelow ->
+                    [ Command.resizePane target Nothing (Just (max 1 (d.h + dy))) ]
 
-            else if d.kind == 0 then
-                -- `d.y` is where it is drawn, below the tab bar; tmux's rows
-                -- start under it
-                [ Command.movePane target (d.x - 1 + dx) (boxTop + dy) ]
+                MoveBox ->
+                    -- `d.y` is where it is drawn, below the tab bar; tmux's
+                    -- rows start under it
+                    [ Command.movePane target (d.x - 1 + dx) (boxTop + dy) ]
 
-            else if d.kind == 4 then
-                -- a floating pane's size, as resize-pane takes it, counts its
-                -- border's lines: `new-pane -x 30 -y 6` makes a 28 by 4 pane
-                [ Command.resizePane target (Just (max 4 (d.w + 2 + dx))) Nothing ]
+                BoxRight ->
+                    -- a floating pane's size, as resize-pane takes it,
+                    -- counts its border's lines: `new-pane -x 30 -y 6` makes
+                    -- a 28 by 4 pane
+                    [ Command.resizePane target (Just (max 4 (d.w + 2 + dx))) Nothing ]
 
-            else if d.kind == 5 then
-                [ Command.resizePane target Nothing (Just (max 3 (d.h + 2 + dy))) ]
+                BoxBottom ->
+                    [ Command.resizePane target Nothing (Just (max 3 (d.h + 2 + dy))) ]
 
-            else if d.kind == 6 || d.kind == 7 then
-                -- the left edge: the box's left moves with the pointer and
-                -- its right stays, so it moves and resizes together, on one
-                -- line, a reply each (TK10)
-                [ Command.movePane target (d.x - 1 + leftDx) boxTop
-                , Command.resizePane target
-                    (Just (d.w + 2 - leftDx))
-                    (if d.kind == 7 then
-                        Just (max 3 (d.h + 2 + dy))
+                BoxLeft ->
+                    leftEdge Nothing
 
-                     else
-                        Nothing
-                    )
-                ]
+                BoxBottomLeft ->
+                    leftEdge (Just (max 3 (d.h + 2 + dy)))
 
-            else
-                [ Command.resizePane target (Just (max 4 (d.w + 2 + dx))) (Just (max 3 (d.h + 2 + dy))) ]
+                BoxBottomRight ->
+                    [ Command.resizePane target (Just (max 4 (d.w + 2 + dx))) (Just (max 3 (d.h + 2 + dy))) ]
+
+        -- the left edge: the box's left moves with the pointer and its
+        -- right stays, so it moves and resizes together, on one line, a
+        -- reply each (TK10)
+        leftEdge height =
+            [ Command.movePane target (d.x - 1 + leftDx) boxTop
+            , Command.resizePane target (Just (d.w + 2 - leftDx)) height
+            ]
 
         boxTop =
             d.y

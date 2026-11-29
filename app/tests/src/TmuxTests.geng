@@ -1534,6 +1534,43 @@ onVersion version =
                     in
                     Expect.equal [ "paste-buffer -p -b 'buffer13'" ] pasted
           }
+        , { name = "a list opened over the tree takes the keys and the tree comes back when it closes, as tmux stacks a pane's modes from 2.9; before 2.9 the list does not open and Enter is the tree's (review TB17, TM154)"
+          , test =
+                \_ ->
+                    let
+                        made =
+                            start version
+
+                        -- the tree, then choose-buffer over it, from one
+                        -- binding, then Enter: the list's, a paste; then Enter
+                        -- again, the tree's
+                        after =
+                            attached { made | buffers = [ "b0" ], extraKeys = [ "bind-key    -T prefix       z                         choose-tree \\; choose-buffer" ] }
+                                |> prefixThen "z"
+                                |> settle
+                                |> named enterKey
+                                |> settle
+
+                        pasted =
+                            Array.any (String.startsWith "paste-buffer") after.world.heard
+
+                        heardBefore =
+                            Array.length after.world.heard
+
+                        chose =
+                            after
+                                |> named enterKey
+                                |> settle
+                                |> .world
+                                |> .heard
+                                |> Array.dropFirst heardBefore
+                                |> Array.any (String.startsWith "switch-client -t")
+                    in
+                    -- before 2.9 the first Enter is the tree's, which closes it
+                    Expect.equal
+                        { pasted = version /= "2.7", treeFirst = version == "2.7", treeSecond = version /= "2.7" }
+                        { pasted = pasted, treeFirst = Array.any (String.startsWith "switch-client -t") after.world.heard, treeSecond = chose }
+          }
         , { name = "the tree's kill question takes Y as y, as tmux's does (review TB18)"
           , test =
                 \_ ->
