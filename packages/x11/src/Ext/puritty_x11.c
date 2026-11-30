@@ -1046,10 +1046,45 @@ static void xim_setup(int screen_number) {
 static void xdnd_message(xcb_client_message_event_t *m);
 static void xdnd_setup(void);
 
+/* Whether a key, button or motion event another client sent with
+ * SendEvent (the 0x80 bit of its type) is taken as the user's. Not by
+ * default: any client on the display could otherwise type into the shell,
+ * as xterm's allowSendEvents says (the security review's P7). xdotool's
+ * `--window` sends them only when the window has no focus (it uses XTEST
+ * when it has, measured); the harness's puppets set PURITTY_SENT_EVENTS=1 so
+ * that a run whose window lost focus still types. A client using XTEST is
+ * not told apart from the user by any window, so this narrows the hole and
+ * does not close it. */
+static int sent_events_taken(void) {
+    static int taken = -1;
+    if (taken < 0) {
+        const char *v = getenv("PURITTY_SENT_EVENTS");
+        taken = v != NULL && strcmp(v, "1") == 0;
+    }
+    return taken;
+}
+
+static int is_input(int type) {
+    return type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE || type == XCB_BUTTON_PRESS ||
+           type == XCB_BUTTON_RELEASE || type == XCB_MOTION_NOTIFY;
+}
+
 static void drain(void) {
     xcb_generic_event_t *e;
+    static int sent_noted = 0;
     while ((e = xcb_poll_for_event(conn)) != NULL) {
         int type = e->response_type & 0x7f;
+        /* before the input method's filter, which would hand a sent key
+         * back through xim_forward as if the user's */
+        if ((e->response_type & 0x80) && is_input(type) && !sent_events_taken()) {
+            if (!sent_noted) {
+                static const char line[] = "an input event another client sent was dropped (PURITTY_SENT_EVENTS=1 takes them)";
+                record_text(13, line, sizeof line - 1);
+                sent_noted = 1;
+            }
+            free(e);
+            continue;
+        }
         if (xim && xcb_xim_filter_event(xim, e)) {
             free(e);
             continue;

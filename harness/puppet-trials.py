@@ -194,7 +194,7 @@ def run_trial(v, key, display):
         tmux_in(name, tmux, "set-option", "-g", "-w", "automatic-rename", "off")
         for args in setup:
             tmux_in(name, tmux, *args)
-        env = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=str(work / "cfg"), XDG_STATE_HOME=str(work / "state"),
+        env = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=str(work / "cfg"), XDG_STATE_HOME=str(work / "state"), PURITTY_SENT_EVENTS="1",
                    PATH=str(puppet.DEVBOX) + ":" + os.environ["PATH"])
         xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1200x800x24", "-nolisten", "tcp"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)

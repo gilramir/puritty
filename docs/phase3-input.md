@@ -779,3 +779,20 @@ StateNotify selection are gone; a fetch succeeds when the keymap does.
 what the server sends it and presses Shift and lets it go ten times.
 Before: 20 key events and 20 XKB StateNotify. Now 20 and 0. The keymap
 gate (§17) and the compose gate (§18) pass.
+
+## 21. Input another client sent is not the user's (2026-11-30)
+
+A key, button or motion event another X client sent with `SendEvent` (its
+type's sent bit) is dropped, before the input method sees it, and the
+diagnostic log says so once: any client on the display could otherwise
+type into the shell (the security review's P7,
+`code-review/16-security.md`; xterm's `allowSendEvents` is off by default
+for the same reason). `PURITTY_SENT_EVENTS=1` takes them, and the puppets
+set it. XTEST, which `xdotool` uses without `--window` and with it when the
+window has focus, is not changed.
+
+**Tested** with `xdotool` on Xvfb, a shell running `cat > file`: text sent to
+the unfocused window with `type --window` reached the file before, does not
+now, and does with the variable; text through XTEST arrived in all three.
+`ime.py` (16 of 16), `compose.py`, `keymaps.py` and `puppet.py` (3.8, 2.7)
+pass.

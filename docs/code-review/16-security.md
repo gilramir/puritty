@@ -69,15 +69,24 @@ chose.
 - **Not done, Gilbert's:** a fix changes how commands are numbered, which
   tmux decides, or reads every reply's guard line too.
 
-### P7 · Synthetic X events are taken as the user's
-- Where: `packages/x11/src/Ext/puritty_x11.c`, the event loop
-- What: any X client can `XSendEvent` a key press to the window, which then
-  types into the shell. xterm drops them by default (`allowSendEvents`).
-- **Not done, Gilbert's:** the harness drives the window this way
-  (`harness/puppet.py`, `puppet-trials.py`: `xdotool key --window`,
-  `type --window`), so dropping them needs a switch the harness sets, and
-  where it lives is his to decide. An X client can also use XTEST, which no
-  window can tell from the user, so this narrows the hole and does not close it.
+### P7 · Synthetic X events were taken as the user's
+- Where: `packages/x11/src/Ext/puritty_x11.c`, `drain`
+- What: any X client could `XSendEvent` a key press to the window, which
+  then typed into the shell. xterm drops them by default (`allowSendEvents`).
+- **Fixed** (Gilbert asked for it, 2026-11-30). A key, button or motion
+  event with the sent bit is dropped before the input method sees it, and
+  the diagnostic log says so once; `PURITTY_SENT_EVENTS=1` takes them.
+  Measured with `xdotool` on Xvfb, a shell running `cat > file`: text sent
+  with `type --window` to an unfocused window reached the file before, and
+  does not now, and does with the variable; text through XTEST arrives
+  in all three. `xdotool --window` uses XTEST when the window has focus,
+  so the puppets type either way (`puppet.py` 3.8 passes 48 of 48 with
+  the variable and without); they set it so that a run whose window lost
+  focus still types. `puppet.py` (3.8, 2.7), `ime.py` (16 of 16),
+  `compose.py` and `keymaps.py` pass on the new build. A client using XTEST
+  is told apart from the user by no window, so this narrows the hole and
+  does not close it. Windows has the same shape (a message posted to the
+  window, or `SendInput`), and is not changed.
 
 ### P8 · An expected control-mode entry stayed expected
 - Where: `packages/tmux/src/Tmux/Control.geng`, `expect`

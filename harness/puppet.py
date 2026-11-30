@@ -161,7 +161,7 @@ def run_version(v, display):
         # names stay as given, so that the comparison is not a race with
         # tmux's renaming of windows by their programs
         tmux_in(name, tmux, "set-option", "-g", "-w", "automatic-rename", "off")
-        env = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=str(work / "cfg"), XDG_STATE_HOME=str(work / "state"),
+        env = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=str(work / "cfg"), XDG_STATE_HOME=str(work / "state"), PURITTY_SENT_EVENTS="1",
                    PATH=str(DEVBOX) + ":" + os.environ["PATH"])
         xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1200x800x24", "-nolisten", "tcp"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
