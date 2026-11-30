@@ -1,0 +1,532 @@
+module TmuxCustomize exposing (Customizing, customizeAt, customizeListHeight, customizePlaced, customizeShown, drawCustomize)
+
+{-| customize-mode, drawn by puritty (docs/tmux.md TM62): the record, the rows
+shown and their placing, and the drawing. What reads TmuxMode's State (the
+keys, the questions asked of tmux and their answers) stays there (the code
+review's TA21, TB19). -}
+
+import Cells
+import Dict exposing (Dict)
+import Reason
+import Tmux.Control as Control exposing (Event(..), Notice(..))
+import Tmux.Customize as Customize
+import Tmux.Layout as Layout
+import Tmux.Style as Style
+import TmuxExpect exposing (Expect(..))
+import TmuxLook exposing (activeTabColor, viewEdgeColor, viewTextColor)
+import TmuxView exposing (aboutCells, shownLine)
+
+
+{-| customize-mode shown by puritty (TM62): the version's table (what no
+command reports), what tmux said and how many of the answers asked for are
+in, the raw answers 3.6's keys and the environment are read from together,
+what is shown, the chosen row's place, its details, the question asked,
+whether yes-or-no questions are answered yes at once (`-y`), the pane it
+was opened in and whether it covers every pane (`-Z`). -}
+type alias Customizing =
+    { table : Customize.Table
+    , data : Customize.Data
+    , loaded : Int
+    , asked : Int
+    , envRaw : Dict Int (Array String)
+    , keysRaw : Array String
+    , notesRaw : Dict String (Array String)
+    , view : Customize.View
+    , at : Int
+    , detail : Maybe Customize.Detail
+    , prompt : Maybe Customize.Prompt
+    , yes : Bool
+    , pane : Int
+    , zoom : Bool
+    }
+
+
+{-| The rows of the tree, and those shown. -}
+customizeShown : Customizing -> { all : Array Customize.Entry, shown : Array Customize.Line }
+customizeShown c =
+    let
+        all =
+            Customize.entries c.table c.data { hideGlobal = c.view.hideGlobal, changedOnly = c.view.changedOnly, passing = c.view.passing }
+    in
+    { all = all, shown = Customize.lines c.view all }
+
+
+{-| The chosen row kept: by its id where it still is, else at its place
+(`mode_tree_set_current`). -}
+customizePlaced : Int -> Customizing -> Customizing
+customizePlaced height c =
+    let
+        shown =
+            (customizeShown c).shown
+
+        count =
+            Array.length shown
+
+        at =
+            when Array.findFirst (\l -> l.entry.id == c.view.current) shown is
+                Just found ->
+                    found.index
+
+                Nothing ->
+                    meant Reason.NotKnown clamp 0 (max 0 (count - 1)) c.at
+    in
+    customizeAt height at c.view.offset c
+
+
+{-| The row at a place chosen, and the top row shown moved only as far as
+it must be for the row to be shown (`mode_tree_check_selected`). -}
+customizeAt : Int -> Int -> Int -> Customizing -> Customizing
+customizeAt height at offset0 c =
+    let
+        shown =
+            (customizeShown c).shown
+
+        count =
+            Array.length shown
+
+        h =
+            max 1 height
+
+        bounded =
+            if count <= h then
+                0
+
+            else
+                min offset0 (count - h)
+
+        offset =
+            if at < bounded then
+                at
+
+            else if at > bounded + h - 1 then
+                at - h + 1
+
+            else
+                bounded
+
+        v =
+            c.view
+    in
+    { c | at = at, view = { v | current = Array.get at shown |> Maybe.map (\l -> l.entry.id) |> Maybe.withDefault (meant Reason.OutOfRange ""), offset = max 0 offset } }
+
+
+{-| The list's height in the pane: all of it, or less the twelve rows of
+the description (`window_customize_height`, `mode_tree_set_height`). -}
+customizeListHeight : Int -> (sy : Int where 0 <= sy) -> (r : Int where 0 <= r && r <= sy)
+customizeListHeight preview sy =
+    let
+        h =
+            if preview == 0 then
+                sy
+
+            else if sy > 12 then
+                sy - 12
+
+            else
+                sy
+    in
+    if sy - h < 2 then
+        sy
+
+    else
+        h
+
+
+{-| customize-mode's cells (TM62), as tmux's mode tree draws it: each row's
+key, its branch, `+` or `-` for a row folded or open, its name and text,
+the chosen row in mode-style (3.8's tree-mode-selection-style), the tagged
+in cyan; below, in a box under the chosen row's name, its description. In
+puritty's look, the view's colors in a box of its own. -}
+drawCustomize : Array String -> Bool -> Layout.Pane -> Customizing -> Array { row : Int, col : Int, color : String, text : String }
+drawCustomize theme tmuxLook place c =
+    let
+        themed =
+            Style.themed theme
+
+        version =
+            c.table.version
+
+        newer =
+            version == 0 || version >= 38
+
+        both =
+            customizeShown c
+
+        shown =
+            both.shown
+
+        area =
+            if tmuxLook then
+                { x = place.x, y = place.y, w = place.w, h = place.h }
+
+            else
+                { x = place.x + 2, y = place.y + 1, w = max 0 (place.w - 4), h = max 0 (place.h - 2) }
+
+        sy =
+            area.h
+
+        width =
+            area.w
+
+        listHeight =
+            customizeListHeight c.view.preview sy
+
+        withBox =
+            c.view.preview /= 0 && sy > 4 && listHeight >= 2 && sy - listHeight > 4 && width > 4
+
+        count =
+            Array.length shown
+
+        keyLen =
+            if count > 10 then
+                6
+
+            else
+                4
+
+        -- mode-style as the pane sees it, tmux's default when unset
+        modeSpec =
+            Customize.effectiveValue c.data
+                6
+                (if newer then
+                    "tree-mode-selection-style"
+
+                 else
+                    "mode-style"
+                )
+                |> Maybe.map
+                    (\x ->
+                        if String.contains "#{E:mode-style}" x then
+                            Maybe.withDefault (meant Reason.NotSet "") (Customize.effectiveValue c.data 6 "mode-style")
+
+                        else
+                            x
+                    )
+                |> Maybe.withDefault (meant Reason.NotSet (Maybe.withDefault (meant Reason.NotKnown "bg=yellow,fg=black") (Dict.get "mode-style" c.table.defaults)))
+
+        borderSpec =
+            if newer then
+                Customize.effectiveValue c.data 6 "tree-mode-border-style" |> Maybe.withDefault (meant Reason.NotSet "")
+
+            else
+                ""
+
+        -- the chosen row is all mode-style, its pieces' own colors not
+        -- drawn but the level's reverse (measured, 3.8)
+        ink isChosen spec =
+            if tmuxLook then
+                Style.sgr
+                    (if isChosen then
+                        Style.apply
+                            (if String.contains "reverse" spec then
+                                "reverse"
+
+                             else
+                                ""
+                            )
+                            (Style.apply (themed modeSpec) Style.plain)
+
+                     else
+                        Style.apply (themed spec) Style.plain
+                    )
+
+            else if isChosen then
+                activeTabColor
+
+            else if String.contains "reverse" spec then
+                viewEdgeColor
+
+            else if spec /= "" then
+                "\u{001B}[0;38;5;246;48;5;236m"
+
+            else
+                viewTextColor
+
+        grey =
+            if newer then
+                "fg=themelightgrey"
+
+            else
+                ""
+
+        arrow =
+            if newer then
+                "→"
+
+            else
+                ">"
+
+        top =
+            clamp 0 (max 0 (count - listHeight)) c.view.offset
+
+        -- a row's pieces: its text and style, one after another
+        piecesOf i l =
+            let
+                e =
+                    l.entry
+
+                key =
+                    when Customize.rowKey i is
+                        Just k ->
+                            String.padRight keyLen ' ' ("(" ++ k ++ ")")
+
+                        Nothing ->
+                            meant Reason.OutOfRange String.repeat keyLen " "
+
+                lead =
+                    if e.depth == 0 then
+                        ""
+
+                    else
+                        String.repeat (e.depth - 1)
+                            (if e.parentLast then
+                                "    "
+
+                             else
+                                "│   "
+                            )
+                            ++ (if e.last then
+                                    "└─"
+
+                                else
+                                    "├─"
+                               )
+                            ++ arrow
+                            ++ " "
+
+                symbol =
+                    if e.children then
+                        [ { text =
+                                if l.expanded then
+                                    "-"
+
+                                else
+                                    "+"
+                          , style =
+                                if newer then
+                                    (if l.expanded then
+                                        "fg=themered"
+
+                                     else
+                                        "fg=themegreen"
+                                    )
+
+                                else
+                                    ""
+                          }
+                        , { text = " ", style = grey }
+                        ]
+
+                    else if e.flat then
+                        []
+
+                    else
+                        [ { text = "  ", style = grey } ]
+
+                tagged =
+                    Array.member e.id c.view.tagged
+
+                text =
+                    when e.text is
+                        Just t ->
+                            [ { text = ": ", style = grey } ]
+                                ++ (if e.scope == "" then
+                                        []
+
+                                    else
+                                        [ { text = "(" ++ e.scope ++ ")", style = "reverse" }, { text = " ", style = "" } ]
+                                   )
+                                ++ [ { text = t
+                                     , style =
+                                        if e.grey then
+                                            grey
+
+                                        else
+                                            ""
+                                     }
+                                   ]
+
+                        Nothing ->
+                            meant Reason.NotSet []
+            in
+            [ { text = key ++ lead, style = grey } ]
+                ++ symbol
+                ++ [ { text =
+                        e.name
+                            ++ (if tagged then
+                                    "*"
+
+                                else
+                                    ""
+                               )
+                     , style =
+                        if tagged then
+                            "fg=themecyan"
+
+                        else
+                            ""
+                     }
+                   ]
+                ++ text
+
+        -- the pieces placed along the row, cut at its end
+        placed row isChosen pieces =
+            Array.foldl
+                (\p acc ->
+                    let
+                        room =
+                            width - acc.col
+
+                        shownText =
+                            shownLine p.text
+
+                        used =
+                            min (max 0 room) (Cells.count shownText)
+
+                        cut =
+                            Cells.clip used shownText
+                    in
+                    if used <= 0 then
+                        acc
+
+                    else
+                        { col = acc.col + used, out = Array.pushLast { row = row, col = area.x + acc.col, color = ink isChosen p.style, text = cut } acc.out }
+                )
+                { col = 0, out = [] }
+                pieces
+                |> .out
+
+        listed =
+            Array.slice top (top + listHeight) shown
+                |> Array.indexedMap
+                    (\j l ->
+                        let
+                            i =
+                                top + j
+
+                            isChosen =
+                                i == c.at
+                        in
+                        Array.pushFirst { row = area.y + j, col = area.x, color = ink isChosen "", text = String.repeat width " " } (placed (area.y + j) isChosen (piecesOf i l))
+                    )
+                |> Array.flatten
+
+        chosen =
+            Array.get c.at shown |> Maybe.map .entry
+
+        box =
+            if not withBox then
+                []
+
+            else
+                let
+                    boxRow =
+                        area.y + listHeight
+
+                    boxH =
+                        sy - listHeight
+
+                    inner =
+                        width - 2
+
+                    edge =
+                        ink False borderSpec
+
+                    boxName =
+                        " " ++ (Maybe.map (Customize.previewTitle shown) chosen |> Maybe.withDefault (meant Reason.OutOfRange ""))
+
+                    note =
+                        if
+                            c.view.filter /= ""
+                                && inner >= String.count boxName + 10 + (if c.view.noMatches then
+                                                                            10
+
+                                                                         else
+                                                                            6
+                                                                        ) + 2
+                        then
+                            " (filter: "
+                                ++ (if c.view.noMatches then
+                                        "no matches"
+
+                                    else
+                                        "active"
+                                   )
+                                ++ ") "
+
+                        else
+                            " "
+
+                    heading =
+                        if String.count boxName <= inner then
+                            [ { row = boxRow, col = area.x + 1, color = edge, text = boxName ++ note } ]
+
+                        else
+                            []
+
+                    described =
+                        when chosen is
+                            Just e ->
+                                Customize.preview c.table
+                                    c.data
+                                    (if Maybe.map .id c.detail == Just e.id then
+                                        c.detail
+
+                                     else
+                                        Nothing
+                                    )
+                                    (if e.asParent then
+                                        Array.findFirst (\l -> l.entry.id == e.parent) shown |> Maybe.map (\found -> found.value.entry) |> Maybe.withDefault (meant Reason.NotKnown e)
+
+                                     else
+                                        e
+                                    )
+                                    { width = width - 4, height = boxH - 2 }
+                                    |> Array.map
+                                        (\p ->
+                                            let
+                                                room =
+                                                    max 0 (width - 4 - p.col)
+
+                                                -- its start only, made once (review TB10)
+                                                lineStart =
+                                                    shownLine (aboutCells room p.text)
+                                            in
+                                            { row = boxRow + 1 + p.row, col = area.x + 2 + p.col, color = ink False p.style, text = Cells.clip (min room (Cells.count lineStart)) lineStart }
+                                        )
+
+                            Nothing ->
+                                meant Reason.OutOfRange []
+                in
+                [ { row = boxRow, col = area.x, color = edge, text = "┌" ++ String.repeat inner "─" ++ "┐" } ]
+                    ++ (Array.range 1 (boxH - 2) |> Array.mapAndFlatten (\r -> [ { row = boxRow + r, col = area.x, color = edge, text = "│" }, { row = boxRow + r, col = area.x + 1, color = ink False "", text = String.repeat inner " " }, { row = boxRow + r, col = area.x + width - 1, color = edge, text = "│" } ]))
+                    ++ [ { row = boxRow + boxH - 1, col = area.x, color = edge, text = "└" ++ String.repeat inner "─" ++ "┘" } ]
+                    ++ heading
+                    ++ described
+
+        cleared =
+            Array.range 0 (sy - 1) |> Array.map (\r -> { row = area.y + r, col = area.x, color = ink False "", text = String.repeat width " " })
+    in
+    if tmuxLook then
+        cleared ++ listed ++ box
+
+    else
+        let
+            inner =
+                place.w - 2
+
+            label =
+                " customize tmux "
+
+            foot =
+                " Enter: set  d: default  u: unset  C-h: keys  q: close "
+        in
+        [ { row = place.y, col = place.x, color = viewEdgeColor, text = "╭" ++ String.takeFirst inner (label ++ String.repeat inner "─") ++ "╮" } ]
+            ++ (Array.range 1 (place.h - 2) |> Array.mapAndFlatten (\r -> [ { row = place.y + r, col = place.x, color = viewEdgeColor, text = "│" ++ String.repeat inner " " ++ "│" } ]))
+            ++ cleared
+            ++ listed
+            ++ box
+            ++ [ { row = place.y + place.h - 1, col = place.x, color = viewEdgeColor, text = "╰" ++ String.takeFirst inner (foot ++ String.repeat inner "─") ++ "╯" } ]
+
+
+-- TREE MODE, THE CLOCK AND THE OTHER MODES (TM32)

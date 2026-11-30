@@ -5378,3 +5378,32 @@ One test on each of the six versions (805): a key bound to
 the next Enter chooses in the tree; on 2.7 the first Enter is the tree's.
 With the fixed order put back it fails on 3.8. puppet.py against real
 tmux: 48 of 48 steps on each of its six versions.
+
+## TM155 · The tree, the lists and customize-mode out of TmuxMode, their records and drawing (2026-11-29)
+
+The code review's TA21 (its group 9) and TB19, again only what reads
+nothing of `State`. Each drawn mode already had its own record; each is
+now a module with it:
+
+- **`TmuxTree`**: `Tree`, `TreeRow`, `Preview` and `PreviewItem`; the
+  rows from what tmux listed (`treeRows`, `treeLoaded`, `kept`,
+  `keepSelected`), the questions asked of tmux (`treeQueries`), search
+  and order, and the drawing with its preview (`drawTree`,
+  `drawPreview`, `previewRects`, `drawInfo`). 26 definitions.
+- **`TmuxListing`**: `Listing` and `ListRow`, the rows, the questions
+  (`listQuery`, `listFilterQuery`), search, sort and `drawListing`. 10.
+  `listQuery` was exposed by TmuxMode for PickerTests, which now import
+  it from here.
+- **`TmuxCustomize`**: `Customizing`, the rows shown and their placing
+  (`customizeShown`, `customizeAt`, `customizePlaced`), and
+  `drawCustomize`. 6.
+
+The group each moved was closed by reading what its definitions name
+(a definition that names one left behind cannot move without it); each
+imports only what it uses and exposes what the others use. What reads
+`State` stays: the modes' keys (`treeKey`, `listKey`, `customizeKey`),
+their questions answered, their reloads and customize-mode's asks.
+TmuxMode is 12,979 lines, from 15,549 (17,377 when reviewed).
+
+Nothing changed in what puritty does: 811 app tests on node, linux and
+windows, the checks with no entry new or gone, the Windows build.

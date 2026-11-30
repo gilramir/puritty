@@ -1,0 +1,432 @@
+module TmuxListing exposing (Listing, drawListing, idOf, listFilterQuery, listQuery, listRows, listSortNames, listedPanes, searchListing)
+
+{-| choose-buffer's and choose-client's lists, drawn by puritty (docs/tmux.md
+TM55): the record, the rows from what tmux listed, the questions asked of
+tmux, search and sort, and the drawing. What reads TmuxMode's State (the
+keys, the answers, the preview's asks) stays there (the code review's
+TA21, TB19). -}
+
+import Bytes exposing (Bytes)
+import Cells
+import Dict exposing (Dict)
+import Reason
+import Tmux.Command as Command
+import Tmux.Control as Control exposing (Event(..), Notice(..))
+import Tmux.Layout as Layout
+import TmuxExpect exposing (Expect(..))
+import TmuxLook exposing (activeTabColor, viewTextColor)
+import TmuxStatus exposing (Colors)
+import TmuxTree exposing (..)
+import TmuxView exposing (aboutCells, shownLine)
+
+
+{-| choose-buffer's or choose-client's list (TM55): which (`buffer`,
+`client`), its rows as tmux gives them, the chosen one, the tagged names,
+the order (`O`) and whether reversed (`r`), the preview off (0), as tmux
+draws it (1) or big (2), the chosen buffer's lines for it, the filter and
+the names it keeps, the search, the command a choice runs, whether it
+zooms, and the pane it was opened in. -}
+type alias Listing =
+    { kind : String
+    , rows : Array ListRow
+    , loaded : Bool
+    , selected : Int where 0 <= selected && (selected == 0 || selected < Array.length rows)
+    , tagged : Array String
+    , sort : Int
+    , reversed : Bool
+    , previewMode : Int
+    , preview : { name : String, lines : Array String }
+    , filter : String
+    , passing : Maybe (Array String)
+    , noMatches : Bool
+    , search : String
+    , template : String
+    , zoom : Bool
+    , pane : Int
+    -- each buffer's whole text, asked when a search needs it, as tmux
+    -- searches it (TM81); dropped when the buffers are listed again
+    , contents : Dict String String
+    }
+
+
+{-| A buffer or a client as the list shows it: its name, tmux's text for it
+(`WINDOW_BUFFER_DEFAULT_FORMAT`, `WINDOW_CLIENT_DEFAULT_FORMAT`), and what
+it sorts by. -}
+type alias ListRow =
+    { name : String, text : String, created : Int, size : Int, activity : Int, control : Bool, seq : Int }
+
+
+idOf : String -> Int
+idOf w =
+    Maybe.withDefault (meant Reason.FromOutside -1) (String.toInt (String.dropFirst 1 w))
+
+
+{-| The list's rows asked of tmux, with tmux's own text for each
+(`window-buffer.c`, `window-client.c`); fields split at tabs. -}
+listQuery : Int -> String -> { command : String, expect : Expect }
+listQuery version kind =
+    let
+        -- each row's text as this tmux's own list words it
+        -- (`WINDOW_BUFFER_DEFAULT_FORMAT`, `WINDOW_CLIENT_DEFAULT_FORMAT`):
+        -- `t/p:` is from 3.2, and before it a row is its size and its whole
+        -- time (2.7's and 3.0's window-buffer.c and window-client.c; the
+        -- code review's TB8)
+        since32 =
+            version == 0 || version >= 32
+    in
+    if kind == "buffer" then
+        { command =
+            Command.listBuffers
+                ("L\t#{buffer_name}\t#{buffer_created}\t#{buffer_size}\t0\t"
+                    ++ (if since32 then
+                            "#{t/p:buffer_created}: #{buffer_sample}"
+
+                        else
+                            "#{buffer_size} bytes (#{t:buffer_created})"
+                       )
+                    ++ "\t0"
+                )
+        , expect = ForListRows
+        }
+
+    else
+        { command =
+            Command.listClients
+                ("L\t#{client_name}\t#{client_created}\t#{client_width}\t#{client_activity}\t"
+                    ++ (if since32 then
+                            "#{t/p:client_activity}: session #{session_name}"
+
+                        else
+                            "session #{session_name} (#{client_width}x#{client_height}, #{t:client_activity})"
+                       )
+                    ++ "\t#{client_control_mode}"
+                )
+        , expect = ForListRows
+        }
+
+
+listFilterQuery : String -> String -> { command : String, expect : Expect }
+listFilterQuery kind filter =
+    if kind == "buffer" then
+        { command = Command.listBuffers ("F\t#{buffer_name}\t" ++ filter), expect = ForListFilter }
+
+    else
+        { command = Command.listClients ("F\t#{client_name}\t" ++ filter), expect = ForListFilter }
+
+
+{-| The rows the filter keeps, in the list's order: buffers newest first,
+by name or largest first (`window_buffer_cmp`), the name breaking ties;
+clients by name, width, when made or most recently active
+(`window_client_sort_list`). -}
+listRows : (l : Listing) -> (r : Array ListRow where Array.length r <= Array.length l.rows)
+listRows l =
+    let
+        keptRows =
+            when l.passing is
+                Just names ->
+                    Array.keepIf (\r -> Array.member r.name names) l.rows
+
+                Nothing ->
+                    meant Reason.NotOpen l.rows
+
+        flip o =
+            if l.reversed then
+                when o is
+                    LT ->
+                        GT
+
+                    GT ->
+                        LT
+
+                    EQ ->
+                        EQ
+
+            else
+                o
+
+        thenName o a b =
+            if o == EQ then
+                compare a.name b.name
+
+            else
+                o
+
+        order a b =
+            if l.kind == "buffer" then
+                if l.sort == 1 then
+                    compare a.name b.name
+
+                else if l.sort == 2 then
+                    thenName (compare b.size a.size) a b
+
+                else
+                    compare a.seq b.seq
+
+            else if l.sort == 1 then
+                thenName (compare b.size a.size) a b
+
+            else if l.sort == 2 then
+                thenName (compare a.created b.created) a b
+
+            else if l.sort == 3 then
+                thenName (compare b.activity a.activity) a b
+
+            else
+                compare a.name b.name
+    in
+    Array.sortWith (\a b -> flip (order a b)) keptRows
+
+
+listSortNames : Int -> String -> (r : Array String where 3 <= Array.length r)
+listSortNames version kind =
+    if kind == "buffer" then
+        [ if version >= 38 then
+            "creation"
+
+          else
+            "time"
+        , "name"
+        , "size"
+        ]
+
+    else
+        [ "name", "size", "creation", "activity" ]
+
+
+{-| The next row whose name or text holds the search, from the one after
+the chosen round: a buffer's name or its whole text, as tmux's
+`window_buffer_search` (TM81), a client's name or text; from 3.6 case
+ignored when the search has no capitals, before it never (`mode-tree.c`'s
+`search_icase`). -}
+searchListing : Int -> Bool -> Listing -> Listing
+searchListing version forward l =
+    let
+        rows =
+            listRows l
+
+        n =
+            Array.length rows
+
+        caseless =
+            (version == 0 || version >= 36) && String.toLower l.search == l.search
+
+        holds hay =
+            if caseless then
+                String.contains l.search (String.toLower hay)
+
+            else
+                String.contains l.search hay
+
+        matches r =
+            holds r.name
+                || (if l.kind == "buffer" then
+                        holds (Maybe.withDefault (meant Reason.NotYet r.text) (Dict.get r.name l.contents))
+
+                    else
+                        holds r.text
+                   )
+
+        order =
+            Array.range 1 n
+                |> Array.map
+                    (\k ->
+                        if forward then
+                            modBy n (l.selected + k)
+
+                        else
+                            modBy n (l.selected - k + n)
+                    )
+    in
+    if l.search == "" || n == 0 then
+        l
+
+    else
+        when Array.findFirst (\i -> Maybe.map matches (Array.get i rows) == Just True) order is
+            Just found ->
+                -- a row of the rows shown, which are no more than the rows
+                { l | selected = clamp 0 (max 0 (Array.length l.rows - 1)) found.value }
+
+            Nothing ->
+                meant Reason.NoMore l
+
+
+{-| The list's cells, as tmux's mode tree draws a flat list (TM55): each
+row's key, name and text, the chosen one in mode-style, tagged ones with a
+`*`; below, the preview's box with the chosen name and order, and a
+buffer's first lines. -}
+drawListing : Colors -> Bool -> Int -> Layout.Pane -> Listing -> Array { row : Int, col : Int, color : String, text : String }
+drawListing colors tmuxLook version place l =
+    let
+        rows =
+            listRows l
+
+        sy =
+            place.h
+
+        lineCount =
+            Array.length rows
+
+        listHeight =
+            modeListHeight l.previewMode sy lineCount
+
+        keyWidth =
+            if lineCount > 10 then
+                3
+
+            else
+                1
+
+        -- the selection and the height clamped to what a screen can show,
+        -- which says to the compiler that the sums cannot wrap
+        selectedAt =
+            clamp 0 2000000000 l.selected
+
+        shownHeight =
+            clamp 0 1000000 listHeight
+
+        top =
+            if selectedAt < shownHeight then
+                0
+
+            else
+                selectedAt - shownHeight + 1
+
+        chosenName =
+            Array.get l.selected rows |> Maybe.map .name |> Maybe.withDefault (meant Reason.OutOfRange "")
+
+        -- the order's name; read around, as the key steps it, should
+        -- tmux's version change its list (TM77)
+        sortName =
+            let
+                names =
+                    listSortNames version l.kind
+            in
+            Array.getProven (modBy (Array.length names) l.sort) names
+
+        plainInk =
+            if tmuxLook then
+                "\u{001B}[0m"
+
+            else
+                viewTextColor
+
+        listed =
+            Array.dropFirst top rows
+                |> Array.takeFirst listHeight
+                |> Array.indexedMap
+                    (\j r ->
+                        let
+                            i =
+                                top + j
+
+                            key =
+                                when treeRowKey i is
+                                    Just k ->
+                                        String.padRight (keyWidth + 2) ' ' ("(" ++ k ++ ")") ++ " "
+
+                                    Nothing ->
+                                        meant Reason.OutOfRange String.repeat (keyWidth + 3) " "
+
+                            tag =
+                                if Array.member r.name l.tagged then
+                                    "*"
+
+                                else
+                                    ""
+                        in
+                        { row = place.y + j
+                        , col = place.x
+                        , color =
+                            if i == l.selected then
+                                (if tmuxLook then
+                                    colors.mode
+
+                                 else
+                                    activeTabColor
+                                )
+
+                            else
+                                plainInk
+                        , text = Cells.clip place.w (key ++ r.name ++ tag ++ ": " ++ r.text)
+                        }
+                    )
+
+        boxRow =
+            place.y + listHeight
+
+        boxH =
+            sy - listHeight
+
+        inner =
+            place.w - 2
+
+        heading =
+            let
+                t =
+                    " "
+                        ++ chosenName
+                        ++ " (sort: "
+                        ++ sortName
+                        ++ (if l.reversed then
+                                ", reversed"
+
+                            else
+                                ""
+                           )
+                        ++ ")"
+
+                note =
+                    if l.filter /= "" then
+                        " (filter: "
+                            ++ (if l.noMatches then
+                                    "no matches"
+
+                                else
+                                    "active"
+                               )
+                            ++ ") "
+
+                    else
+                        " "
+            in
+            if String.count t <= inner then
+                String.takeFirst inner (t ++ note)
+
+            else
+                ""
+
+        box =
+            if boxH < 3 || listHeight >= sy then
+                []
+
+            else
+                [ { row = boxRow, col = place.x, color = plainInk, text = "┌" ++ String.repeat inner "─" ++ "┐" }
+                , { row = boxRow, col = place.x + 1, color = plainInk, text = heading }
+                ]
+                    ++ (Array.range 1 (boxH - 2) |> Array.map (\r -> { row = boxRow + r, col = place.x, color = plainInk, text = "│" ++ String.repeat inner " " ++ "│" }))
+                    ++ [ { row = boxRow + boxH - 1, col = place.x, color = plainInk, text = "└" ++ String.repeat inner "─" ++ "┘" } ]
+                    ++ (Array.takeFirst (boxH - 2) l.preview.lines
+                            |> Array.indexedMap (\j line -> { row = boxRow + 1 + j, col = place.x + 2, color = plainInk, text = Cells.clip (max 0 (place.w - 4)) (shownLine (aboutCells (max 0 (place.w - 4)) line)) })
+                       )
+    in
+    (Array.range 0 (place.h - 1) |> Array.map (\r -> { row = place.y + r, col = place.x, color = plainInk, text = String.repeat place.w " " }))
+        ++ listed
+        ++ box
+
+
+-- CUSTOMIZE-MODE (TM62)
+
+
+{-| The ids `panesQuery`'s answer lists. -}
+listedPanes : Array Bytes -> Array Int
+listedPanes lines =
+    Array.mapAndKeepJust
+        (\line ->
+            when String.split " " (Bytes.toStringLossy line) is
+                [ "P", id ] ->
+                    Just (idOf id)
+
+                _ ->
+                    Nothing
+        )
+        lines
