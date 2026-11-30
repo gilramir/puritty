@@ -2197,3 +2197,38 @@ that needs a pipe made by another account there. `harness/windows/agents/pageant
 own check, puritty ending with the command's status, waits 40 s and says
 "did not end" with this change and without it: since TB11 a tab whose
 program ended keeps its window, so the script is older than that.
+
+## SC47 · A login with no credential is said, the first KEXINIT on a timeout avoids ChaCha, and ~/.ssh is made private (2026-11-30)
+
+A security review of the client (2026-11-30, after the code review of
+SC33's day) found three things the earlier one had not:
+
+- **F1, a login with no credential.** §"After authentication" above
+  promised to refuse a server that lets the user in with nothing proved
+  (PuTTY's `SshNoTrivialAuth`, CVE-2021-36367), and nothing did:
+  `USERAUTH_SUCCESS` was taken in any state, and a keyboard-interactive
+  request with no prompts was answered by itself. A hostile server could
+  let the user in at once and draw a copy of puritty's passphrase screen
+  in the terminal. `Auth` now keeps whether a signature, a password or an
+  answer went out, and a success without one is the event `NoCredential`
+  before `Authenticated`, which the session puts in the strip: "the
+  server let you in without a key, a password or an answer: anything it
+  now asks for in the terminal, a passphrase among it, is the server
+  asking, not puritty". The strip is puritty's, which a server cannot
+  draw. Refusing such a login outright, the per-host option, is not
+  built: it is a setting, and Gilbert's to add. One test, failing with
+  the old behavior.
+- **F2, the first KEXINIT on a timeout.** SC34's client waits a second
+  for the server's KEXINIT and then sends its own; that one went out
+  with ChaCha20-Poly1305 first, since `againstTerrapin` ran only when the
+  server's came. A man in the middle holding the server's back for a
+  second got ChaCha with a server without strict KEX. `Transport.rekey`
+  now takes a server not yet heard as not strict. One test, failing
+  before (ChaCha listed at byte 177, AES-GCM at 207).
+- **F3, `~/.ssh`.** A missing `~/.ssh` was made by `createAll`, 0755
+  under the usual umask, so others could read `known_hosts`. It is now
+  made with geng-lang's new `Os.Directory.createPrivate` (`m3-os.md`
+  §OS55, Dnene81), 0700 whatever the umask; the directories above it as
+  before. Checked by hand: under umask 002 the directory is 700.
+
+`ssh-connection` is 32.

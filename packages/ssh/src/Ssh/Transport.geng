@@ -310,14 +310,18 @@ send payload (Transport st) =
 
 
 {-| A new key exchange, now, unless one is in progress; before the first,
-our KEXINIT without waiting longer for the server's. -}
+our KEXINIT without waiting longer for the server's. Then whether the server
+has strict KEX is not known yet, so it is taken not to, and ChaCha20-Poly1305
+goes after AES-GCM as `againstTerrapin` puts it: otherwise a man in the middle
+who holds the server's KEXINIT back for a second gets ChaCha with a server
+that has no strict KEX, which Terrapin needs (the security review's F2). -}
 rekey : Transport -> Step
 rekey (Transport st) =
     if st.phase == Dead || st.kex /= Nothing then
         finish st
 
     else
-        finish (beginKex st)
+        finish (beginKex (againstTerrapin False st))
 
 
 {-| End the transport, telling the server why (RFC 4253 §11.1's codes:

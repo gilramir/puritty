@@ -368,8 +368,9 @@ SUITES = [
         # 9 since SC1: a side channel closed while it opens; 11 since SC8
         # and ST6: keyboard-interactive again, a file key through the agent;
         # 30 since the code review's ssh findings (e48a865 to 02ed576), which
-        # added tests without moving this count
-        30,
+        # added tests without moving this count; 32 since the security
+        # review's F1 and F2 (SC47)
+        32,
         [
             Run("linux", ["packages/ssh/tests/build.sh"], ["./ssh-tests", "connection"], cwd="packages/ssh/tests"),
             Run(

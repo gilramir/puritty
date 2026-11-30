@@ -263,6 +263,58 @@ connectionSuite =
                             r ->
                                 Just (String.join "," r.all ++ " / " ++ String.join "," r.only)
                     )
+               , caseTest "a server that lets the user in with no credential is said to (CVE-2021-36367)"
+                    (\_ ->
+                        let
+                            config methods =
+                                { user = "me", identities = [], methods = methods, serverSigAlgs = [], passwordTries = 3 }
+
+                            started methods =
+                                Auth.received (Bytes.flatten [ Wire.writeByte 6, Wire.writeText "ssh-userauth" ]) (Auth.begin (config methods) Bytes.empty).auth
+
+                            success =
+                                Bytes.flatten [ Wire.writeByte 52 ]
+
+                            -- an INFO_REQUEST with no prompts: name, instruction, language, count 0
+                            noPrompts =
+                                Bytes.flatten [ Wire.writeByte 60, Wire.writeText "", Wire.writeText "", Wire.writeText "", Wire.writeUint32 0 ]
+
+                            said step =
+                                Array.map
+                                    (\e ->
+                                        when e is
+                                            Auth.NoCredential ->
+                                                "none"
+
+                                            Auth.Authenticated ->
+                                                "in"
+
+                                            _ ->
+                                                "other"
+                                    )
+                                    step.events
+
+                            atOnce =
+                                Auth.received success (started [ "password" ]).auth
+
+                            noAnswers =
+                                Auth.received success (Auth.received noPrompts (started [ "keyboard-interactive" ]).auth).auth
+
+                            password =
+                                (started [ "password" ]).auth
+                                    |> Auth.received (Bytes.flatten [ Wire.writeByte 51, Wire.writeText "password", Wire.writeByte 0 ])
+                                    |> .auth
+                                    |> Auth.withPassword (Just "secret")
+                                    |> .auth
+                                    |> Auth.received success
+                        in
+                        when { atOnce = said atOnce, noAnswers = said noAnswers, password = said password } is
+                            { atOnce = [ "none", "in" ], noAnswers = [ "none", "in" ], password = [ "in" ] } ->
+                                Nothing
+
+                            r ->
+                                Just (String.join "," r.atOnce ++ " / " ++ String.join "," r.noAnswers ++ " / " ++ String.join "," r.password)
+                    )
                , caseTest "keyboard-interactive is begun again after a failure, as often as a password is tried (review SC8)"
                     (\_ ->
                         let
@@ -523,6 +575,28 @@ connectionSuite =
 
                         else
                             Just ("answered " ++ String.join "," (Array.map String.fromInt answers))
+                    )
+               , caseTest "a first KEXINIT sent before the server's puts AES-GCM before ChaCha20 (Terrapin)"
+                    (\_ ->
+                        let
+                            heard =
+                                Transport.start Transport.defaultConfig (Bytes.fromString (String.repeat 32 "s"))
+                                    |> .transport
+                                    |> Transport.receive (Bytes.fromString "SSH-2.0-OpenSSH_9.0\r\n")
+
+                            sent =
+                                Transport.rekey heard.transport
+                                    |> .out
+                                    |> Bytes.toStringLossy
+
+                            at name =
+                                String.firstIndexOf name sent |> Maybe.withDefault -1
+                        in
+                        if at "aes256-gcm" >= 0 && at "chacha20" > at "aes256-gcm" then
+                            Nothing
+
+                        else
+                            Just ("aes256-gcm at " ++ String.fromInt (at "aes256-gcm") ++ ", chacha20 at " ++ String.fromInt (at "chacha20"))
                     )
                , caseTest "a transport given a seed of fewer than 32 bytes fails at once (review SC25)"
                     (\_ ->
@@ -2635,6 +2709,9 @@ onAuthEvent event session =
 
         Auth.PasswordChange prompt ->
             say ("the server wants a new password: " ++ prompt) |> Task.map (\_ -> session)
+
+        Auth.NoCredential ->
+            say "let in with no credential" |> Task.map (\_ -> session)
 
         Auth.Authenticated ->
             say "authenticated"

@@ -73,6 +73,12 @@ type Request
   - `PartialSuccess`: a method succeeded and the server wants another.
   - `PasswordChange`: the server wants a new password, which this client
     does not set; the password method is given up.
+  - `NoCredential`: the server is letting the user in though nothing was
+    sent that proves who they are, no signature, password or answer (the
+    `none` method, or keyboard-interactive with no prompts). It comes just
+    before `Authenticated`, so a caller can say so: what the server shows
+    next, a prompt for a passphrase drawn in the terminal among it, is the
+    server's (PuTTY's CVE-2021-36367).
   - `Authenticated`.
   - `Exhausted`: nothing left to try; the methods the server allowed last.
 
@@ -82,6 +88,7 @@ type Event
     | Refused { method : String, allowed : Array String }
     | PartialSuccess { allowed : Array String }
     | PasswordChange String
+    | NoCredential
     | Authenticated
     | Exhausted { allowed : Array String }
 
@@ -118,6 +125,9 @@ type alias State =
     -- server answers a wrong answer with a failure, and the method is
     -- begun again, as OpenSSH does (the code review's SC8)
     , keyboardTries : Int
+    -- whether anything that proves who the user is went out: a signature,
+    -- a password, or answers to the server's prompts
+    , credentialSent : Bool
     , send : Array Bytes
     , requests : Array Request
     , events : Array Event
@@ -190,6 +200,7 @@ begin config sessionId =
         , triedKeys = []
         , passwords = 0
         , keyboardTries = 0
+        , credentialSent = False
         , send = [ Bytes.flatten [ Wire.writeByte msgServiceRequest, Wire.writeText "ssh-userauth" ] ]
         , requests = []
         , events = []
@@ -247,7 +258,11 @@ received payload (Auth st) =
                 meant Reason.FromOutside finish st
 
     else if n == msgSuccess then
-        finish (emit Authenticated { st | attempt = Done })
+        if st.credentialSent then
+            finish (emit Authenticated { st | attempt = Done })
+
+        else
+            finish (emit Authenticated (emit NoCredential { st | attempt = Done }))
 
     else if n == msgFailure then
         when body |> Result.andThen Wire.nameList |> Result.andThen (\l -> Wire.boolean l.next |> Result.map (\p -> { allowed = l.value, partial = p.value })) is
@@ -554,7 +569,7 @@ signed id signature (Auth st) =
                             , Wire.writeString signature
                             ]
                         )
-                        { st | attempt = SentSignature s.identity }
+                        { st | attempt = SentSignature s.identity, credentialSent = True }
                     )
 
             else
@@ -591,7 +606,7 @@ withPassword password (Auth st) =
             Just p ->
                 finish
                     (queue (Bytes.flatten [ requestHead st "password", Wire.writeBool False, Wire.writeText p ])
-                        { st | attempt = SentPassword, passwords = st.passwords + 1 }
+                        { st | attempt = SentPassword, passwords = st.passwords + 1, credentialSent = True }
                     )
 
             Nothing ->
@@ -613,7 +628,7 @@ responses answers (Auth st) =
                         (Bytes.flatten
                             ([ Wire.writeByte msgInfoResponse, Wire.writeUint32 (Array.length given) ] ++ Array.map Wire.writeText given)
                         )
-                        { st | attempt = KeyboardInteractive }
+                        { st | attempt = KeyboardInteractive, credentialSent = st.credentialSent || Array.length given > 0 }
                     )
 
             Nothing ->

@@ -1298,7 +1298,19 @@ remember name key st =
             -- fails on and says so
             (when Path.parent path is
                 Just dir ->
-                    Directory.createAll st.permissions.fs dir
+                    -- the directory itself, ~/.ssh, private as OpenSSH makes
+                    -- it, so that others cannot read the hosts the user
+                    -- visits (the security review's F3); the ones above it
+                    -- as they would be anyway. One there already is left as
+                    -- it is, and createPrivate's failure on it ignored.
+                    (when Path.parent dir is
+                        Just above ->
+                            Directory.createAll st.permissions.fs above
+
+                        Nothing ->
+                            meant Reason.FromOutside (Task.succeed {})
+                    )
+                        |> Task.andThen (\_ -> Directory.createPrivate st.permissions.fs dir)
                         |> Task.onError (\_ -> Task.succeed {})
 
                 Nothing ->
@@ -1434,6 +1446,9 @@ onAuthEvent event st =
 
         Auth.PasswordChange prompt ->
             tell (Status ("the server wants a new password, which puritty does not set: " ++ prompt)) st
+
+        Auth.NoCredential ->
+            tell (Status "the server let you in without a key, a password or an answer: anything it now asks for in the terminal, a passphrase among it, is the server asking, not puritty") st
 
         Auth.Authenticated ->
             tell (Status "logged in") st
