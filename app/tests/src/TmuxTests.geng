@@ -1056,6 +1056,22 @@ onVersion version =
                         , others = endedBy (line "detach-client -a")
                         }
           }
+        , { name = "a line that names detach or kill-server only as an argument does not end this client, and one that runs detach after another command does (review TA22)"
+          , test =
+                \_ ->
+                    let
+                        endedBy text =
+                            TmuxMode.isEnding (TmuxMode.afterSent ((attached (start version)) |> prefixThen ":" |> typeText text |> named enterKey).tmux)
+                    in
+                    Expect.equal
+                        { display = False, sendKeys = False, bind = False, option = False, after = True }
+                        { display = endedBy "display-message detach"
+                        , sendKeys = endedBy "send-keys -t %0 detach-client Enter"
+                        , bind = endedBy "bind-key x detach-client"
+                        , option = endedBy "set -g @d kill-server"
+                        , after = endedBy "display-message x ; detach"
+                        }
+          }
         , { name = "a typed line tmux makes no command of leaves the replies in step: no other reply is taken for its (review TA1)"
           , test =
                 \_ ->

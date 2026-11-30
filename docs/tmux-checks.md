@@ -929,3 +929,32 @@ the code as it is, it passes on every tmux's rules.
 The review's other two tests for TB21 were there: the wheel over a pane
 in copy mode (TB1, `TmuxTests`, TM107) and Shift+PgUp leaving copy mode
 to tmux (TB2, TM117).
+
+## TK17 · What the explorer did not reach (2026-11-29)
+
+The code review's TA22 listed what TK10's scenarios do not send. Each is a
+scenario now, run on every tmux's rules (`Explorer.reachScenarios`):
+
+- **Lines tmux makes no command of**, typed at the prompt: a comment
+  (`# a note`), an assignment (`FOO=bar`) and a hidden one (`%hidden
+  X=1`). 3.8's `control_read_callback` appends nothing for a line that
+  parses to no command, so no block comes for it; puritty sends a fence
+  after every typed line for that (TA1). The scenario broke at once, on
+  3.2's and 3.8's rules, and the fault was the explorer's: its check held
+  the fence's block to the typed line ahead of it. It now takes a line the
+  fake makes no command of (`FakeTmux.makesNoCommand`), followed by the
+  fence, as answered by nothing when the fence's block comes. puritty
+  needed no change.
+- **A binding of two commands** (`display-message one \; display-message
+  two` on `prefix z`), which before 3.4 tmux answers as one line, as a
+  pane exits.
+- **`%session-changed` while attaching.**
+- **The status line turned off by another client**, with tmux's look
+  taken at any point, as the status timer fires: the path that changes the
+  rows puritty asks for, before 3.2 (from 3.2 the options are a
+  subscription's).
+
+None found a fault in puritty. And `endsClient`'s false positives have a
+test (TmuxTests, six versions): `display-message detach`, `send-keys
+-t %0 detach-client Enter`, `bind-key x detach-client` and `set -g @d
+kill-server` end nothing; `display-message x ; detach` ends the client.

@@ -243,6 +243,7 @@ read as the answer to the question before it, until the next attach.
 - Fix: add a scenario for each; for the first, make the fake answer nothing for a comment, an assignment and a `%` directive, as it does for a blank line.
 
 ---
+- Fixed: 2026-11-29, `docs/tmux-checks.md` TK17. A scenario each, on every version's rules; the no-command lines broke the explorer's own check, which now knows a line with no block before its fence; nothing in puritty. `endsClient`'s false positives have a test.
 
 ## Looked at and found sound
 

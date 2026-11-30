@@ -577,6 +577,17 @@ heldTo told before after =
                                 -- what a command ran, before its fence
                                 acc
 
+                            else if
+                                words b.command == fence
+                                    && FakeTmux.makesNoCommand head.command
+                                    && Maybe.map (\a -> words a.command) (Array.get 1 acc.queue) == Just fence
+                            then
+                                -- a typed line tmux made no command of, and
+                                -- sent no block for: answered with nothing,
+                                -- and the fence after it takes its own
+                                -- (review TA1, TA22)
+                                { acc | queue = Array.dropFirst 2 acc.queue }
+
                             else if words head.command /= b.command then
                                 { acc | broken = Just ("tmux's reply to `" ++ b.command ++ "` was read as the answer to `" ++ head.command ++ "`") }
 
@@ -1082,6 +1093,7 @@ scenarios rules =
              , settled = True
              }
            ]
+        ++ reachScenarios rules
         ++ (if rules == "3.8" then
                 -- floating panes are 3.7's, and puritty drags them on 3.8
                 [ { name = "a floating pane dragged by its left edge"
@@ -1093,6 +1105,51 @@ scenarios rules =
                         { w | floats = [ { id = 1, x = 10, y = 5, w = 30, h = 8 } ] }
                   , events = []
                   , actions = [ dragsLeftEdge { x = 10, y = 5 } ]
+                  , settled = True
+                  }
+                ]
+
+            else
+                []
+           )
+
+
+{-| What the code review found the explorer did not reach (TA22): lines
+typed at the prompt that tmux makes no command of, and answers with no
+block (TK10.1 measured the blank line only); a binding of two commands,
+which before 3.4 tmux answers as one line; `%session-changed` while
+attaching; and the status line turned off by another client, which
+changes the rows puritty asks for, on the poll's path (before 3.2). -}
+reachScenarios : String -> Array Scenario
+reachScenarios rules =
+    let
+        world =
+            twoPanes rules
+    in
+    [ { name = "a comment, an assignment and a hidden assignment typed at the prompt"
+      , world = world
+      , events = []
+      , actions = [ promptRuns "# a note", promptRuns "FOO=bar", promptRuns "%hidden X=1" ]
+      , settled = True
+      }
+    , { name = "a binding of two commands pressed"
+      , world = { world | extraKeys = [ "bind-key    -T prefix       z                         display-message one \\; display-message two" ] }
+      , events = [ paneExits 1 ]
+      , actions = [ prefixThen "z" ]
+      , settled = True
+      }
+    , { name = "the session changes while attaching"
+      , world = world
+      , events = [ { name = "tmux tells the session changed", happen = \w -> { world = w, notices = [ "%session-changed $0 main" ] } } ]
+      , actions = []
+      , settled = False
+      }
+    ]
+        ++ (if rules == "2.7" then
+                [ { name = "another client turns the status line off as the timer fires, with tmux's look"
+                  , world = world
+                  , events = [ { name = "another client turns the status line off", happen = \w -> { world = { w | options = Dict.set "status" "off" w.options }, notices = [] } } ]
+                  , actions = [ { name = "the user takes tmux's look", act = \st -> { state = TmuxMode.setLook True st, commands = [] } }, timerFires ]
                   , settled = True
                   }
                 ]
