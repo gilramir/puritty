@@ -5407,3 +5407,35 @@ TmuxMode is 12,979 lines, from 15,549 (17,377 when reviewed).
 
 Nothing changed in what puritty does: 811 app tests on node, linux and
 windows, the checks with no entry new or gone, the Windows build.
+
+## TM156 · A pane is forgotten whole in one place, and where the split of TmuxMode stops (2026-11-30)
+
+The code review's TA21 said per-pane state lives in nine maps and that
+"forget a pane" cleared five. Read again: `forgetGone`, which a listing
+calls with the panes it holds, cleared four maps and the terminal itself
+and then the other five through `forgetPane`, so it forgot all of them,
+and leaving control mode starts from `idle` (TM102), so a new server's
+`%0` inherits nothing. The one path that forgets a pane in part is a
+question answered as for a pane that is gone (TA17), and it does so on
+purpose: before 3.2 that answer is an `%error`, which is not proof, and
+output for a pane with no terminal would start a blank one.
+
+The forgetting is now said once. `forgetPanes` takes which panes are
+gone and forgets each whole, the terminal, its info and status, its
+nested reader, held entry and scan; it calls `forgetPanesIn` for its
+scroll back, modes and copy mode, which is also all that the question's
+path (`forgetModes`) forgets. One `Dict Int Pane` in place of the nine
+maps (TA21's 2) is left: it touches about 86 places, and with no path
+found that forgets in part by mistake, the change would buy only its
+shape.
+
+**Where the split stops.** TM150 to TM152 and TM155 moved out what reads
+nothing of `State`. What is left reads it, and could leave TmuxMode only
+after `State` and the eleven types it names (334 lines) did, which is
+possible; but the functions would not follow. The reply handler
+(`replied`) calls into every group TA21 lists, copy mode, the modes'
+answers, the keys, the menus and the forgetting, and the modes' keys call
+`runLine`, which runs any command and so calls back into all of them.
+Splitting those is a redesign of how the groups call one another (the
+handler and the runner given to each group's module as functions), not
+a move, and is left for a decision of its own.

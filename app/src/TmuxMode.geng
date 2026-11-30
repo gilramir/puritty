@@ -3395,7 +3395,7 @@ replied expect ok lines acc =
 
                 st =
                     if gone then
-                        forgetPane asked acc.state
+                        forgetModes asked acc.state
 
                     else
                         acc.state
@@ -12171,27 +12171,39 @@ layoutIds layout =
 code review's TA8): its terminal, and all puritty kept of it. -}
 forgetGone : Array Int -> (taken s : State) -> State
 forgetGone listed s =
+    forgetPanes (\i -> not (Array.member i listed)) s
+
+
+{-| Every pane `gone` says is gone forgotten, from everything kept of a
+pane: its terminal, its info and status, its nested reader, held entry and
+scan, and through `forgetPanesIn` its scroll back, its modes and copy
+mode. A listing is what says a pane is gone, and this is the one place
+that forgets one whole (the code review's TA21). -}
+forgetPanes : (Int -> Bool) -> (taken s : State) -> State
+forgetPanes gone s =
     let
-        gone =
-            Array.keepIf (\i -> not (Array.member i listed)) s.ids
+        listed =
+            Array.keepIf (\i -> not (gone i)) s.ids
 
         stay =
             keepPanes listed s.ids 0 s.panes { ids = [], panes = Builder.empty 0 }
 
         status =
             s.status
+
+        kept i _ =
+            not (gone i)
     in
-    Array.foldl forgetPane
+    forgetPanesIn gone
         { s
             | ids = stay.ids
             , panes = stay.panes
-            , info = Dict.keepIf (\i _ -> Array.member i listed) s.info
-            , nested = Dict.keepIf (\i _ -> Array.member i listed) s.nested
-            , entryHeld = Dict.keepIf (\i _ -> Array.member i listed) s.entryHeld
-            , scans = Dict.keepIf (\i _ -> Array.member i listed) s.scans
-            , status = { status | panes = Dict.keepIf (\i _ -> Array.member i listed) status.panes }
+            , info = Dict.keepIf kept s.info
+            , nested = Dict.keepIf kept s.nested
+            , entryHeld = Dict.keepIf kept s.entryHeld
+            , scans = Dict.keepIf kept s.scans
+            , status = { status | panes = Dict.keepIf kept status.panes }
         }
-        gone
 
 
 {-| The terminals of the listed panes, with their ids, each moved out of
@@ -12248,15 +12260,31 @@ clockAt s =
         -1
 
 
-{-| A pane that is gone, out of every map kept by pane (TM103). -}
-forgetPane : Int -> (taken s : State) -> State
-forgetPane pane s =
+{-| What a question that finds a pane gone forgets (TM103, the code
+review's TA17): its modes, copy mode and scroll back, which would act on
+it. Its terminal, info and readers stay until a listing leaves it out
+(`forgetPanes`), since before 3.2 an `%error` is how tmux answers for a
+pane that is gone but is not proof of it, and output for a pane with no
+terminal would start a blank one. -}
+forgetModes : Int -> (taken s : State) -> State
+forgetModes pane s =
+    forgetPanesIn (\i -> i == pane) s
+
+
+{-| The maps of a pane's modes and copy mode, and its scroll back, kept
+for the panes `gone` does not say are gone. -}
+forgetPanesIn : (Int -> Bool) -> (taken s : State) -> State
+forgetPanesIn gone s =
+    let
+        kept i _ =
+            not (gone i)
+    in
     { s
-        | copy = Dict.remove pane s.copy
-        , copyAsked = Dict.remove pane s.copyAsked
-        , back = Dict.remove pane s.back
-        , modes = Dict.remove pane s.modes
-        , paneModes = Dict.remove pane s.paneModes
+        | copy = Dict.keepIf kept s.copy
+        , copyAsked = Dict.keepIf kept s.copyAsked
+        , back = Dict.keepIf kept s.back
+        , modes = Dict.keepIf kept s.modes
+        , paneModes = Dict.keepIf kept s.paneModes
     }
 
 
