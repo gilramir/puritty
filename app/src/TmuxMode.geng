@@ -30,6 +30,7 @@ module TmuxMode exposing
     , linkAt
     , newWindow
     , paint
+    , paneCount
     , paste
     , pointer
     , pointerShape
@@ -4098,8 +4099,30 @@ feedPane id bytes s =
         else
             fed
 
+    else if Array.length s.ids >= maxPanes then
+        -- a pane past the cap gets no terminal, and its output goes nowhere
+        s
+
     else
         { s | ids = Array.pushLast id s.ids, panes = Builder.pushLast (Vt.takeReplies (Vt.feed bytes (blank 80 24))).term s.panes }
+
+
+{-| How many panes have a terminal, which `maxPanes` holds. -}
+paneCount : State -> Int
+paneCount s =
+    Array.length s.ids
+
+
+{-| How many panes' terminals a session keeps. A pane's terminal is made for
+any `%output %N` and any pane a layout names, and what says so is the server's
+stream: without a cap one line naming fifty thousand panes, or as many
+`%output` lines, made a terminal each and took every tab down with the memory
+(a security review's P2, `docs/code-review/16-security.md`). A session of
+real windows has tens of panes.
+-}
+maxPanes : Int
+maxPanes =
+    1024
 
 
 {-| A pane's output fed to its terminal as `feedPane` feeds it, but for
@@ -4331,7 +4354,14 @@ sizePane place acc =
             }
 
         Nothing ->
-            meant Reason.NotYet { ids = Array.pushLast place.id acc.ids, panes = Builder.pushLast (blank place.w place.h) acc.panes }
+            -- made, unless past `maxPanes` (P2)
+            meant Reason.NotYet
+                (if Array.length acc.ids >= maxPanes then
+                    acc
+
+                 else
+                    { ids = Array.pushLast place.id acc.ids, panes = Builder.pushLast (blank place.w place.h) acc.panes }
+                )
 
 
 {-| The window's picture made again: the tiled panes with lines between,
@@ -10524,8 +10554,17 @@ customizeDetailAsk s =
                                     held =
                                         Customize.optionValue c.data o
 
+                                    -- not a value that runs a command when expanded:
+                                    -- `#(…)` is a shell command, and `E:` and `T:`
+                                    -- expand another option, which may hold one; a
+                                    -- program in a pane sets a `@` option, so
+                                    -- selecting it ran what it said (the security
+                                    -- review's P9). Shown as it is instead.
+                                    runs =
+                                        String.contains "#(" held || String.contains "E:" held || String.contains "T:" held
+
                                     expand =
-                                        if (info == Nothing || Maybe.map .kind info == Just "string") && String.contains "#" held then
+                                        if (info == Nothing || Maybe.map .kind info == Just "string") && String.contains "#" held && not runs then
                                             [ { command = Command.displayAt c.data.paneId (String.replace "%" "%%" held), expect = ForCustomizeDetail { id = e.id, part = 0 } } ]
 
                                         else

@@ -53,6 +53,11 @@ type alias Reader =
     -- `tmux -CC` (puritty `docs/tmux.md` TM108); set by `expect`, used up
     -- by one entry
     , expected : Bool
+    -- the line feeds the terminal has shown since `expect`: the second
+    -- without the entry ends the expectation, as a `tmux -CC` that started
+    -- writes its entry at once after the echo of its line (the security
+    -- review's P8)
+    , linesSinceExpect : Int
     -- the bytes from an entry that was not expected, held until `answer`
     -- says whether they are tmux's (TM108)
     , asking : Maybe Bytes
@@ -75,7 +80,7 @@ type alias Block =
 
 reader : Reader
 reader =
-    { inside = False, held = Bytes.empty, block = Nothing, spoken = False, stray = Nothing, givingUp = False, expected = False, asking = Nothing, strictLines = False }
+    { inside = False, held = Bytes.empty, block = Nothing, spoken = False, stray = Nothing, givingUp = False, expected = False, linesSinceExpect = 0, asking = Nothing, strictLines = False }
 
 
 {-| A reader for which any line outside a reply that is not a `%` line is
@@ -90,10 +95,19 @@ strict r =
 {-| Whether the next `ESC P 1000 p` is expected: `True` when the
 terminal's user has just started `tmux -CC`, `False` when they have done
 something else since. An entry that is not expected is not followed: it
-is `Asked`, and the bytes wait for `answer`. -}
+is `Asked`, and the bytes wait for `answer`.
+
+An expectation that is not met soon ends by itself: at the second line feed
+the terminal shows without the entry. After the user's Enter the shell echoes
+one, and a `tmux -CC` that started writes its entry next; one that failed
+(`command not found`, no sessions) writes a line of its own, and an entry
+any program wrote after that, a background job or `wall`, would otherwise
+have started control mode unasked (the security review's P8). An `ssh` that
+prints a banner first ends it too, and the entry is then asked about, which
+is the safe side. Setting it again starts the count again. -}
 expect : Bool -> Reader -> Reader
 expect yes r =
-    { r | expected = yes }
+    { r | expected = yes, linesSinceExpect = 0 }
 
 
 {-| Whether an entry waits for `answer`. -}
@@ -313,13 +327,24 @@ entry =
 {-| Outside control mode: the terminal's bytes from `from`, looking at
 `at` for `ESC P 1000 p`. -}
 outside : Bytes -> Int -> Int -> Reader -> Array Event -> { reader : Reader, events : Array Event }
-outside data from at r events =
+outside data from at r0 events =
     let
         n =
             Bytes.length data
 
         esc =
             indexOf 0x1B at data
+
+        r =
+            lapsing data
+                at
+                (if esc < 0 then
+                    n
+
+                 else
+                    esc
+                )
+                r0
     in
     if esc < 0 then
         { reader = r, events = withOutside data from n events }
@@ -345,6 +370,47 @@ outside data from at r events =
 
         else
             outside data from (esc + 1) r events
+
+
+{-| The reader after the terminal's bytes from `at` to `to`, which hold no
+entry: an expectation ends at the second line feed since it was set (`expect`). -}
+lapsing : Bytes -> Int -> Int -> Reader -> Reader
+lapsing data at to r =
+    if not r.expected then
+        r
+
+    else
+        let
+            seen =
+                r.linesSinceExpect + lineFeeds data at to
+        in
+        if seen >= 2 then
+            { r | expected = False, linesSinceExpect = 0 }
+
+        else
+            { r | linesSinceExpect = seen }
+
+
+lineFeeds : Bytes -> Int -> Int -> Int
+lineFeeds data at to =
+    lineFeedsFrom data at to 0
+
+
+lineFeedsFrom : Bytes -> Int -> Int -> Int -> Int
+lineFeedsFrom data at to found =
+    if at >= to || found >= 2 then
+        found
+
+    else
+        lineFeedsFrom data
+            (at + 1)
+            to
+            (if byteAt at data == 0x0A then
+                found + 1
+
+             else
+                found
+            )
 
 
 withOutside : Bytes -> Int -> Int -> Array Event -> Array Event

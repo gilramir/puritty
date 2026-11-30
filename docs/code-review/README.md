@@ -75,6 +75,7 @@ cosmetic.
 | [13-app-picker-settings.md](13-app-picker-settings.md) | PS | Picker, dialogs and settings | 2 | 11 | 14 |
 | [14-dep-os.md](14-dep-os.md) | OS | Dependency: the os package | 0 | 4 | 17 |
 | [15-dep-libs.md](15-dep-libs.md) | LB | Dependencies: TOML, argparse, i18next, civil-time | 0 | 3 | 14 |
+| [16-security.md](16-security.md) | P | A later security review (2026-11-30): what output, names and links can make puritty do; not counted above | | | |
 
 ## The high findings
 

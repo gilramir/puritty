@@ -191,6 +191,29 @@ suite =
                         [ "\u{001B}_Gi=2;ENOENT: image not found\u{001B}\\", "\u{001B}_Gi=3;ENOENT: image not found\u{001B}\\" ]
                         (replies (feed (String.join "" (Array.map probe [ 1, 2, 3, 4, 5 ])) t))
           }
+        , { name = "a screen holds 4,096 placements, and one more is refused (security review P4)"
+          , test =
+                \_ ->
+                    let
+                        loaded =
+                            feed "\u{001B}_Ga=t,q=1,f=24,s=1,v=1,i=1;/wAA\u{001B}\\" (term 10 4)
+
+                        -- a read at a time, as a terminal is fed
+                        placed =
+                            Array.foldl (\_ t -> feed "\u{001B}_Ga=p,q=1,i=1,C=1\u{001B}\\" t) loaded (Array.range 1 4097)
+                    in
+                    Expect.equal [ "\u{001B}_Gi=1;ENOMEM: too many placements\u{001B}\\" ] (replies placed)
+          }
+        , { name = "a screen holds 4,096 images, and one more is refused (security review P4)"
+          , test =
+                \_ ->
+                    let
+                        -- a read at a time, as a terminal is fed
+                        loaded =
+                            Array.foldl (\id t -> feed ("\u{001B}_Ga=t,q=1,f=24,s=1,v=1,i=" ++ String.fromInt id ++ ";/wAA\u{001B}\\") t) (term 10 4) (Array.range 1 4097)
+                    in
+                    Expect.equal [ "\u{001B}_Gi=4097;ENOMEM: too many images\u{001B}\\" ] (replies loaded)
+          }
         , { name = "a placement whose rows have left the scrollback is dropped when another is added (KG7, review VI8)"
           , test =
                 \_ ->

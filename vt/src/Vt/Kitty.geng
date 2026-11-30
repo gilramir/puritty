@@ -927,6 +927,28 @@ bytesOf image =
     Bytes.length image.pixels
 
 
+{-| How many images a screen keeps. The limit counts pixels, so without a
+count a million 1x1 images, 4 bytes of pixels apiece, fit under it while
+their records far outweigh it (the security review's P4). One past it is
+refused with `ENOMEM`.
+-}
+maxImages : Int
+maxImages =
+    4096
+
+
+{-| How many placements a screen holds. Each new one walks all the others
+(`prunedGone`, the replaced one's removal), so without a cap a program
+printing a hundred thousand `a=p` that move no cursor (`C=1`) or are virtual
+(`U=1`), which nothing prunes, made the parser's work grow with the square
+of them and hung the terminal (the security review's P4; the code review's
+VI8 left this cap). One past it is refused with `ENOMEM`.
+-}
+maxPlacements : Int
+maxPlacements =
+    4096
+
+
 {-| An image added (KG7): over the whole limit it is refused; a same-id
 one and its placements go; others are evicted, the least needed and
 oldest first, until it fits. -}
@@ -934,6 +956,9 @@ addImage : Int -> Image -> Store -> Result String Store
 addImage limit image store0 =
     if bytesOf image > limit then
         Err "ENOMEM: out of memory"
+
+    else if Dict.count (deleteImage image.id store0).images >= maxImages then
+        Err "ENOMEM: too many images"
 
     else
         let
@@ -1184,28 +1209,35 @@ display cmd t =
 
                             else
                                 live.placements
-
-                        placed =
-                            withStore
-                                { live
-                                    | placements = Array.pushLast placement others
-                                    , internal =
-                                        if p > 0 then
-                                            live.internal
-
-                                        else
-                                            live.internal + 1
-                                }
-                                t
-
-                        moved =
-                            if virtual || key 0x43 cmd == 1 then
-                                placed
-
-                            else
-                                cursorAfter (gridSize image placement (geoOf placed)) placement.col placed
                     in
-                    { term = moved, response = { r | id = image.id } }
+                    if Array.length others >= maxPlacements then
+                        -- refused past the cap, as Kitty refuses past its
+                        -- memory (the security review's P4)
+                        { term = t, response = { r | id = image.id, message = "ENOMEM: too many placements" } }
+
+                    else
+                        let
+                            placed =
+                                withStore
+                                    { live
+                                        | placements = Array.pushLast placement others
+                                        , internal =
+                                            if p > 0 then
+                                                live.internal
+
+                                            else
+                                                live.internal + 1
+                                    }
+                                    t
+
+                            moved =
+                                if virtual || key 0x43 cmd == 1 then
+                                    placed
+
+                                else
+                                    cursorAfter (gridSize image placement (geoOf placed)) placement.col placed
+                        in
+                        { term = moved, response = { r | id = image.id } }
 
 
 {-| The cursor after a placement (KG6): down a row for each but the

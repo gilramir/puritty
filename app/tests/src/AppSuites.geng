@@ -263,6 +263,12 @@ drops =
         , { name = "a name past ASCII quoted, as its characters"
           , test = \_ -> Expect.equal "'/tmp/한.txt' " (Drop.quoted False [ "/tmp/한.txt" ])
           }
+        , { name = "a backslash is escaped outside the quotes, which fish reads as sh does (security review P5)"
+          , test = \_ -> Expect.equal "'/tmp/a'\\\\\\''; calc #' " (Drop.quoted False [ "/tmp/a\\'; calc #" ])
+          }
+        , { name = "a Windows name PowerShell would expand is in its single quotes (security review P5)"
+          , test = \_ -> Expect.equal "'C:\\d\\$(calc).txt' 'C:\\it''s `x.txt' \"C:\\a b.txt\" " (Drop.quoted True [ "C:\\d\\$(calc).txt", "C:\\it's `x.txt", "C:\\a b.txt" ])
+          }
         , { name = "paths quoted for Windows' shells, a backslash plain there"
           , test = \_ -> Expect.equal "\"C:\\a b\\c.txt\" C:\\d.txt " (Drop.quoted True [ "C:\\a b\\c.txt", "C:\\d.txt" ])
           }
@@ -455,6 +461,15 @@ remembered =
                         , late = Links.click { now = 7000, asked = asked } file
                         , another = Links.click { now = 3000, asked = asked } "file:///home/me/other.txt"
                         }
+          }
+        , { name = "a mailto link with a query is shown first, and one without opens (security review P13)"
+          , test =
+                \_ ->
+                    Expect.equal [ Links.ShowFirst, Links.ShowFirst, Links.Open ]
+                        [ Links.click { now = 1000, asked = Nothing } "mailto:a@example.org?attach=/home/me/.ssh/id_ed25519"
+                        , Links.click { now = 1000, asked = Nothing } "MAILTO:a@example.org?body=hi"
+                        , Links.click { now = 1000, asked = Nothing } "mailto:a@example.org"
+                        ]
           }
         , { name = "a file link to another machine's share, in any spelling, and any file link from a host's tab, is not opened (review MA2, W1)"
           , test =

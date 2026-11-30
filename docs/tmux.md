@@ -5439,3 +5439,27 @@ answers, the keys, the menus and the forgetting, and the modes' keys call
 Splitting those is a redesign of how the groups call one another (the
 handler and the runner given to each group's module as functions), not
 a move, and is left for a decision of its own.
+
+## TM157 · What a tmux stream, a window's name and an option can no longer make puritty do (2026-11-30)
+
+Four findings of the security review (`code-review/16-security.md`) were
+in tmux mode, and fixed:
+
+- **P2.** A control stream naming panes it never made made a terminal for
+  each. A session keeps at most 1,024 panes (`maxPanes`); output or a
+  layout for one past that makes nothing.
+- **P8.** An entry expected after a line holding `tmux -CC` stayed
+  expected until it came, so if that tmux failed, an entry a later program
+  wrote started control mode unasked. The expectation now ends at the second
+  line feed shown without it (the echo of the line is the first).
+- **P9.** Customize mode showed a string option expanded through
+  `display-message`, which runs a `#(…)` in it; a program in a pane sets
+  `@` options. A value holding `#(`, `E:` or `T:` is shown as it is.
+- **P10.** Tab before 3.2 wrote a window's name into the prompt as it was,
+  and a program names its window: `x; kill-server` became a second command.
+  A name with a character tmux's parser reads goes in single quotes, one
+  holding `'` is not completed, and a shared prefix stops before such a
+  character. Stock tmux writes the name as it is.
+
+P1 (`start = "always"`, TM112) and P6 (a guessable `%end`) are left for
+Gilbert.

@@ -14,6 +14,7 @@ import Test.Runner.UnitNode as U
 import Tmux.Caps as Caps
 import Tmux.Syntax as Syntax
 import TmuxMode
+import TmuxPrompt
 import Vt
 
 
@@ -485,6 +486,21 @@ onVersion version =
                                 |> erred
                     in
                     Expect.equal { before = True, after = False } { before = TmuxMode.copyKept 0 before.tmux, after = TmuxMode.copyKept 0 after.tmux }
+          }
+        , { name = "a stream naming more panes than a session keeps makes no more terminals than that (security review P2)"
+          , test =
+                \_ ->
+                    let
+                        flood =
+                            Array.range 2 1101
+                                |> Array.map (\n -> "%output %" ++ String.fromInt n ++ " x\u{000D}\n")
+                                |> String.join ""
+
+                        run =
+                            attached (start version)
+                                |> deliver (Bytes.fromString flood)
+                    in
+                    Expect.equal 1024 (TmuxMode.paneCount run.tmux)
           }
         , { name = "copy mode scrolled by k shows the lines tmux scrolled to (TM31)"
           , test =
@@ -1214,6 +1230,36 @@ onVersion version =
                             { session = "select-window -tmain:", window = "select-window -t:s" }
                         )
                         { session = tabbed "select-window -tma", window = tabbed "select-window -t:s" }
+          }
+        , { name = "a window name tmux's parser would read as commands is quoted or not completed (security review P10)"
+          , test =
+                \_ ->
+                    let
+                        typed text =
+                            let
+                                question =
+                                    Syntax.askOf "command-prompt" |> Maybe.map .ask |> Maybe.withDefault (Syntax.Confirm { prompt = "", run = "", key = "", enterYes = False })
+
+                                opened =
+                                    (TmuxPrompt.opening question "").asking
+
+                                chars =
+                                    String.toArray text
+                            in
+                            { opened | chars = chars, caret = Array.length chars }
+
+                        completedWith names text =
+                            TmuxPrompt.targetCompleted (Array.map (\n -> { session = "main", index = "1", name = n }) names) "main" (typed text)
+                                |> .chars
+                                |> String.fromArray
+                    in
+                    Expect.equal
+                        [ "select-window -t':x; kill-server' ", "select-window -t:it", "select-window -t:x", "select-window -t:plain " ]
+                        [ completedWith [ "x; kill-server" ] "select-window -t:x"
+                        , completedWith [ "it's" ] "select-window -t:it"
+                        , completedWith [ "x;a", "x;b" ] "select-window -t:x"
+                        , completedWith [ "plain" ] "select-window -t:p"
+                        ]
           }
         , { name = "on 3.2 to 3.7 Tab opens a menu of what it cannot choose between, a digit choosing (TM98)"
           , test =

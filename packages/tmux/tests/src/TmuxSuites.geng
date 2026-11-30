@@ -260,6 +260,24 @@ control =
                     in
                     Expect.equal [ Outside (Bytes.fromString "ab"), Entered, Notice SessionsChanged ] (first.events ++ second.events)
           }
+        , { name = "an expected entry after the echo of its line enters"
+          , test =
+                \_ ->
+                    Expect.equal [ Outside (Bytes.fromString "\u{000D}\n"), Entered, Notice SessionsChanged ]
+                        (Control.feed (Bytes.fromString "\u{000D}\n\u{001B}P1000p%sessions-changed\n") (Control.expect True Control.reader)).events
+          }
+        , { name = "an expectation ends at a line of its own, so a later entry is asked about (security review P8)"
+          , test =
+                \_ ->
+                    let
+                        failed =
+                            Control.feed (Bytes.fromString "\u{000D}\nbash: tmux: command not found\u{000D}\n$ ") (Control.expect True Control.reader)
+
+                        later =
+                            Control.feed (Bytes.fromString "\u{001B}P1000p%sessions-changed\n") failed.reader
+                    in
+                    Expect.equal [ Asked ] (Array.keepIf (\e -> e /= Outside (Bytes.fromString "\u{000D}\nbash: tmux: command not found\u{000D}\n$ ")) later.events)
+          }
         , { name = "an ESC P that is not control mode is the terminal's"
           , test =
                 \_ ->

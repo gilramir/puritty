@@ -320,8 +320,31 @@ static void table_clear(Table *t) {
  * questions (the code review's X14). */
 static Table fcache;
 
+/* The code points no face on the system has, by themselves, -1, and the
+ * ones some face has, 0: so that a cluster holding one no face has is
+ * answered without a question. Keyed by the code point and the color. A
+ * program printing a letter and each time another set of marks no font has
+ * asked the platform once a cell, synchronously, a millisecond each on a
+ * desktop: a screen of them was seconds a frame (the security review's P3,
+ * the code review's X3 come back through X14's key). Now each such mark costs
+ * one question, once. */
+static Table fnone;
+
+/* A table past this many entries is begun again, so that neither grows
+ * without bound however many clusters a program prints. */
+#define FCACHE_MOST 65536
+
+static uint64_t none_key(uint32_t cp, int color) { return ((uint64_t) (color ? 1 : 0) << 32) | ((uint64_t) cp + 1); }
+
 static int fallback(const uint32_t *cps, int n) {
     int color = emoji(cps, n);
+    /* a cluster with a code point no face has: no face has the cluster */
+    if (n > 1)
+        for (int i = 0; i < n; i++)
+            if (!ignorable(cps[i])) {
+                const Slot *none = table_get(&fnone, none_key(cps[i], color));
+                if (none && none->value < 0) return -1;
+            }
     /* A cluster asking for emoji presentation takes only a color face, and
      * one asking for text only a face that is not. */
     for (int f = 0; f < nfaces; f++)
@@ -349,8 +372,19 @@ static int fallback(const uint32_t *cps, int n) {
         free(file);
     }
     if (face < 0) st.fc_failed++;
+    if (fcache.used >= FCACHE_MOST) table_clear(&fcache);
     table_put(&fcache, key, 0, face);
     st.fc_ns += ns() - t0;
+    /* the cluster has no face: each of its code points asked about alone,
+     * once ever, so that the next cluster holding one no face has is
+     * answered above without a question */
+    if (face < 0 && n > 1)
+        for (int i = 0; i < n; i++)
+            if (!ignorable(cps[i]) && !table_get(&fnone, none_key(cps[i], color))) {
+                int alone = fallback(&cps[i], 1);
+                if (fnone.used >= FCACHE_MOST) table_clear(&fnone);
+                table_put(&fnone, none_key(cps[i], color), 0, alone < 0 ? -1 : 0);
+            }
     return face;
 }
 
@@ -1191,6 +1225,7 @@ int pt_refont(const char *font, const char *lang, int points, int dpi, long cap)
     }
     nfaces = 0;
     table_clear(&fcache);
+    table_clear(&fnone);
     free(lang_name);
     lang_name = NULL;
     language = NULL;

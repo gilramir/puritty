@@ -116,8 +116,9 @@ SUITES = [
     # 247 since VI17: PNG's chunks held, an index past the palette; 248
     # since VI19: a JPEG's second frame; 249 since the stored blocks of
     # Inflate.stored (a8e7276); 250 since the notifications kept past
-    # core's takeLast (Dnene77 in geng-lang)
-    Suite("vt", 250, runs_of("vt/tests")),
+    # core's takeLast (Dnene77 in geng-lang); 252 since the security
+    # review's P4: placements and images counted
+    Suite("vt", 252, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys
@@ -140,8 +141,9 @@ SUITES = [
     # 158 since TP17: an undoubled ESC in passthrough dropped; 157 since
     # TP19: the version's send-keys -K answer, never used, gone; 160 since
     # TP20: a long line over many reads, a later piece's ~, quoted names;
-    # 161 since TP13: an entry's start held to the next output
-    Suite("tmux", 161, runs_of("packages/tmux/tests")),
+    # 161 since TP13: an entry's start held to the next output; 163 since
+    # the security review's P8: an expectation that lapses, two
+    Suite("tmux", 163, runs_of("packages/tmux/tests")),
     Suite(
         "app",
         # 162 since TM70: a tmux -CC that never attaches, two. 170 since
@@ -268,8 +270,9 @@ SUITES = [
         # 786: a round of prompts with none left, boxed (MB17); 798: the
         # mode tree's paging and Y, on each (TM153); 799: the picker's
         # words in Korean (PS24); 805: the modes stacked, on each version
-        # (TM154); 811: lines naming detach as an argument (TK17)
-        811,
+        # (TM154); 811: lines naming detach as an argument (TK17); 826:
+        # the security review's P2 and P10 on each version, P5 and P13
+        826,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

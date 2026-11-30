@@ -195,10 +195,21 @@ hexOf u =
 
 
 {-| Paths as a shell takes them, each followed by a space, as GNOME
-Terminal and Windows Terminal paste a drop: for a POSIX shell, one with
-anything but letters, digits and `_./+-:@%,=` in single quotes, a `'`
-written `'\''`; on Windows (`windows`), one with anything but those in
-double quotes, which a Windows name cannot hold. -}
+Terminal and Windows Terminal paste a drop.
+
+For a POSIX shell, a name with anything but letters, digits and
+`_./+-:@%,=` is written as runs in single quotes, with each `'` and `\\`
+written outside them as `\\'` and `\\\\`: inside single quotes sh, bash and
+zsh take a backslash as itself and fish as an escape, so `'\\''` gave fish a
+quote of its own, and a file named `a\\'; calc #` ran `calc` (the security
+review's P5). With neither character inside the quotes, every shell reads
+the same name.
+
+On Windows (`windows`), a name with anything but those in double quotes,
+which a Windows name cannot hold, as both `cmd` and PowerShell read them;
+but one holding `$` or `` ` ``, which PowerShell expands inside double quotes
+(`$(calc).txt` ran `calc`), in PowerShell's single quotes with `'` doubled.
+-}
 quoted : Bool -> Array String -> String
 quoted windows names =
     names
@@ -208,13 +219,46 @@ quoted windows names =
                     name
 
                 else if windows then
-                    "\"" ++ name ++ "\""
+                    if String.any (\c -> c == '$' || c == '`') name then
+                        "'" ++ String.replace "'" "''" name ++ "'"
+
+                    else
+                        "\"" ++ name ++ "\""
 
                 else
-                    "'" ++ String.replace "'" "'\\''" name ++ "'"
+                    posixQuoted name
             )
         |> Array.map (\word -> word ++ " ")
         |> String.join ""
+
+
+{-| A name for any POSIX shell or fish: runs of it in single quotes, and `'`
+and `\\` escaped between them. -}
+posixQuoted : String -> String
+posixQuoted name =
+    let
+        step c acc =
+            if c == '\'' || c == '\\' then
+                { done = acc.done ++ closed acc.run ++ "\\" ++ String.fromChar c, run = "" }
+
+            else
+                { acc | run = acc.run ++ String.fromChar c }
+
+        closed run =
+            if run == "" then
+                ""
+
+            else
+                "'" ++ run ++ "'"
+
+        end =
+            String.foldl step { done = "", run = "" } name
+    in
+    if name == "" then
+        "''"
+
+    else
+        end.done ++ closed end.run
 
 
 {-| A character no shell reads as anything but itself: a backslash too on

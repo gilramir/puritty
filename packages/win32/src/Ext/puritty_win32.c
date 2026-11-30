@@ -82,6 +82,17 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+_Noreturn void geng_crash(const char *message);
+
+/* An allocation that cannot fail quietly: running out of memory is a crash
+ * that says so, as puritty-x11's and puritty-text's are, where a NULL went on
+ * to be written through (a security review's P12). */
+static void *must(void *p) {
+    if (p == NULL) geng_crash("puritty-win32: out of memory");
+    return p;
+}
+
 #include <string.h>
 
 #include "geng.h"
@@ -102,14 +113,14 @@ static int same(const char *a, const char *b) { return _stricmp(a, b) == 0; }
 /* UTF-8 to UTF-16 and back, malloc'd. */
 static wchar_t *wide(const char *s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-    wchar_t *w = malloc((size_t) (n > 0 ? n : 1) * sizeof *w);
+    wchar_t *w = must(malloc((size_t) (n > 0 ? n : 1) * sizeof *w));
     if (n <= 0 || !MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n)) w[0] = 0;
     return w;
 }
 
 static char *narrow(const wchar_t *w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-    char *s = malloc((size_t) (n > 0 ? n : 1));
+    char *s = must(malloc((size_t) (n > 0 ? n : 1)));
     if (n <= 0 || !WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL)) s[0] = 0;
     return s;
 }
@@ -587,7 +598,7 @@ void pt_target(int c, int r) {
     free(pixels);
     pw = c * pt_cw;
     ph = r * pt_ch;
-    pixels = calloc((size_t) pw * (size_t) (ph > 0 ? ph : 1), sizeof *pixels);
+    pixels = must(calloc((size_t) pw * (size_t) (ph > 0 ? ph : 1), sizeof *pixels));
     LeaveCriticalSection(&paint);
 }
 
@@ -642,7 +653,7 @@ void pt_glyph_add(uint32_t id, const PtGlyph *g) {
         size_t old = ckept;
         Kept *was = kept;
         ckept = ckept ? ckept * 2 : 4096;
-        kept = calloc(ckept, sizeof *kept);
+        kept = must(calloc(ckept, sizeof *kept));
         for (size_t i = 0; i < old; i++)
             if (was[i].used) {
                 size_t s = slot_of(was[i].id);
@@ -656,7 +667,7 @@ void pt_glyph_add(uint32_t id, const PtGlyph *g) {
     if (kept[s].used) free(kept[s].data);
     else nkept++;
     size_t size = (size_t) g->stride * (size_t) g->height;
-    uint8_t *data = malloc(size ? size : 1);
+    uint8_t *data = must(malloc(size ? size : 1));
     if (size) memcpy(data, g->data, size);
     kept[s] = (Kept) {id, 1, g->width, g->height, g->stride, g->left, g->top, data};
 }
@@ -1365,7 +1376,7 @@ static uint8_t feedback_of(BYTE attr) { return attr == ATTR_TARGET_CONVERTED || 
 static WCHAR *comp_string(HIMC c, DWORD which, int *units) {
     LONG bytes = ImmGetCompositionStringW(c, which, NULL, 0);
     if (bytes < 0) bytes = 0;
-    WCHAR *w = malloc((size_t) bytes + sizeof(WCHAR));
+    WCHAR *w = must(malloc((size_t) bytes + sizeof(WCHAR)));
     if (bytes) bytes = ImmGetCompositionStringW(c, which, w, (DWORD) bytes);
     if (bytes < 0) bytes = 0;
     *units = (int) (bytes / (LONG) sizeof(WCHAR));
@@ -1907,7 +1918,7 @@ static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *t, IDataObject *d, DWORD k
             if (bytes > 0) {
                 if (n + (size_t) bytes + 2 > cap) {
                     cap = (n + (size_t) bytes + 2) * 2;
-                    list = realloc(list, cap);
+                    list = must(realloc(list, cap));
                 }
                 WideCharToMultiByte(CP_UTF8, 0, w, (int) units, (char *) list + n, bytes, NULL, NULL);
                 n += (size_t) bytes;
@@ -2037,7 +2048,7 @@ static void ready(void *env, void *message) {
 
 static char *string_of(void *bytes) {
     geng_bytes *b = bytes;
-    char *s = malloc((size_t) b->length + 1);
+    char *s = must(malloc((size_t) b->length + 1));
     memcpy(s, b->data, (size_t) b->length);
     s[b->length] = 0;
     return s;
@@ -2909,7 +2920,7 @@ static UINT machine_code_page(void) {
 
 static char *putty_session_name(const wchar_t *key) {
     size_t n = wcslen(key);
-    char *bytes = malloc(n + 1);
+    char *bytes = must(malloc(n + 1));
     size_t k = 0;
     for (size_t i = 0; i < n; i++) {
         if (key[i] == L'%' && i + 2 < n && key[i + 1] < 0x80 && key[i + 2] < 0x80

@@ -1634,7 +1634,16 @@ geng_cancel puritty_x11_setfont(int32_t points, void *font_bytes, void *lang_byt
  * than a piece goes as INCR, a piece each time the requestor deletes the
  * last, from the event loop, so no request waits on another. */
 
-#define PIECE 262144
+/* A piece of an answer: 256 KiB, or less when the server's longest request,
+ * less a property change's header, is shorter. Without BIG-REQUESTS that is
+ * 262,140 bytes, and a full 256 KiB piece made xcb close the connection, the
+ * window going with it (a security review's P11). */
+static size_t piece(void) {
+    size_t most = (size_t) xcb_get_maximum_request_length(conn) * 4;
+    size_t room = most > 64 ? most - 64 : 1;
+    return room < 262144 ? room : 262144;
+}
+#define PIECE piece()
 static xcb_atom_t a_clipboard, a_targets, a_timestamp, a_text, a_plain, a_incr, a_paste, a_paste2, a_png;
 static struct {
     uint8_t *data;

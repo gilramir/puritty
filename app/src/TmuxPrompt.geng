@@ -472,6 +472,41 @@ targetWord a =
     String.startsWith "-t" w || String.startsWith "-s" w
 
 
+{-| A character tmux's command parser reads as more than itself: a
+separator, a quote, an escape, an expansion or a brace. -}
+isSpecial : Char -> Bool
+isSpecial c =
+    String.contains (String.fromChar c) " \t\n;'\"\\$~#{}"
+
+
+{-| A session's or window's name as a word tmux's parser reads back as that
+name: as it is when it has nothing special, in single quotes when it does,
+and none when it holds a `'`, which no quoting here writes. A program in a
+pane names its window (`allow-rename`), so a window named
+`x; kill-server`, completed as it was, ran `kill-server` when the user
+pressed Enter on what looked like a target (the security review's P10). -}
+targetQuoted : String -> Maybe String
+targetQuoted name =
+    if not (String.any isSpecial name) then
+        Just name
+
+    else if String.contains "'" name then
+        Nothing
+
+    else
+        Just ("'" ++ name ++ "'")
+
+
+{-| A shared prefix cut before its first special character, since the
+rest of it is typed or completed again. -}
+plainPrefix : String -> String
+plainPrefix text =
+    String.toArray text
+        |> Array.findFirst isSpecial
+        |> Maybe.map (\found -> String.takeFirst found.index text)
+        |> Maybe.withDefault (meant Reason.NoMore text)
+
+
 {-| A `-t` or `-s` word completed as tmux before 3.2 completes one
 (`status_prompt_complete`, 2.7 to 3.1, TM97): a session's name, with `:`
 after one alone (a word ending `:` matched without it); failing that a
@@ -569,24 +604,34 @@ targetCompleted rows current a =
     in
     when sessions is
         [ only ] ->
-            replaced ("-" ++ flag ++ only ++ ":")
+            when targetQuoted only is
+                Just word ->
+                    replaced ("-" ++ flag ++ word ++ ":")
+
+                Nothing ->
+                    meant Reason.Refused a
 
         [] ->
             when windows is
                 [ only ] ->
-                    replaced ("-" ++ flag ++ only ++ " ")
+                    when targetQuoted only is
+                        Just word ->
+                            replaced ("-" ++ flag ++ word ++ " ")
+
+                        Nothing ->
+                            meant Reason.Refused a
 
                 [] ->
                     a
 
                 more ->
-                    replaced ("-" ++ flag ++ prefixOf more)
+                    replaced ("-" ++ flag ++ plainPrefix (prefixOf more))
 
         more ->
             replaced
                 ("-"
                     ++ flag
-                    ++ prefixOf more
+                    ++ plainPrefix (prefixOf more)
                     ++ (if endsColon then
                             ":"
 

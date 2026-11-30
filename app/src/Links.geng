@@ -68,7 +68,10 @@ opened, as its browser or mail program shows where it goes; a file link is
 first shown (`ShowFirst`), its URI as the program sent it, and opened by a
 second Ctrl+click on the same link before `asked.until` (the code review's
 W1: a link's text is the program's, and the desktop's "open" of a file runs
-what it is, an executable too). -}
+what it is, an executable too). A `mailto:` link with a query is shown first
+too: its `?attach=` names a file that some mail programs attach
+(CVE-2020-11879), and its `body=` and `cc=` are the program's words in the
+user's mail (the security review's P13); one without opens at once. -}
 type Click
     = Open
     | ShowFirst
@@ -76,7 +79,11 @@ type Click
 
 click : { now : Int, asked : Maybe { uri : String, until : Int } } -> String -> Click
 click how uri =
-    if not (String.startsWith "file:" (String.toLower uri)) then
+    let
+        lower =
+            String.toLower uri
+    in
+    if not (String.startsWith "file:" lower) && not (String.startsWith "mailto:" lower && String.contains "?" lower) then
         Open
 
     else
