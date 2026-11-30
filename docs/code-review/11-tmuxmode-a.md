@@ -192,6 +192,7 @@ read as the answer to the question before it, until the next attach.
 - Confidence: confirmed
 - What: each read, even one of plain `%output`, builds a `Dict` of every pane's bell count before and after, and builds `viewLine`'s whole string (tabs sorted, panes sorted, sizes, modes) to compare with the last. The path is hot when a pane floods: one read per chunk.
 - Fix: compute `viewLine` only when a read held an event other than `Output`; count bells only for the panes that had output in this read.
+- Measured, left: 2026-11-29. puritty on Xvfb running `tmux -CC new-session` (tmux 3.8), 160 by 50; `head -c 30000000 /dev/zero | base64` sent into a pane; puritty's user and system CPU time from /proc until it stops rising, three runs each. With eight panes, 0.50 to 0.53 s; with the bells' counts and the view line taken out of `readEvents` (a build for the measurement only), 0.49 to 0.57 s: no difference beyond the runs' own. (One pane: 0.30 to 0.32 s; tmux does not send a control client all of a flood this fast, so puritty reads about 4 s of it.)
 
 ### TA19 · Text from tmux is drawn on the canvas terminal with its control characters
 - Where: app/src/TmuxMode.geng:16772-16787 (`drawText`), 2612, 2619, 2934, 4212 (`said` from `%message` and error lines), 4634, 2496 (the one place that filters, and it keeps C1 and DEL)
