@@ -1,0 +1,239 @@
+module Josa exposing (resolve)
+
+{-| Korean particles chosen for the word before them.
+
+A message puts a value it does not know in advance (a host's name, a
+path, a number) before a particle, and the particle depends on how that
+value ends: 을 after a final consonant (받침) and 를 after a vowel, and so
+은/는, 이/가, 과/와; 으로 after a final consonant but 로 after a vowel or
+ㄹ; and the copula's 이 (이라는) only after a final consonant. The table
+writes the pair, `{{name}}을(를)`, as Korean software long has where it
+cannot tell, and `resolve` writes the one form once the value is in.
+
+How a value ends:
+
+  - a Hangul syllable, by its final consonant, exactly;
+  - a number, as it is read: its last digit (일, 이, 삼, … 영), or by its
+    zeros at the end, 십 (10), 백, 천, 만, 억;
+  - a Latin word, by its last letter, only where the reading is plain:
+    `l`, `m`, `n` and `ng` end in a consonant (ㄹ for `l`), a vowel letter
+    and `r`, `s`, `x`, `z`, `f`, `v`, `h`, `j`, `w`, `y` in a vowel
+    (서버, 박스, 맥스); a letter that can be read either way (`k`, `t`, `p`,
+    `b`, `c`, `d`, `g`, `q`: 북 or 메이크) keeps the pair, which is right
+    either way;
+  - anything else keeps the pair.
+
+Quotes and brackets after the value are looked through: `"web1"은(는)`
+reads `1`.
+
+-}
+
+import Reason
+
+
+{-| How a value ends, for a particle. -}
+type Ending
+    = Consonant
+    -- ㄹ: a consonant, but 로 and not 으로
+    | Rieul
+    | Vowel
+    | Unknown
+
+
+{-| The text with every particle pair written as the word before it takes. -}
+resolve : String -> String
+resolve text =
+    let
+        chars =
+            String.toArray text
+    in
+    go chars 0 ""
+
+
+pairs : Array { pair : String, consonant : String, vowel : String, rieul : String }
+pairs =
+    [ { pair = "을(를)", consonant = "을", vowel = "를", rieul = "을" }
+    , { pair = "를(을)", consonant = "을", vowel = "를", rieul = "을" }
+    , { pair = "은(는)", consonant = "은", vowel = "는", rieul = "은" }
+    , { pair = "는(은)", consonant = "은", vowel = "는", rieul = "은" }
+    , { pair = "이(가)", consonant = "이", vowel = "가", rieul = "이" }
+    , { pair = "가(이)", consonant = "이", vowel = "가", rieul = "이" }
+    , { pair = "과(와)", consonant = "과", vowel = "와", rieul = "과" }
+    , { pair = "와(과)", consonant = "과", vowel = "와", rieul = "과" }
+    , { pair = "(으)로", consonant = "으로", vowel = "로", rieul = "로" }
+    , { pair = "(이)", consonant = "이", vowel = "", rieul = "이" }
+    ]
+
+
+{-| From `at`, the text so far `done`. -}
+go : Array Char -> Int -> String -> String
+go chars at done =
+    if at >= Array.length chars then
+        done
+
+    else
+        let
+            found =
+                Array.findFirst (\p -> String.fromArray (Array.slice at (at + String.count p.pair) chars) == p.pair) pairs
+        in
+        when found is
+            Just f ->
+                let
+                    p =
+                        f.value
+
+                    form =
+                        when ending done is
+                            Consonant ->
+                                p.consonant
+
+                            Rieul ->
+                                p.rieul
+
+                            Vowel ->
+                                p.vowel
+
+                            Unknown ->
+                                -- read either way: the pair, right in both
+                                p.pair
+                in
+                -- an index clamped far past any message, which says to the
+                -- compiler that the sum cannot wrap
+                go chars (clamp 0 2000000000 at + clamp 0 16 (String.count p.pair)) (done ++ form)
+
+            Nothing ->
+                -- not a particle: the character as it is
+                meant Reason.NoMore (go chars (at + 1) (done ++ String.fromArray (Array.slice at (at + 1) chars)))
+
+
+{-| How the text before a particle ends, quotes and closing brackets
+looked through. -}
+ending : String -> Ending
+ending before =
+    let
+        chars =
+            String.toArray before
+
+        closer c =
+            String.contains (String.fromChar c) "\"'”’)]}」』>"
+    in
+    when Array.findLast (\c -> not (closer c)) chars is
+        Just last ->
+            let
+                c =
+                    last.value
+
+                code =
+                    Char.toCode c
+
+                upTo =
+                    Array.takeFirst (last.index + 1) chars
+            in
+            if code >= 0xAC00 && code <= 0xD7A3 then
+                hangul code
+
+            else if Char.isDigit c then
+                number upTo
+
+            else if Char.isAlpha c && code < 0x80 then
+                latin (String.toLower (String.fromArray (Array.takeLast 2 upTo)))
+
+            else
+                Unknown
+
+        Nothing ->
+            meant Reason.NotKnown Unknown
+
+
+{-| A syllable's final consonant: none, ㄹ (8), or another. -}
+hangul : Int -> Ending
+hangul code =
+    let
+        final =
+            modBy 28 (code - 0xAC00)
+    in
+    if final == 0 then
+        Vowel
+
+    else if final == 8 then
+        Rieul
+
+    else
+        Consonant
+
+
+{-| A number by how its last word is read. -}
+number : Array Char -> Ending
+number chars =
+    let
+        -- the run of digits it ends with
+        digits =
+            when Array.findLast (\c -> not (Char.isDigit c)) chars is
+                Just other ->
+                    Array.dropFirst (other.index + 1) chars
+
+                Nothing ->
+                    meant Reason.NotSet chars
+
+        -- how many of them, from the end, are 0
+        zeros =
+            when Array.findLast (\c -> c /= '0') digits is
+                Just other ->
+                    Array.length digits - other.index - 1
+
+                Nothing ->
+                    meant Reason.NotSet (Array.length digits)
+    in
+    if zeros == Array.length digits then
+        -- 0, 00: 영
+        Consonant
+
+    else if zeros == 0 then
+        when Array.last digits is
+            Just d ->
+                digit d
+
+            Nothing ->
+                -- not reached: a digit was seen
+                Unknown
+
+    else if zeros < 12 then
+        -- 십, 백, 천, 만 (to 천만), 억 (to 천억)
+        Consonant
+
+    else
+        -- 조
+        Vowel
+
+
+{-| 일 칠 팔 end in ㄹ; 이 사 오 구 in a vowel; 삼 육 in another. -}
+digit : Char -> Ending
+digit d =
+    if d == '1' || d == '7' || d == '8' then
+        Rieul
+
+    else if d == '2' || d == '4' || d == '5' || d == '9' then
+        Vowel
+
+    else
+        Consonant
+
+
+{-| A Latin word by its last letter, or its last two for `ng`. -}
+latin : String -> Ending
+latin last2 =
+    let
+        last =
+            String.dropFirst (String.count last2 - 1) last2
+    in
+    if last2 == "ng" || last == "m" || last == "n" then
+        Consonant
+
+    else if last == "l" then
+        Rieul
+
+    else if String.contains last "aeiouyrsxzfvhjw" then
+        Vowel
+
+    else
+        Unknown

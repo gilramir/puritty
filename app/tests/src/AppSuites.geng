@@ -31,6 +31,7 @@ import HostCommand
 import Hosts
 import I18Next
 import Int64
+import Josa
 import LastWindow
 import Links
 import Menu
@@ -2218,6 +2219,25 @@ words =
         , { name = "every setting has a Korean label and description"
           , test = \_ -> Expect.equal [] (Array.keepIf (\key -> not (I18Next.hasKey Words.korean key)) settingKeys)
           }
+        , { name = "a Korean particle is chosen for the word before it: Hangul, a number, a plain Latin ending; the pair kept where the reading could go either way"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ "서버를", "집을", "길로", "집으로", "서버로", "web1을", "web2를", "10은", "100이", "box가", "main이라는", "build(으)로", "\"한글\"은", "web1로", "mail로", "puritty를" ]
+                        (Array.map Josa.resolve
+                            [ "서버을(를)", "집을(를)", "길(으)로", "집(으)로", "서버(으)로", "web1을(를)", "web2을(를)", "10은(는)", "100이(가)", "box이(가)", "main(이)라는", "build(으)로", "\"한글\"은(는)", "web1(으)로", "mail(으)로", "puritty을(를)" ]
+                        )
+          }
+        , { name = "a Korean message takes the particle its value wants"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ "웹을 지웠습니다 · Ctrl+Z로 되돌릴 수 있습니다", "서버를 지웠습니다 · Ctrl+Z로 되돌릴 수 있습니다", "\"x\"는 #rrggbb 형식의 색이 아닙니다" ]
+                        [ Words.say Words.Korean (Words.message "message.hostRemoved" |> Words.with "name" "웹")
+                        , Words.say Words.Korean (Words.message "message.hostRemoved" |> Words.with "name" "서버")
+                        , Words.say Words.Korean (Words.message "problem.notColor" |> Words.with "text" "x")
+                        ]
+          }
         , { name = "every setting Korean names is a setting"
           , test =
                 \_ ->
@@ -2235,7 +2255,7 @@ words =
                             Words.message "problem.outOfRange" |> Words.with "n" "1" |> Words.with "low" "4" |> Words.with "high" "200"
                     in
                     Expect.equal
-                        { english = "1 is not from 4 to 200", korean = "1은(는) 4부터 200까지의 값이 아닙니다" }
+                        { english = "1 is not from 4 to 200", korean = "1은 4부터 200까지의 값이 아닙니다" }
                         { english = Words.say Words.English m, korean = Words.say Words.Korean m }
           }
         , { name = "a key Korean lacks is the English given"

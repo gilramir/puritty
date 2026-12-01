@@ -1015,3 +1015,37 @@ measures nothing. The app suites pass (683), and so do
 `harness/hosts.py` failed 9 of 13 before this, at `HEAD` too: since
 85f5b61 a host goes to ssh after `--`, and the pins did not have it. They
 were written again, and the diff is that `--` alone. 13 of 13 pass.
+
+## SG33 · Korean particles chosen for their word, and the Korean read over (2026-12-01)
+
+A Korean message whose value comes before a particle wrote the pair,
+`{{name}}을(를)`, `은(는)`, `이(가)`, `(으)로`, `(이)라는`: right, but the mark of
+software that did not choose. `Josa.resolve` now chooses, once the values
+are in (`Words.say` for Korean), by how the word before the particle ends:
+
+- a Hangul syllable by its final consonant, exactly, ㄹ taking 로;
+- a number as it is read, by its last digit (일 칠 팔 ㄹ; 이 사 오 구 a
+  vowel; 삼 육 영 a consonant) or by its zeros (십 백 천 만 억; 조 a vowel);
+- a Latin word only where its reading is plain: `l` (ㄹ), `m`, `n`, `ng`
+  a consonant; a vowel letter, `r`, `s`, `x`, `z`, `f`, `v`, `h`, `j`,
+  `w`, `y` a vowel (서버, 박스); `k`, `t`, `p`, `b`, `c`, `d`, `g`, `q`,
+  which Korean reads either way (북, 메이크), keep the pair;
+- anything else keeps the pair. Quotes and brackets after the value are
+  looked through.
+
+The Korean was read over too, for what read as translated:
+
+- "보이는 탭" (the shown tab) is 현재 탭, as Korean software says it;
+- "비워 두면 키가 없습니다" is "비워 두면 단축키를 쓰지 않습니다";
+- "돌고 있으면" (running) is 실행 중이면;
+- descriptions that ended in a fragment or a spoken 요 end in -니다, and a
+  message that tells the user what to do says it as one ("그 파일에서
+  바꾸세요", "Delete를 누르세요");
+- some phrases said what they did not mean: the tab color's "물을 수
+  있습니다" (the user "asks"), the frame interval's "최대 이 간격으로" (it
+  is a floor: "이 간격보다 자주 그리지 않습니다"), the launch error's "와
+  호스트 이름" ("`host:` 뒤에 호스트 이름을 붙인 것"), "수정한 때" (수정한
+  날짜, as Windows' Explorer has it).
+
+Tests: particles for Hangul, numbers and Latin words, a pair kept where
+the reading could go either way, and two messages as the window says them.

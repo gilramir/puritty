@@ -26,6 +26,7 @@ that shows it.
 -}
 
 import I18Next exposing (Delims(..), Translations)
+import Josa
 
 
 type Lang
@@ -73,7 +74,13 @@ plain text =
 none for it. -}
 say : Lang -> Message -> String
 say lang m =
-    I18Next.trf (tables lang) Curly m.key m.values
+    when lang is
+        English ->
+            I18Next.trf (tables lang) Curly m.key m.values
+
+        Korean ->
+            -- each particle chosen for the value before it, once it is in
+            Josa.resolve (I18Next.trf (tables lang) Curly m.key m.values)
 
 
 {-| A key's text in a language, or `fallback` (the schema's English) where
@@ -361,37 +368,37 @@ korean =
         , { key = "page.hosts", text = "호스트" }
         , { key = "page.keys", text = "단축키" }
         , { key = "setting.keys.new_tab.label", text = "새 탭" }
-        , { key = "setting.keys.new_tab.description", text = "탭 막대 끝에 새 탭을 엽니다. 보이는 탭이 있던 곳(그 폴더, 또는 그 호스트)에서 시작합니다. tmux -CC 탭에서는 tmux의 새 창을 만듭니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.new_tab.description", text = "탭 막대 끝에 새 탭을 엽니다. 현재 탭이 있던 곳(그 폴더나 그 호스트)에서 시작합니다. tmux -CC 탭에서는 tmux의 새 창을 만듭니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.close_tab.label", text = "탭 닫기" }
-        , { key = "setting.keys.close_tab.description", text = "보이는 탭을 닫습니다. 프로그램이 아직 돌고 있으면 먼저 묻습니다. 탭이 하나뿐이면 창을 닫습니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.close_tab.description", text = "현재 탭을 닫습니다. 프로그램이 아직 실행 중이면 먼저 묻습니다. 탭이 하나뿐이면 창을 닫습니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.rename_tab.label", text = "탭 이름 바꾸기" }
-        , { key = "setting.keys.rename_tab.description", text = "보이는 탭의 새 이름을 묻습니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.rename_tab.description", text = "현재 탭의 새 이름을 묻습니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.color_tab.label", text = "탭 색" }
-        , { key = "setting.keys.color_tab.description", text = "보이는 탭의 색을 묻습니다. 기본은 키 없음이며, 탭을 오른쪽 클릭하거나 메뉴에서도 물을 수 있습니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.color_tab.description", text = "현재 탭의 색을 묻습니다. 기본값은 단축키 없음이며, 탭을 마우스 오른쪽 버튼으로 클릭하거나 메뉴에서도 고를 수 있습니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.reopen_tab.label", text = "닫은 탭 다시 열기" }
-        , { key = "setting.keys.reopen_tab.description", text = "최근 10분 안에 마지막으로 닫은 탭을 다시 엽니다: 화면과 스크롤백, 이름과 색을 그대로 두고, 있던 곳에서 새 셸을 열거나 호스트에 새로 연결합니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.reopen_tab.description", text = "최근 10분 안에 마지막으로 닫은 탭을 다시 엽니다. 화면과 스크롤백, 이름과 색은 그대로이며, 있던 곳에서 새 셸을 열거나 호스트에 다시 연결합니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.next_tab.label", text = "다음 탭" }
-        , { key = "setting.keys.next_tab.description", text = "다음 탭을 보여 줍니다. tmux -CC 탭에서는 tmux의 다음 창. 탭이 하나뿐이면 키는 다른 키처럼 프로그램으로 갑니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.next_tab.description", text = "다음 탭으로 갑니다. tmux -CC 탭에서는 tmux의 다음 창으로 갑니다. 탭이 하나뿐이면 이 키는 다른 키와 마찬가지로 프로그램에 전달됩니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.previous_tab.label", text = "이전 탭" }
-        , { key = "setting.keys.previous_tab.description", text = "앞의 탭을 보여 줍니다. tmux -CC 탭에서는 tmux의 이전 창. 탭이 하나뿐이면 키는 다른 키처럼 프로그램으로 갑니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.previous_tab.description", text = "이전 탭으로 갑니다. tmux -CC 탭에서는 tmux의 이전 창으로 갑니다. 탭이 하나뿐이면 이 키는 다른 키와 마찬가지로 프로그램에 전달됩니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.next_tab_always.label", text = "다음 탭 (어느 탭에서나)" }
-        , { key = "setting.keys.next_tab_always.description", text = "tmux -CC 탭에서도 puritty의 다음 탭을 보여 줍니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.next_tab_always.description", text = "tmux -CC 탭에서도 puritty의 다음 탭으로 갑니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.previous_tab_always.label", text = "이전 탭 (어느 탭에서나)" }
-        , { key = "setting.keys.previous_tab_always.description", text = "tmux -CC 탭에서도 puritty의 앞의 탭을 보여 줍니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.previous_tab_always.description", text = "tmux -CC 탭에서도 puritty의 이전 탭으로 갑니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.move_tab_right.label", text = "탭을 오른쪽으로" }
-        , { key = "setting.keys.move_tab_right.description", text = "보이는 탭을 한 칸 오른쪽으로 옮깁니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.move_tab_right.description", text = "현재 탭을 한 칸 오른쪽으로 옮깁니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.move_tab_left.label", text = "탭을 왼쪽으로" }
-        , { key = "setting.keys.move_tab_left.description", text = "보이는 탭을 한 칸 왼쪽으로 옮깁니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.move_tab_left.description", text = "현재 탭을 한 칸 왼쪽으로 옮깁니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.copy.label", text = "복사" }
-        , { key = "setting.keys.copy.description", text = "선택한 것을 클립보드로 복사합니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.copy.description", text = "선택한 내용을 클립보드에 복사합니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.paste.label", text = "붙여넣기" }
-        , { key = "setting.keys.paste.description", text = "클립보드를 붙여넣습니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.paste.description", text = "클립보드의 내용을 붙여넣습니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.paste_selection.label", text = "선택 영역 붙여넣기" }
-        , { key = "setting.keys.paste_selection.description", text = "선택 영역(X의 PRIMARY)을 붙여넣습니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.paste_selection.description", text = "선택 영역(X의 PRIMARY)을 붙여넣습니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.search.label", text = "검색" }
-        , { key = "setting.keys.search.description", text = "스크롤백 검색 막대를 엽니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.search.description", text = "스크롤백 검색 막대를 엽니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.keys.settings.label", text = "설정" }
-        , { key = "setting.keys.settings.description", text = "설정 창을 엽니다. 비워 두면 키가 없습니다." }
+        , { key = "setting.keys.settings.description", text = "설정 창을 엽니다. 비워 두면 단축키를 쓰지 않습니다." }
         , { key = "setting.window.columns.label", text = "열" }
         , { key = "setting.window.rows.label", text = "행" }
         , { key = "setting.window.padding.label", text = "좌우 여백" }
@@ -468,65 +475,65 @@ korean =
         , { key = "setting.window.padding.description", text = "글자와 창의 왼쪽·오른쪽 가장자리 사이의 간격(포인트)." }
         , { key = "setting.window.padding_vertical.description", text = "글자와 창의 위·아래 가장자리 사이의 간격(포인트). 마지막 온전한 줄이나 칸 뒤에 남는 공간은 양쪽에 나눕니다." }
         , { key = "setting.window.title.description", text = "프로그램이 제목을 정하지 않았을 때의 창 제목." }
-        , { key = "setting.font.family.description", text = "시스템에 있는 글꼴 이름. 직접 추가하려면 파일을 ~/.local/share/fonts에 복사하세요 (Windows에서는 오른쪽 클릭 후 설치). 자세한 내용은 글꼴 안내서에: gilramir.github.io/puritty/guide/fonts" }
+        , { key = "setting.font.family.description", text = "시스템에 있는 글꼴 이름. 직접 추가하려면 파일을 ~/.local/share/fonts에 복사하세요 (Windows에서는 오른쪽 클릭 후 설치). 자세한 내용은 글꼴 안내서를 보세요: gilramir.github.io/puritty/guide/fonts" }
         , { key = "setting.font.size.description", text = "포인트 단위." }
-        , { key = "setting.font.language.description", text = "한자는 한국, 일본, 중국 본토, 대만, 홍콩에서 서로 다른 모양으로 씁니다. puritty는 한자와 그 주변의 CJK 문장 부호를, 어느 글꼴에서 오든 여기서 고른 지역의 모양으로 그립니다. 지정하지 않으면 시스템의 언어." }
-        , { key = "setting.font.ligatures.description", text = "글꼴이 잇는 글자를 이어 그립니다. Fira Code는 != 나 .. 를 한 기호로 그립니다. 커서 아래의 칸은 언제나 따로 그립니다." }
-        , { key = "setting.font.glyph_cache_mb.description", text = "다시 그리기 전까지 보관하는 글리프의 양." }
+        , { key = "setting.font.language.description", text = "한자는 한국, 일본, 중국 본토, 대만, 홍콩에서 서로 다른 모양으로 씁니다. puritty는 한자와 그 주변의 CJK 문장 부호를, 어느 글꼴에서 오든 여기서 고른 지역의 모양으로 그립니다. 지정하지 않으면 시스템의 언어를 따릅니다." }
+        , { key = "setting.font.ligatures.description", text = "글꼴이 이어 쓰는 글자를 이어서 그립니다. 예를 들어 Fira Code는 !=나 ..를 기호 하나로 그립니다. 커서가 있는 칸은 언제나 따로 그립니다." }
+        , { key = "setting.font.glyph_cache_mb.description", text = "다시 그리지 않고 쓰도록 보관해 두는 글리프의 양." }
         , { key = "setting.colors.foreground.description", text = "색이 지정되지 않은 글자의 색." }
-        , { key = "setting.colors.scheme.description", text = "다른 터미널에서 가져온 색: Ghostty, Alacritty, PuTTY, xterm, Windows 터미널. 여기서 정한 전경색, 배경색, 팔레트가 이것보다 우선합니다." }
+        , { key = "setting.colors.scheme.description", text = "다른 터미널에서 가져온 색: Ghostty, Alacritty, PuTTY, xterm, Windows 터미널. 여기서 정한 글자색, 배경색, 팔레트가 이것보다 우선합니다." }
         , { key = "setting.colors.background.description", text = "색이 지정되지 않은 글자 뒤의 색." }
-        , { key = "setting.colors.bold_is_bright.description", text = "처음 여덟 색 중 하나인 굵은 글자를 밝은 색으로 그립니다." }
+        , { key = "setting.colors.bold_is_bright.description", text = "처음 여덟 색 중 하나로 된 굵은 글자를 그 색의 밝은 색으로 그립니다." }
         , { key = "setting.colors.palette.description", text = "프로그램이 번호(0~15)로 고르는 기본 16색: 검정, 빨강, 초록, 노랑, 파랑, 자홍, 청록, 흰색, 그리고 각각의 밝은 색. 0번부터 쉼표로 나눈 16진 색으로 입력하세요(예: #000000, #cd0000, #00cd00). 빠진 색은 기본값을 씁니다." }
         , { key = "setting.cursor.blink_ms.description", text = "프로그램이 깜박이는 커서를 요청할 때 커서가 보였다가 숨는 각각의 시간. 500 ms면 1초에 한 번 깜박입니다. 0이면 깜박이지 않습니다." }
-        , { key = "setting.frames.every_ms.description", text = "출력을 최대 이 간격으로 그립니다." }
+        , { key = "setting.frames.every_ms.description", text = "출력을 이 간격보다 자주 그리지 않습니다." }
         , { key = "setting.frames.sync_timeout_ms.description", text = "프로그램이 화면을 붙잡아 둘 수 있는 시간(모드 2026)." }
-        , { key = "setting.scrollback.lines.description", text = "이만큼의 꽉 찬 줄을 기록으로 보관합니다. 0이면 보관하지 않습니다." }
-        , { key = "setting.program.command.description", text = "실행할 프로그램과 인수. 비워 두면 시스템 셸." }
-        , { key = "setting.notifications.desktop.description", text = "프로그램이 데스크톱 알림을 요청할 수 있습니다. Claude Code가 입력을 기다릴 때처럼요. 끄면 알림을 보이지 않습니다." }
-        , { key = "setting.connections.remember_secrets.description", text = "암호나 키의 암호 문구를 묻는 상자가 Windows 자격 증명 관리자에 기억할지 물을지(ask), 묻지 않을지(never). 상자를 체크하지 않으면 아무것도 기억하지 않습니다. Windows에서만." }
+        , { key = "setting.scrollback.lines.description", text = "화면 위로 지나간 줄을 꽉 찬 줄로 셈해 이만큼 보관합니다. 0이면 보관하지 않습니다." }
+        , { key = "setting.program.command.description", text = "실행할 프로그램과 인수. 비워 두면 시스템 셸을 실행합니다." }
+        , { key = "setting.notifications.desktop.description", text = "프로그램이 데스크톱 알림을 요청할 수 있습니다(예: Claude Code가 입력을 기다릴 때). 끄면 알림을 표시하지 않습니다." }
+        , { key = "setting.connections.remember_secrets.description", text = "암호나 키의 암호 문구를 묻는 상자가 Windows 자격 증명 관리자에 기억할지 물을지(ask), 묻지 않을지(never). 확인란을 선택하지 않으면 아무것도 기억하지 않습니다. Windows 전용." }
         , { key = "setting.connections.recent.description", text = "호스트 목록이 맨 앞에 보여 줄 최근 연결의 수: 저장한 호스트나 빠른 연결에 입력한 것. 0이면 남기지 않습니다. 이 파일이 아니라 창의 저장된 탭 옆에 남깁니다." }
         , { key = "setting.start.description", text = "아무것도 붙이지 않은 `puritty`가 여는 것: \"shell\"은 로컬 셸, \"hosts\"는 호스트 목록, \"host:이름\"은 그 호스트. 기본값은 Windows에서 호스트 목록, Linux에서 셸." }
-        , { key = "setting.terminal.charset.description", text = "프로그램이 읽고 쓰는 문자 집합. 지정하지 않으면 로캘의 것." }
-        , { key = "setting.selection.word_boundaries.description", text = "더블 클릭할 때 단어를 끝내는 문자들." }
-        , { key = "setting.selection.copy_to_clipboard.description", text = "마우스로 선택한 글자를 버튼을 놓을 때 클립보드에 복사합니다. PuTTY처럼. Windows에서는 붙여넣기 버튼과 Shift+Insert가 클립보드를 붙여넣으므로 다른 프로그램에서 복사한 글자도 붙여넣습니다. Windows에서는 기본으로 켜져 있습니다." }
-        , { key = "setting.mouse.paste_button.description", text = "선택한 것을 붙여넣는 마우스 버튼." }
+        , { key = "setting.terminal.charset.description", text = "프로그램이 읽고 쓰는 문자 집합. 지정하지 않으면 로캘을 따릅니다." }
+        , { key = "setting.selection.word_boundaries.description", text = "더블 클릭으로 단어를 선택할 때 단어의 경계로 보는 문자." }
+        , { key = "setting.selection.copy_to_clipboard.description", text = "마우스로 선택한 글자를 버튼을 놓을 때 클립보드에 복사합니다. PuTTY와 같습니다. Windows에서는 붙여넣기 버튼과 Shift+Insert가 클립보드를 붙여넣으므로 다른 프로그램에서 복사한 글자도 붙여넣습니다. Windows에서는 기본으로 켜져 있습니다." }
+        , { key = "setting.mouse.paste_button.description", text = "선택한 내용을 붙여넣는 마우스 버튼." }
         , { key = "setting.tmux.tabs.description", text = "tmux -CC에서 tmux 창의 탭 막대를 놓을 곳: tmux의 상태 줄이 있던 아래, 또는 위." }
-        , { key = "setting.tabs.bar.description", text = "puritty 탭 막대를 언제 보일지: 탭이 둘 이상일 때, 또는 항상." }
+        , { key = "setting.tabs.bar.description", text = "puritty 탭 막대를 언제 보여 줄지: 탭이 둘 이상일 때, 또는 항상." }
         , { key = "setting.sound.bell.description", text = "프로그램의 벨(Ctrl-G) 소리: 없음, 데스크톱의 기본 경고음, 또는 옛 컴퓨터의 소리: Apple II, IBM PC, Atari ST, BBC Micro, X의 기본 벨." }
-        , { key = "setting.sound.keys.description", text = "키를 칠 때마다 딸깍 소리, Enter에는 다른 소리." }
-        , { key = "setting.tabs.look.description", text = "puritty의 둥근 탭과 호박색의 보이는 탭, 또는 대부분의 터미널처럼 네모난 탭과 밝은 보이는 탭." }
-        , { key = "setting.tabs.ask_before_closing.description", text = "탭의 셸에서 프로그램이 돌고 있거나 ssh 세션이 열려 있으면 닫기 전에 묻습니다. 쉬고 있는 셸은 바로 닫습니다." }
+        , { key = "setting.sound.keys.description", text = "키를 누를 때마다 딸깍 소리를 냅니다. Enter는 다른 소리입니다." }
+        , { key = "setting.tabs.look.description", text = "puritty의 둥근 탭(현재 탭은 호박색), 또는 대부분의 터미널처럼 네모난 탭(현재 탭은 밝게)." }
+        , { key = "setting.tabs.ask_before_closing.description", text = "탭의 셸에서 프로그램이 실행 중이거나 ssh 세션이 열려 있으면 닫기 전에 묻습니다. 아무것도 실행하지 않는 셸은 바로 닫습니다." }
         , { key = "setting.debug.only.description", text = "애플리케이션 개발자를 위한 설정입니다: 프로그램이 터미널에 묻는 것과 그 응답만(probes), 또는 그것에 더해 터미널이 무시하는 시퀀스까지(app) 로그에 남깁니다. 설정하지 않으면 모두 남깁니다." }
-        , { key = "setting.debug.log.description", text = "문제의 원인을 찾을 수 있도록 창마다 하는 일을 자기 파일에 씁니다: 키는 이름으로, 붙여넣기는 크기로, tmux가 말한 것과 tmux에 보낸 것. 입력하거나 붙여넣거나 화면에 보이는 내용은 쓰지 않습니다. 파일은 puritty의 logs 폴더에 있고 마지막 20개를 남깁니다." }
-        , { key = "setting.keys.mark_log.description", text = "진단 로그가 켜져 있을 때, 창의 상태와 함께 번호가 붙은 표시를 로그에 써서 문제 주변의 줄을 쉽게 찾게 합니다. 메뉴에도 있습니다. 로그가 꺼져 있으면 키는 다른 키처럼 프로그램으로 갑니다. 비워 두면 키가 없습니다." }
-        , { key = "setting.tabs.restore.description", text = "puritty가 마지막으로 끝날 때 열려 있던 창과 탭을 다시 엽니다: 호스트나 디렉터리, 이름, 색, 순서. 다른 창이 열려 있을 때 닫은 창은 복원하지 않습니다." }
-        , { key = "setting.tabs.middle_click_closes.description", text = "탭을 가운데 버튼으로 클릭하면 닫고, 그 안에서 돌던 것을 끝냅니다." }
+        , { key = "setting.debug.log.description", text = "문제의 원인을 찾을 수 있도록 창마다 하는 일을 각각의 파일에 기록합니다: 키는 이름으로, 붙여넣기는 크기로, tmux가 말한 것과 tmux에 보낸 것. 입력하거나 붙여넣거나 화면에 보이는 내용은 쓰지 않습니다. 파일은 puritty의 logs 폴더에 있고 마지막 20개를 남깁니다." }
+        , { key = "setting.keys.mark_log.description", text = "진단 로그가 켜져 있을 때, 창의 상태와 함께 번호가 붙은 표시를 로그에 써서 문제 주변의 줄을 쉽게 찾게 합니다. 메뉴에도 있습니다. 로그가 꺼져 있으면 이 키는 다른 키와 마찬가지로 프로그램에 전달됩니다. 비워 두면 단축키를 쓰지 않습니다." }
+        , { key = "setting.tabs.restore.description", text = "puritty를 마지막으로 종료할 때 열려 있던 창과 탭을 다시 엽니다: 호스트나 디렉터리, 이름, 색, 순서. 다른 창이 열려 있을 때 닫은 창은 복원하지 않습니다." }
+        , { key = "setting.tabs.middle_click_closes.description", text = "탭을 마우스 가운데 버튼으로 클릭하면 탭을 닫고, 그 안에서 실행 중이던 것을 끝냅니다." }
         , { key = "setting.tmux.look.description", text = "tmux -CC의 프롬프트, 질문, 메시지의 모양: 창 위의 상자에 puritty 모양으로, 또는 tmux가 상태 줄을 그리듯 탭 막대 줄에 tmux 모양으로." }
         , { key = "setting.tmux.start.description", text = "탭이 직접 시작하지 않았는데 탭의 출력이 tmux 제어 모드(tmux -CC)를 시작할 때: 먼저 묻거나, 바로 시작합니다. 바로 시작하면 탭 안의 프로그램이나 탭에 보인 파일이 tmux처럼 탭을 차지할 수 있습니다." }
         , { key = "setting.images.read_files.description", text = "이 컴퓨터의 프로그램이 파일을 지정해 그림을 보여 줄 수 있는지. 그러면 puritty가 그 파일을 읽습니다. Kitty 그래픽이 허용하는 방식이며 Claude Code의 모드가 씁니다. puritty의 ssh 세션과 tmux 창에서는 하지 않습니다. 기본은 꺼짐: 탭에서 ssh로 접속한 프로그램이 이 컴퓨터의 파일을 보여 줄 수 있고, 그 응답으로 어떤 파일이 있는지 알 수 있기 때문입니다." }
         , { key = "setting.clipboard.paste_images.description", text = "스크린샷처럼 클립보드에 텍스트 없이 그림만 있을 때, 붙여넣기 키를 누르면 탭의 프로그램이 실행되는 컴퓨터에 그림을 파일로 저장하고 그 파일 이름을 붙여넣을 수 있습니다. Claude Code 같은 프로그램은 이를 그림으로 받습니다. puritty의 ssh 세션에서는 파일이 그 연결을 통해 호스트의 붙여넣기 폴더로 가고, 이 컴퓨터에서는 puritty의 폴더로 갑니다. ask: 파일 이름을 보여 주고, 확인하기 전에는 아무것도 쓰지 않습니다. allow: 묻지 않고 씁니다. deny: 그림을 붙여넣지 않습니다. Windows에서 이 컴퓨터의 탭에는 Windows Terminal처럼 빈 붙여넣기를 보내며, WSL의 Claude Code는 이를 클립보드를 직접 읽으라는 신호로 받습니다. 아무것도 쓰지 않으므로 묻지 않습니다." }
         , { key = "setting.clipboard.osc52_read.description", text = "프로그램이 OSC 52로 클립보드를 읽을 수 있는지." }
-        , { key = "setting.clipboard.osc52_write.description", text = "프로그램이 OSC 52로 클립보드에 복사할 수 있는지(ssh 너머의 tmux와 nvim이 이렇게 복사함). 창에 포커스가 있을 때 보이는 탭에서만 받음." }
+        , { key = "setting.clipboard.osc52_write.description", text = "프로그램이 OSC 52로 클립보드에 복사할 수 있는지. ssh 너머의 tmux와 nvim이 이렇게 복사합니다. 창에 포커스가 있을 때 현재 탭에서 온 것만 받습니다." }
         , { key = "setting.hosts.name.description", text = "목록과 명령줄(puritty --host 이름)에서 쓰는 호스트의 이름." }
         , { key = "setting.hosts.*.host.description", text = "연결할 곳: 이름이나 주소." }
         , { key = "setting.hosts.*.user.description", text = "로그인할 사용자. 지정하지 않으면 ssh가 정합니다." }
-        , { key = "setting.hosts.*.port.description", text = "지정하지 않으면 ssh의 기본값인 22." }
+        , { key = "setting.hosts.*.port.description", text = "지정하지 않으면 ssh의 기본값인 22를 씁니다." }
         , { key = "setting.hosts.*.identity.description", text = "로그인에 쓸 개인 키 파일. 지정하지 않으면 ssh가 정합니다." }
         , { key = "setting.hosts.*.jump.description", text = "거쳐서 연결할 다른 호스트의 이름, 또는 사용자@호스트:포트." }
         , { key = "setting.hosts.*.command.description", text = "로그인 셸 대신 터미널에서 실행할 명령." }
-        , { key = "setting.hosts.*.charset.description", text = "호스트의 문자 집합. 지정하지 않으면 설정의 것." }
-        , { key = "setting.hosts.*.title.description", text = "창 제목. 지정하지 않으면 호스트의 이름." }
-        , { key = "setting.hosts.*.paste_folder.description", text = "이 호스트에서 붙여넣은 그림을 두는 곳. 설정의 clipboard paste_folder보다 먼저 쓰며, ~/는 그 호스트의 홈." }
-        , { key = "setting.clipboard.paste_folder.description", text = "puritty의 ssh 세션에서 붙여넣은 그림을 호스트의 어디에 둘지. ~/는 그 호스트의 홈이며, 호스트 자신의 paste_folder가 먼저입니다. 비워 두면 ~/.cache/puritty/paste. 임시 장소로 씁니다: 붙여넣을 때마다 그곳에서 하루가 지난 puritty의 그림을 지우고, 다른 것은 지우지 않습니다." }
-        , { key = "setting.files.upload_through_shell.description", text = "호스트에서 SFTP가 꺼져 있을 때, 그 호스트로 보내는 파일이 대신 그곳에서 실행하는 명령으로 갈 수 있는지. puritty가 호스트에서 사용자로서 sh, cat, mv, touch, ls를 실행하여 파일을 자기 이름으로 쓰고 끝에 이름을 바꿉니다. 사용자 대신 명령을 실행하므로 기본값은 꺼짐이며, 그러면 그런 호스트로의 업로드는 그렇다고 말하며 실패합니다. 다운로드에는 언제나 SFTP가 필요합니다." }
+        , { key = "setting.hosts.*.charset.description", text = "호스트의 문자 집합. 지정하지 않으면 설정의 값을 씁니다." }
+        , { key = "setting.hosts.*.title.description", text = "창 제목. 지정하지 않으면 호스트의 이름을 씁니다." }
+        , { key = "setting.hosts.*.paste_folder.description", text = "이 호스트에서 붙여넣은 그림을 두는 곳. 설정의 [clipboard] paste_folder보다 우선하며, ~/는 그 호스트의 홈입니다." }
+        , { key = "setting.clipboard.paste_folder.description", text = "puritty의 ssh 세션에서 붙여넣은 그림을 호스트의 어디에 둘지. ~/는 그 호스트의 홈이며, 호스트 자신의 paste_folder가 우선합니다. 비워 두면 ~/.cache/puritty/paste. 임시 장소로 씁니다: 붙여넣을 때마다 그곳에서 하루가 지난 puritty의 그림을 지우고, 다른 것은 지우지 않습니다." }
+        , { key = "setting.files.upload_through_shell.description", text = "호스트에서 SFTP가 꺼져 있을 때, 그 호스트로 보내는 파일이 대신 그곳에서 실행하는 명령으로 갈 수 있는지. puritty가 호스트에서 사용자로서 sh, cat, mv, touch, ls를 실행하여 파일을 자기 이름으로 쓰고 끝에 이름을 바꿉니다. 사용자 대신 명령을 실행하므로 기본값은 꺼짐이며, 그러면 그런 호스트로의 업로드는 이유를 알리며 실패합니다. 다운로드에는 언제나 SFTP가 필요합니다." }
         , { key = "setting.files.drop_uploads.description", text = "ssh 탭에 끌어다 놓은 파일을 그 탭의 연결로 호스트에 보낼지. 호스트에 파일을 씁니다. ask: puritty가 폴더를 스스로 정할 때(끌어다 놓은 tmux -CC 창) 파일과 폴더를 보여 주고, 확인하기 전에는 아무것도 보내지 않습니다. 폴더를 묻는 경우에는 폴더를 고르는 것이 확인입니다. allow: 묻지 않고 보냅니다. deny: 끌어다 놓은 파일을 보내지 않습니다. 이 컴퓨터의 탭에서는 이 설정과 상관없이 파일의 경로를 붙여넣습니다." }
-        , { key = "setting.hosts.*.trivial_login.description", text = "키, 비밀번호, 답 없이 들여보내는 서버를 puritty 자체 ssh가 받을지. 지정하지 않으면 거부: 그런 서버는 puritty인 것처럼 암호 문구를 물을 수 있음." }
+        , { key = "setting.hosts.*.trivial_login.description", text = "키나 비밀번호, 질문에 대한 답 없이 들여보내는 서버를 puritty 자체 ssh가 받아들일지. 지정하지 않으면 거부합니다. 그런 서버는 puritty인 것처럼 암호 문구를 물을 수 있기 때문입니다." }
         , { key = "setting.hosts.*.client.description", text = "연결할 ssh: 터미널의 OpenSSH, 또는 puritty 자체. 지정하지 않으면 Windows에서는 puritty 자체, Linux에서는 OpenSSH." }
         , { key = "setting.hosts.*.colors.foreground.description", text = "설정 대신 쓰는 글자색." }
-        , { key = "setting.hosts.*.colors.background.description", text = "설정 대신 쓰는 배경색. 운영 서버에는 붉은 색을 흔히 씁니다." }
-        , { key = "setting.hosts.*.colors.tab.description", text = "탭 막대에서 이 호스트 탭의 색. 탭에 따로 색을 주기 전까지 씁니다. 지정하지 않으면 없음." }
-        , { key = "setting.hosts.*.colors.palette.description", text = "설정 대신 쓰는 16가지 이름 있는 색." }
+        , { key = "setting.hosts.*.colors.background.description", text = "설정 대신 쓰는 배경색. 운영 서버에는 흔히 붉은색을 씁니다." }
+        , { key = "setting.hosts.*.colors.tab.description", text = "탭 막대에서 이 호스트 탭의 색. 탭에 따로 색을 정하기 전까지 씁니다. 지정하지 않으면 색이 없습니다." }
+        , { key = "setting.hosts.*.colors.palette.description", text = "설정 대신 쓰는 이름 있는 16색." }
         , { key = "setting.hosts.*.font.family.description", text = "설정 대신 쓰는 글꼴." }
         , { key = "setting.hosts.*.font.size.description", text = "설정 대신 쓰는 포인트 크기." }
         , { key = "message.plain", text = "{{text}}" }
@@ -545,11 +552,11 @@ korean =
         , { key = "message.connecting", text = "{{name}}에 연결하는 중" }
         , { key = "message.opened", text = "새 창에서 {{name}} 연결을 열었습니다" }
         , { key = "message.openedLocal", text = "새 창에서 로컬 셸을 열었습니다" }
-        , { key = "message.fromSshConfig", text = "{{name}}은(는) ~/.ssh/config의 호스트입니다. 거기서 바꿉니다" }
+        , { key = "message.fromSshConfig", text = "{{name}}은(는) ~/.ssh/config의 호스트입니다. 그 파일에서 바꾸세요" }
         , { key = "message.hostFromPutty", text = "PuTTY의 세션" }
-        , { key = "message.fromPutty", text = "{{name}}은(는) PuTTY의 세션입니다. PuTTY에서 지웁니다" }
+        , { key = "message.fromPutty", text = "{{name}}은(는) PuTTY의 세션입니다. PuTTY에서 지우세요" }
         , { key = "message.hostFromPuttySaved", text = "PuTTY의 세션 {{name}}이(가) 이제 설정의 호스트입니다" }
-        , { key = "message.removeFromList", text = "호스트를 지우려면 목록으로 돌아가 Delete를 누릅니다" }
+        , { key = "message.removeFromList", text = "호스트를 지우려면 목록으로 돌아가 Delete를 누르세요" }
         , { key = "message.hostNeedsAddress", text = "호스트에는 연결할 곳이 있어야 합니다" }
         , { key = "message.isDefault", text = "{{key}}이(가) 다시 기본값입니다" }
         , { key = "message.backAsItWas", text = "{{key}}이(가) 이전 값으로 돌아갔습니다" }
@@ -558,7 +565,7 @@ korean =
         , { key = "message.hostExists", text = "{{name}}(이)라는 호스트가 이미 있습니다" }
         , { key = "message.copied", text = "{{name}}은(는) {{from}}의 복사본입니다" }
         , { key = "message.hostAdded", text = "{{name}}이(가) 이제 설정의 호스트입니다" }
-        , { key = "message.hostRemoved", text = "{{name}}을(를) 지웠습니다 · Ctrl+Z로 되돌립니다" }
+        , { key = "message.hostRemoved", text = "{{name}}을(를) 지웠습니다 · Ctrl+Z로 되돌릴 수 있습니다" }
         , { key = "message.renamed", text = "{{from}}의 이름이 이제 {{to}}입니다" }
         , { key = "message.hostMade", text = "{{name}}을(를) 만들었습니다. 연결할 곳을 입력하세요" }
         , { key = "message.notAnAddress", text = "\"{{text}}\"은(는) 사용자@호스트:포트 형식의 연결할 곳이 아닙니다" }
@@ -570,7 +577,7 @@ korean =
         , { key = "problem.notWhole", text = "정수가 아닙니다" }
         , { key = "problem.noFont", text = "글꼴 이름이 없습니다" }
         , { key = "problem.notTrueOrFalse", text = "true나 false가 아닙니다" }
-        , { key = "problem.tooManyColors", text = "색이 {{n}}개입니다. 팔레트에는 {{most}}개까지입니다" }
+        , { key = "problem.tooManyColors", text = "색이 {{n}}개입니다. 팔레트에는 {{most}}개까지 넣을 수 있습니다" }
         , { key = "problem.notColors", text = "색의 목록이 아닙니다" }
         , { key = "problem.notOneOf", text = "\"{{text}}\"은(는) {{choices}} 중 하나가 아닙니다" }
         , { key = "problem.notCommand", text = "프로그램과 인수의 문자열 목록이 아닙니다" }
@@ -579,7 +586,7 @@ korean =
         , { key = "problem.notColor", text = "\"{{text}}\"은(는) #rrggbb 형식의 색이 아닙니다" }
         , { key = "problem.hostNeedsName", text = "호스트에는 이름이 있어야 합니다" }
         , { key = "problem.whereToConnect", text = "연결할 곳: 이름이나 주소" }
-        , { key = "problem.notLaunch", text = "\"{{text}}\"은(는) \"shell\", \"hosts\", 또는 \"host:\"와 호스트 이름이 아닙니다" }
+        , { key = "problem.notLaunch", text = "\"{{text}}\"은(는) \"shell\"이나 \"hosts\", 또는 \"host:\" 뒤에 호스트 이름을 붙인 것이 아닙니다" }
         , { key = "problem.notAChord", text = "\"{{text}}\"은(는) Ctrl+Shift+T나 Ctrl+PageDown 같은 키가 아닙니다. 없애려면 비워 두세요" }
         , { key = "problem.quoteNotClosed", text = "닫히지 않은 따옴표가 있습니다" }
         , { key = "picker.unmark", text = "{{path}} 북마크 지우기" }
@@ -605,7 +612,7 @@ korean =
         , { key = "picker.readingHost", text = "호스트의 폴더를 읽는 중…" }
         , { key = "picker.name", text = "이름" }
         , { key = "picker.size", text = "크기" }
-        , { key = "picker.modified", text = "수정한 때" }
+        , { key = "picker.modified", text = "수정한 날짜" }
         , { key = "picker.dropInto", text = "{{name}}에 놓기" }
         , { key = "picker.sameName", text = "◆ 같은 이름" }
         , { key = "picker.noMatch", text = "\"{{filter}}\"이(가) 들어간 이름이 없습니다" }
