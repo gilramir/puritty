@@ -2786,6 +2786,16 @@ asked for taken, and the view kept where it was. -}
 fedTerm : Array String -> Charset.Decoder -> Int -> Int -> (taken m : Model) -> Model
 fedTerm said decoder pushedBefore ms m =
     let
+        -- a program may write the clipboard (OSC 52) only from the tab on
+        -- the screen, while the window has focus, and not under
+        -- `osc52_write = "deny"`: a program in a tab in the background, or
+        -- in a window the user is not in, replaced what they had copied,
+        -- to be pasted into a shell (the security review's P14). Dropped
+        -- when made, since a tab not shown keeps its requests until it is
+        -- (MB6). Read before the terminal is taken from the model.
+        writes =
+            m.config.osc52Write && isShownTab m && m.focus.focused
+
         replied =
             Vt.takeReplies m.session.term
 
@@ -2801,16 +2811,6 @@ fedTerm said decoder pushedBefore ms m =
                     ClipQueue.admitted { writes = writes } c.requests
             in
             { term = h.term, replies = replied.replies, clips = admitted.kept, heard = h.heard, dropped = admitted.dropped }
-
-        -- a program may write the clipboard (OSC 52) only from the tab on
-        -- the screen, while the window has focus, and not under
-        -- `osc52_write = "deny"`: a program in a tab in the background, or
-        -- in a window the user is not in, replaced what they had copied,
-        -- to be pasted into a shell (the security review's P14). Dropped
-        -- when made, since a tab not shown keeps its requests until it is
-        -- (MB6).
-        writes =
-            m.config.osc52Write && isShownTab m && m.focus.focused
 
         held =
             syncHeld taken.term
