@@ -238,6 +238,22 @@ keys and the Windows ssh agent or Pageant, asks for a passphrase or a
 password in the window, and goes through jump hosts as `ProxyJump` does.
 On Linux puritty runs OpenSSH, unless a host says `client = "built-in"`.
 
+puritty's own client refuses a server that lets you in without checking
+anything: no key, no password, no answer to a question. Such a server can
+then show a prompt for your passphrase in the terminal, looking just like
+puritty's own, and read what you type. puritty ends the connection and
+says why. For a host that is meant to work that way (some routers and
+public services do), allow it for that host only:
+
+```toml
+[hosts.router]
+host = "192.168.1.1"
+trivial_login = "allow"
+```
+
+puritty then logs in, and says in its own strip, which a server cannot
+draw, that the server let you in with nothing proved.
+
 When the window asks for a password or a key's passphrase on Windows,
 Tab checks "Remember it in Windows' Credential Manager", and the next
 connection logs in without asking. Remembered ones are listed in Control

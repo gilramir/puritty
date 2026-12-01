@@ -263,14 +263,32 @@ connectionSuite =
                             r ->
                                 Just (String.join "," r.all ++ " / " ++ String.join "," r.only)
                     )
-               , caseTest "a server that lets the user in with no credential is said to (CVE-2021-36367)"
+               , caseTest "a server that lets the user in with no credential is refused, or said to where the host allows it (CVE-2021-36367, SC48)"
                     (\_ ->
                         let
-                            config methods =
-                                { user = "me", identities = [], methods = methods, serverSigAlgs = [], passwordTries = 3 }
+                            config allowed methods =
+                                { user = "me", identities = [], methods = methods, serverSigAlgs = [], passwordTries = 3, trivialAllowed = allowed }
 
-                            started methods =
-                                Auth.received (Bytes.flatten [ Wire.writeByte 6, Wire.writeText "ssh-userauth" ]) (Auth.begin (config methods) Bytes.empty).auth
+                            run allowed =
+                                let
+                                    started methods =
+                                        Auth.received (Bytes.flatten [ Wire.writeByte 6, Wire.writeText "ssh-userauth" ]) (Auth.begin (config allowed methods) Bytes.empty).auth
+
+                                    atOnce =
+                                        Auth.received success (started [ "password" ]).auth
+
+                                    noAnswers =
+                                        Auth.received success (Auth.received noPrompts (started [ "keyboard-interactive" ]).auth).auth
+
+                                    password =
+                                        (started [ "password" ]).auth
+                                            |> Auth.received (Bytes.flatten [ Wire.writeByte 51, Wire.writeText "password", Wire.writeByte 0 ])
+                                            |> .auth
+                                            |> Auth.withPassword (Just "secret")
+                                            |> .auth
+                                            |> Auth.received success
+                                in
+                                { atOnce = said atOnce, noAnswers = said noAnswers, password = said password }
 
                             success =
                                 Bytes.flatten [ Wire.writeByte 52 ]
@@ -286,6 +304,9 @@ connectionSuite =
                                             Auth.NoCredential ->
                                                 "none"
 
+                                            Auth.TrivialRefused ->
+                                                "refused"
+
                                             Auth.Authenticated ->
                                                 "in"
 
@@ -294,32 +315,21 @@ connectionSuite =
                                     )
                                     step.events
 
-                            atOnce =
-                                Auth.received success (started [ "password" ]).auth
-
-                            noAnswers =
-                                Auth.received success (Auth.received noPrompts (started [ "keyboard-interactive" ]).auth).auth
-
-                            password =
-                                (started [ "password" ]).auth
-                                    |> Auth.received (Bytes.flatten [ Wire.writeByte 51, Wire.writeText "password", Wire.writeByte 0 ])
-                                    |> .auth
-                                    |> Auth.withPassword (Just "secret")
-                                    |> .auth
-                                    |> Auth.received success
+                            show r =
+                                String.join "," r.atOnce ++ " / " ++ String.join "," r.noAnswers ++ " / " ++ String.join "," r.password
                         in
-                        when { atOnce = said atOnce, noAnswers = said noAnswers, password = said password } is
-                            { atOnce = [ "none", "in" ], noAnswers = [ "none", "in" ], password = [ "in" ] } ->
+                        when { allowed = run True, refused = run False } is
+                            { allowed = { atOnce = [ "none", "in" ], noAnswers = [ "none", "in" ], password = [ "in" ] }, refused = { atOnce = [ "refused" ], noAnswers = [ "refused" ], password = [ "in" ] } } ->
                                 Nothing
 
                             r ->
-                                Just (String.join "," r.atOnce ++ " / " ++ String.join "," r.noAnswers ++ " / " ++ String.join "," r.password)
+                                Just ("allowed " ++ show r.allowed ++ "; refused " ++ show r.refused)
                     )
                , caseTest "keyboard-interactive is begun again after a failure, as often as a password is tried (review SC8)"
                     (\_ ->
                         let
                             config =
-                                { user = "me", identities = [], methods = [ "keyboard-interactive" ], serverSigAlgs = [], passwordTries = 3 }
+                                { user = "me", identities = [], methods = [ "keyboard-interactive" ], serverSigAlgs = [], passwordTries = 3, trivialAllowed = False }
 
                             failure =
                                 Bytes.flatten [ Wire.writeByte 51, Wire.writeText "keyboard-interactive", Wire.writeByte 0 ]
@@ -469,7 +479,7 @@ connectionSuite =
                     (\_ ->
                         let
                             config =
-                                { user = "me", identities = [ { id = 1, publicKey = Bytes.fromString "key", keyType = "ssh-ed25519" } ], methods = [ "publickey" ], serverSigAlgs = [], passwordTries = 3 }
+                                { user = "me", identities = [ { id = 1, publicKey = Bytes.fromString "key", keyType = "ssh-ed25519" } ], methods = [ "publickey" ], serverSigAlgs = [], passwordTries = 3, trivialAllowed = False }
 
                             failure =
                                 Bytes.flatten [ Wire.writeByte 51, Wire.writeText "publickey", Wire.writeByte 0 ]
@@ -649,7 +659,7 @@ connectionSuite =
                     (\_ ->
                         let
                             config =
-                                { user = "me", identities = [ { id = 1, publicKey = Bytes.fromString "cert", keyType = "ssh-rsa-cert-v01@openssh.com" } ], methods = [ "publickey" ], serverSigAlgs = [], passwordTries = 3 }
+                                { user = "me", identities = [ { id = 1, publicKey = Bytes.fromString "cert", keyType = "ssh-rsa-cert-v01@openssh.com" } ], methods = [ "publickey" ], serverSigAlgs = [], passwordTries = 3, trivialAllowed = False }
 
                             accepted =
                                 Auth.received (Bytes.flatten [ Wire.writeByte 6, Wire.writeText "ssh-userauth" ]) (Auth.begin config Bytes.empty).auth
@@ -2630,6 +2640,7 @@ onEvent event session =
                                     , methods = [ "publickey", "keyboard-interactive", "password" ]
                                     , serverSigAlgs = []
                                     , passwordTries = 2
+                                    , trivialAllowed = Array.member "--trivial-login" session.options
                                     }
                             in
                             onAuth (Auth.begin config (Transport.sessionId counted.transport |> Maybe.withDefault Bytes.empty)) counted
@@ -2712,6 +2723,10 @@ onAuthEvent event session =
 
         Auth.NoCredential ->
             say "let in with no credential" |> Task.map (\_ -> session)
+
+        Auth.TrivialRefused ->
+            say "refused a login with no credential"
+                |> Task.andThen (\_ -> onTransport (Transport.disconnect 11 "a login with nothing proved" session.transport) { session | done = True })
 
         Auth.Authenticated ->
             say "authenticated"
@@ -3031,6 +3046,7 @@ sessionMode r target =
             , ciphers = Transport.defaultConfig.ciphers
             , refused = []
             , hashKnownHosts = Array.member "--hash-known-hosts" r.args
+            , trivialLogin = Array.member "--trivial-login" r.args
             , pacing =
                 -- `--pacing UNSENT,PUMP,QUIET_MS,QUIET_UNSENT,QUIET_PUMP`, to
                 -- measure another (docs/sftp.md FT17)

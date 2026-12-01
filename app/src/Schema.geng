@@ -1081,6 +1081,35 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "clipboard", "osc52_write" ]
+      , kind = OneOf [ "deny", "allow" ]
+      , optional = False
+      , label = "Programs may write the clipboard"
+      , description = "Whether a program may copy to the clipboard with OSC 52, as tmux and nvim do over ssh; taken only from the tab shown while the window has focus."
+      , words = [ "osc 52", "clipboard", "security" ]
+      , page = Advanced
+      , applies = AtOnce
+      , get =
+            \c ->
+                Text
+                    (if c.osc52Write then
+                        "allow"
+
+                     else
+                        "deny"
+                    )
+      , set =
+            \v c ->
+                when v is
+                    Text "allow" ->
+                        { c | osc52Write = True }
+
+                    Text "deny" ->
+                        { c | osc52Write = False }
+
+                    _ ->
+                        c
+      }
     ]
 
 
@@ -1392,6 +1421,17 @@ hostKey at here named key value r =
         when read (\_ -> Err "") (OneOf [ "openssh", "built-in" ]) value is
             Ok (Text t) ->
                 { r | host = { h | client = Just t } }
+
+            Ok _ ->
+                r
+
+            Err why ->
+                meant Reason.FromOutside bad why
+
+    else if key == "trivial_login" then
+        when read (\_ -> Err "") (OneOf [ "refuse", "allow" ]) value is
+            Ok (Text t) ->
+                { r | host = { h | trivialLogin = Just t } }
 
             Ok _ ->
                 r
@@ -1928,6 +1968,7 @@ hostFields name =
     , field [ "charset" ] (OneOf [ "utf-8", "euc-kr", "cp949" ]) True "Character set" "The host's; the settings' when unset." (\h -> text h.charset) (\v h -> { h | charset = textOf v })
     , field [ "title" ] AnyText True "Title" "The window's title; the host's name when unset." (\h -> text h.title) (\v h -> { h | title = textOf v })
     , field [ "paste_folder" ] AnyText True "Paste folder" "Where a pasted picture is put on this host, over the settings' (clipboard's paste_folder); ~/ is the home there." (\h -> text h.pasteFolder) (\v h -> { h | pasteFolder = textOf v })
+    , field [ "trivial_login" ] (OneOf [ "refuse", "allow" ]) True "Login with nothing proved" "Whether puritty's own ssh takes a server that lets you in without a key, a password or an answer; refused when unset, since such a server can then ask for a passphrase as if puritty did." (\h -> text h.trivialLogin) (\v h -> { h | trivialLogin = textOf v })
     , field [ "client" ] (OneOf [ "openssh", "built-in" ]) True "Client" "Which ssh connects: OpenSSH's on the terminal, or puritty's own; when unset, puritty's own on Windows and OpenSSH's on Linux." (\h -> text h.client) (\v h -> { h | client = textOf v })
     , field [ "colors", "foreground" ] OneColor True "Foreground" "The color of text, over the settings'." (\h -> Maybe.withDefault (meant Reason.NotSet Unset) (Maybe.map Color h.foreground)) (\v h -> { h | foreground = colorOf v })
     , field [ "colors", "background" ] OneColor True "Background" "The color behind text, over the settings'; a red one for production is the usual." (\h -> Maybe.withDefault (meant Reason.NotSet Unset) (Maybe.map Color h.background)) (\v h -> { h | background = colorOf v })
@@ -2481,6 +2522,8 @@ example =
     [clipboard]
     osc52_read = "deny"           # or "allow": whether a program may read the
                                   # clipboard with OSC 52 (the same guide)
+    osc52_write = "allow"         # or "deny": whether a program may copy to
+                                  # it, from the tab shown in a focused window
     paste_images = "ask"          # a picture on the clipboard pasted as a
                                   # file's name, the file put where the
                                   # tab's program runs: "ask" first,

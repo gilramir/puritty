@@ -70,6 +70,9 @@ type alias Config =
     , keySearch : String
     , keySettings : String
     , osc52Read : Bool
+    -- whether a program may write the clipboard (OSC 52), from the shown
+    -- tab of a focused window (the security review's P14)
+    , osc52Write : Bool
     , pasteImages : String
     , pasteFolder : String
     , start : String
@@ -117,6 +120,9 @@ type alias Host =
     , pasteFolder : Maybe String
     -- folders on the host the folder picker offers (docs/sftp.md FT32)
     , bookmarks : Array String
+    -- "allow" takes a login with nothing proved; refused otherwise
+    -- (docs/ssh-client.md SC48)
+    , trivialLogin : Maybe String
     }
 
 
@@ -141,6 +147,7 @@ host name address =
     , client = Nothing
     , pasteFolder = Nothing
     , bookmarks = []
+    , trivialLogin = Nothing
     }
 
 
@@ -200,6 +207,7 @@ defaults =
     , keySearch = "Ctrl+Shift+F"
     , keySettings = "Ctrl+Comma"
     , osc52Read = False
+    , osc52Write = True
     , pasteImages = "ask"
     , pasteFolder = ""
     , start = Platform.start

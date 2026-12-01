@@ -1,4 +1,4 @@
-module ClipQueue exposing (queued)
+module ClipQueue exposing (admitted, queued)
 
 {-| A tab's OSC 52 requests waiting to be made (`docs/phase3-select.md`
 §16, the code review's MB6): they are made while the tab is shown, so a
@@ -9,11 +9,29 @@ it that it answers; and after it the last write to each of the two
 selections, a later one standing for every one before it, as the
 clipboard would have ended so. At most five.
 
-@docs queued
+@docs queued, admitted
 
 -}
 
 import Vt
+
+
+{-| A program's new requests, the writes among them kept only when it may
+write (`writes`): `osc52_write` allows it, its tab is the one shown, and the
+window has focus (the security review's P14). A program in a tab in the
+background, or in a window the user is not in, replaced what they had
+copied, to be pasted into a shell; a hidden tab's writes were kept until it
+was shown (`queued`), so they are dropped when made. Reads are kept, for
+`osc52_read` to decide. `dropped` says whether any write went. -}
+admitted : { writes : Bool } -> Array Vt.Clip -> { kept : Array Vt.Clip, dropped : Bool }
+admitted how requests =
+    if how.writes then
+        { kept = requests, dropped = False }
+
+    else
+        { kept = Array.keepIf (\clip -> clip.text == Nothing) requests
+        , dropped = Array.any (\clip -> clip.text /= Nothing) requests
+        }
 
 
 {-| `waiting` with `new` added in order, at most one write to PRIMARY, one

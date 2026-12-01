@@ -249,6 +249,18 @@ puritty puts it on **the clipboard** (CLIPBOARD), unless the program asks
 for the selection (PRIMARY) instead. Paste it with Ctrl+Shift+V as usual.
 Up to about 6 MB of text is taken; a larger copy is ignored.
 
+puritty takes a copy only from the tab you are looking at, while its
+window has focus. A program in a tab in the background, or in a window you
+are not in, cannot replace what you copied: something you `cat`, or a
+server you left running, could otherwise swap your clipboard for a command
+just before you paste it into a shell. To turn programs' copies off
+altogether:
+
+```toml
+[clipboard]
+osc52_write = "deny"
+```
+
 ### Reading the clipboard is off
 
 OSC 52 can also *ask* the terminal for your clipboard, and the terminal

@@ -2782,8 +2782,21 @@ fedTerm said decoder pushedBefore ms m =
 
                 h =
                     Vt.takeHeard c.term
+
+                admitted =
+                    ClipQueue.admitted { writes = writes } c.requests
             in
-            { term = h.term, replies = replied.replies, clips = c.requests, heard = h.heard }
+            { term = h.term, replies = replied.replies, clips = admitted.kept, heard = h.heard, dropped = admitted.dropped }
+
+        -- a program may write the clipboard (OSC 52) only from the tab on
+        -- the screen, while the window has focus, and not under
+        -- `osc52_write = "deny"`: a program in a tab in the background, or
+        -- in a window the user is not in, replaced what they had copied,
+        -- to be pasted into a shell (the security review's P14). Dropped
+        -- when made, since a tab not shown keeps its requests until it is
+        -- (MB6).
+        writes =
+            m.config.osc52Write && isShownTab m && m.focus.focused
 
         held =
             syncHeld taken.term
@@ -2808,32 +2821,39 @@ fedTerm said decoder pushedBefore ms m =
             else
                 send r acc
         )
-        { m
-            | session =
-                { m.session
-                    | term = taken.term
-                    -- bounded: a tab not shown keeps them until it is (MB6)
-                    , clips = ClipQueue.queued m.session.clips taken.clips
-                    , back = back
-                    , selection = selection
-                    , decoder = decoder
-                    , syncSince =
-                        if not held then
-                            -1
+        ((if taken.dropped then
+            logLine "clipboard" "a program's clipboard write dropped: its tab is not shown, the window has no focus, or osc52_write is deny"
 
-                        else if m.session.syncSince < 0 then
-                            ms
+          else
+            identity
+         )
+            { m
+                | session =
+                    { m.session
+                        | term = taken.term
+                        -- bounded: a tab not shown keeps them until it is (MB6)
+                        , clips = ClipQueue.queued m.session.clips taken.clips
+                        , back = back
+                        , selection = selection
+                        , decoder = decoder
+                        , syncSince =
+                            if not held then
+                                -1
 
-                        else
-                            m.session.syncSince
-                }
-            , pending =
-                if m.pending < 0 then
-                    ms
+                            else if m.session.syncSince < 0 then
+                                ms
 
-                else
-                    m.pending
-        }
+                            else
+                                m.session.syncSince
+                    }
+                , pending =
+                    if m.pending < 0 then
+                        ms
+
+                    else
+                        m.pending
+            }
+        )
         taken.replies
         |> (\heardBy -> { heardBy | diag = Diag.heard heardBy.turnMs taken.heard heardBy.diag })
         |> (\done -> Array.foldl (\line acc -> logLine "image file" line acc) done said)

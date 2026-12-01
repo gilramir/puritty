@@ -271,8 +271,9 @@ SUITES = [
         # mode tree's paging and Y, on each (TM153); 799: the picker's
         # words in Korean (PS24); 805: the modes stacked, on each version
         # (TM154); 811: lines naming detach as an argument (TK17); 826:
-        # the security review's P2 and P10 on each version, P5 and P13
-        826,
+        # the security review's P2 and P10 on each version, P5 and P13; 827:
+        # P14's writes admitted only where a program may write
+        827,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

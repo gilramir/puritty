@@ -2232,3 +2232,27 @@ SC33's day) found three things the earlier one had not:
   before. Checked by hand: under umask 002 the directory is 700.
 
 `ssh-connection` is 32.
+
+
+## SC48 · A login with nothing proved is refused unless the host allows it (2026-11-30)
+
+Gilbert decided, on 2026-11-30, the setting SC47's F1 left to him: a
+server that lets the user in with no signature, password or answer is
+refused by default, as PuTTY's `SshNoTrivialAuth` refuses it, and a host
+allows it with `trivial_login = "allow"`.
+
+`Auth.Config` has `trivialAllowed`. A `USERAUTH_SUCCESS` with no credential
+sent is, when it is set, `NoCredential` and `Authenticated` as in SC47; when
+it is not, the new event `TrivialRefused` and nothing after it. The session
+ends the connection on it (disconnect 11, "a login with nothing proved")
+and puts in the strip what happened and the setting that allows it.
+`Session.Options` has `trivialLogin`, from `optionsFor`'s given, which the
+app sets from the host's `trivial_login`; a jump host, which comes from
+`ssh_config` and not from puritty's hosts, always refuses. The settings
+schema and the host reader take `trivial_login = "refuse" | "allow"`;
+`docs/user/settings.md` says what it is for.
+
+SC47's test is now both: with the host's allowance, a login at once and one
+after a keyboard-interactive round with no prompts are `NoCredential` then
+`Authenticated`; without it, each is `TrivialRefused` alone; a login by
+password is `Authenticated` either way. The connection tests pass 32.

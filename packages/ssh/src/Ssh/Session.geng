@@ -101,6 +101,10 @@ type alias Options =
     , refused : Array String
     -- whether a key written to `known_hosts` is hashed (`HashKnownHosts`)
     , hashKnownHosts : Bool
+    -- whether a login with nothing proved is taken (the host's
+    -- `trivial_login = "allow"`); refused otherwise, as Auth's
+    -- `trivialAllowed` says (puritty docs/ssh-client.md SC48)
+    , trivialLogin : Bool
     }
 
 
@@ -1419,6 +1423,7 @@ beginAuth st =
                 , methods = st.options.methods
                 , serverSigAlgs = st.serverSigAlgs
                 , passwordTries = 3
+                , trivialAllowed = st.options.trivialLogin
                 }
         in
         tell (Status ("logging in as " ++ st.options.user)) st
@@ -1449,6 +1454,10 @@ onAuthEvent event st =
 
         Auth.NoCredential ->
             tell (Status "the server let you in without a key, a password or an answer: anything it now asks for in the terminal, a passphrase among it, is the server asking, not puritty") st
+
+        Auth.TrivialRefused ->
+            ending "the server would let you in without a key, a password or an answer, so it was not taken: such a server can then ask for anything, a passphrase among it, as if puritty did. If this host is meant to work that way, set trivial_login = \"allow\" for it" st
+                |> Task.andThen (\s -> onTransport (Transport.disconnect 11 "a login with nothing proved" s.transport) s)
 
         Auth.Authenticated ->
             tell (Status "logged in") st
@@ -1761,7 +1770,7 @@ followed.
 -}
 optionsFor :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool } }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
     -> Task x { options : Options, jumps : Array Options, problems : Array String }
 optionsFor permissions given =
     resolveOne permissions given
@@ -1771,7 +1780,7 @@ optionsFor permissions given =
                     |> Array.map
                         (\spec ->
                             resolveOne permissions
-                                { given | host = spec.host, user = spec.user, port = spec.port, identity = Nothing, jump = Nothing, command = Nothing, terminal = Nothing }
+                                { given | host = spec.host, user = spec.user, port = spec.port, identity = Nothing, jump = Nothing, command = Nothing, terminal = Nothing, trivialLogin = False }
                         )
                     |> Task.sequence
                     |> Task.map
@@ -1847,7 +1856,7 @@ jumpSpecs value =
 it (`none` when neither does). -}
 resolveOne :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool } }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
     -> Task x { options : Options, proxyJump : String, problems : Array String }
 resolveOne permissions given =
     let
@@ -1980,6 +1989,7 @@ resolveOne permissions given =
                                 , ciphers = acts.ciphers
                                 , refused = acts.refused
                                 , hashKnownHosts = acts.hashKnownHosts
+                                , trivialLogin = given.trivialLogin
                                 }
                             , proxyJump = one "proxyjump" "none"
                             , problems =

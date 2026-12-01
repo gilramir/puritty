@@ -54,6 +54,10 @@ type alias Config =
     , methods : Array String
     , serverSigAlgs : Array String
     , passwordTries : Int
+    -- whether a server that lets the user in with nothing proved is taken
+    -- (`NoCredential`) or refused (`TrivialRefused`), as PuTTY's
+    -- SshNoTrivialAuth refuses it; refused unless the host allows it
+    , trivialAllowed : Bool
     }
 
 
@@ -79,6 +83,9 @@ type Request
     before `Authenticated`, so a caller can say so: what the server shows
     next, a prompt for a passphrase drawn in the terminal among it, is the
     server's (PuTTY's CVE-2021-36367).
+  - `TrivialRefused`: the same success, refused, since the configuration
+    does not allow it (`trivialAllowed`); no `Authenticated` follows, and
+    the caller ends the connection.
   - `Authenticated`.
   - `Exhausted`: nothing left to try; the methods the server allowed last.
 
@@ -89,6 +96,7 @@ type Event
     | PartialSuccess { allowed : Array String }
     | PasswordChange String
     | NoCredential
+    | TrivialRefused
     | Authenticated
     | Exhausted { allowed : Array String }
 
@@ -261,8 +269,11 @@ received payload (Auth st) =
         if st.credentialSent then
             finish (emit Authenticated { st | attempt = Done })
 
-        else
+        else if st.config.trivialAllowed then
             finish (emit Authenticated (emit NoCredential { st | attempt = Done }))
+
+        else
+            finish (emit TrivialRefused { st | attempt = Done })
 
     else if n == msgFailure then
         when body |> Result.andThen Wire.nameList |> Result.andThen (\l -> Wire.boolean l.next |> Result.map (\p -> { allowed = l.value, partial = p.value })) is

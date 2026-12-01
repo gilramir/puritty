@@ -135,6 +135,20 @@ clips =
                         [ { selection = 1, text = Nothing }, { selection = 1, text = Just "999" }, { selection = 0, text = Just "1000" } ]
                         (shown (ClipQueue.queued (ClipQueue.queued [] [ read, read ]) many))
           }
+        , { name = "a write is dropped when made where a program may not write, and a read kept (security review P14)"
+          , test =
+                \_ ->
+                    let
+                        made =
+                            [ write 1 "a", read, write 0 "b" ]
+
+                        seen r =
+                            { kept = shown r.kept, dropped = r.dropped }
+                    in
+                    Expect.equal
+                        [ { kept = shown made, dropped = False }, { kept = [ { selection = 1, text = Nothing } ], dropped = True } ]
+                        [ seen (ClipQueue.admitted { writes = True } made), seen (ClipQueue.admitted { writes = False } made) ]
+          }
         , { name = "a write after a read stays after it, so the read answers what was there before"
           , test =
                 \_ ->
@@ -770,7 +784,7 @@ schema =
           , test =
                 \_ ->
                     Expect.equal
-                        [ { name = "build-box", host = "build.example.com", user = Just "gilbert", port = Just 2222, identity = Just "~/.ssh/id_ed25519", jump = Just "bastion.example.com", command = Just "tmux new -A -s main", foreground = Nothing, background = Just 0x2A1010, tab = Just 0xC62828, palette = Nothing, font = Nothing, points = Just 13, charset = Just "euc-kr", title = Just "build", client = Just "built-in", pasteFolder = Nothing, bookmarks = [] } ]
+                        [ { name = "build-box", host = "build.example.com", user = Just "gilbert", port = Just 2222, identity = Just "~/.ssh/id_ed25519", jump = Just "bastion.example.com", command = Just "tmux new -A -s main", foreground = Nothing, background = Just 0x2A1010, tab = Just 0xC62828, palette = Nothing, font = Nothing, points = Just 13, charset = Just "euc-kr", title = Just "build", client = Just "built-in", pasteFolder = Nothing, bookmarks = [], trivialLogin = Nothing } ]
                         (decoded Schema.example).hosts
           }
         , { name = "a host with no host is reported and left out"

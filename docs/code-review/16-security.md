@@ -138,13 +138,21 @@ chose.
 - **Fixed.** A `mailto:` with a query is shown first and opened by a second
   Ctrl+click, as a `file:` link is; one without opens at once. Test.
 
-### P14 · OSC 52 writes the clipboard without asking
-- **Not done, Gilbert's:** a switch for clipboard writes (and whether its
-  default is on) is a setting, which is his to decide.
+### P14 · OSC 52 wrote the clipboard from any tab
+- What: a program in any tab, shown or not, focused window or not, replaced
+  the clipboard; a hidden tab's writes were kept and made when it was
+  shown (MB6).
+- **Fixed** (Gilbert's decision, 2026-11-30). A write is kept only when
+  `[clipboard] osc52_write` is `"allow"` (the default), the tab is the one
+  shown and the window has focus; otherwise it is dropped when the program
+  makes it (`ClipQueue.admitted`), and the diagnostic log says so. Reads
+  keep `osc52_read`. Test: "a write is dropped when made where a program
+  may not write, and a read kept". `docs/user/copy-and-paste.md` says it.
 
 ## Gilbert's decisions (2026-11-30)
 
-Walked through one by one after the fixes; none is built yet.
+Walked through one by one after the fixes. F1 is built (`docs/ssh-client.md`
+SC48) and P14 (above); P6 is next.
 
 - **F1:** a login with nothing proved is refused by default, as PuTTY's
   `SshNoTrivialAuth` does; a host setting allows it for a server meant to
