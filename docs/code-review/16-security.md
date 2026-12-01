@@ -141,3 +141,21 @@ chose.
 ### P14 · OSC 52 writes the clipboard without asking
 - **Not done, Gilbert's:** a switch for clipboard writes (and whether its
   default is on) is a setting, which is his to decide.
+
+## Gilbert's decisions (2026-11-30)
+
+Walked through one by one after the fixes; none is built yet.
+
+- **F1:** a login with nothing proved is refused by default, as PuTTY's
+  `SshNoTrivialAuth` does; a host setting allows it for a server meant to
+  work so.
+- **P14:** an OSC 52 write is taken only from the tab shown while the
+  window has focus, and `[clipboard] osc52_write = "allow" | "deny"`
+  (default `"allow"`) turns writes off.
+- **P1:** `start = "always"` stays as it is: the setting is the user's
+  choice, and the user guide says what it allows.
+- **P6:** measured first: across the 33 tmuxes, each field puritty asks
+  for set from inside a pane to text holding a newline and `%end`, and
+  what each version writes recorded; a field that gets through is asked for
+  quoted (`#{q:}`, or another form where a version lacks it) and decoded.
+  If none gets through, that is written down and P6 closed.
