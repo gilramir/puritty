@@ -64,6 +64,12 @@ type alias Reader =
     -- whether a bare line outside a reply is in doubt from the start, not
     -- only once tmux has spoken (`strict`)
     , strictLines : Bool
+    -- the highest number of a reply closed, -1 before one: tmux answers a
+    -- client's commands in order, their numbers rising, and never sends a
+    -- guard for a number it has closed, so a guard at or below it is a
+    -- program's (`Forged`, the security review's P6); begun again at each
+    -- entry, since another server numbers from its own start
+    , closedUpTo : Int
     }
 
 
@@ -80,7 +86,7 @@ type alias Block =
 
 reader : Reader
 reader =
-    { inside = False, held = Bytes.empty, block = Nothing, spoken = False, stray = Nothing, givingUp = False, expected = False, linesSinceExpect = 0, asking = Nothing, strictLines = False }
+    { inside = False, held = Bytes.empty, block = Nothing, spoken = False, stray = Nothing, givingUp = False, expected = False, linesSinceExpect = 0, asking = Nothing, strictLines = False, closedUpTo = -1 }
 
 
 {-| A reader for which any line outside a reply that is not a `%` line is
@@ -124,7 +130,7 @@ answer yes r =
     when r.asking is
         Just waiting ->
             if yes then
-                bounded (step waiting 0 { r | asking = Nothing, inside = True, spoken = False, stray = Nothing, held = Bytes.empty } [ Entered ])
+                bounded (step waiting 0 { r | asking = Nothing, inside = True, spoken = False, stray = Nothing, held = Bytes.empty, closedUpTo = -1 } [ Entered ])
 
             else
                 step waiting 0 { r | asking = Nothing, held = Bytes.empty } [ Outside entry ]
@@ -174,6 +180,11 @@ type Event
     -- `ESC P 1000 p` not expected (`expect`): the bytes from it are held
     -- until `answer` says whether to follow it
     | Asked
+    -- a guard for a reply already closed: a line a program put in a reply
+    -- (`capture-pane`, `show-buffer`) ended it early, and what came between
+    -- was the program's, not tmux's (the security review's P6). The caller
+    -- leaves control mode.
+    | Forged
 
 
 {-| tmux 3.8's notifications (`docs/tmux.md` TM5.3). Ids are the numbers
@@ -359,7 +370,7 @@ outside data from at r0 events =
                 Bytes.slice esc (min n (esc + 7)) data
         in
         if seen == entry && r.expected then
-            step data (esc + 7) { r | inside = True, spoken = False, stray = Nothing, expected = False } (Array.pushLast Entered (withOutside data from esc events))
+            step data (esc + 7) { r | inside = True, spoken = False, stray = Nothing, expected = False, closedUpTo = -1 } (Array.pushLast Entered (withOutside data from esc events))
 
         else if seen == entry then
             { reader = { r | asking = Just (Bytes.slice (esc + 7) n data) }, events = Array.pushLast Asked (withOutside data from esc events) }
@@ -521,10 +532,33 @@ inside data at r events =
                         Nothing ->
                             meant Reason.NotOpen { stray = Nothing, events = events }
 
-                read =
-                    line (Bytes.slice at end data) r.block resolved.events
+                this =
+                    Bytes.slice at end data
+
+                -- a guard at or below the highest reply closed is a
+                -- program's: tmux never sends one (`forgedGuard`)
+                forged =
+                    forgedGuard r.closedUpTo this
             in
-            inside data (nl + 1) { r | block = read.block, spoken = r.spoken || byteAt at data == 0x25, stray = resolved.stray } read.events
+            if forged then
+                inside data (nl + 1) { r | block = Nothing, spoken = True, stray = resolved.stray } (Array.pushLast Forged resolved.events)
+
+            else
+                let
+                    read =
+                        line this r.block resolved.events
+
+                    -- a reply closed: its number, the highest so far
+                    closedUpTo =
+                        when Array.last read.events is
+                            Just (Reply closed) ->
+                                max r.closedUpTo closed.number
+
+                            _ ->
+                                -- the line closed no reply
+                                meant Reason.NoMore r.closedUpTo
+                in
+                inside data (nl + 1) { r | block = read.block, closedUpTo = closedUpTo, spoken = r.spoken || byteAt at data == 0x25, stray = resolved.stray } read.events
 
 
 {-| One line: a reply's, a guard, or a notification. -}
@@ -563,6 +597,25 @@ line bytes block events =
 
                     Nothing ->
                         meant Reason.NotKnown { block = Nothing, events = Array.pushLast (Notice (notice bytes)) events }
+
+
+{-| Whether a line is a guard at or below `closed`, the highest reply
+closed since control mode was entered: a forgery wherever it comes, inside
+a reply or outside one, since tmux never sends one. A program that printed
+`%end TIME NUMBER 1` in its pane, and was asked for it by `capture-pane`,
+ended that reply early; but tmux's own guard for the reply follows its
+lines, whatever the program wrote between, a `%begin` of its own to
+swallow it too, so the forgery is always seen (`Forged`), measured on the
+25 tmuxes from 2.7 to 3.8 (puritty `harness/endguard.py`). -}
+forgedGuard : Int -> Bytes -> Bool
+forgedGuard closed bytes =
+    when guard bytes is
+        Just g ->
+            g.number <= closed
+
+        Nothing ->
+            -- not a guard: a reply's line or a notification
+            meant Reason.NotKnown False
 
 
 {-| `%begin`, `%end` or `%error`, with their time, number and flags. -}

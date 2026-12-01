@@ -2666,24 +2666,38 @@ feedRead remote what ms m =
                                 meant Reason.NoMore d
                    )
     in
+    let
+        left =
+            TmuxMode.takeLeftWhy r.state
+
+        noted model =
+            when left.why is
+                Just why ->
+                    noteUp { text = why, failed = True, kept = True } model
+
+                Nothing ->
+                    meant Reason.NotSet model
+    in
     feedTerm remote
         r.outside
         ms
-        { m
-            | session = { m.session | tmux = r.state }
-            , turnMs = ms
-            , diag = traced
-            -- tmux's output paced as a program's own, a frame at most
-            -- every frameMs: a pane that prints a burst (an app redrawing its
-            -- whole transcript) is drawn as it ends, not chunk by chunk
-            , urgent = m.urgent
-            , pending =
-                if on && m.pending < 0 then
-                    ms
+        (noted
+            { m
+                | session = { m.session | tmux = left.state }
+                , turnMs = ms
+                , diag = traced
+                -- tmux's output paced as a program's own, a frame at most
+                -- every frameMs: a pane that prints a burst (an app redrawing its
+                -- whole transcript) is drawn as it ends, not chunk by chunk
+                , urgent = m.urgent
+                , pending =
+                    if on && m.pending < 0 then
+                        ms
 
-                else
-                    m.pending
-        }
+                    else
+                        m.pending
+            }
+        )
         |> Task.map (\fed -> shellHostSeen (sendCommands r.commands fed))
 
 

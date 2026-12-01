@@ -142,8 +142,9 @@ SUITES = [
     # TP19: the version's send-keys -K answer, never used, gone; 160 since
     # TP20: a long line over many reads, a later piece's ~, quoted names;
     # 161 since TP13: an entry's start held to the next output; 163 since
-    # the security review's P8: an expectation that lapses, two
-    Suite("tmux", 163, runs_of("packages/tmux/tests")),
+    # the security review's P8: an expectation that lapses, two; 164 since
+    # P6: a guard for a closed reply is a forgery
+    Suite("tmux", 164, runs_of("packages/tmux/tests")),
     Suite(
         "app",
         # 162 since TM70: a tmux -CC that never attaches, two. 170 since
@@ -272,8 +273,9 @@ SUITES = [
         # words in Korean (PS24); 805: the modes stacked, on each version
         # (TM154); 811: lines naming detach as an argument (TK17); 826:
         # the security review's P2 and P10 on each version, P5 and P13; 827:
-        # P14's writes admitted only where a program may write
-        827,
+        # P14's writes admitted only where a program may write; 833: P6's
+        # forged guard leaving tmux, on each version
+        833,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

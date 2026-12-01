@@ -47,6 +47,7 @@ module TmuxMode exposing
     , setStart
     , startsTmux
     , tabKey
+    , takeLeftWhy
     , tick
     , title
     , typeInto
@@ -193,6 +194,12 @@ type alias State =
     -- what tmux said (`%message`) or puritty says of a key, shown at the
     -- tab bar's right until the next key (TM24)
     , said : String
+    -- why control mode is being left, when puritty left it, for the
+    -- window's strip (`takeLeftWhy`): kept through `Exited`
+    , leftWhy : Maybe String
+    -- `detach-client` sent after a forgery, so that another forgery
+    -- before tmux's `%exit` asks nothing more
+    , leaving : Bool
     -- the bells tmux's options let sound (`bell-action`, `visual-bell`,
     -- `monitor-bell`), counted as the panes ring (TM99)
     , audible : Int
@@ -541,6 +548,8 @@ type alias PaneInfo =
 idle : {} -> State
 idle _ =
     { reader = Control.reader
+    , leftWhy = Nothing
+    , leaving = False
     , typedLine = Just ""
     , on = False
     , starting = Nothing
@@ -1986,6 +1995,7 @@ event size e acc =
                     barPlaced
                         { fresh
                             | reader = st.reader
+                            , leftWhy = st.leftWhy
                             , lookTmux = st.lookTmux
                             , startAlways = st.startAlways
                             , barTopConfig = st.barTopConfig
@@ -2004,6 +2014,18 @@ event size e acc =
         Asked ->
             -- the user is asked (TM108); `answerEntry` goes on
             acc
+
+        Forged ->
+            -- a line a pane's program put in a reply ended it early, and
+            -- what came after it was the program's: tmux is left, and the
+            -- window says why (the security review's P6)
+            if acc.state.leaving then
+                -- asked once: tmux's own lines until `%exit` may hold more
+                acc
+
+            else
+                ask [ { command = Command.detachSelf, expect = ForNothing } ]
+                    { acc | state = { acc.state | leaving = True, leftWhy = Just "puritty left tmux: a program in a pane wrote text that looked like the end of one of tmux's replies, so what tmux sent after it could not be trusted. Attach again to go on." } }
 
         Stray ->
             -- tmux asked something it answers at once, and given up on if
@@ -13044,3 +13066,15 @@ nestedFeed bytes inner =
 
     else
         fed
+
+
+{-| Why puritty left control mode, once: the window puts it in its strip,
+which a program cannot draw. -}
+takeLeftWhy : (taken s : State) -> { state : State, why : Maybe String }
+takeLeftWhy s =
+    when s.leftWhy is
+        Just why ->
+            { state = { s | leftWhy = Nothing }, why = Just why }
+
+        Nothing ->
+            meant Reason.NotSet { state = s, why = Nothing }

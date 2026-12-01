@@ -11,6 +11,7 @@ module Tmux.Command exposing
     , copyScroll
     , deleteBuffer
     , detachClient
+    , detachSelf
     , detachTemplate
     , display
     , displayAt
@@ -624,6 +625,11 @@ swapWindowShape =
     { name = "swap-window", parts = [ Flag "d", Value "s", Value "t" ], allowed = anyTmux }
 
 
+detachSelfShape : Shape
+detachSelfShape =
+    { name = "detach-client", parts = [], allowed = anyTmux }
+
+
 detachKillShape : Shape
 detachKillShape =
     { name = "detach-client", parts = [ Flag "P", Value "t" ], allowed = anyTmux }
@@ -745,6 +751,13 @@ detachClient kill client =
 
     else
         render (targeted "detach-client") [ quote client ]
+
+
+{-| `detach-client` with no target: the client that sends it, puritty's
+own, leaves its session, as `prefix d` does. -}
+detachSelf : String
+detachSelf =
+    render detachSelfShape []
 
 
 suspendClient : String -> String

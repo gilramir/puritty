@@ -63,11 +63,33 @@ chose.
   or a backtick goes in single quotes with `'` doubled; other names keep the double
   quotes, which `cmd` reads too. Two tests.
 
-### P6 · The control-mode entry's `%end` can be guessed
-- What: a program that can guess the command number can end a reply early
-  with a `%end` line of its own.
-- **Not done, Gilbert's:** a fix changes how commands are numbered, which
-  tmux decides, or reads every reply's guard line too.
+### P6 · A program's line could end one of tmux's replies early
+- What: a reply ends at the `%end` or `%error` that repeats its `%begin`'s
+  time, number and flags. The time is the server's clock in seconds, the
+  flags are 1, and the number counts up, so a program that prints a few
+  thousand lines covers them; whatever followed its forged guard was read
+  as tmux's own stream (drawing into other panes, for one).
+- Measured (`harness/endguard.py`, on all 25 tmuxes from 2.7 to 3.8): a
+  program that only writes to its terminal set the window's name, the
+  pane's title and path (ESC k, OSC 2, OSC 7) and a buffer (OSC 52) to text
+  holding a newline and a `%end` line, and printed one. The names, title
+  and path never held it: tmux drops the newline. `capture-pane -p` held
+  it on all 25, and `show-buffer` on the 21 where OSC 52 makes a buffer.
+  Quoting fields, the plan first agreed, reaches neither.
+- **Fixed** (Gilbert's choice of the second plan, 2026-11-30): detected,
+  then left. tmux answers a client's commands in order with rising numbers
+  (on all 25, recorded by the survey) and never sends a guard for a number
+  it has closed; its own guard for the forged reply always follows the
+  program's lines. `Tmux.Control` keeps the highest number closed since the session was
+  entered, and any
+  guard at or below it, inside a reply or outside, is `Forged`, which a
+  fake `%begin` to swallow the real guard does not escape. On it puritty
+  sends `detach-client` and puts the reason in the window's strip
+  (`TmuxMode.takeLeftWhy`). What the program's lines did before tmux's
+  guard came has been done; that is the limit of detection. A pane showing
+  an old control-mode transcript would be taken for a forgery too, and
+  that is accepted. Tests: the reader's (a forged end; one with a fake
+  `%begin`; an honest run), and the app's on each tmux version.
 
 ### P7 · Synthetic X events were taken as the user's
 - Where: `packages/x11/src/Ext/puritty_x11.c`, `drain`
@@ -152,7 +174,7 @@ chose.
 ## Gilbert's decisions (2026-11-30)
 
 Walked through one by one after the fixes. F1 is built (`docs/ssh-client.md`
-SC48) and P14 (above); P6 is next.
+SC48), P14 and P6 (above).
 
 - **F1:** a login with nothing proved is refused by default, as PuTTY's
   `SshNoTrivialAuth` does; a host setting allows it for a server meant to
@@ -162,8 +184,6 @@ SC48) and P14 (above); P6 is next.
   (default `"allow"`) turns writes off.
 - **P1:** `start = "always"` stays as it is: the setting is the user's
   choice, and the user guide says what it allows.
-- **P6:** measured first: across the 33 tmuxes, each field puritty asks
-  for set from inside a pane to text holding a newline and `%end`, and
-  what each version writes recorded; a field that gets through is asked for
-  quoted (`#{q:}`, or another form where a version lacks it) and decoded.
-  If none gets through, that is written down and P6 closed.
+- **P6:** measured first, then, since no field let a newline through but
+  `capture-pane` and `show-buffer` did, a second choice: a forged guard is
+  detected and puritty leaves tmux, saying why (P6 above).

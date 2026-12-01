@@ -420,7 +420,17 @@ onVersion version =
                             when Array.popFirst run.held is
                                 Just { first, rest } ->
                                     if String.contains "D %H %M %S" first then
-                                        answered (deliver (Bytes.fromString "%begin 1700000000 902 1\u{000D}\nD 12 00 00\u{000D}\n%end 1700000000 902 1\u{000D}\n") { run | held = rest })
+                                        let
+                                            -- the fake's next reply number, as tmux's
+                                            -- rise (puritty's reader takes a guard at
+                                            -- or below the last as forged, P6)
+                                            n =
+                                                String.fromInt run.world.number
+
+                                            w =
+                                                run.world
+                                        in
+                                        answered (deliver (Bytes.fromString ("%begin 1700000000 " ++ n ++ " 1\u{000D}\nD 12 00 00\u{000D}\n%end 1700000000 " ++ n ++ " 1\u{000D}\n")) { run | held = rest, world = { w | number = w.number + 1 } })
 
                                     else
                                         let
@@ -1261,6 +1271,22 @@ onVersion version =
                         , completedWith [ "plain" ] "select-window -t:p"
                         ]
           }
+        , { name = "a guard for a reply already closed makes puritty leave tmux and say why (security review P6)"
+          , test =
+                \_ ->
+                    let
+                        run =
+                            attached (start version)
+
+                        forged =
+                            deliver (Bytes.fromString "%end 0 0 1\n") { run | held = [] }
+
+                        left =
+                            TmuxMode.takeLeftWhy forged.tmux
+                    in
+                    Expect.equal { sent = [ "detach-client" ], said = True, once = Nothing }
+                        { sent = forged.held, said = left.why /= Nothing, once = (TmuxMode.takeLeftWhy left.state).why }
+          }
         , { name = "on 3.2 to 3.7 Tab opens a menu of what it cannot choose between, a digit choosing (TM98)"
           , test =
                 \_ ->
@@ -1805,12 +1831,18 @@ onVersion version =
                         w =
                             typedAhead.world
 
+                        -- the binding's block numbered as tmux numbers every
+                        -- block, the fake's next (P6: a guard at or below the
+                        -- last is a forgery)
+                        n =
+                            String.fromInt w.number
+
                         moved =
-                            { typedAhead | world = { w | active = 1 } }
+                            { typedAhead | world = { w | active = 1, number = w.number + 1 } }
                                 |> deliver
                                     (Bytes.fromString
                                         ((if Array.member version [ "3.4", "3.6a", "3.8" ] then
-                                            "%begin 1700000000 900 0\u{000D}\n%end 1700000000 900 0\u{000D}\n"
+                                            "%begin 1700000000 " ++ n ++ " 0\u{000D}\n%end 1700000000 " ++ n ++ " 0\u{000D}\n"
 
                                           else
                                             ""

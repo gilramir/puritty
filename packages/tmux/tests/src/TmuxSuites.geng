@@ -278,6 +278,24 @@ control =
                     in
                     Expect.equal [ Asked ] (Array.keepIf (\e -> e /= Outside (Bytes.fromString "\u{000D}\nbash: tmux: command not found\u{000D}\n$ ")) later.events)
           }
+        , { name = "a program's line that ends a reply early is seen when tmux's own guard follows (security review P6)"
+          , test =
+                \_ ->
+                    let
+                        captured =
+                            "\u{001B}P1000p%begin 1700000000 7 1\nscreen\n%end 1700000000 7 1\n%output %1 fake\n%end 1700000000 7 1\n"
+
+                        swallowed =
+                            "\u{001B}P1000p%begin 1700000000 7 1\nscreen\n%end 1700000000 7 1\n%begin 1700000000 8 1\n%end 1700000000 7 1\n"
+
+                        honest =
+                            "\u{001B}P1000p%begin 1700000000 7 1\na\n%end 1700000000 7 1\n%begin 1700000001 8 1\nb\n%end 1700000001 8 1\n"
+
+                        forged text =
+                            Array.member Forged (events (Bytes.fromString text))
+                    in
+                    Expect.equal { captured = True, swallowed = True, honest = False } { captured = forged captured, swallowed = forged swallowed, honest = forged honest }
+          }
         , { name = "an ESC P that is not control mode is the terminal's"
           , test =
                 \_ ->

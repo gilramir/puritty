@@ -5463,3 +5463,33 @@ in tmux mode, and fixed:
 
 P1 (`start = "always"`, TM112) and P6 (a guessable `%end`) are left for
 Gilbert.
+
+## TM158 · A forged reply guard ends control mode, said in the strip (2026-11-30)
+
+The security review's P6 (`code-review/16-security.md`). A program whose
+text tmux returns in a reply, a pane's screen to `capture-pane -p` or a
+buffer it set by OSC 52 to `show-buffer`, could print `%end TIME NUMBER 1`
+and end the reply early; the rest was read as tmux's stream.
+`harness/endguard.py` measured it on all 25 tmuxes, and that names,
+titles and paths cannot carry the newline it needs.
+
+`Tmux.Control.Reader` keeps `closedUpTo`, the highest reply number closed
+since control mode was entered (begun again at each entry: the reader
+outlives one session, and another server numbers from its own start; kept
+across one, the next `tmux -CC` in the tab had its first replies taken for
+forgeries, which the app's suite found).
+tmux's numbers rise across a client's replies (the survey records them on
+each tmux), and it never repeats a guard, so a `%begin`, `%end` or
+`%error` at or below it is a forgery: the new event `Forged`. tmux's own
+guard for the forged reply comes after whatever the program wrote, a fake
+`%begin` too, so every forgery is seen. `TmuxMode` sends `detach-client`
+(`Command.detachSelf`, no target: puritty's own client), once a session
+(`leaving`: a reader taking every later guard for a forgery would ask on
+each, which a test whose fake tmux numbered below the last reply turned
+into a loop without end), and keeps the reason, through `Exited`, for
+`takeLeftWhy`, which `Main.feedRead` puts in
+the strip as a failure notice. Its lines before the real guard are not
+undone. The tmux package's suite has a test (164); the app's runs one on
+each version. Two app tests answered a question by hand with a fixed reply
+number (900, 902) below the fake's, which real tmux cannot do; they take
+the fake's next number now.
