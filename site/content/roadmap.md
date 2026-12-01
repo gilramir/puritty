@@ -2,8 +2,8 @@
 title = "Roadmap"
 +++
 
-puritty is at 0.2.1: its author's daily terminal, with builds for
-Windows, RHEL 8 and 9, and Ubuntu 24.04 (and Linux Mint). This is where it
+puritty is at 0.3.0: its author's daily terminal, with builds for
+Windows, RHEL 8, 9 and 10, Ubuntu 24.04 (and Linux Mint), and Debian 13. This is where it
 stands, and what comes next.
 
 ## Done
@@ -31,7 +31,7 @@ stands, and what comes next.
 - **Search** in the scrollback.
 - **Copy and paste** with both of X's clipboards, and OSC 52 for programs
   that copy for you.
-- **The settings window**, in English and Korean, with every change taken
+- **The settings window** and the folder picker, in English and Korean, with every change taken
   by every open window at once: fonts, color schemes, your own keys,
   bells and key sounds.
 - **Hosts**: a host list with quick connect, hosts kept in the settings and
@@ -44,7 +44,13 @@ stands, and what comes next.
   wrong.
 - **Builds** for Windows (signed with the author's code-signing
   certificate), RHEL 8 (which also runs on any later x86-64
-  Linux), RHEL 9, and a `.deb` for Ubuntu 24.04 and Linux Mint 22.
+  Linux), RHEL 9 and 10, and `.deb`s for Ubuntu 24.04 and Linux Mint 22
+  and for Debian 13.
+- **A code review and a security review** of every part, from the
+  terminal core to the ssh client, with what they found fixed: the ssh
+  client refuses a login with nothing proved, a forged tmux reply ends
+  control mode, and programs copy to the clipboard only from the tab you
+  are looking at.
 
 ## Next
 

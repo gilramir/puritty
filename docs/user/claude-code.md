@@ -37,7 +37,10 @@ answers. Most of what follows works with nothing set.
   same paste in a regular prompt reached it).
 - **Links**: puritty tells Claude Code it can show links
   (`FORCE_HYPERLINK=1`, set for every program it starts), and Ctrl+click
-  opens one, in the fullscreen view too.
+  opens one, in the fullscreen view too. A link to a file on this computer,
+  or a mail link that carries more than an address (`?subject=`, `?body=`,
+  `?attach=`, which some mail programs take as a file to attach), is shown
+  first in a line of puritty's own, and a second Ctrl+click opens it.
 
 ## What to turn on
 
