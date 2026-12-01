@@ -3822,21 +3822,27 @@ chooserIo m =
 
             else
                 (if c.opened then
-                    Task.succeed {}
+                    Task.succeed m.zone
 
                  else
                     side (Session.OpenSubsystem { ref = c.ref, name = "sftp" })
+                        -- the zone as it is when the picker opens, so that its
+                        -- times follow a change of zone or of summer time
+                        -- since puritty started (docs/sftp.md FT54)
+                        |> Task.andThen (\_ -> Time.here)
                 )
                     |> Task.andThen
-                        (\_ ->
-                            if Bytes.isEmpty c.toSend then
+                        (\zone ->
+                            (if Bytes.isEmpty c.toSend then
                                 Task.succeed {}
 
-                            else
+                             else
                                 side (Session.SideWrite { ref = c.ref, bytes = c.toSend })
+                            )
+                                |> Task.map (\_ -> zone)
                         )
                     |> Task.map
-                        (\_ -> { m | session = { m.session | choosing = Just { c | opened = True, toSend = Bytes.empty } } }
+                        (\zone -> { m | zone = zone, session = { m.session | choosing = Just { c | opened = True, toSend = Bytes.empty } } }
                         )
 
         _ ->

@@ -275,8 +275,9 @@ SUITES = [
         # the security review's P2 and P10 on each version, P5 and P13; 827:
         # P14's writes admitted only where a program may write; 833: P6's
         # forged guard leaving tmux, on each version; 835: Korean particles
-        # chosen for their word (SG33)
-        835,
+        # chosen for their word (SG33); 836: the picker's times in a zone
+        # with summer time (sftp.md FT54)
+        836,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

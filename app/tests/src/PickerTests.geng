@@ -1,15 +1,18 @@
 module PickerTests exposing (picker)
 
 {-| The folder picker (`docs/sftp.md` FT32, FT33) told a listing and keys,
-and its memory's file read back. -}
+its memory's file read back, and its times in a zone with summer time
+(FT54). -}
 
 import Bytes exposing (Bytes)
 import Expect exposing (Expectation)
 import Folders
+import Int64
 import Picker exposing (Answer(..), Ask(..), Kind(..))
 import Recent
 import Task
 import Test.Runner.UnitNode as U
+import Time
 import TmuxListing
 import TmuxMode
 import UInt8
@@ -77,7 +80,20 @@ picker =
 
 cases : Array { name : String, test : {} -> Expectation }
 cases =
-    [ { name = "the path box's Ctrl+C asks the selection copied, Ctrl+V a paste, and the paste goes in its control characters dropped (review PS13)"
+    [ { name = "a modified time in July has July's offset and one in January January's, in a zone with summer time (FT54)"
+      , test =
+            \_ ->
+                when Time.fromPosixRule "CST6CDT,M3.2.0,M11.1.0" is
+                    Ok chicago ->
+                        -- 2025-07-02 12:00 and 2025-01-02 12:00 UTC
+                        Expect.equal
+                            [ "2025-07-02 07:00", "2025-01-02 06:00" ]
+                            [ Picker.zonedText chicago (Int64.fromInt 1751457600), Picker.zonedText chicago (Int64.fromInt 1735819200) ]
+
+                    Err why ->
+                        Expect.fail why
+      }
+    , { name = "the path box's Ctrl+C asks the selection copied, Ctrl+V a paste, and the paste goes in its control characters dropped (review PS13)"
       , test =
             \_ ->
                 let

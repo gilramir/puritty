@@ -2741,3 +2741,25 @@ has). On Xvfb with `--try-folder-picker`, `LANG=ko_KR.UTF-8`: the title
 `logo.png 외 2개을(를) me@demo-host(으)로 보내기`, 셸의 폴더, 홈, 최근, 북마크,
 이름, 크기, 수정한 때, ◆ 같은 이름, 항목 7개, 새 폴더, 취소, and the send button
 `/srv/www/site/(으)로 보내기`; with `en_US.UTF-8`, the picker as before.
+
+## FT54 · The picker's times in the zone's rules (2026-12-01)
+
+The roadmap's "Time zones' rules". The picker's modified times went through
+`Time.here`, asked once when puritty started, which gave the offset at that
+moment and nothing else. A file modified in July was shown in December an
+hour off in a zone with summer time, and a puritty left running across a
+change to or from summer time showed every time with the old offset.
+
+`Time.here` now gives the zone with its rules (geng-lang Dnene88,
+`docs/time-zones.md`): the system's time zone database on Linux, Windows'
+own rules on Windows. `zonedText` is unchanged, and a July time now has
+July's offset. `chooserIo` asks `Time.here` again each time the picker
+opens, when it opens the picker's SFTP channel, so the zone is the one in
+force then.
+
+**Tested:** the app suite's "a modified time in July has July's offset and
+one in January January's", in `CST6CDT,M3.2.0,M11.1.0`: 2025-07-02 12:00 UTC
+is `07:00` and 2025-01-02 12:00 UTC is `06:00`. Under the old `here`, both
+would have had one offset. The zone itself is checked in geng-lang
+(`time-zones.md` TZ6): every zone against Python's `zoneinfo`, and `here`
+natively, on the BEAM, on node, under Wine and on beelink1.
