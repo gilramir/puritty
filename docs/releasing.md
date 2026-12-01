@@ -304,3 +304,26 @@ purittyVersion in app/src/Main.geng", and `scripts/prerelease.sh`'s
 check of a release's tag against it would have found none. Both read
 `app/src/Start.geng` now. The sections above that name `Main.geng` say
 where it was then.
+
+## RL15 · 0.3.0 (2026-12-01)
+
+Gilbert, 2026-12-01: "let's do a 0.3.0 release of puritty. Update the
+website docs for puritty before you do that." 0.3.0 has what the code
+review (`docs/code-review/`) and the security review after it
+(`docs/code-review/16-security.md`) found fixed: among them the ssh
+client's refusal of a server that checks nothing (`trivial_login`),
+OSC 52 copies only from the shown tab of a focused window, a forged
+tmux reply ending control mode (P6), file names quoted for every shell,
+and the Korean messages' particles (`app/src/Josa.geng`).
+`purittyVersion` says `0.3.0`, and the site's front page and roadmap say
+what 0.3.0 has. The checks are RL12's.
+
+Measured, 2026-12-01, from commit `a4c642b`: the unit gate passed 21 of
+21 runs; `puppet.py --all` passed every tmux release from 2.7 to 3.8, 24
+of them (3.7 with 47 of 47 steps, its broken `break-pane` left out);
+`puppet-trials.py` passed 138 of 138 trials. `scripts/prerelease.sh
+--sign 0.3.0` built all six targets, `windows-x64` (signed on beelink1,
+the signed file checked against the one sent), `debian13-x64`,
+`noble-x64`, `rhel10-x64`, `rhel8-x64` and `rhel9-x64`, with ten smoke
+runs, the two `.deb`s installed with apt, each ending by itself with
+status 0. `dist/0.3.0/` holds the nine files; the upload is Gilbert's.
