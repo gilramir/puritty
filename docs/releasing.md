@@ -326,4 +326,7 @@ of them (3.7 with 47 of 47 steps, its broken `break-pane` left out);
 the signed file checked against the one sent), `debian13-x64`,
 `noble-x64`, `rhel10-x64`, `rhel8-x64` and `rhel9-x64`, with ten smoke
 runs, the two `.deb`s installed with apt, each ending by itself with
-status 0. `dist/0.3.0/` holds the nine files; the upload is Gilbert's.
+status 0. Gilbert, once the commits were pushed: "go ahead and push
+the release". It was made with `gh release create` without `--draft`
+and is GitHub's latest, with nine files: the zip, five tarballs, two
+`.deb`s and `SHA256SUMS`, each checked against `SHA256SUMS` first.
