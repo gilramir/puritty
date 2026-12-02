@@ -5493,3 +5493,24 @@ undone. The tmux package's suite has a test (164); the app's runs one on
 each version. Two app tests answered a question by hand with a fixed reply
 number (900, 902) below the fake's, which real tmux cannot do; they take
 the fake's next number now.
+
+## TM159 · "Always start it" in the question (2026-12-02)
+
+Gilbert starts `tmux -CC attach` by a shell alias, which the tab cannot
+tell from any output, so TM108's question comes each time: it needs a
+checkbox to always allow it, unticked to begin with. It has one, "Always
+start it from now on, in every tab, without asking". Started with it
+ticked, `[tmux] start = "always"` (TM112) is written, an edit in place
+(`SettingsFile.change`), and the settings are read again at once; a write
+refused is said in the note bar, and control mode starts all the same.
+
+- **Only with Start.** Ticked and shown as text, nothing is written.
+- **Tab, then Space**, as the ssh questions' checkbox (PW10), or a click:
+  a Space typed as the box comes up ticks nothing.
+- Unticked each time the question comes up, in each tab.
+
+**Tested.** `harness/tmuxentry.py` (new), on Linux, a local tab with the
+alias: the Space, the tick and Esc, the box unticked the next time, a
+click and Enter, the file's other lines kept, and the next start not asked
+about. Its pictures before, ticked, asked again and started were looked
+at. Not run on Windows, nor in an ssh tab.

@@ -228,16 +228,23 @@ def main():
         def logged():
             return sum(f.read_text(errors="replace").count("the file view closed") for f in (home / ".local/state/puritty/logs").glob("*.log"))
 
+        # Xvfb has no window manager, so poke.c sends WM_DELETE_WINDOW
+        poke = OUT / "poke"
+        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "xcb"], capture_output=True, text=True, check=True).stdout.split()
+        subprocess.run(["cc", "-O2", "-o", str(poke), str(ROOT / "probes/geng/x11/poke.c"), *flags], check=True)
+
+        def close_window():
+            title = subprocess.run([xdo, "getwindowname", wid], env=env, capture_output=True, text=True).stdout.strip()
+            subprocess.run([str(poke), title, "close"], env=env, check=True)
+
+        def questions():
+            return sum(f.read_text(errors="replace").count("question shown") for f in (home / ".local/state/puritty/logs").glob("*.log"))
+
         # an OpenSSH tab's ssh is an idle shell to TB7: its window closes
         # unasked, so the question is puritty's own ssh's
         if client == "built-in":
             # the window's close button: the question over the file tab, Esc no
-            # (Xvfb has no window manager, so poke.c sends WM_DELETE_WINDOW)
-            poke = OUT / "poke"
-            flags = subprocess.run(["pkg-config", "--cflags", "--libs", "xcb"], capture_output=True, text=True, check=True).stdout.split()
-            subprocess.run(["cc", "-O2", "-o", str(poke), str(ROOT / "probes/geng/x11/poke.c"), *flags], check=True)
-            title = subprocess.run([xdo, "getwindowname", wid], env=env, capture_output=True, text=True).stdout.strip()
-            subprocess.run([str(poke), title, "close"], env=env, check=True)
+            close_window()
             save("21-close-window", 1.0)
             asked = any("question shown" in f.read_text(errors="replace") for f in (home / ".local/state/puritty/logs").glob("*.log"))
             assert asked and p.poll() is None, "the window's close button did not ask"
@@ -275,6 +282,19 @@ def main():
         press("ctrl+shift+w")
         save("28-busy", 0.5)
         assert logged() == before + 2, "the file tab was closed while a copy was under way"
+        # the window, and the ssh tab, closed meanwhile: asked, with either
+        # ssh (FT59); Esc keeps them
+        shown = questions()
+        close_window()
+        save("29-close-window-copying", 1.0)
+        assert p.poll() is None and questions() == shown + 1, "the window's close did not ask while a copy was under way"
+        press("Escape")
+        press("ctrl+Prior")
+        press("ctrl+shift+w")
+        save("30-close-tab-copying", 1.0)
+        assert p.poll() is None, "the ssh tab closed unasked while a copy was under way"
+        press("Escape")
+        press("ctrl+Next")
         press("Escape")
     finally:
         p.terminate()

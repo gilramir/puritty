@@ -3215,3 +3215,16 @@ filter left empty; the menu over the file tab, Close this tab by its keys,
 and a middle click, each closing the file tab alone; and Ctrl+Shift+W
 during a conflict question, refused with its note. The app suite is 848,
 from 847. Not run on Windows: its own menu, and its close button.
+
+## FT59 · A copy under way is asked about with either ssh (2026-12-02)
+
+Gilbert, of FT58's correction: ask first. Closing a tab, or the window,
+asks when a file view has a copy under way or waiting, also where the tab
+is an idle shell to TB7, as one of OpenSSH's ssh is; the window's question
+says so of each tab, shown or not. `[tabs] ask_before_closing = false`
+still never asks.
+
+**Tested.** `harness/fileviewhost.py`, both ways: with the conflict
+question up, the window's close button and Ctrl+Shift+W on the ssh tab
+each ask, and Esc keeps them. The four pictures were looked at. Not run:
+a copy in a tab that is not shown, and Windows.

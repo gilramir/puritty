@@ -90,7 +90,8 @@ for one rule on both sides this computer's side does not use it either.
 of how many, how much of how much, the rate and the time left, and a
 **Cancel**. Copies run one at a time; one asked for meanwhile waits its
 turn. The file tab's name starts with `↕` while one runs, and the file tab
-can't be closed until it ends or is cancelled. A file is written under a
+can't be closed until it ends or is cancelled; closing its ssh tab, or the
+window, asks first. A file is written under a
 name of its own (`.name.puritty-part`) and renamed when it is whole, so a
 copy that stops leaves no half file under the real name. Times are kept.
 

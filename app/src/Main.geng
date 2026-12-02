@@ -320,6 +320,9 @@ type alias Tab =
     -- the tab's file view (docs/sftp.md FT55, FT57): Ctrl+Shift+E's,
     -- or the working model's with `--try-file-view`
     , files : Maybe Filing
+    -- the checkbox of the question before control mode (docs/tmux.md
+    -- TM159): ticked, and whether it has the keys
+    , entryCheck : { always : Bool, focused : Bool }
     }
 
 
@@ -643,6 +646,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
 
                             else
                                 Nothing
+                        , entryCheck = entryUnticked
                         }
                      , look = { foreground = config.foreground, background = config.background, boldIsBright = config.boldIsBright }
                      , shadow = View.shadow config.columns config.rows
@@ -6632,7 +6636,7 @@ draw ms m =
                     Just (closeBox c)
 
                 EntryAsking ->
-                    Just entryBox
+                    Just (entryBox m.session.entryCheck)
 
                 RenamingUp r ->
                     Just (renameBox r)
@@ -7481,6 +7485,7 @@ freshTab id remote host name color cols rows m =
     , choosing = Nothing
     , shellHost = Nothing
     , files = Nothing
+    , entryCheck = entryUnticked
     }
 
 
@@ -7527,6 +7532,7 @@ reopened k id remote host m =
         , choosing = Nothing
         , shellHost = Nothing
         , files = Nothing
+        , entryCheck = entryUnticked
     }
 
 
@@ -8240,6 +8246,18 @@ askClose m =
 
         id =
             m.session.info.id
+
+        -- a copy in its file view goes with it, and is said
+        -- (docs/sftp.md FT57, FT59)
+        copying =
+            Maybe.map filesBusy m.session.files == Just True
+
+        copySaid =
+            if copying then
+                " A copy is under way in its file view, and would stop."
+
+            else
+                ""
     in
     if not m.config.tabsAskBeforeClosing then
         closeShown m
@@ -8247,17 +8265,7 @@ askClose m =
     else
         when open is
             Just host ->
-                let
-                    -- a copy in its file view goes with it, and is said
-                    -- (docs/sftp.md FT57)
-                    copying =
-                        if Maybe.map filesBusy m.session.files == Just True then
-                            " A copy is under way in its file view, and would stop."
-
-                        else
-                            ""
-                in
-                Task.succeed { m | closing = Just { id = id, why = "Its ssh session to " ++ SshScreen.cleanText host ++ " is open." ++ copying, window = False }, urgent = True }
+                Task.succeed { m | closing = Just { id = id, why = "Its ssh session to " ++ SshScreen.cleanText host ++ " is open." ++ copySaid, window = False }, urgent = True }
 
             Nothing ->
                 meant Reason.NotOpen
@@ -8268,7 +8276,13 @@ askClose m =
                             (\got ->
                                 when got is
                                     Ok Nothing ->
-                                        closeShown m
+                                        if copying then
+                                            -- an OpenSSH tab's ssh is an idle
+                                            -- shell here; its copy is not
+                                            Task.succeed { m | closing = Just { id = id, why = String.trim copySaid, window = False }, urgent = True }
+
+                                        else
+                                            closeShown m
 
                                     Ok (Just name) ->
                                         Task.succeed
@@ -8284,6 +8298,7 @@ askClose m =
                                                                 SshScreen.cleanText name
                                                             )
                                                                 ++ " is running in it."
+                                                                ++ copySaid
                                                         , window = False
                                                         }
                                                 , urgent = True
@@ -8457,8 +8472,8 @@ closePress p c m =
 {-| The question when control mode starts and the tab did not start
 `tmux -CC` (docs/tmux.md TM108): the bytes may be any program's, and
 what follows is taken as tmux's. -}
-entryBox : Dialog.Dialog
-entryBox =
+entryBox : { always : Bool, focused : Bool } -> Dialog.Dialog
+entryBox check =
     { title = "Start tmux control mode?"
     , lines =
         [ "Output in this tab started tmux control mode (tmux -CC), but this tab did not start tmux."
@@ -8466,39 +8481,80 @@ entryBox =
         ]
     , field = Nothing
     , swatches = []
-    , check = Nothing
+    , check = Just { label = "Always start it from now on, in every tab, without asking", checked = check.always, focused = check.focused }
     , buttons = [ { label = "Start", primary = True }, { label = "Show as text", primary = False } ]
     , hint = "Enter: start it    Esc: show the output as text"
     }
 
 
+{-| The question's checkbox as it begins, each time. -}
+entryUnticked : { always : Bool, focused : Bool }
+entryUnticked =
+    { always = False, focused = False }
+
+
 {-| A key while the entry question is up: Enter or Y starts control mode,
-Esc or N shows the bytes as the terminal's; any other key is held back. -}
+Esc or N shows the bytes as the terminal's; Tab goes to the checkbox and
+Space there ticks it (TM159), as in the ssh questions, so that a Space
+typed as the box came up ticks nothing; any other key is held back. -}
 entryKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Int -> (taken m : Model) -> Task Error Model
 entryKey k ms m =
+    let
+        check =
+            m.session.entryCheck
+    in
     when yesNo k is
         Just yes ->
             entryAnswer yes ms m
 
         Nothing ->
-            meant Reason.NotKnown (Task.succeed m)
+            meant Reason.NotKnown
+                (if k.sym == 0xFF09 then
+                    Task.succeed { m | session = { m.session | entryCheck = { check | focused = not check.focused } }, urgent = True }
+
+                 else if check.focused && k.sym == 0x20 then
+                    Task.succeed { m | session = { m.session | entryCheck = { check | always = not check.always } }, urgent = True }
+
+                 else
+                    Task.succeed m
+                )
 
 
-{-| A press while the entry question is up: its buttons answer it. -}
+{-| A press while the entry question is up: its buttons answer it, and its
+checkbox is ticked or not. -}
 entryPress : Window.PointerEvent -> Int -> (taken m : Model) -> Task Error Model
 entryPress p ms m =
-    when pressedButton p entryBox m is
+    let
+        check =
+            m.session.entryCheck
+
+        box =
+            entryBox check
+    in
+    when pressedButton p box m is
         Just i ->
             entryAnswer (i == 0) ms m
 
         Nothing ->
             -- a press off the buttons, or not the first button
-            meant Reason.OutOfRange (Task.succeed m)
+            meant Reason.OutOfRange
+                (if p.button == 1 && Dialog.checkAt (overlaySize m) box { x = p.x, y = p.y } then
+                    Task.succeed { m | session = { m.session | entryCheck = { check | always = not check.always } }, urgent = True }
+
+                 else
+                    Task.succeed m
+                )
 
 
+{-| The question answered. Started with its checkbox ticked, `[tmux]
+start = "always"` is written in the settings (TM159); the output shown as
+text, a tick says nothing. -}
 entryAnswer : Bool -> Int -> (taken m : Model) -> Task Error Model
 entryAnswer yes ms m0 =
     let
+        always =
+            yes && m0.session.entryCheck.always
+
         m =
             logLine "tmux"
                 ("control mode's start answered: "
@@ -8511,7 +8567,41 @@ entryAnswer yes ms m0 =
                 )
                 m0
     in
-    feedRead m.session.remote (EntryAnswer yes) ms { m | urgent = True }
+    (if always then
+        startAlwaysKept m
+
+     else
+        Task.succeed m
+    )
+        |> Task.andThen (\next -> feedRead next.session.remote (EntryAnswer yes) ms { next | session = { next.session | entryCheck = entryUnticked }, urgent = True })
+
+
+{-| `[tmux] start = "always"` written in the settings, an edit in place
+(`SettingsFile.change`), and the settings read again at once, every window
+reading them as it does any change; not written, why is said. -}
+startAlwaysKept : (taken m : Model) -> Task Error Model
+startAlwaysKept m =
+    let
+        settings =
+            m.settings
+    in
+    when settings.given.file is
+        Just f ->
+            SettingsFile.change (Toml.Edit.set [ "tmux", "start" ] (Toml.Edit.string "always")) (SettingsFile.store settings.given.fs f.path)
+                |> Task.map (\_ -> Ok {})
+                |> Task.onError (\why -> Task.succeed (Err why))
+                |> Task.map
+                    (\written ->
+                        when written is
+                            Ok _ ->
+                                logLine "tmux" "start = always kept in the settings" { m | settings = { settings | at = m.turnMs } }
+
+                            Err why ->
+                                meant Reason.Refused (noteUp { text = "The setting was not kept: " ++ why, failed = True, kept = False } m)
+                    )
+
+        Nothing ->
+            meant Reason.NotSet (Task.succeed (noteUp { text = "The setting was not kept: there is no settings file", failed = True, kept = False } m))
 
 
 {-| The close question answered: yes closes the window, or the tab asked
@@ -8577,7 +8667,7 @@ askCloseWindow m =
     else
         let
             shown =
-                { label = TabBar.label m.session.info m.session.term.title, ssh = m.session.ssh, remote = m.session.remote }
+                { label = TabBar.label m.session.info m.session.term.title, ssh = m.session.ssh, remote = m.session.remote, copying = Maybe.map filesBusy m.session.files == Just True }
 
             all =
                 [ shown ] ++ busyCandidates 0 m []
@@ -8620,7 +8710,7 @@ askCloseWindow m =
 
 
 {-| What each tab not shown needs for the window's question. -}
-busyCandidates : Int -> Model -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend } -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend }
+busyCandidates : Int -> Model -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend, copying : Bool } -> Array { label : String, ssh : Maybe SshScreen.Screen, remote : Backend, copying : Bool }
 busyCandidates i m acc =
     if i >= Builder.length m.tabs.slots then
         acc
@@ -8630,7 +8720,7 @@ busyCandidates i m acc =
             m
             (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { label = TabBar.label t.info t.term.title, ssh = t.ssh, remote = t.remote } acc
+                    Array.pushLast { label = TabBar.label t.info t.term.title, ssh = t.ssh, remote = t.remote, copying = Maybe.map filesBusy t.files == Just True } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -8640,8 +8730,31 @@ busyCandidates i m acc =
 {-| Why closing a tab would end something, or `Nothing` for an idle shell:
 an open ssh session, a program in front of the shell, or that puritty
 could not tell. -}
-busyWhy : { label : String, ssh : Maybe SshScreen.Screen, remote : Backend } -> Task x (Maybe String)
+busyWhy : { label : String, ssh : Maybe SshScreen.Screen, remote : Backend, copying : Bool } -> Task x (Maybe String)
 busyWhy t =
+    let
+        copy =
+            if t.copying then
+                [ "a copy is under way in its file view" ]
+
+            else
+                []
+    in
+    runsWhy t
+        |> Task.map
+            (\why ->
+                when Array.mapAndKeepJust identity [ why ] ++ copy is
+                    [] ->
+                        Nothing
+
+                    whys ->
+                        Just (String.join ", and " whys)
+            )
+
+
+{-| `busyWhy` but for a copy in the tab's file view (docs/sftp.md FT59). -}
+runsWhy : { label : String, ssh : Maybe SshScreen.Screen, remote : Backend, copying : Bool } -> Task x (Maybe String)
+runsWhy t =
     when t.ssh is
         Just screen ->
             if screen.started && screen.exitStatus == Nothing && screen.failed == Nothing then

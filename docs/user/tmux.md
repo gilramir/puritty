@@ -44,7 +44,9 @@ brought back from the shell's history, a script that runs `tmux -CC`, or
 output that only looks like tmux) puritty asks **Start tmux control
 mode?** first: Enter starts it, Esc shows the output as text. A program
 or a file shown in the tab could otherwise take the tab over as tmux
-would. If you would rather never be asked:
+would. Its checkbox, **Always start it from now on** (Tab, then Space, or
+a click), makes **Start** the last time you are asked. It writes this
+setting, which you can also change in the settings window:
 
 ```toml
 [tmux]
