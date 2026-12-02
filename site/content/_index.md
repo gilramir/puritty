@@ -30,12 +30,14 @@ image = "tmux-panes.png"
 alt = "puritty attached to tmux 3.8 with tmux -CC, in Ghostty's colors: two panes side by side, English in bold, italic, curly, dotted and dashed underlines and 24-bit color on the left, a Korean poem and table on the right, a floating pane of git history over both, and tmux's windows as tabs"
 
 [[extra.features]]
-kicker = "Drag and drop"
-title = "Drop files on an ssh tab, and they land on the host"
+kicker = "Copying files"
+title = "Drop files on an ssh tab, or open its files beside yours"
 body = """
-Drag files or folders from your file manager onto an ssh tab, and puritty
-sends them over the tab's own connection: no second login, no `scp` to
-type, on Linux and Windows.
+Both use the tab's own connection, on Linux and Windows: no second login,
+and no `scp` to type.
+
+**Drag files or folders** from your file manager onto an ssh tab, and they
+land on the host.
 
 - **They go where you are.** When your shell says which folder it's in,
   the files go there. Under `tmux -CC`, the pane you drag over says which
@@ -43,14 +45,39 @@ type, on Linux and Windows.
 - **Otherwise a folder picker opens** on the host, with your recent
   folders and your bookmarks for that host. Type to filter, type a path,
   make a new folder, or drop the files straight onto a folder in the list.
-- **A name that's there already is asked about**, a progress bar shows
-  the speed and time left, and Korean file names arrive intact, on EUC-KR
-  hosts too.
+- **Korean file names arrive intact**, on EUC-KR hosts too.
+
+**Press Ctrl+Shift+E** for a tab with two panes: this computer's files on
+the left, the host's on the right, over SFTP.
+
+- **Copy and move both ways**, files and whole folders: F5 and F6, or
+  drag from one pane to the other.
+- **Rename, delete and make folders** on either side, with the keys or the
+  mouse.
+- **The copy goes on** while you work in the terminal; the panes are a tab
+  of their own, beside it.
+
+Either way, a name that's there already is asked about, and a progress
+line shows the speed and time left.
 """
-link = "@/guide/file-transfer.md"
-link_text = "Sending files to a host"
+
+[[extra.features.links]]
+to = "@/guide/file-transfer.md"
+text = "Sending files to a host"
+
+[[extra.features.links]]
+to = "@/guide/file-view.md"
+text = "The file view"
+
+[[extra.features.images]]
 image = "drop-picker.png"
 alt = "Three files, logo.png, notes.txt and report-2026-11.pdf, dragged from the Nemo file manager onto puritty, where the folder picker is open on the host at /srv/www/site: the shell's folder, home, recent folders and a bookmark at the left; assets, css, img, a link to /var/releases and three files in the list, logo.png marked same name; the assets row lit with Drop into assets/, and the button Send to /srv/www/site/"
+caption = "Files dragged from the file manager, over a folder on the host."
+
+[[extra.features.images]]
+image = "file-view.png"
+alt = "puritty's file tab, web1 · files: on the left This computer, laptop, at Pictures/holiday, ten pictures selected; on the right Host, me@demo-host, at /srv/www/site/img; below them the copy under way, IMG_1007.jpg, 6 of 10, 14 MB of 23 MB, 8.0 MB/s, a progress bar and Cancel, and the buttons Copy, Move, Rename, New folder and Delete"
+caption = "The file tab: ten pictures on their way to the host."
 
 [[extra.features]]
 kicker = "Pictures"

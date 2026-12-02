@@ -30,8 +30,18 @@
       <h2>{{ f.title }}</h2>
       {{ f.body | markdown | safe }}
       {% if f.link %}<p><a class="more" href="{{ get_url(path=f.link) }}">{{ f.link_text }} →</a></p>{% endif %}
+      {% if f.links %}<p class="mores">{% for l in f.links %}<a class="more" href="{{ get_url(path=l.to) }}">{{ l.text }} →</a>{% endfor %}</p>{% endif %}
     </div>
-    {% if f.image %}
+    {% if f.images %}
+    <div class="feature-shots">
+      {% for i in f.images %}
+      <figure class="feature-shot">
+        <img src="{{ get_url(path='images/' ~ i.image) }}" alt="{{ i.alt }}">
+        <figcaption>{{ i.caption }}</figcaption>
+      </figure>
+      {% endfor %}
+    </div>
+    {% elif f.image %}
     <figure class="feature-shot">
       <img src="{{ get_url(path='images/' ~ f.image) }}" alt="{{ f.alt }}">
       {% if f.script %}
