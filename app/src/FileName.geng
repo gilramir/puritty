@@ -1,0 +1,56 @@
+module FileName exposing (key, problem)
+
+{-| A host's name for a file made this computer's (`docs/sftp.md` FT60). A
+host says any name it likes, so before one is a path here each of its parts
+is looked at: none may lead out of the folder chosen, or be another file
+than it reads as. Pure, with the platform given, so that Windows' rules are
+tested on Linux.
+-}
+
+
+{-| Why a path under the folder chosen, `/` between its parts, can't be
+written here; nothing when it can. -}
+problem : { windows : Bool } -> String -> Maybe String
+problem on path =
+    String.split "/" path
+        |> Array.mapAndKeepJust (partProblem on)
+        |> Array.first
+
+
+partProblem : { windows : Bool } -> String -> Maybe String
+partProblem on part =
+    if part == "" || part == "." || part == ".." then
+        Just "its name leads to another folder"
+
+    else if String.any (\c -> Char.toCode c == 0) part then
+        Just "its name has a NUL in it"
+
+    else if on.windows && String.any (\c -> Char.toCode c < 32 || String.contains (String.fromChar c) "\\:*?\"<>|") part then
+        Just "its name has a character Windows does not allow"
+
+    else if on.windows && (String.endsWith "." part || String.endsWith " " part) then
+        Just "its name ends in a dot or a space, which Windows drops"
+
+    else if on.windows && Array.member (String.toUpper (String.trim (Array.getProven 0 (String.split "." part)))) devices then
+        Just "its name is a device's on Windows"
+
+    else
+        Nothing
+
+
+devices : Array String
+devices =
+    [ "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" ]
+        ++ Array.map (\n -> "COM" ++ String.fromInt n) (Array.range 0 9)
+        ++ Array.map (\n -> "LPT" ++ String.fromInt n) (Array.range 0 9)
+
+
+{-| What a path is one file by: itself, or on Windows whatever its
+letters' case. Two names with one key are one file here. -}
+key : { windows : Bool } -> String -> String
+key on path =
+    if on.windows then
+        String.toLower path
+
+    else
+        path

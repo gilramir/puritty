@@ -1,8 +1,8 @@
-module FileLocal exposing (delete, homeOf, osPath, paneOf, rename, request, walk)
+module FileLocal exposing (delete, homeOf, isFolderLink, osPath, paneOf, prune, rename, request, windows)
 
 {-| The file view's left pane, this computer's files (`docs/sftp.md`
 FT57): a pane's requests (`Picker.Request`) and its delete and rename done
-with `Os`, and a walk of folders for an upload.
+with `Os`, and the removal of what a move copied.
 
 A pane's paths are as the picker has them, `/` between names and `/` the
 top. On Linux that is the system's own. On Windows a drive is a folder
@@ -317,55 +317,40 @@ rename fs folder r =
             )
 
 
-{-| What names in a pane's folder hold, for an upload: each file with its
-path under the folder (`a/b/c.txt`), its size and time; each folder by its
-path under it, before what it holds. Links are followed, no deeper than 32
-folders. -}
-walk : File.Permission -> Bytes -> Array Bytes -> Task Os.Error.Error (Result String { files : Array { path : Path, rel : Bytes, size : Int64, mtime : Maybe Int64 }, folders : Array Bytes })
-walk fs folder names =
-    Array.foldl
-        (\name acc -> acc |> Task.andThen (walkIn fs 0 (under folder name) name))
-        (Task.succeed (Ok { files = [], folders = [] }))
-        names
+{-| A move's sources removed (FT60): the files it copied, and then each
+name in a pane's folder that is a folder now empty, or holding only such
+folders. A file that came meanwhile stays, with its folder, and is said. -}
+prune : File.Permission -> Bytes -> Array { name : Bytes, files : Array Bytes } -> Task x (Result String {})
+prune fs folder names =
+    Array.foldl (\f acc -> acc |> Task.andThen (\_ -> File.remove fs (Path.fromBytes f))) (Task.succeed {}) (Array.mapAndFlatten .files names)
+        |> Task.andThen (\_ -> Array.foldl (\n acc -> acc |> Task.andThen (\_ -> pruneIn fs (osPath (under folder n.name)))) (Task.succeed {}) names)
+        |> Task.map Ok
+        |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))
 
 
-walkIn : File.Permission -> Int -> Bytes -> Bytes -> Result String { files : Array { path : Path, rel : Bytes, size : Int64, mtime : Maybe Int64 }, folders : Array Bytes } -> Task Os.Error.Error (Result String { files : Array { path : Path, rel : Bytes, size : Int64, mtime : Maybe Int64 }, folders : Array Bytes })
-walkIn fs depth path rel acc =
-    when acc is
-        Err _ ->
-            -- stopped at the first that failed
-            meant Reason.Refused (Task.succeed acc)
+pruneIn : File.Permission -> Path -> Task Os.Error.Error {}
+pruneIn fs path =
+    File.linkMetadata fs path
+        |> Task.map (\meta -> meta.kind == File.Directory)
+        -- a file chosen by itself, removed already
+        |> Task.onError (\_ -> Task.succeed False)
+        |> Task.andThen
+            (\isFolder ->
+                if isFolder then
+                    Directory.list fs path
+                        |> Task.andThen (\items -> Array.foldl (\i acc -> acc |> Task.andThen (\_ -> pruneIn fs i.path)) (Task.succeed {}) (Array.keepIf (\i -> i.kind == File.Directory) items))
+                        |> Task.andThen (\_ -> Directory.remove fs path)
 
-        Ok found ->
-            File.metadata fs (osPath path)
-                |> Task.andThen
-                    (\meta ->
-                        when meta.kind is
-                            File.Directory ->
-                                if depth >= 32 then
-                                    Task.succeed (Err (Bytes.toStringLossy path ++ ": folders too deep, by links that lead back up"))
+                else
+                    Task.succeed {}
+            )
 
-                                else
-                                    Directory.list fs (osPath path)
-                                        |> Task.andThen
-                                            (\items ->
-                                                Array.foldl
-                                                    (\item inner ->
-                                                        let
-                                                            name =
-                                                                Path.filenameAsBytes item.path
-                                                        in
-                                                        inner |> Task.andThen (walkIn fs (depth + 1) (under path name) (under rel name))
-                                                    )
-                                                    (Task.succeed (Ok { files = found.files, folders = Array.pushLast rel found.folders }))
-                                                    items
-                                            )
 
-                            File.File ->
-                                Task.succeed (Ok { files = Array.pushLast { path = osPath path, rel = rel, size = meta.size, mtime = Just (seconds meta.modified) } found.files, folders = found.folders })
-
-                            _ ->
-                                -- a device or a pipe is not copied
-                                Task.succeed acc
-                    )
-                |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))
+{-| Whether a name in a pane's folder is a link to a folder: a move copies
+what it leads to, and leaves it. -}
+isFolderLink : File.Permission -> Bytes -> Task x Bool
+isFolderLink fs path =
+    Task.map2 (\itself led -> itself.kind == File.Link && led.kind == File.Directory)
+        (File.linkMetadata fs (osPath path))
+        (File.metadata fs (osPath path))
+        |> Task.onError (\_ -> Task.succeed False)

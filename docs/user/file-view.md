@@ -80,8 +80,15 @@ moves). Folders are copied with all they hold.
 **A name already there** brings one question for the copy: Replace, Keep
 both (the copy is named `name (2).ext`), Skip, or Replace if newer.
 
-**A move** removes each thing it moved only once all of it arrived; what
-failed or was skipped stays where it was.
+**A move** removes a file or folder only once all of it arrived, and then
+only the files it copied and the folders they leave empty; what failed,
+was skipped or can't be copied stays where it was, and so does a file that
+came meanwhile. A link to a folder is copied as the folder it leads to,
+when you choose it, and the link stays.
+
+**A name that can't be one here** (`..` from a host that means harm, or on
+Windows a `:` or `\`) is not copied, and said. Nor is the second of two
+names that would be one file here.
 
 **Delete always asks**, and can't be undone: SFTP has no wastebasket, and
 for one rule on both sides this computer's side does not use it either.

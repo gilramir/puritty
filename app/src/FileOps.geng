@@ -10,8 +10,12 @@ One operation at a time, in the order asked, and within one, one request
 at a time: a delete of a folder reads it (`OPENDIR`, `READDIR` to its end),
 removes what it holds, then the folder (`RMDIR`), deepest first. A delete
 looks at a link itself (`LSTAT`), so a link is removed and what it leads to
-is not; a walk follows links (`STAT`), as a download copies what a link
-leads to, no deeper than `deepest`.
+is not. A walk follows a link to a file; a link to a folder only when it is
+itself what was chosen, as a drop's upload does, and one inside a folder is
+refused, as are devices, and names a host should not send (FT60). A rename
+looks first whether its new name is taken, since `posix-rename` replaces.
+A prune removes the files it is given and then the folders it is given
+that are empty, or hold only such folders: nothing else.
 
 Pure, as `PickerSftp` is: told the channel's bytes, it answers bytes to
 send and what is done.
@@ -30,6 +34,7 @@ type Op
     = Rename { id : Int, from : Bytes, to : Bytes }
     | Delete { id : Int, paths : Array Bytes }
     | Walk { id : Int, roots : Array { path : Bytes, as_ : Bytes } }
+    | Prune { id : Int, files : Array Bytes, folders : Array Bytes }
 
 
 {-| What a walk found: each file with its host path, its path under the
@@ -38,6 +43,11 @@ under them, a folder before what it holds. -}
 type alias Walked =
     { files : Array { remote : Bytes, rel : Bytes, size : Int64, mtime : Maybe Int64 }
     , folders : Array Bytes
+    -- what is not in it, and why: a path under the root names
+    , refused : Array { rel : Bytes, why : String }
+    -- the root names that are links to folders: copied, but not a move's to
+    -- remove, as what they hold is another folder's
+    , linked : Array Bytes
     }
 
 
@@ -52,6 +62,7 @@ type Kind
     = Renaming
     | Deleting
     | Walking
+    | Pruning
 
 
 {-| What is left of an operation, the next on top: a path to look at, a
@@ -59,12 +70,16 @@ folder to remove once what it holds is gone, a rename. -}
 type Step
     = Visit { path : Bytes, rel : Bytes, depth : Int }
     | RemoveFolder Bytes
+    | RemoveFile Bytes
+    | Vacant { from : Bytes, to : Bytes }
     | Renamed { from : Bytes, to : Bytes }
 
 
 {-| The request an operation waits on. -}
 type Want
     = Looked { path : Bytes, rel : Bytes, depth : Int }
+    | LinkLooked { path : Bytes, rel : Bytes, depth : Int }
+    | Vacancy { from : Bytes, to : Bytes }
     | OpenedDir { path : Bytes, rel : Bytes, depth : Int }
     | Reading { handle : Bytes, path : Bytes, rel : Bytes, depth : Int }
     | Closed
@@ -176,6 +191,9 @@ idOf op =
         Walk w ->
             w.id
 
+        Prune p ->
+            p.id
+
 
 kindOf : Op -> Kind
 kindOf op =
@@ -188,6 +206,9 @@ kindOf op =
 
         Walk _ ->
             Walking
+
+        Prune _ ->
+            Pruning
 
 
 failed : Int -> Kind -> String -> Acc -> Acc
@@ -298,17 +319,20 @@ begun op =
     let
         work kind steps =
             -- the stack's top is its last: the first asked is done first
-            { id = idOf op, kind = kind, stack = Array.reverse steps, found = { files = [], folders = [] } }
+            { id = idOf op, kind = kind, stack = Array.reverse steps, found = { files = [], folders = [], refused = [], linked = [] } }
     in
     when op is
         Rename r ->
-            work Renaming [ Renamed { from = r.from, to = r.to } ]
+            work Renaming [ Vacant { from = r.from, to = r.to } ]
 
         Delete d ->
             work Deleting (Array.map (\p -> Visit { path = p, rel = p, depth = 0 }) d.paths)
 
         Walk w ->
             work Walking (Array.map (\r -> Visit { path = r.path, rel = r.as_, depth = 0 }) w.roots)
+
+        Prune p ->
+            work Pruning (Array.map RemoveFile p.files ++ Array.map (\f -> Visit { path = f, rel = f, depth = 0 }) p.folders)
 
 
 request : Request -> Want -> Acc -> Acc
@@ -327,11 +351,13 @@ stepOf : Step -> Acc -> Acc
 stepOf step acc =
     when step is
         Visit v ->
-            if isWalk acc then
-                request (Stat v.path) (Looked v) acc
+            request (LinkStat v.path) (Looked v) acc
 
-            else
-                request (LinkStat v.path) (Looked v) acc
+        RemoveFile path ->
+            request (Remove path) (Removed path) acc
+
+        Vacant r ->
+            request (LinkStat r.to) (Vacancy r) acc
 
         RemoveFolder path ->
             request (RemoveDir path) (FolderRemoved path) acc
@@ -342,12 +368,80 @@ stepOf step acc =
 
 isWalk : Acc -> Bool
 isWalk acc =
+    isKind Walking acc
+
+
+isKind : Kind -> Acc -> Bool
+isKind kind acc =
     when acc.ops.work is
         Just w ->
-            w.kind == Walking
+            w.kind == kind
 
         Nothing ->
             meant Reason.NotOpen False
+
+
+{-| Left out of the walk, saying why, and the rest walked. -}
+leftOut : Bytes -> String -> Acc -> Acc
+leftOut rel why acc =
+    withWork
+        (\w ->
+            let
+                found =
+                    w.found
+            in
+            { w | found = { found | refused = Array.pushLast { rel = rel, why = why } found.refused } }
+        )
+        acc
+
+
+{-| A file the walk found. -}
+foundFile : { path : Bytes, rel : Bytes, depth : Int } -> Sftp.Attrs -> Acc -> Acc
+foundFile v a acc =
+    withWork
+        (\w ->
+            let
+                found =
+                    w.found
+            in
+            { w | found = { found | files = Array.pushLast { remote = v.path, rel = v.rel, size = Maybe.withDefault (meant Reason.FromOutside (Int64.fromInt 0)) a.size, mtime = a.mtime } found.files } }
+        )
+        acc
+
+
+{-| A folder the walk found, opened to be read. -}
+foundFolder : { path : Bytes, rel : Bytes, depth : Int } -> Acc -> Acc
+foundFolder v acc =
+    if v.depth >= deepest then
+        stopped (said v.path "folders too deep") acc
+
+    else
+        withWork
+            (\w ->
+                let
+                    found =
+                        w.found
+                in
+                { w | found = { found | folders = Array.pushLast v.rel found.folders } }
+            )
+            acc
+            |> request (OpenDir v.path) (OpenedDir v)
+
+
+isLink : Sftp.Attrs -> Bool
+isLink a =
+    typeBits a == 0xA000
+
+
+{-| A file to copy: a regular one, or one whose server says no type. -}
+isPlain : Sftp.Attrs -> Bool
+isPlain a =
+    typeBits a == 0x8000 || typeBits a == 0
+
+
+typeBits : Sftp.Attrs -> Int
+typeBits a =
+    Bitwise.and 0xF000 (Maybe.withDefault (meant Reason.FromOutside 0) a.permissions)
 
 
 withWork : (Work -> Work) -> Acc -> Acc
@@ -376,7 +470,7 @@ stopped why acc =
 
 isFolder : Sftp.Attrs -> Bool
 isFolder a =
-    Bitwise.and 0xF000 (Maybe.withDefault (meant Reason.FromOutside 0) a.permissions) == 0x4000
+    typeBits a == 0x4000
 
 
 under : Bytes -> Bytes -> Bytes
@@ -402,44 +496,84 @@ answered want response acc =
         Looked v ->
             when response is
                 Attributes a ->
-                    if isFolder a then
-                        if isWalk acc && v.depth >= deepest then
-                            stopped (said v.path "folders too deep, by links that lead back up") acc
+                    if isWalk acc then
+                        if isFolder a then
+                            foundFolder v acc
+
+                        else if isLink a then
+                            request (Stat v.path) (LinkLooked v) acc
+
+                        else if isPlain a then
+                            next (foundFile v a acc)
 
                         else
-                            let
-                                kept =
-                                    if isWalk acc then
-                                        withWork (\w -> { w | found = { files = w.found.files, folders = Array.pushLast v.rel w.found.folders } }) acc
+                            next (leftOut v.rel "not a file or a folder" acc)
 
-                                    else
-                                        -- the folder removed after what it holds
-                                        withWork (\w -> { w | stack = Array.pushLast (RemoveFolder v.path) w.stack }) acc
-                            in
-                            request (OpenDir v.path) (OpenedDir v) kept
+                    else if isFolder a then
+                        -- the folder removed after what it holds
+                        withWork (\w -> { w | stack = Array.pushLast (RemoveFolder v.path) w.stack }) acc
+                            |> request (OpenDir v.path) (OpenedDir v)
 
-                    else if isWalk acc then
-                        next
-                            (withWork
-                                (\w ->
-                                    { w
-                                        | found =
-                                            { files = Array.pushLast { remote = v.path, rel = v.rel, size = Maybe.withDefault (meant Reason.FromOutside (Int64.fromInt 0)) a.size, mtime = a.mtime } w.found.files
-                                            , folders = w.found.folders
-                                            }
-                                    }
-                                )
-                                acc
-                            )
+                    else if isKind Pruning acc then
+                        -- not a prune's to remove
+                        next acc
 
                     else
                         request (Remove v.path) (Removed v.path) acc
 
                 Status s ->
-                    stopped (said v.path s.message) acc
+                    if isKind Pruning acc && s.code == noSuchFile then
+                        -- a file chosen by itself, removed already
+                        next acc
+
+                    else
+                        stopped (said v.path s.message) acc
 
                 _ ->
                     stopped (said v.path "the host answered what was not asked") acc
+
+        LinkLooked v ->
+            when response is
+                Attributes a ->
+                    if isFolder a && v.depth == 0 then
+                        withWork
+                            (\w ->
+                                let
+                                    found =
+                                        w.found
+                                in
+                                { w | found = { found | linked = Array.pushLast v.rel found.linked } }
+                            )
+                            acc
+                            |> foundFolder v
+
+                    else if isFolder a then
+                        next (leftOut v.rel "a link to a folder, not followed" acc)
+
+                    else if isPlain a then
+                        next (foundFile v a acc)
+
+                    else
+                        next (leftOut v.rel "a link to what is not a file" acc)
+
+                _ ->
+                    -- it leads nowhere, or where this user may not look
+                    next (leftOut v.rel "a link that leads to nothing" acc)
+
+        Vacancy r ->
+            when response is
+                Attributes _ ->
+                    stopped (said r.to "is there already") acc
+
+                Status s ->
+                    if s.code == noSuchFile then
+                        withWork (\w -> { w | stack = Array.pushLast (Renamed r) w.stack }) acc |> next
+
+                    else
+                        stopped (said r.to s.message) acc
+
+                _ ->
+                    stopped (said r.to "the host answered what was not asked") acc
 
         OpenedDir v ->
             when response is
@@ -459,19 +593,25 @@ answered want response acc =
                         dots n =
                             n == Bytes.fromString "." || n == Bytes.fromString ".."
 
-                        visits =
-                            Array.mapAndKeepJust
-                                (\e ->
-                                    if dots e.name then
-                                        Nothing
+                        named =
+                            Array.keepIf (\e -> not (dots e.name)) entries
 
-                                    else
-                                        Just (Visit { path = under r.path e.name, rel = under r.rel e.name, depth = r.depth + 1 })
-                                )
-                                entries
+                        good =
+                            Array.keepIf (\e -> isName e.name) named
+
+                        bad =
+                            Array.keepIf (\e -> not (isName e.name)) named
+
+                        visits =
+                            Array.map (\e -> Visit { path = under r.path e.name, rel = under r.rel e.name, depth = r.depth + 1 }) good
                     in
-                    withWork (\w -> { w | stack = w.stack ++ Array.reverse visits }) acc
-                        |> request (ReadDir r.handle) (Reading r)
+                    if Array.isEmpty bad || isWalk acc then
+                        Array.foldl (\_ a -> leftOut r.rel "the host sent a name that is not one" a) (withWork (\w -> { w | stack = w.stack ++ Array.reverse visits }) acc) bad
+                            |> request (ReadDir r.handle) (Reading r)
+
+                    else
+                        -- nothing is deleted by such a name
+                        stopped (said r.path "the host sent a name that is not one") acc
 
                 Status s ->
                     if s.code == Sftp.statusEof then
@@ -494,6 +634,19 @@ answered want response acc =
 
         RenameDone path ->
             statusThen path response acc
+
+
+{-| SFTP's status for what is not there. -}
+noSuchFile : Int
+noSuchFile =
+    2
+
+
+{-| Whether a name a host sent for what a folder holds is one: not empty,
+and with no `/` or NUL in it, which lead elsewhere. -}
+isName : Bytes -> Bool
+isName name =
+    not (Bytes.isEmpty name) && Array.isEmpty (Array.keepIf (\i -> Bytes.slice i (i + 1) name == Bytes.fromString "/" || Bytes.slice i (i + 1) name == Bytes.fromString "\u{0000}") (Array.range 0 (Bytes.length name - 1)))
 
 
 statusThen : Bytes -> Response -> Acc -> Acc

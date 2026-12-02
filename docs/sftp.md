@@ -3102,6 +3102,7 @@ the rest kept for the next piece, as `Sending` does (FT45).
   first free `NAME (n).EXT` for keep both.
 - **A move** is a copy, then each name removed where it came from only
   when every file it held arrived; one that failed or was skipped stays.
+  *Not so until FT60:* what was never made a job was removed with it.
   The view hears the move ended once the removal has, and a removal that
   failed says the files were copied but not removed.
 - **One copy at a time**; a copy asked while one runs waits its turn, and
@@ -3228,3 +3229,42 @@ still never asks.
 question up, the window's close button and Ctrl+Shift+W on the ssh tab
 each ask, and Esc keeps them. The four pictures were looked at. Not run:
 a copy in a tab that is not shown, and Windows.
+
+## FT60 · The file view loses and overwrites nothing (2026-12-02)
+
+Read back by its author before the next step, the file view's copies had
+faults that lose files, or let a host write where it should not. Each was
+reproduced first: `harness/filesafe.py` (new) failed all five of its cases
+on 108bc55, and passes them now.
+
+- **A move deleted what it had not copied.** A name went once its jobs
+  were done, and what is refused never becomes a job: a name the host's
+  character set can't write (deleted outright, having no jobs), and a link
+  to a folder inside a folder. The folder then went whole, with anything
+  added to it meanwhile. Now a name with anything refused under it stays;
+  and a move removes **the files it copied, one by one, then the folders
+  that leaves empty** (`FileLocal.prune`, `FileOps.Prune`), so that what
+  was not copied is never removed, whatever else is wrong.
+- **A chosen link to a folder** is copied, and the link and what it leads
+  to are left; the strip says so. A walk of the host's folders no longer
+  follows one inside a folder, as an upload does not.
+- **Names that become one.** Two of the host's names that read alike (not
+  in its character set; on Windows, differing by case), and two of this
+  computer's that are written alike on the host, were copied one over the
+  other, and a move removed both. The second is refused.
+- **A host's names** (`FileName`, new; `FileOps.isName`): one with a `/`
+  or a NUL from `READDIR`, or a part that is empty, `.` or `..`, is
+  refused, as are on Windows `\`, `:` (a drive, a stream), the other
+  characters and devices Windows does not allow, and a last dot or space.
+  Before, a host's `../x` was written outside the folder chosen. A delete
+  that meets such a name stops.
+- **A rename on the host replaced** a file that had the name, by
+  `posix-rename`. The new name is looked for first (`LSTAT`), and one that
+  is there is refused. A file made in the moment between is still replaced.
+
+**Tested.** `harness/filesafe.py`, on Linux, puritty's own ssh, the host's
+character set EUC-KR: `move`, `late`, `same`, `rename`, and `evil`, whose
+SFTP server (`filesafe/evil-sftp.py`) sends names that lead out. The app
+suite is 851, from 848, with Windows' name rules. **Not tested:** any of it
+run on Windows; names alike sent from this computer; OpenSSH's ssh for
+these cases, whose engine is the same.

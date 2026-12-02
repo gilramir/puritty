@@ -23,9 +23,10 @@ import Ssh.Transfer as Transfer exposing (Choice(..), Event(..), Job(..), Local(
 
 
 {-| A copy under way: the view's job, its channel, a copy or a move, which
-side it is from, and the names it copies with the jobs each became (a
-folder's are many), so that a move removes a name only when every one of
-its jobs is done.
+side it is from, and the names it copies: the jobs each became (a folder's
+are many), the files they copy, and whether it stays where it is whatever
+comes of them, since something of it is not copied (FT60). A move removes a
+name's files only when every one of its jobs is done.
 -}
 type alias Copy =
     { id : Int
@@ -33,7 +34,7 @@ type alias Copy =
     , verb : FileView.Verb
     , from : FileView.Side
     , fromFolder : Bytes
-    , names : Array { name : Bytes, first : Int, count : Int }
+    , names : Array { name : Bytes, first : Int, count : Int, files : Array Bytes, stays : Bool }
     , engine : Maybe Transfer.Transfer
     , doneJobs : Array Int
     , failed : Array String
@@ -52,16 +53,17 @@ type alias Copy =
   - `Do`: this computer's file work, answered with `localRead`,
     `localDone` or `localFailed` as `Ssh.Transfer` says.
   - `Tell`: an event for the view.
-  - `Over`: the copy finished, with how it ended, and for a move the names
-    in `fromFolder` on `from`'s side to remove: every file of each arrived.
-    The view is told it finished once they are removed.
+  - `Over`: the copy finished, with how it ended, and for a move what to
+    remove on `from`'s side: the files that arrived, and then the folders
+    of `fromFolder` they leave empty, and nothing else. The view is told
+    it finished once they are.
 
 -}
 type Out
     = Send Bytes
     | Do Local
     | Tell FileView.Event
-    | Over { ended : FileView.Ended, remove : Array Bytes }
+    | Over { ended : FileView.Ended, remove : Array { name : Bytes, files : Array Bytes } }
 
 
 type alias Step =
@@ -83,12 +85,12 @@ readSize =
 {-| A copy begun, its jobs made: the engine's first bytes for the channel
 the caller opens. `names` are the copied names with how many of the jobs,
 in order, each became. -}
-begin : { id : Int, ref : Int, verb : FileView.Verb, from : FileView.Side, fromFolder : Bytes, names : Array { name : Bytes, count : Int }, jobs : Array Job, refused : Array String, ms : Int } -> Step
+begin : { id : Int, ref : Int, verb : FileView.Verb, from : FileView.Side, fromFolder : Bytes, names : Array { name : Bytes, count : Int, files : Array Bytes, stays : Bool }, jobs : Array Job, refused : Array String, ms : Int } -> Step
 begin b =
     let
         firsts =
             Array.foldl
-                (\n acc -> { at = acc.at + n.count, out = Array.pushLast { name = n.name, first = acc.at, count = n.count } acc.out })
+                (\n acc -> { at = acc.at + n.count, out = Array.pushLast { name = n.name, first = acc.at, count = n.count, files = n.files, stays = n.stays } acc.out })
                 { at = 0, out = [] }
                 b.names
 
@@ -211,8 +213,8 @@ over s =
                 FileView.Moving ->
                     Array.mapAndKeepJust
                         (\n ->
-                            if whole n then
-                                Just n.name
+                            if whole n && not n.stays then
+                                Just { name = n.name, files = n.files }
 
                             else
                                 Nothing

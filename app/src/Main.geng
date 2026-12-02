@@ -58,6 +58,7 @@ import Drop
 import Dropping
 import FileCopy
 import FileLocal
+import FileName
 import FileOps
 import FileView
 import FileViewDemo
@@ -9698,23 +9699,7 @@ startCopy fs withs ms c st =
                         Nothing ->
                             meant Reason.FromOutside (Err "a name the host's character set can't write")
             in
-            Array.foldl
-                (\name acc ->
-                    acc
-                        |> Task.andThen
-                            (\soFar ->
-                                Sending.jobsFor fs { folder = c.toFolder, paths = [ Path.toBytes (FileLocal.osPath (under c.fromFolder name)) ], name = toHost }
-                                    |> Task.map
-                                        (\made ->
-                                            { names = Array.pushLast { name = name, count = Array.length made.jobs } soFar.names
-                                            , jobs = soFar.jobs ++ made.jobs
-                                            , refused = soFar.refused ++ made.refused
-                                            }
-                                        )
-                            )
-                )
-                (Task.succeed { names = [], jobs = [], refused = [] })
-                c.names
+            Array.foldl (\name acc -> acc |> Task.andThen (uploadsOf fs toHost c name)) (Task.succeed { names = [], jobs = [], refused = [], seen = Dict.empty }) c.names
                 |> Task.map
                     (\made ->
                         copyBegun
@@ -9731,6 +9716,68 @@ startCopy fs withs ms c st =
                     d.hosted
             in
             Task.succeed { d | hosted = { kept | walking = Just c } }
+
+
+type alias Uploads =
+    { names : Array { name : Bytes, count : Int, files : Array Bytes, stays : Bool }
+    , jobs : Array Transfer.Job
+    , refused : Array String
+    -- the host's paths taken, so that two names that become one there are
+    -- not written one over the other (FT60)
+    , seen : Dict String {}
+    }
+
+
+{-| A name's uploads. It stays, if it is moved, when anything of it is
+refused, or when it is a link to a folder, which is copied. -}
+uploadsOf : File.Permission -> (Bytes -> Result String Bytes) -> Copying -> Bytes -> Uploads -> Task x Uploads
+uploadsOf fs toHost c name soFar =
+    let
+        path =
+            under c.fromFolder name
+    in
+    Task.map2
+        (\made linked ->
+            let
+                told =
+                    Array.foldl
+                        (\job acc ->
+                            when job is
+                                Transfer.Upload u ->
+                                    let
+                                        hex =
+                                            Bytes.toHexString { padding = False }
+
+                                        taken =
+                                            hex u.dir ++ "/" ++ hex u.name
+                                    in
+                                    if Dict.member taken acc.seen then
+                                        { acc | refused = Array.pushLast (Path.filename u.local ++ ": another file has its name on the host") acc.refused }
+
+                                    else
+                                        { acc | seen = Dict.set taken {} acc.seen, jobs = Array.pushLast job acc.jobs, files = Array.pushLast (Path.toBytes u.local) acc.files }
+
+                                _ ->
+                                    { acc | jobs = Array.pushLast job acc.jobs }
+                        )
+                        { seen = soFar.seen, jobs = [], files = [], refused = made.refused }
+                        made.jobs
+
+                left =
+                    if linked && c.verb == FileView.Moving then
+                        [ Bytes.toStringLossy name ++ ": a link to a folder, copied and left where it is" ]
+
+                    else
+                        []
+            in
+            { names = Array.pushLast { name = name, count = Array.length told.jobs, files = told.files, stays = linked || not (Array.isEmpty told.refused) } soFar.names
+            , jobs = soFar.jobs ++ told.jobs
+            , refused = soFar.refused ++ told.refused ++ left
+            , seen = told.seen
+            }
+        )
+        (Sending.jobsFor fs { folder = c.toFolder, paths = [ Path.toBytes (FileLocal.osPath path) ], name = toHost })
+        (FileLocal.isFolderLink fs path)
 
 
 {-| A copy's first step taken: its channel's number used, the channel
@@ -9797,46 +9844,105 @@ walked fs withs ms k st =
 
 
 {-| A walk's files made downloads into `c.toFolder`, its folders made
-there first, each name's files counted. -}
-downloads : File.Permission -> FileView.Withs -> Copying -> FileOps.Walked -> Task x { names : Array { name : Bytes, count : Int }, jobs : Array Transfer.Job, refused : Array String }
+there first, each name's files counted. A name that can't be one here
+(`FileName.problem`), and one that is another's here, are refused: the host
+says what it likes (FT60). A name with anything refused under it stays, if
+it is moved. -}
+downloads : File.Permission -> FileView.Withs -> Copying -> FileOps.Walked -> Task x { names : Array { name : Bytes, count : Int, files : Array Bytes, stays : Bool }, jobs : Array Transfer.Job, refused : Array String }
 downloads fs withs c tree =
     let
-        -- a host's path under the walk made this computer's name
-        local rel =
-            Bytes.fromString (withs.remote.decode rel)
+        on =
+            { windows = FileLocal.windows }
 
-        slash =
-            Bytes.fromString "/"
+        shown rel =
+            withs.remote.decode rel
 
-        startsWith name rel =
-            rel == name || Bytes.slice 0 (Bytes.length name + 1) rel == Bytes.flatten [ name, slash ]
+        isUnder name rel =
+            rel == name || Bytes.slice 0 (Bytes.length name + 1) rel == Bytes.flatten [ name, Bytes.fromString "/" ]
+
+        -- the folders that can be made, and why the others can't
+        folders =
+            Array.foldl
+                (\rel acc ->
+                    when FileName.problem on (shown rel) is
+                        Just why ->
+                            { acc | refused = Array.pushLast { rel = rel, why = why } acc.refused }
+
+                        Nothing ->
+                            meant Reason.NoMore { acc | good = Array.pushLast rel acc.good }
+                )
+                { good = [], refused = tree.refused }
+                tree.folders
+
+        files =
+            Array.foldl
+                (\f acc ->
+                    let
+                        taken =
+                            FileName.key on (shown f.rel)
+                    in
+                    when FileName.problem on (shown f.rel) is
+                        Just why ->
+                            { acc | refused = Array.pushLast { rel = f.rel, why = why } acc.refused }
+
+                        Nothing ->
+                            meant Reason.NoMore
+                                (if Dict.member taken acc.seen then
+                                    { acc | refused = Array.pushLast { rel = f.rel, why = "another file has its name here" } acc.refused }
+
+                                 else
+                                    { acc | seen = Dict.set taken {} acc.seen, good = Array.pushLast f acc.good }
+                                )
+                )
+                { good = [], refused = folders.refused, seen = Dict.empty }
+                tree.files
 
         made =
             Array.foldl
-                (\folder acc ->
+                (\rel acc ->
                     acc
                         |> Task.andThen
                             (\refused ->
-                                Directory.createAll fs (FileLocal.osPath (under c.toFolder (local folder)))
+                                Directory.createAll fs (FileLocal.osPath (under c.toFolder (Bytes.fromString (shown rel))))
                                     |> Task.map (\_ -> refused)
-                                    |> Task.onError (\e -> Task.succeed (Array.pushLast (withs.remote.decode folder ++ ": " ++ Os.Error.toString e) refused))
+                                    |> Task.onError (\e -> Task.succeed (Array.pushLast { rel = rel, why = Os.Error.toString e } refused))
                             )
                 )
-                (Task.succeed [])
-                tree.folders
+                (Task.succeed files.refused)
+                folders.good
     in
     made
         |> Task.andThen
             (\refused ->
                 Array.foldl
-                    (\f acc -> acc |> Task.andThen (\jobs -> downloadOf fs (under c.toFolder (local f.rel)) f |> Task.map (\j -> Array.pushLast j jobs)))
+                    (\f acc -> acc |> Task.andThen (\jobs -> downloadOf fs (under c.toFolder (Bytes.fromString (shown f.rel))) f |> Task.map (\j -> Array.pushLast j jobs)))
                     (Task.succeed [])
-                    tree.files
+                    files.good
                     |> Task.map
                         (\jobs ->
-                            { names = Array.map (\n -> { name = n, count = Array.length (Array.keepIf (\f -> startsWith n f.rel) tree.files) }) c.names
+                            { names =
+                                Array.map
+                                    (\n ->
+                                        let
+                                            mine =
+                                                Array.keepIf (\f -> isUnder n f.rel) files.good
+                                        in
+                                        { name = n
+                                        , count = Array.length mine
+                                        , files = Array.map .remote mine
+                                        , stays = Array.member n tree.linked || Array.any (\r -> isUnder n r.rel) refused
+                                        }
+                                    )
+                                    c.names
                             , jobs = jobs
-                            , refused = refused
+                            , refused =
+                                Array.map (\r -> shown r.rel ++ ": " ++ r.why) refused
+                                    ++ (if c.verb == FileView.Moving then
+                                            Array.map (\n -> shown n ++ ": a link to a folder, copied and left where it is") tree.linked
+
+                                        else
+                                            []
+                                       )
                             }
                         )
             )
@@ -9943,7 +10049,7 @@ copyOut fs ms o st =
                     else
                         when c.from is
                             FileView.Local ->
-                                FileLocal.delete fs c.fromFolder over.remove
+                                FileLocal.prune fs c.fromFolder over.remove
                                     |> Task.map
                                         (\r ->
                                             let
@@ -9961,7 +10067,7 @@ copyOut fs ms o st =
                             FileView.Remote ->
                                 let
                                     d =
-                                        opsAsked (FileOps.Delete { id = c.id, paths = Array.map (under c.fromFolder) over.remove }) closed
+                                        opsAsked (FileOps.Prune { id = c.id, files = Array.mapAndFlatten .files over.remove, folders = Array.map (\n -> under c.fromFolder n.name) over.remove }) closed
 
                                     kept =
                                         d.hosted

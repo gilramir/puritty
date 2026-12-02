@@ -6,6 +6,7 @@ until nothing is left to answer. -}
 
 import Bytes exposing (Bytes)
 import Expect exposing (Expectation)
+import FileName
 import FileView exposing (Out(..), Side(..), Verb(..))
 import FileViewDemo
 import Picker
@@ -369,6 +370,33 @@ cases =
                     { filter = "", highlighted = [ "humans.txt" ] }
                     { filter = w.view.remote.filter
                     , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked w.view.remote)
+                    }
+      }
+    , { name = "a host's name that leads out of the folder is refused, whichever part of the path it is (FT60)"
+      , test =
+            \_ ->
+                Expect.equal
+                    { bad = [], good = [] }
+                    { bad = Array.keepIf (\n -> FileName.problem { windows = False } n == Nothing) [ "../x", "a/../../x", "/etc/x", "..", "a//b", "a/.", "", "nul\u{0000}x" ]
+                    , good = Array.keepIf (\n -> FileName.problem { windows = False } n /= Nothing) [ "x", "a/b/c.txt", "..x", "x..", ".hidden", "한글.txt", "a\\b", "CON", "c:x" ]
+                    }
+      }
+    , { name = "on Windows, so is one that Windows reads as another: a backslash, a drive or stream, a device, a dot or space it drops (FT60)"
+      , test =
+            \_ ->
+                Expect.equal
+                    { bad = [], good = [] }
+                    { bad = Array.keepIf (\n -> FileName.problem { windows = True } n == Nothing) [ "..\\x", "a/..\\..\\x", "c:x", "x.txt:stream", "CON", "con.txt", "a/LPT1", "x.", "x ", "a?b", "a\u{0001}b" ]
+                    , good = Array.keepIf (\n -> FileName.problem { windows = True } n /= Nothing) [ "x", "a/b/c.txt", "console.txt", "com10", ".hidden", "한글.txt", "a b.txt" ]
+                    }
+      }
+    , { name = "two names that differ by case are one file on Windows, and two on Linux (FT60)"
+      , test =
+            \_ ->
+                Expect.equal
+                    { windows = True, linux = False }
+                    { windows = FileName.key { windows = True } "A/B.txt" == FileName.key { windows = True } "a/b.TXT"
+                    , linux = FileName.key { windows = False } "A/B.txt" == FileName.key { windows = False } "a/b.TXT"
                     }
       }
     , { name = "Tab goes to the other pane, and F5 with nothing highlighted asks nothing"
