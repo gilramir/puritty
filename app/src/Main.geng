@@ -56,6 +56,7 @@ import Dialog
 import Dict exposing (Dict)
 import Drop
 import Dropping
+import FileCopy
 import FileLocal
 import FileOps
 import FileView
@@ -8720,10 +8721,14 @@ type Backing
     | Hosted Hosted
 
 
-{-| The host's side over two SFTP channels of the tab's session (FT57):
-one for the panes' listings (`PickerSftp`, as the picker's), one for
-renames and deletes (`FileOps`); the bytes each has not yet written, and
-whether they are open. This computer's home, as the left pane has it. -}
+{-| The host's side over SFTP channels of the tab's session (FT57): one
+for the panes' listings (`PickerSftp`, as the picker's), one for renames,
+deletes and the walks of folders to download (`FileOps`), and one for the
+copy under way (`FileCopy`), opened for it and closed after; the bytes
+each has not yet written, whether the first two are open, and the channel
+numbers kept for copies. The copies waiting their turn, one at a time; the
+download whose walk is under way; a move's end, kept while its sources are
+removed. This computer's home, as the left pane has it. -}
 type alias Hosted =
     { listRef : Int
     , list : PickerSftp.Source
@@ -8733,7 +8738,26 @@ type alias Hosted =
     , toList : Bytes
     , toOps : Bytes
     , home : Bytes
+    , nextRef : Int
+    , lastRef : Int
+    , copy : Maybe { copy : FileCopy.Copy, opened : Bool, toSend : Bytes }
+    , walking : Maybe Copying
+    , waiting : Array Copying
+    , closing : Array Int
+    , moved : Array { id : Int, ended : FileView.Ended }
     }
+
+
+{-| A copy the view asked for. -}
+type alias Copying =
+    { id : Int, verb : FileView.Verb, from : FileView.Side, fromFolder : Bytes, names : Array Bytes, toFolder : Bytes }
+
+
+{-| The channel numbers the file view keeps for itself from its first:
+its listings', its operations', and its copies'. -}
+filesRefs : Int
+filesRefs =
+    100000
 
 
 {-| How each pane's names read: the pretend machines' as UTF-8; the
@@ -8859,11 +8883,19 @@ filesOpenHosted m =
                         , toList = listing.send
                         , toOps = working.send
                         , home = local.home
+                        , nextRef = m.uploads + 3
+                        , lastRef = m.uploads + filesRefs
+                        , copy = Nothing
+                        , walking = Nothing
+                        , waiting = []
+                        , closing = []
+                        , moved = []
                         }
                 in
-                filesRun opened.outs
+                filesRun m.last
+                    opened.outs
                     { view = opened.view, shown = True, backing = Hosted hosted }
-                    (logLine "files" "the file view opened" { m | uploads = m.uploads + 2 })
+                    (logLine "files" "the file view opened" { m | uploads = m.uploads + filesRefs })
             )
 
 
@@ -8913,14 +8945,14 @@ filesShown m =
 
 {-| A key's or the pointer's step: the view kept and its outs done. -}
 filesStep : Int -> FileView.Step -> Filing -> (taken m : Model) -> Task Error Model
-filesStep _ s f m =
-    filesRun s.outs { f | view = s.view } m
+filesStep ms s f m =
+    filesRun ms s.outs { f | view = s.view } m
 
 
 {-| What the view asked: the clipboard's part done here; the rest queued
 for the pretend machines, or done on the host and this computer. -}
-filesRun : Array FileView.Out -> Filing -> (taken m : Model) -> Task Error Model
-filesRun outs f m =
+filesRun : Int -> Array FileView.Out -> Filing -> (taken m : Model) -> Task Error Model
+filesRun ms outs f m =
     let
         clipped =
             Array.foldl
@@ -8947,7 +8979,7 @@ filesRun outs f m =
                 withs =
                     filesWith clipped
             in
-            hostedDo clipped.settings.given.fs withs outs { view = f.view, hosted = h }
+            hostedDo clipped.settings.given.fs withs ms (Array.map ViewOut outs) { view = f.view, hosted = h }
                 |> Task.andThen (\r -> filesIo { clipped | session = { clipped.session | files = Just { f | view = r.view, backing = Hosted r.hosted } }, urgent = True })
 
 
@@ -8955,16 +8987,49 @@ type alias HostedState =
     { view : FileView.View, hosted : Hosted }
 
 
-{-| Outs done one after another, and those they lead to after them. -}
-hostedDo : File.Permission -> FileView.Withs -> Array FileView.Out -> HostedState -> Task x HostedState
-hostedDo fs withs outs st =
-    when Array.popFirst outs is
+{-| What the host's side works through, in order: the view's outs, a
+download's walk ended, the copy's outs, and the next copy begun. -}
+type Work
+    = ViewOut FileView.Out
+    | Walked { id : Int, ended : Result String FileOps.Walked }
+    | CopyOut FileCopy.Out
+    | NextCopy
+
+
+type alias Did =
+    { view : FileView.View, hosted : Hosted, work : Array Work }
+
+
+{-| Work done one after another, and what it leads to after it; whether
+any of it can have changed what the view shows. A copy's bytes and its
+file work change nothing shown: a frame for each would hold the copy to
+the frames' pace. -}
+hostedDo : File.Permission -> FileView.Withs -> Int -> Array Work -> HostedState -> Task x { view : FileView.View, hosted : Hosted, changed : Bool }
+hostedDo fs withs ms work st =
+    hostedLoop fs withs ms work False st
+
+
+hostedLoop : File.Permission -> FileView.Withs -> Int -> Array Work -> Bool -> HostedState -> Task x { view : FileView.View, hosted : Hosted, changed : Bool }
+hostedLoop fs withs ms work changed st =
+    when Array.popFirst work is
         Just { first, rest } ->
-            hostedOne fs withs first st
-                |> Task.andThen (\r -> hostedDo fs withs (rest ++ r.outs) { view = r.view, hosted = r.hosted })
+            let
+                shows =
+                    when first is
+                        CopyOut (FileCopy.Send _) ->
+                            False
+
+                        CopyOut (FileCopy.Do _) ->
+                            False
+
+                        _ ->
+                            True
+            in
+            hostedOne fs withs ms first st
+                |> Task.andThen (\r -> hostedLoop fs withs ms (rest ++ r.work) (changed || shows) { view = r.view, hosted = r.hosted })
 
         Nothing ->
-            meant Reason.NoMore (Task.succeed st)
+            meant Reason.NoMore (Task.succeed { view = st.view, hosted = st.hosted, changed = changed })
 
 
 under : Bytes -> Bytes -> Bytes
@@ -8976,32 +9041,50 @@ under folder name =
         Bytes.flatten [ folder, Bytes.fromString "/", name ]
 
 
-{-| One out done: a request of the host's pane or a rename or delete there
-made SFTP bytes; one of this computer's done at once. -}
-hostedOne : File.Permission -> FileView.Withs -> FileView.Out -> HostedState -> Task x { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
-hostedOne fs withs o st =
+{-| The view toldView an event, and what it asks after. -}
+toldView : FileView.Event -> HostedState -> Did
+toldView e st =
+    let
+        s =
+            FileView.event e st.view
+    in
+    { view = s.view, hosted = st.hosted, work = Array.map ViewOut s.outs }
+
+
+endedOf : Result String {} -> FileView.Ended
+endedOf r =
+    when r is
+        Ok _ ->
+            FileView.Done
+
+        Err why ->
+            meant Reason.Refused (FileView.Failed why)
+
+
+hostedOne : File.Permission -> FileView.Withs -> Int -> Work -> HostedState -> Task x Did
+hostedOne fs withs ms w st =
+    when w is
+        ViewOut o ->
+            viewOut fs withs ms o st
+
+        Walked k ->
+            walked fs withs ms k st
+
+        CopyOut o ->
+            copyOut fs ms o st
+
+        NextCopy ->
+            nextCopy fs withs ms st
+
+
+{-| An out of the view's done: a request of the host's pane, or a rename,
+delete or copy there, made SFTP bytes; one of this computer's done at
+once. -}
+viewOut : File.Permission -> FileView.Withs -> Int -> FileView.Out -> HostedState -> Task x Did
+viewOut fs withs ms o st =
     let
         h =
             st.hosted
-
-        told e =
-            let
-                s =
-                    FileView.event e st.view
-            in
-            { view = s.view, hosted = h, outs = s.outs }
-
-        ended id r =
-            FileView.Finished
-                { id = id
-                , ended =
-                    when r is
-                        Ok _ ->
-                            FileView.Done
-
-                        Err why ->
-                            meant Reason.Refused (FileView.Failed why)
-                }
     in
     when o is
         FileView.ToPane { side = FileView.Remote, request } ->
@@ -9009,7 +9092,7 @@ hostedOne fs withs o st =
                 a =
                     PickerSftp.ask request h.list
             in
-            Task.succeed (remoteAnswers withs a.answers { view = st.view, hosted = { h | list = a.source, toList = Bytes.flatten [ h.toList, a.send ] }, outs = [] })
+            Task.succeed (remoteAnswers withs a.answers { view = st.view, hosted = { h | list = a.source, toList = Bytes.flatten [ h.toList, a.send ] }, work = [] })
 
         FileView.ToPane { side = FileView.Local, request } ->
             FileLocal.request fs h.home request
@@ -9019,7 +9102,7 @@ hostedOne fs withs o st =
                             s =
                                 FileView.answer withs FileView.Local a st.view
                         in
-                        { view = s.view, hosted = h, outs = s.outs }
+                        { view = s.view, hosted = h, work = Array.map ViewOut s.outs }
                     )
 
         FileView.Delete d ->
@@ -9028,7 +9111,7 @@ hostedOne fs withs o st =
                     Task.succeed (opsAsked (FileOps.Delete { id = d.id, paths = Array.map (under d.folder) d.names }) st)
 
                 FileView.Local ->
-                    FileLocal.delete fs d.folder d.names |> Task.map (\r -> told (ended d.id r))
+                    FileLocal.delete fs d.folder d.names |> Task.map (\r -> toldView (FileView.Finished { id = d.id, ended = endedOf r }) st)
 
         FileView.Rename r ->
             when r.side is
@@ -9036,17 +9119,453 @@ hostedOne fs withs o st =
                     Task.succeed (opsAsked (FileOps.Rename { id = r.id, from = under r.folder r.from, to = under r.folder r.to }) st)
 
                 FileView.Local ->
-                    FileLocal.rename fs r.folder { from = r.from, to = r.to } |> Task.map (\done -> told (ended r.id done))
+                    FileLocal.rename fs r.folder { from = r.from, to = r.to } |> Task.map (\done -> toldView (FileView.Finished { id = r.id, ended = endedOf done }) st)
 
         FileView.Transfer t ->
-            Task.succeed (told (ended t.id (Err "Copies between the panes come with the next step (docs/sftp.md FT57)")))
+            let
+                c =
+                    { id = t.id, verb = t.verb, from = t.from, fromFolder = t.fromFolder, names = t.names, toFolder = t.toFolder }
+            in
+            if Maybe.isJust h.copy || Maybe.isJust h.walking then
+                -- one copy at a time: this one after those before it
+                Task.succeed { view = st.view, hosted = { h | waiting = Array.pushLast c h.waiting }, work = [] }
+
+            else
+                startCopy fs withs ms c st
+
+        FileView.Resolve r ->
+            when h.copy is
+                Just k ->
+                    if k.copy.id == r.id then
+                        Task.succeed (copyStepped (FileCopy.answer ms r.choice k.copy) st)
+
+                    else
+                        Task.succeed { view = st.view, hosted = h, work = [] }
+
+                Nothing ->
+                    meant Reason.Gone (Task.succeed { view = st.view, hosted = h, work = [] })
+
+        FileView.Cancel id ->
+            Task.succeed (cancelled ms id st)
 
         _ ->
-            Task.succeed { view = st.view, hosted = h, outs = [] }
+            Task.succeed { view = st.view, hosted = h, work = [] }
+
+
+{-| A copy cancelled: the one under way stopped, a walk let go of, a copy
+waiting its turn taken out. -}
+cancelled : Int -> Int -> HostedState -> Did
+cancelled ms id st =
+    let
+        h =
+            st.hosted
+
+        stop =
+            toldView (FileView.Finished { id = id, ended = FileView.Failed "Cancelled" })
+    in
+    when h.copy is
+        Just k ->
+            if k.copy.id == id then
+                copyStepped (FileCopy.cancel ms k.copy) st
+
+            else
+                cancelledElse id stop st
+
+        Nothing ->
+            meant Reason.NotOpen (cancelledElse id stop st)
+
+
+cancelledElse : Int -> (HostedState -> Did) -> HostedState -> Did
+cancelledElse id stop st =
+    let
+        h =
+            st.hosted
+    in
+    when h.walking is
+        Just c ->
+            if c.id == id then
+                let
+                    d =
+                        stop { st | hosted = { h | walking = Nothing } }
+                in
+                { d | work = d.work ++ [ NextCopy ] }
+
+            else
+                stop { st | hosted = { h | waiting = Array.keepIf (\q -> q.id /= id) h.waiting } }
+
+        Nothing ->
+            meant Reason.NotOpen (stop { st | hosted = { h | waiting = Array.keepIf (\q -> q.id /= id) h.waiting } })
+
+
+{-| The next copy waiting begun, when none is under way. -}
+nextCopy : File.Permission -> FileView.Withs -> Int -> HostedState -> Task x Did
+nextCopy fs withs ms st =
+    let
+        h =
+            st.hosted
+    in
+    if Maybe.isJust h.copy || Maybe.isJust h.walking then
+        Task.succeed { view = st.view, hosted = h, work = [] }
+
+    else
+        when Array.popFirst h.waiting is
+            Just { first, rest } ->
+                startCopy fs withs ms first { st | hosted = { h | waiting = rest } }
+
+            Nothing ->
+                meant Reason.NoMore (Task.succeed { view = st.view, hosted = h, work = [] })
+
+
+{-| A copy begun. From this computer: its uploads made from what each name
+holds (`Sending.jobsFor`, as a drop's are), each name's jobs counted, the
+host's names in its character set. From the host: its folders walked
+first (`FileOps.Walk`), and the downloads made when the walk ends. -}
+startCopy : File.Permission -> FileView.Withs -> Int -> Copying -> HostedState -> Task x Did
+startCopy fs withs ms c st =
+    let
+        h =
+            st.hosted
+    in
+    when c.from is
+        FileView.Local ->
+            let
+                toHost local =
+                    when withs.remote.encode (withs.local.decode local) is
+                        Just name ->
+                            Ok name
+
+                        Nothing ->
+                            meant Reason.FromOutside (Err "a name the host's character set can't write")
+            in
+            Array.foldl
+                (\name acc ->
+                    acc
+                        |> Task.andThen
+                            (\soFar ->
+                                Sending.jobsFor fs { folder = c.toFolder, paths = [ Path.toBytes (FileLocal.osPath (under c.fromFolder name)) ], name = toHost }
+                                    |> Task.map
+                                        (\made ->
+                                            { names = Array.pushLast { name = name, count = Array.length made.jobs } soFar.names
+                                            , jobs = soFar.jobs ++ made.jobs
+                                            , refused = soFar.refused ++ made.refused
+                                            }
+                                        )
+                            )
+                )
+                (Task.succeed { names = [], jobs = [], refused = [] })
+                c.names
+                |> Task.map
+                    (\made ->
+                        copyBegun
+                            (FileCopy.begin { id = c.id, ref = h.nextRef, verb = c.verb, from = c.from, fromFolder = c.fromFolder, names = made.names, jobs = made.jobs, refused = made.refused, ms = ms })
+                            st
+                    )
+
+        FileView.Remote ->
+            let
+                d =
+                    opsAsked (FileOps.Walk { id = c.id, roots = Array.map (\n -> { path = under c.fromFolder n, as_ = n }) c.names }) st
+
+                kept =
+                    d.hosted
+            in
+            Task.succeed { d | hosted = { kept | walking = Just c } }
+
+
+{-| A copy's first step taken: its channel's number used, the channel
+opened by `filesIo`. -}
+copyBegun : { copy : FileCopy.Copy, out : Array FileCopy.Out } -> HostedState -> Did
+copyBegun s st =
+    let
+        h =
+            st.hosted
+    in
+    { view = st.view
+    , hosted = { h | copy = Just { copy = s.copy, opened = False, toSend = Bytes.empty }, nextRef = h.nextRef + 1 }
+    , work = Array.map CopyOut s.out
+    }
+
+
+{-| A step of the copy under way. -}
+copyStepped : { copy : FileCopy.Copy, out : Array FileCopy.Out } -> HostedState -> Did
+copyStepped s st =
+    let
+        h =
+            st.hosted
+    in
+    { view = st.view
+    , hosted = { h | copy = Maybe.map (\k -> { k | copy = s.copy }) h.copy }
+    , work = Array.map CopyOut s.out
+    }
+
+
+{-| A download's walk ended: this computer's folders made, and a download
+for each file, by way of a part beside it, with what is there already
+for the conflict question and a free name for keep both. -}
+walked : File.Permission -> FileView.Withs -> Int -> { id : Int, ended : Result String FileOps.Walked } -> HostedState -> Task x Did
+walked fs withs ms k st =
+    let
+        h =
+            st.hosted
+    in
+    when h.walking is
+        Just c ->
+            if c.id /= k.id then
+                Task.succeed { view = st.view, hosted = h, work = [] }
+
+            else
+                let
+                    left =
+                        { st | hosted = { h | walking = Nothing } }
+                in
+                when k.ended is
+                    Err why ->
+                        meant Reason.Refused Task.succeed (copyBegun (FileCopy.refused { id = c.id, ref = h.nextRef, verb = c.verb, from = c.from, fromFolder = c.fromFolder, why = why }) left)
+
+                    Ok tree ->
+                        downloads fs withs c tree
+                            |> Task.map
+                                (\made ->
+                                    copyBegun
+                                        (FileCopy.begin { id = c.id, ref = h.nextRef, verb = c.verb, from = c.from, fromFolder = c.fromFolder, names = made.names, jobs = made.jobs, refused = made.refused, ms = ms })
+                                        left
+                                )
+
+        Nothing ->
+            meant Reason.Gone (Task.succeed { view = st.view, hosted = h, work = [] })
+
+
+{-| A walk's files made downloads into `c.toFolder`, its folders made
+there first, each name's files counted. -}
+downloads : File.Permission -> FileView.Withs -> Copying -> FileOps.Walked -> Task x { names : Array { name : Bytes, count : Int }, jobs : Array Transfer.Job, refused : Array String }
+downloads fs withs c tree =
+    let
+        -- a host's path under the walk made this computer's name
+        local rel =
+            Bytes.fromString (withs.remote.decode rel)
+
+        slash =
+            Bytes.fromString "/"
+
+        startsWith name rel =
+            rel == name || Bytes.slice 0 (Bytes.length name + 1) rel == Bytes.flatten [ name, slash ]
+
+        made =
+            Array.foldl
+                (\folder acc ->
+                    acc
+                        |> Task.andThen
+                            (\refused ->
+                                Directory.createAll fs (FileLocal.osPath (under c.toFolder (local folder)))
+                                    |> Task.map (\_ -> refused)
+                                    |> Task.onError (\e -> Task.succeed (Array.pushLast (withs.remote.decode folder ++ ": " ++ Os.Error.toString e) refused))
+                            )
+                )
+                (Task.succeed [])
+                tree.folders
+    in
+    made
+        |> Task.andThen
+            (\refused ->
+                Array.foldl
+                    (\f acc -> acc |> Task.andThen (\jobs -> downloadOf fs (under c.toFolder (local f.rel)) f |> Task.map (\j -> Array.pushLast j jobs)))
+                    (Task.succeed [])
+                    tree.files
+                    |> Task.map
+                        (\jobs ->
+                            { names = Array.map (\n -> { name = n, count = Array.length (Array.keepIf (\f -> startsWith n f.rel) tree.files) }) c.names
+                            , jobs = jobs
+                            , refused = refused
+                            }
+                        )
+            )
+
+
+{-| A download to the pane path `to`: by way of `.NAME.puritty-part` beside
+it, what is there already, and the first `NAME (n).EXT` that is free. -}
+downloadOf : File.Permission -> Bytes -> { remote : Bytes, rel : Bytes, size : Int64, mtime : Maybe Int64 } -> Task x Transfer.Job
+downloadOf fs to f =
+    let
+        target =
+            FileLocal.osPath to
+
+        folder =
+            Maybe.withDefault (meant Reason.OutOfRange target) (Path.parent target)
+
+        name =
+            Path.filenameAsBytes target
+
+        part =
+            Path.append (Path.fromBytes (Bytes.flatten [ Bytes.fromString ".", name, Bytes.fromString ".puritty-part" ])) folder
+    in
+    Task.map2
+        (\existing keepBoth -> Transfer.Download { remote = f.remote, to = target, part = part, keepBoth = keepBoth, existing = existing })
+        (File.metadata fs target
+            |> Task.map (\meta -> Just { size = meta.size, mtime = Just (Time.posixToMillis meta.modified // Int64.fromInt 1000) })
+            |> Task.onError (\_ -> Task.succeed Nothing)
+        )
+        (freeName fs folder name 2)
+
+
+{-| The first `NAME (n).EXT` in a folder that is not taken, from `n` on. -}
+freeName : File.Permission -> Path.Path -> Bytes -> Int -> Task x Path.Path
+freeName fs folder name n =
+    let
+        candidate =
+            Path.append (Path.fromBytes (Transfer.keepBothName n name)) folder
+    in
+    File.exists fs candidate
+        |> Task.onError (\_ -> Task.succeed False)
+        |> Task.andThen
+            (\there ->
+                if there && n < 1000 then
+                    freeName fs folder name (n + 1)
+
+                else
+                    Task.succeed candidate
+            )
+
+
+{-| An out of the copy's done: bytes for its channel kept for `filesIo`,
+this computer's file work done and toldView back, an event given to the view,
+and its end: its channel closed, a move's sources removed, the next copy
+begun. -}
+copyOut : File.Permission -> Int -> FileCopy.Out -> HostedState -> Task x Did
+copyOut fs ms o st =
+    let
+        h =
+            st.hosted
+
+        nothing =
+            { view = st.view, hosted = h, work = [] }
+    in
+    when h.copy is
+        Nothing ->
+            meant Reason.Gone (Task.succeed nothing)
+
+        Just k ->
+            when o is
+                FileCopy.Send bytes ->
+                    Task.succeed { nothing | hosted = { h | copy = Just { k | toSend = Bytes.flatten [ k.toSend, bytes ] } } }
+
+                FileCopy.Tell e ->
+                    Task.succeed (toldView e st)
+
+                FileCopy.Do local ->
+                    localWork fs ms local k.copy |> Task.map (\s -> copyStepped s st)
+
+                FileCopy.Over over ->
+                    let
+                        c =
+                            k.copy
+
+                        closed =
+                            { st
+                                | hosted =
+                                    { h
+                                        | copy = Nothing
+                                        , closing =
+                                            if k.opened then
+                                                Array.pushLast c.ref h.closing
+
+                                            else
+                                                h.closing
+                                    }
+                            }
+
+                        andNext d =
+                            { d | work = d.work ++ [ NextCopy ] }
+                    in
+                    if Array.isEmpty over.remove then
+                        Task.succeed (andNext (toldView (FileView.Finished { id = c.id, ended = over.ended }) closed))
+
+                    else
+                        when c.from is
+                            FileView.Local ->
+                                FileLocal.delete fs c.fromFolder over.remove
+                                    |> Task.map
+                                        (\r ->
+                                            let
+                                                ended =
+                                                    when r is
+                                                        Ok _ ->
+                                                            over.ended
+
+                                                        Err why ->
+                                                            meant Reason.Refused (FileView.Failed ("copied, but not removed here: " ++ why))
+                                            in
+                                            andNext (toldView (FileView.Finished { id = c.id, ended = ended }) closed)
+                                        )
+
+                            FileView.Remote ->
+                                let
+                                    d =
+                                        opsAsked (FileOps.Delete { id = c.id, paths = Array.map (under c.fromFolder) over.remove }) closed
+
+                                    kept =
+                                        d.hosted
+                                in
+                                Task.succeed (andNext { d | hosted = { kept | moved = Array.pushLast { id = c.id, ended = over.ended } kept.moved } })
+
+
+{-| This computer's file work for a copy, toldView back to it. -}
+localWork : File.Permission -> Int -> Transfer.Local -> FileCopy.Copy -> Task x { copy : FileCopy.Copy, out : Array FileCopy.Out }
+localWork fs ms local c =
+    let
+        failedWith job e =
+            FileCopy.localFailed ms { job = job, why = Os.Error.toString e } c
+
+        nothing =
+            { copy = c, out = [] }
+    in
+    when local is
+        Transfer.ReadPiece r ->
+            when FileCopy.held { job = r.job, offset = r.offset, length = r.length } c is
+                Just k ->
+                    Task.succeed (FileCopy.localRead ms { job = r.job, offset = r.offset, length = r.length, bytes = k.bytes, ended = k.ended } c)
+
+                Nothing ->
+                    -- not read yet: read from the piece on
+                    meant Reason.NotYet
+                        (let
+                            size =
+                                max r.length FileCopy.readSize
+                         in
+                         File.withHandle fs File.ForRead r.path (\fh -> File.seek (File.FromStart r.offset) fh |> Task.andThen (\_ -> readUpTo size fh [] 0))
+                            |> Task.map (\bytes -> FileCopy.localRead ms { job = r.job, offset = r.offset, length = r.length, bytes = bytes, ended = Bytes.length bytes < size } c)
+                            |> Task.onError (\e -> Task.succeed (failedWith r.job e))
+                        )
+
+        Transfer.CreateFile r ->
+            File.writeFile fs Bytes.empty r.path
+                |> Task.map (\_ -> nothing)
+                |> Task.onError (\e -> Task.succeed (failedWith r.job e))
+
+        Transfer.WritePiece r ->
+            File.withHandle fs (File.ForWrite File.ExpectExisting) r.path (\fh -> File.seek (File.FromStart r.offset) fh |> Task.andThen (\_ -> File.write r.bytes fh))
+                |> Task.map (\_ -> nothing)
+                |> Task.onError (\e -> Task.succeed (failedWith r.job e))
+
+        Transfer.Move r ->
+            (when r.mtime is
+                Just t ->
+                    File.setTimes fs { modified = Just (Time.millisToPosix (t * Int64.fromInt 1000)), accessed = Nothing } r.from
+
+                Nothing ->
+                    meant Reason.NotSet (Task.succeed {})
+            )
+                |> Task.andThen (\_ -> File.move fs { from = r.from, to = r.to })
+                |> Task.map (\_ -> FileCopy.localDone ms r.job c)
+                |> Task.onError (\e -> Task.succeed (failedWith r.job e))
+
+        Transfer.RemoveFile r ->
+            File.remove fs r.path
+                |> Task.map (\_ -> nothing)
+                |> Task.onError (\_ -> Task.succeed nothing)
 
 
 {-| The host's answers to the right pane's requests, given to it. -}
-remoteAnswers : FileView.Withs -> Array Picker.Answer -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out } -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+remoteAnswers : FileView.Withs -> Array Picker.Answer -> Did -> Did
 remoteAnswers withs answers r =
     Array.foldl
         (\a acc ->
@@ -9054,14 +9573,14 @@ remoteAnswers withs answers r =
                 s =
                     FileView.answer withs FileView.Remote a acc.view
             in
-            { acc | view = s.view, outs = acc.outs ++ s.outs }
+            { acc | view = s.view, work = acc.work ++ Array.map ViewOut s.outs }
         )
         r
         answers
 
 
-{-| A rename or delete asked of the host. -}
-opsAsked : FileOps.Op -> HostedState -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+{-| A rename, delete or walk asked of the host. -}
+opsAsked : FileOps.Op -> HostedState -> Did
 opsAsked op st =
     let
         h =
@@ -9070,47 +9589,78 @@ opsAsked op st =
         a =
             FileOps.ask op h.ops
     in
-    opsDone a.done { view = st.view, hosted = { h | ops = a.ops, toOps = Bytes.flatten [ h.toOps, a.send ] }, outs = [] }
+    opsDone a.done { view = st.view, hosted = { h | ops = a.ops, toOps = Bytes.flatten [ h.toOps, a.send ] }, work = [] }
 
 
-{-| The host's renames and deletes over, told to the view. -}
-opsDone : Array FileOps.Done -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out } -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+{-| The host's renames, deletes and walks over: toldView to the view, a move's
+sources' removal with how its copy ended, a walk's end made work. -}
+opsDone : Array FileOps.Done -> Did -> Did
 opsDone done r =
     Array.foldl
         (\d acc ->
             when d is
                 FileOps.Finished f ->
                     let
+                        h =
+                            acc.hosted
+
+                        -- a move's copy, ended before its sources went
+                        copied =
+                            Array.findFirst (\mv -> mv.id == f.id) h.moved |> Maybe.map .value
+
+                        ended =
+                            when { copied = copied, removed = f.ended } is
+                                { copied = Just mv, removed = Ok _ } ->
+                                    mv.ended
+
+                                { copied = Just _, removed = Err why } ->
+                                    FileView.Failed ("copied, but not removed from the host: " ++ why)
+
+                                _ ->
+                                    endedOf f.ended
+
                         s =
-                            FileView.event
-                                (FileView.Finished
-                                    { id = f.id
-                                    , ended =
-                                        when f.ended is
-                                            Ok _ ->
-                                                FileView.Done
-
-                                            Err why ->
-                                                meant Reason.Refused (FileView.Failed why)
-                                    }
-                                )
-                                acc.view
+                            FileView.event (FileView.Finished { id = f.id, ended = ended }) acc.view
                     in
-                    { acc | view = s.view, outs = acc.outs ++ s.outs }
+                    { acc | view = s.view, hosted = { h | moved = Array.keepIf (\mv -> mv.id /= f.id) h.moved }, work = acc.work ++ Array.map ViewOut s.outs }
 
-                FileOps.WalkDone _ ->
-                    acc
+                FileOps.WalkDone k ->
+                    { acc | work = acc.work ++ [ Walked k ] }
         )
         r
         done
 
 
-{-| The file view's channels opened on the tab's session, once, and the
-bytes each waits to send written. -}
+{-| The file view's channels opened on the tab's session: its two own,
+once; the copy's when one begins; the bytes each waits to send written;
+the channels of copies over closed. -}
 filesIo : (taken m : Model) -> Task Error Model
 filesIo m =
     when { f = m.session.files, side = m.session.remote.side } is
         { f = Just ({ backing = Hosted h } as f), side = Just side } ->
+            let
+                write ref bytes =
+                    if Bytes.isEmpty bytes then
+                        Task.succeed {}
+
+                    else
+                        side (Session.SideWrite { ref = ref, bytes = bytes })
+
+                copyIo =
+                    when h.copy is
+                        Just k ->
+                            (if k.opened then
+                                Task.succeed {}
+
+                             else
+                                side (Session.OpenSubsystem { ref = k.copy.ref, name = "sftp" })
+                            )
+                                |> Task.andThen (\_ -> write k.copy.ref k.toSend)
+                                |> Task.map (\_ -> Just { k | opened = True, toSend = Bytes.empty })
+
+                        Nothing ->
+                            meant Reason.NotOpen (Task.succeed Nothing)
+            in
             (if h.opened then
                 Task.succeed {}
 
@@ -9118,23 +9668,11 @@ filesIo m =
                 side (Session.OpenSubsystem { ref = h.listRef, name = "sftp" })
                     |> Task.andThen (\_ -> side (Session.OpenSubsystem { ref = h.opsRef, name = "sftp" }))
             )
-                |> Task.andThen
-                    (\_ ->
-                        if Bytes.isEmpty h.toList then
-                            Task.succeed {}
-
-                        else
-                            side (Session.SideWrite { ref = h.listRef, bytes = h.toList })
-                    )
-                |> Task.andThen
-                    (\_ ->
-                        if Bytes.isEmpty h.toOps then
-                            Task.succeed {}
-
-                        else
-                            side (Session.SideWrite { ref = h.opsRef, bytes = h.toOps })
-                    )
-                |> Task.map (\_ -> { m | session = { m.session | files = Just { f | backing = Hosted { h | opened = True, toList = Bytes.empty, toOps = Bytes.empty } } } })
+                |> Task.andThen (\_ -> write h.listRef h.toList)
+                |> Task.andThen (\_ -> write h.opsRef h.toOps)
+                |> Task.andThen (\_ -> Array.foldl (\ref acc -> acc |> Task.andThen (\_ -> side (Session.SideClose ref))) (Task.succeed {}) h.closing)
+                |> Task.andThen (\_ -> copyIo)
+                |> Task.map (\copy -> { m | session = { m.session | files = Just { f | backing = Hosted { h | opened = True, toList = Bytes.empty, toOps = Bytes.empty, closing = [], copy = copy } } } })
 
         _ ->
             Task.succeed m
@@ -9145,14 +9683,15 @@ filesOwn : Int -> Model -> Bool
 filesOwn ref m =
     when m.session.files is
         Just { backing = Hosted h } ->
-            ref == h.listRef || ref == h.opsRef
+            ref >= h.listRef && ref <= h.lastRef
 
         _ ->
             meant Reason.NotOpen False
 
 
-{-| A file view channel's event: the host's answers given to the panes, or
-the channel gone, said in the host's pane. -}
+{-| A file view channel's event: the host's answers given to the panes, to
+its operations, or to the copy under way; or the channel gone, said in the
+host's pane, or failing what waited on it. -}
 filesSide : { ref : Int, event : Connection.Event } -> (taken m : Model) -> Task Error Model
 filesSide e m =
     when m.session.files is
@@ -9164,16 +9703,35 @@ filesSide e m =
                 fs =
                     m.settings.given.fs
 
+                ms =
+                    m.last
+
+                st =
+                    { view = f.view, hosted = h }
+
+                nothing =
+                    { view = f.view, hosted = h, work = [] }
+
+                copyRef =
+                    Maybe.map (\k -> k.copy.ref) h.copy
+
                 gone why =
                     if e.ref == h.listRef then
-                        { view = { f.view | remote = Picker.trouble why f.view.remote }, hosted = h, outs = [] }
+                        { nothing | view = { f.view | remote = Picker.trouble why f.view.remote } }
 
-                    else
+                    else if e.ref == h.opsRef then
                         let
                             b =
                                 FileOps.broke why h.ops
                         in
-                        opsDone b.done { view = f.view, hosted = { h | ops = b.ops }, outs = [] }
+                        opsDone b.done { nothing | hosted = { h | ops = b.ops } }
+
+                    else if Just e.ref == copyRef then
+                        -- the copy's channel gone: the copy over, failed
+                        { nothing | work = [ CopyOut (FileCopy.Over { ended = FileView.Failed why, remove = [] }) ] }
+
+                    else
+                        nothing
 
                 stepped =
                     when e.event is
@@ -9183,14 +9741,26 @@ filesSide e m =
                                     r =
                                         PickerSftp.received bytes h.list
                                 in
-                                remoteAnswers withs r.answers { view = f.view, hosted = { h | list = r.source, toList = Bytes.flatten [ h.toList, r.send ] }, outs = [] }
+                                remoteAnswers withs r.answers { nothing | hosted = { h | list = r.source, toList = Bytes.flatten [ h.toList, r.send ] } }
 
-                            else
+                            else if e.ref == h.opsRef then
                                 let
                                     r =
                                         FileOps.received bytes h.ops
                                 in
-                                opsDone r.done { view = f.view, hosted = { h | ops = r.ops, toOps = Bytes.flatten [ h.toOps, r.send ] }, outs = [] }
+                                opsDone r.done { nothing | hosted = { h | ops = r.ops, toOps = Bytes.flatten [ h.toOps, r.send ] } }
+
+                            else
+                                when h.copy is
+                                    Just k ->
+                                        if k.copy.ref == e.ref then
+                                            copyStepped (FileCopy.received ms bytes k.copy) st
+
+                                        else
+                                            nothing
+
+                                    Nothing ->
+                                        meant Reason.Gone nothing
 
                         Connection.SubsystemRefused why ->
                             gone ("SFTP is turned off on this host, and the file view works with it: " ++ why)
@@ -9202,10 +9772,16 @@ filesSide e m =
                             gone "The channel the files are read on closed"
 
                         _ ->
-                            { view = f.view, hosted = h, outs = [] }
+                            nothing
             in
-            hostedDo fs withs stepped.outs { view = stepped.view, hosted = stepped.hosted }
-                |> Task.andThen (\r -> filesIo { m | session = { m.session | files = Just { f | view = r.view, backing = Hosted r.hosted } }, urgent = True })
+            hostedDo fs withs ms stepped.work { view = stepped.view, hosted = stepped.hosted }
+                |> Task.andThen
+                    (\r ->
+                        -- a frame only when what is shown can have changed: a
+                        -- copy's channel's events (its bytes, its window's
+                        -- room) change nothing shown but through its steps
+                        filesIo { m | session = { m.session | files = Just { f | view = r.view, backing = Hosted r.hosted } }, urgent = m.urgent || (f.shown && (r.changed || Just e.ref /= copyRef)) }
+                    )
 
         _ ->
             meant Reason.NotOpen (Task.succeed m)

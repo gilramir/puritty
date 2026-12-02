@@ -49,6 +49,8 @@ def main():
     (home / "local dir" / "deeper" / "x.txt").write_text("x\n")
     (home / "notes.txt").write_text("notes\n")
     (home / "keep.txt").write_text("keep\n")
+    (home / "updir" / "inner").mkdir(parents=True)
+    (home / "updir" / "inner" / "deep.txt").write_text("deep\n")
     # the host's
     (there / "gone dir" / "sub").mkdir(parents=True)
     (there / "gone dir" / "a.txt").write_text("a\n")
@@ -56,6 +58,11 @@ def main():
     (there / "old name.txt").write_text("old\n")
     (there / "index.html").write_text("<p>\n")
     (there / "stays").mkdir()
+    (there / "downdir" / "sub").mkdir(parents=True)
+    (there / "downdir" / "sub" / "c.txt").write_text("c\n")
+    (there / "moveme.txt").write_text("move me\n")
+    import random
+    (there / "big.bin").write_bytes(random.Random(57).randbytes(30 << 20))
 
     xdo = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "-f", str(ROOT / "harness/ime/imes.nix"), "xdotool"],
                          capture_output=True, text=True, check=True).stdout.split()
@@ -144,11 +151,44 @@ def main():
         typ("made locally")
         press("Return")
         save("08-local-done", 1.0)
-        # a copy: not yet, and said so
+        # copies to the host: a file, a folder of folders
+        press("Escape")
+        typ("keep")
+        press("F5")
+        save("09-copy-box")
+        press("Return")
+        save("10-copied", 1.5)
+        press("Escape")
+        typ("updir")
+        press("F5", "Return")
+        time.sleep(1.5)
+        # the same file again: the question, answered keep both
         press("Escape")
         typ("keep")
         press("F5", "Return")
-        save("09-copy-not-yet", 1.0)
+        save("11-conflict", 1.5)
+        press("k")
+        save("12-kept-both", 1.5)
+        # copies from the host: a file, a folder; a move
+        press("Escape", "Tab", "Escape")
+        typ("index")
+        press("F5", "Return")
+        time.sleep(1.5)
+        press("Escape")
+        typ("downdir")
+        press("F5", "Return")
+        time.sleep(1.5)
+        press("Escape")
+        typ("moveme")
+        press("F6", "Return")
+        save("13-moved", 1.5)
+        # a big one, its progress
+        press("Escape")
+        typ("big")
+        press("F5", "Return")
+        save("14-progress", 0.3)
+        time.sleep(8)
+        save("15-big-done")
         # back to the terminal and again
         press("ctrl+shift+e")
         save("10-terminal")
@@ -166,13 +206,25 @@ def main():
     print("\n".join(host))
     print("this computer's:")
     print("\n".join(local))
-    want_host = ["  index.html", "  made here/", "  new name.txt", "  stays/"]
-    want_local = ["  keep.txt", "  made locally/", "  renamed notes.txt"]
+    want_host = ["  big.bin", "  downdir/", "  downdir/sub/", "  downdir/sub/c.txt", "  index.html", "  keep (2).txt", "  keep.txt", "  made here/",
+                 "  new name.txt", "  stays/", "  updir/", "  updir/inner/", "  updir/inner/deep.txt"]
+    want_local = ["  big.bin", "  downdir/", "  downdir/sub/", "  downdir/sub/c.txt", "  index.html", "  keep.txt", "  made locally/", "  moveme.txt",
+                  "  renamed notes.txt", "  updir/", "  updir/inner/", "  updir/inner/deep.txt"]
     bad = []
     if host != want_host:
         bad.append(f"the host's folder should hold {want_host}")
     if local != want_local:
         bad.append(f"this computer's should hold {want_local}")
+    for a, b in [(home / "keep.txt", there / "keep.txt"), (home / "keep.txt", there / "keep (2).txt"),
+                 (home / "updir/inner/deep.txt", there / "updir/inner/deep.txt"), (there / "index.html", home / "index.html"),
+                 (there / "downdir/sub/c.txt", home / "downdir/sub/c.txt"), (there / "big.bin", home / "big.bin")]:
+        if not (a.exists() and b.exists() and a.read_bytes() == b.read_bytes()):
+            bad.append(f"{b} should hold {a}'s bytes")
+    if (home / "moveme.txt").exists() and (home / "moveme.txt").read_text() != "move me\n":
+        bad.append("moveme.txt moved with other bytes")
+    if (there / "big.bin").exists() and (home / "big.bin").exists() and int((there / "big.bin").stat().st_mtime) != int((home / "big.bin").stat().st_mtime):
+        # to the second, as SFTP carries it
+        bad.append("big.bin's time was not kept")
     err = (OUT / "err.txt").read_text()
     if err.strip():
         print("stderr:", err[:2000])

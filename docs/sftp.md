@@ -3082,3 +3082,58 @@ Downloads where they are.
 - The app suite's file view, 10 cases (847 in all, from 845): F7 in a
   pane stays and highlights the new folder; a file found by the filter and
   renamed is highlighted with the filter let go of.
+
+### Step 2: copies and moves between the panes (2026-12-02)
+
+**`FileCopy`** (new, pure) runs one copy or move: `Ssh.Transfer` on an
+SFTP channel of its own, opened when the copy begins and closed when it
+ends, its events made the view's (the strip's progress, the conflict
+question, the end), and a file read for an upload `readSize` at a time,
+the rest kept for the next piece, as `Sending` does (FT45).
+
+- **To the host**: the uploads are `Sending.jobsFor`'s, a drop's own, made
+  per name, so that each name's jobs are known: a folder is made and what
+  it holds sent after it, a link to a folder inside one not followed, and a
+  name the host's character set can't write refused, saying so.
+- **From the host**: `FileOps` walks the names first (a folder before what
+  it holds, links followed, 32 deep at most); then this computer's folders
+  are made, and each file is a download by way of `.NAME.puritty-part`
+  beside it, with what is there already for the conflict question and the
+  first free `NAME (n).EXT` for keep both.
+- **A move** is a copy, then each name removed where it came from only
+  when every file it held arrived; one that failed or was skipped stays.
+  The view hears the move ended once the removal has, and a removal that
+  failed says the files were copied but not removed.
+- **One copy at a time**; a copy asked while one runs waits its turn, and
+  Cancel takes a waiting one out, or stops the walk, or the copy under way
+  (its part removed, as `Ssh.Transfer` does).
+
+**Frames.** A frame for each of a copy's channel events held a 300 MB
+download to the frames' pace. The strip is told the progress at most every
+150 ms, and the events of a copy's channel draw only when its step changed
+something shown. Measured on nene to a local sshd, 300 MB of random bytes,
+from the key to the whole file there:
+
+| | before | after |
+|---|---|---|
+| download, the view shown | 40.7 MB/s | **219.3, 219.5 MB/s** |
+| download, the terminal shown | 221.0 MB/s | 220.9 MB/s |
+| upload, the view shown | 80.6 MB/s | **174.5 MB/s** |
+
+The upload's first figure was a bug of its own: a piece found in what was
+read ahead replaced what was kept with that piece alone, so every next
+piece read the file again. The drops' 318 MB/s (FT45) was measured another
+day on another build; the two have not been run side by side.
+
+**Tested.** `harness/fileviewhost.py` now also copies a file and a folder
+of folders to the host, copies the file again and answers the question
+Keep both (`keep (2).txt`), copies a file and a folder from the host,
+moves a file from it, and copies a 30 MB file of random bytes; every copy
+holds its source's bytes, the moved file is gone from the host, and the
+big file's time is kept (to the second, as SFTP carries it). The pictures
+were looked at: the copy box, the conflict question, the strip's progress
+and its end.
+
+**Not yet** (step 3 and after): the file view a tab of its own; completion
+in the copy box; what a deleted folder holds, said before; files dropped
+from the system on a pane; a copy within one pane.
