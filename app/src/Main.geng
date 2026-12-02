@@ -56,6 +56,8 @@ import Dialog
 import Dict exposing (Dict)
 import Drop
 import Dropping
+import FileLocal
+import FileOps
 import FileView
 import FileViewDemo
 import FolderFile
@@ -141,9 +143,6 @@ type alias Model =
     , blinkAt : Int
     , picture : PicturePaste.State
     , drops : Dropping.State
-    -- the file tab's working model, with `--try-file-view`
-    -- (docs/sftp.md FT55)
-    , files : Maybe Filing
     , note : Maybe Note
     , uploads : Int
     , title : String
@@ -316,6 +315,9 @@ type alias Tab =
     -- another comes from a nested ssh, and its folder is not this host's
     -- (docs/sftp.md FT29)
     , shellHost : Maybe Bytes
+    -- the tab's file view (docs/sftp.md FT55, FT57): Ctrl+Shift+E's,
+    -- or the working model's with `--try-file-view`
+    , files : Maybe Filing
     }
 
 
@@ -633,6 +635,12 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                         , sending = Nothing
                         , choosing = Nothing
                         , shellHost = Nothing
+                        , files =
+                            if settings.given.tryFiles then
+                                Just (filesOpen started.machine (Words.langFor config.speaks settings.locale.language))
+
+                            else
+                                Nothing
                         }
                      , look = { foreground = config.foreground, background = config.background, boldIsBright = config.boldIsBright }
                      , shadow = View.shadow config.columns config.rows
@@ -653,12 +661,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                             , places = PickerDemo.places
                             , folders = started.folders
                             }
-                     , files =
-                        if settings.given.tryFiles then
-                            Just (filesOpen started.machine (Words.langFor config.speaks settings.locale.language))
-
-                        else
-                            Nothing
                      , note = Nothing
                      , uploads = 0
                      , title = ""
@@ -3899,6 +3901,15 @@ chooserIo m =
 {-| A side channel's event: the chooser's, or the picture's upload. -}
 sideEvent : { ref : Int, event : Connection.Event } -> (taken m : Model) -> Task Error Model
 sideEvent side m =
+    if filesOwn side.ref m then
+        filesSide side m
+
+    else
+        sideEventElse side m
+
+
+sideEventElse : { ref : Int, event : Connection.Event } -> (taken m : Model) -> Task Error Model
+sideEventElse side m =
     when m.session.sending is
         Just s ->
             if Sending.owns side.ref s then
@@ -4618,13 +4629,13 @@ handleOne ms rest ev m =
                         |> Task.andThen (\next -> owned ms rest next)
 
                 FilesUp f ->
-                    -- the file tab's working model takes the keys (docs/sftp.md
-                    -- FT55); Ctrl+Shift+E goes back to the terminal
+                    -- the file view takes the keys (docs/sftp.md FT55);
+                    -- Ctrl+Shift+E goes back to the terminal
                     (if k.action /= 0 && isFilesKey k then
-                        Task.succeed { m | files = Just { f | shown = False }, urgent = True }
+                        Task.succeed { m | session = { m.session | files = Just { f | shown = False } }, urgent = True }
 
                      else if k.action /= 0 then
-                        filesStep ms (FileView.key filesWith { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } f.view) f m
+                        filesStep ms (FileView.key (filesWith m) { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } f.view) f m
 
                      else
                         Task.succeed m
@@ -4721,9 +4732,10 @@ handleOne ms rest ev m =
                                 handle ms rest (searchKey k s m)
 
                             _ ->
-                                if Maybe.isJust m.files && isFilesKey k then
-                                    -- the file tab's working model shown again (FT55)
-                                    handle ms rest { m | files = Maybe.map (\f -> { f | shown = True }) m.files, urgent = True }
+                                if isFilesKey k then
+                                    -- the tab's file view shown, opened first
+                                    -- on an ssh tab of puritty's own (FT55, FT57)
+                                    filesKeyed m |> Task.andThen (handle ms rest)
 
                                 else if isSearchKey m.config k && not (TmuxMode.isOn m.session.tmux) then
                                     handle ms rest { m | session = { m.session | search = Just Search.start }, urgent = True }
@@ -4897,7 +4909,7 @@ handleOne ms rest ev m =
 
                 FilesUp f ->
                     -- into the file tab's field or filter
-                    filesStep ms (FileView.key filesWith { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } f.view) f m
+                    filesStep ms (FileView.key (filesWith m) { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } f.view) f m
                         |> Task.andThen (\next -> handle ms rest next)
 
                 ChoosingUp c ->
@@ -5058,7 +5070,7 @@ handleOne ms rest ev m =
 
                                         FilesUp f ->
                                             -- the file tab's working model takes the pointer, its motion too (FT55)
-                                            filesStep ms (FileView.pointer (overlaySize m) filesWith { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
+                                            filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
                                                 |> Task.andThen (\next -> handle ms rest next)
 
                                         ChoosingUp c ->
@@ -5175,7 +5187,7 @@ handleOne ms rest ev m =
                                     FilesUp f ->
                                         -- the file tab's working model: into its box's field
                                         -- or its pane's filter (FT55)
-                                        filesStep ms (FileView.pasted filesWith (Bytes.toStringLossy text) f.view) f m
+                                        filesStep ms (FileView.pasted (filesWith m) (Bytes.toStringLossy text) f.view) f m
                                             |> Task.andThen (handle ms rest)
 
                                     _ ->
@@ -6420,7 +6432,7 @@ dialogFromPicker m =
 
 dialogFromFiles : Model -> Dialog
 dialogFromFiles m =
-    when m.files is
+    when m.session.files is
         Just f ->
             if f.shown then
                 FilesUp f
@@ -6638,6 +6650,10 @@ draw ms m =
                     )
                     m.session.search
 
+        -- how the file view's names read, asked before the shadow is used
+        filesWiths =
+            filesWith m
+
         -- a note of what puritty did (docs/sftp.md FT13)
         noteDrawn =
             when m.note is
@@ -6665,11 +6681,11 @@ draw ms m =
         -- the folder picker, the working model's or a tab's (docs/sftp.md
         -- FT32)
         pickerDrawn =
-            when m.files is
+            when m.session.files is
                 Just filing ->
                     if filing.shown && not (Maybe.isJust m.drops.picking) && dialog == Nothing then
-                        -- the file tab's working model, over the whole terminal (FT55)
-                        Just (FileView.draw overlay filesWith Picker.utcText preedit.text filing.view)
+                        -- the file view, over the whole terminal (FT55)
+                        Just (FileView.draw overlay filesWiths Picker.utcText preedit.text filing.view)
 
                     else
                         pickerDrawnFirst
@@ -7359,6 +7375,7 @@ freshTab id remote host name color cols rows m =
     , sending = Nothing
     , choosing = Nothing
     , shellHost = Nothing
+    , files = Nothing
     }
 
 
@@ -7404,6 +7421,7 @@ reopened k id remote host m =
         , sending = Nothing
         , choosing = Nothing
         , shellHost = Nothing
+        , files = Nothing
     }
 
 
@@ -8687,18 +8705,47 @@ pickerDropped bytes m =
                 )
 
 
--- THE FILE TAB'S WORKING MODEL (docs/sftp.md FT55)
+-- THE FILE VIEW (docs/sftp.md FT55, FT57)
 
 
-{-| The file view, the pretend machines it is answered by, the requests
-not yet given to them, and whether it is shown (Ctrl+Shift+E). -}
+{-| A tab's file view (Ctrl+Shift+E): the view, whether it is shown over
+the terminal, and what answers it: the working model's pretend machines
+(`--try-file-view`), or the tab's host and this computer. -}
 type alias Filing =
-    { view : FileView.View, demo : FileViewDemo.Demo, queued : Array FileView.Out, shown : Bool }
+    { view : FileView.View, shown : Bool, backing : Backing }
 
 
-filesWith : FileView.Withs
-filesWith =
-    { local = demoWith, remote = demoWith }
+type Backing
+    = Pretend { demo : FileViewDemo.Demo, queued : Array FileView.Out }
+    | Hosted Hosted
+
+
+{-| The host's side over two SFTP channels of the tab's session (FT57):
+one for the panes' listings (`PickerSftp`, as the picker's), one for
+renames and deletes (`FileOps`); the bytes each has not yet written, and
+whether they are open. This computer's home, as the left pane has it. -}
+type alias Hosted =
+    { listRef : Int
+    , list : PickerSftp.Source
+    , opsRef : Int
+    , ops : FileOps.Ops
+    , opened : Bool
+    , toList : Bytes
+    , toOps : Bytes
+    , home : Bytes
+    }
+
+
+{-| How each pane's names read: the pretend machines' as UTF-8; the
+host's in the tab's character set, this computer's as UTF-8. -}
+filesWith : Model -> FileView.Withs
+filesWith m =
+    when m.session.files is
+        Just { backing = Hosted _ } ->
+            { local = demoWith, remote = hostWith m }
+
+        _ ->
+            meant Reason.NotSet { local = demoWith, remote = demoWith }
 
 
 {-| The language puritty's own words are in: the settings' `[window]
@@ -8708,6 +8755,7 @@ speaking m =
     Words.langFor m.config.speaks m.settings.locale.language
 
 
+{-| The working model, on its pretend machines (FT55). -}
 filesOpen : String -> Words.Lang -> Filing
 filesOpen machine lang =
     let
@@ -8722,18 +8770,140 @@ filesOpen machine lang =
                 , remotePlaces = FileViewDemo.remotePlaces
                 }
     in
-    { view = s.view, demo = FileViewDemo.start, queued = s.outs, shown = True }
+    { view = s.view, shown = True, backing = Pretend { demo = FileViewDemo.start, queued = s.outs } }
 
 
-{-| Ctrl+Shift+E, pressed: between the file tab's model and the terminal. -}
+{-| The tab's host as the right pane's head says it: `user@host`, or the
+host alone. -}
+hostAt : Model -> String
+hostAt m =
+    when m.session.info.host is
+        Just h ->
+            when h.user is
+                Just u ->
+                    u ++ "@" ++ h.host
+
+                Nothing ->
+                    meant Reason.NotSet h.host
+
+        Nothing ->
+            meant Reason.NotSet (hostLabel m)
+
+
+{-| The file view of an ssh tab of puritty's own (FT57): the host's pane at
+the shell's folder when it is known, else its home; this computer's at
+its home. Its two channels are opened by `filesIo`. -}
+filesOpenHosted : (taken m : Model) -> Task Error Model
+filesOpenHosted m =
+    let
+        fs =
+            m.settings.given.fs
+
+        host =
+            folderHost m
+    in
+    Os.Env.getEnvironmentVariables
+        |> Task.andThen
+            (\vars ->
+                let
+                    home =
+                        FileLocal.homeOf vars
+                in
+                [ "Desktop", "Documents", "Downloads" ]
+                    |> Array.map
+                        (\name ->
+                            let
+                                path =
+                                    Bytes.flatten [ home, Bytes.fromString ("/" ++ name) ]
+                            in
+                            File.exists fs (FileLocal.osPath path)
+                                |> Task.onError (\_ -> Task.succeed False)
+                                |> Task.map
+                                    (\there ->
+                                        if there then
+                                            Just path
+
+                                        else
+                                            Nothing
+                                    )
+                        )
+                    |> Task.sequence
+                    |> Task.map (\usual -> { home = home, usual = Array.mapAndKeepJust identity usual })
+            )
+        |> Task.andThen
+            (\local ->
+                let
+                    listing =
+                        PickerSftp.start
+
+                    working =
+                        FileOps.start
+
+                    opened =
+                        FileView.open
+                            { host = hostAt m
+                            , machine = m.machine
+                            , lang = speaking m
+                            , localAt = local.home
+                            , remoteAt = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "~")) (shellFolder m)
+                            , localPlaces = { shell = Nothing, home = Just local.home, recent = [], bookmarks = [], usual = local.usual }
+                            , remotePlaces = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = hostMarks host m, usual = [] }
+                            }
+
+                    hosted =
+                        { listRef = m.uploads + 1
+                        , list = listing.source
+                        , opsRef = m.uploads + 2
+                        , ops = working.ops
+                        , opened = False
+                        , toList = listing.send
+                        , toOps = working.send
+                        , home = local.home
+                        }
+                in
+                filesRun opened.outs
+                    { view = opened.view, shown = True, backing = Hosted hosted }
+                    (logLine "files" "the file view opened" { m | uploads = m.uploads + 2 })
+            )
+
+
+{-| Ctrl+Shift+E, pressed: between the file view and the terminal. -}
 isFilesKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
 isFilesKey k =
     k.action == 1 && bound "Ctrl+Shift+E" k
 
 
+{-| Ctrl+Shift+E in a tab: its file view shown again, or opened on a tab of
+puritty's own ssh; a tab of this computer, or of OpenSSH's ssh, says why
+it has none. -}
+filesKeyed : (taken m : Model) -> Task Error Model
+filesKeyed m =
+    when m.session.files is
+        Just f ->
+            Task.succeed { m | session = { m.session | files = Just { f | shown = True } }, urgent = True }
+
+        Nothing ->
+            -- none yet: opened
+            meant Reason.NotOpen
+                (if Maybe.isJust m.session.remote.side then
+                    filesOpenHosted m
+
+                 else
+                    let
+                        why =
+                            if isRemoteTab m then
+                                "The file view needs puritty's own ssh: this tab runs another ssh program"
+
+                            else
+                                "The file view is for an ssh tab: this tab's files are already this computer's"
+                    in
+                    Task.succeed { m | note = Just { text = why, failed = False, until = Clock.after m.turnMs noteMs }, urgent = True }
+                )
+
+
 filesShown : Model -> Bool
 filesShown m =
-    when m.files is
+    when m.session.files is
         Just f ->
             f.shown
 
@@ -8741,10 +8911,16 @@ filesShown m =
             meant Reason.NotOpen False
 
 
-{-| A key's or the pointer's step: the view kept, its outs queued for the
-pretend machines, the clipboard's asked for. -}
+{-| A key's or the pointer's step: the view kept and its outs done. -}
 filesStep : Int -> FileView.Step -> Filing -> (taken m : Model) -> Task Error Model
-filesStep ms s f m =
+filesStep _ s f m =
+    filesRun s.outs { f | view = s.view } m
+
+
+{-| What the view asked: the clipboard's part done here; the rest queued
+for the pretend machines, or done on the host and this computer. -}
+filesRun : Array FileView.Out -> Filing -> (taken m : Model) -> Task Error Model
+filesRun outs f m =
     let
         clipped =
             Array.foldl
@@ -8760,23 +8936,293 @@ filesStep ms s f m =
                             acc
                 )
                 m
-                s.outs
+                outs
     in
-    Task.succeed { clipped | files = Just { f | view = s.view, queued = f.queued ++ s.outs }, urgent = True }
+    when f.backing is
+        Pretend p ->
+            Task.succeed { clipped | session = { clipped.session | files = Just { f | backing = Pretend { p | queued = p.queued ++ outs } } }, urgent = True }
+
+        Hosted h ->
+            let
+                withs =
+                    filesWith clipped
+            in
+            hostedDo clipped.settings.given.fs withs outs { view = f.view, hosted = h }
+                |> Task.andThen (\r -> filesIo { clipped | session = { clipped.session | files = Just { f | view = r.view, backing = Hosted r.hosted } }, urgent = True })
+
+
+type alias HostedState =
+    { view : FileView.View, hosted : Hosted }
+
+
+{-| Outs done one after another, and those they lead to after them. -}
+hostedDo : File.Permission -> FileView.Withs -> Array FileView.Out -> HostedState -> Task x HostedState
+hostedDo fs withs outs st =
+    when Array.popFirst outs is
+        Just { first, rest } ->
+            hostedOne fs withs first st
+                |> Task.andThen (\r -> hostedDo fs withs (rest ++ r.outs) { view = r.view, hosted = r.hosted })
+
+        Nothing ->
+            meant Reason.NoMore (Task.succeed st)
+
+
+under : Bytes -> Bytes -> Bytes
+under folder name =
+    if Bytes.get (Bytes.length folder - 1) folder == Bytes.get 0 (Bytes.fromString "/") then
+        Bytes.flatten [ folder, name ]
+
+    else
+        Bytes.flatten [ folder, Bytes.fromString "/", name ]
+
+
+{-| One out done: a request of the host's pane or a rename or delete there
+made SFTP bytes; one of this computer's done at once. -}
+hostedOne : File.Permission -> FileView.Withs -> FileView.Out -> HostedState -> Task x { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+hostedOne fs withs o st =
+    let
+        h =
+            st.hosted
+
+        told e =
+            let
+                s =
+                    FileView.event e st.view
+            in
+            { view = s.view, hosted = h, outs = s.outs }
+
+        ended id r =
+            FileView.Finished
+                { id = id
+                , ended =
+                    when r is
+                        Ok _ ->
+                            FileView.Done
+
+                        Err why ->
+                            meant Reason.Refused (FileView.Failed why)
+                }
+    in
+    when o is
+        FileView.ToPane { side = FileView.Remote, request } ->
+            let
+                a =
+                    PickerSftp.ask request h.list
+            in
+            Task.succeed (remoteAnswers withs a.answers { view = st.view, hosted = { h | list = a.source, toList = Bytes.flatten [ h.toList, a.send ] }, outs = [] })
+
+        FileView.ToPane { side = FileView.Local, request } ->
+            FileLocal.request fs h.home request
+                |> Task.map
+                    (\a ->
+                        let
+                            s =
+                                FileView.answer withs FileView.Local a st.view
+                        in
+                        { view = s.view, hosted = h, outs = s.outs }
+                    )
+
+        FileView.Delete d ->
+            when d.side is
+                FileView.Remote ->
+                    Task.succeed (opsAsked (FileOps.Delete { id = d.id, paths = Array.map (under d.folder) d.names }) st)
+
+                FileView.Local ->
+                    FileLocal.delete fs d.folder d.names |> Task.map (\r -> told (ended d.id r))
+
+        FileView.Rename r ->
+            when r.side is
+                FileView.Remote ->
+                    Task.succeed (opsAsked (FileOps.Rename { id = r.id, from = under r.folder r.from, to = under r.folder r.to }) st)
+
+                FileView.Local ->
+                    FileLocal.rename fs r.folder { from = r.from, to = r.to } |> Task.map (\done -> told (ended r.id done))
+
+        FileView.Transfer t ->
+            Task.succeed (told (ended t.id (Err "Copies between the panes come with the next step (docs/sftp.md FT57)")))
+
+        _ ->
+            Task.succeed { view = st.view, hosted = h, outs = [] }
+
+
+{-| The host's answers to the right pane's requests, given to it. -}
+remoteAnswers : FileView.Withs -> Array Picker.Answer -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out } -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+remoteAnswers withs answers r =
+    Array.foldl
+        (\a acc ->
+            let
+                s =
+                    FileView.answer withs FileView.Remote a acc.view
+            in
+            { acc | view = s.view, outs = acc.outs ++ s.outs }
+        )
+        r
+        answers
+
+
+{-| A rename or delete asked of the host. -}
+opsAsked : FileOps.Op -> HostedState -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+opsAsked op st =
+    let
+        h =
+            st.hosted
+
+        a =
+            FileOps.ask op h.ops
+    in
+    opsDone a.done { view = st.view, hosted = { h | ops = a.ops, toOps = Bytes.flatten [ h.toOps, a.send ] }, outs = [] }
+
+
+{-| The host's renames and deletes over, told to the view. -}
+opsDone : Array FileOps.Done -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out } -> { view : FileView.View, hosted : Hosted, outs : Array FileView.Out }
+opsDone done r =
+    Array.foldl
+        (\d acc ->
+            when d is
+                FileOps.Finished f ->
+                    let
+                        s =
+                            FileView.event
+                                (FileView.Finished
+                                    { id = f.id
+                                    , ended =
+                                        when f.ended is
+                                            Ok _ ->
+                                                FileView.Done
+
+                                            Err why ->
+                                                meant Reason.Refused (FileView.Failed why)
+                                    }
+                                )
+                                acc.view
+                    in
+                    { acc | view = s.view, outs = acc.outs ++ s.outs }
+
+                FileOps.WalkDone _ ->
+                    acc
+        )
+        r
+        done
+
+
+{-| The file view's channels opened on the tab's session, once, and the
+bytes each waits to send written. -}
+filesIo : (taken m : Model) -> Task Error Model
+filesIo m =
+    when { f = m.session.files, side = m.session.remote.side } is
+        { f = Just ({ backing = Hosted h } as f), side = Just side } ->
+            (if h.opened then
+                Task.succeed {}
+
+             else
+                side (Session.OpenSubsystem { ref = h.listRef, name = "sftp" })
+                    |> Task.andThen (\_ -> side (Session.OpenSubsystem { ref = h.opsRef, name = "sftp" }))
+            )
+                |> Task.andThen
+                    (\_ ->
+                        if Bytes.isEmpty h.toList then
+                            Task.succeed {}
+
+                        else
+                            side (Session.SideWrite { ref = h.listRef, bytes = h.toList })
+                    )
+                |> Task.andThen
+                    (\_ ->
+                        if Bytes.isEmpty h.toOps then
+                            Task.succeed {}
+
+                        else
+                            side (Session.SideWrite { ref = h.opsRef, bytes = h.toOps })
+                    )
+                |> Task.map (\_ -> { m | session = { m.session | files = Just { f | backing = Hosted { h | opened = True, toList = Bytes.empty, toOps = Bytes.empty } } } })
+
+        _ ->
+            Task.succeed m
+
+
+{-| Whether a side channel is the file view's. -}
+filesOwn : Int -> Model -> Bool
+filesOwn ref m =
+    when m.session.files is
+        Just { backing = Hosted h } ->
+            ref == h.listRef || ref == h.opsRef
+
+        _ ->
+            meant Reason.NotOpen False
+
+
+{-| A file view channel's event: the host's answers given to the panes, or
+the channel gone, said in the host's pane. -}
+filesSide : { ref : Int, event : Connection.Event } -> (taken m : Model) -> Task Error Model
+filesSide e m =
+    when m.session.files is
+        Just ({ backing = Hosted h } as f) ->
+            let
+                withs =
+                    filesWith m
+
+                fs =
+                    m.settings.given.fs
+
+                gone why =
+                    if e.ref == h.listRef then
+                        { view = { f.view | remote = Picker.trouble why f.view.remote }, hosted = h, outs = [] }
+
+                    else
+                        let
+                            b =
+                                FileOps.broke why h.ops
+                        in
+                        opsDone b.done { view = f.view, hosted = { h | ops = b.ops }, outs = [] }
+
+                stepped =
+                    when e.event is
+                        Connection.Output bytes ->
+                            if e.ref == h.listRef then
+                                let
+                                    r =
+                                        PickerSftp.received bytes h.list
+                                in
+                                remoteAnswers withs r.answers { view = f.view, hosted = { h | list = r.source, toList = Bytes.flatten [ h.toList, r.send ] }, outs = [] }
+
+                            else
+                                let
+                                    r =
+                                        FileOps.received bytes h.ops
+                                in
+                                opsDone r.done { view = f.view, hosted = { h | ops = r.ops, toOps = Bytes.flatten [ h.toOps, r.send ] }, outs = [] }
+
+                        Connection.SubsystemRefused why ->
+                            gone ("SFTP is turned off on this host, and the file view works with it: " ++ why)
+
+                        Connection.Refused why ->
+                            gone ("The host would not open a channel for the files: " ++ why)
+
+                        Connection.Ended ->
+                            gone "The channel the files are read on closed"
+
+                        _ ->
+                            { view = f.view, hosted = h, outs = [] }
+            in
+            hostedDo fs withs stepped.outs { view = stepped.view, hosted = stepped.hosted }
+                |> Task.andThen (\r -> filesIo { m | session = { m.session | files = Just { f | view = r.view, backing = Hosted r.hosted } }, urgent = True })
+
+        _ ->
+            meant Reason.NotOpen (Task.succeed m)
 
 
 {-| When the pretend machines next answer: at once while outs wait. -}
 filesDue : Model -> Int
 filesDue m =
-    when m.files is
-        Just f ->
-            if Array.isEmpty f.queued then
-                FileViewDemo.due f.demo
+    when m.session.files is
+        Just { backing = Pretend p } ->
+            if Array.isEmpty p.queued then
+                FileViewDemo.due p.demo
 
             else
                 m.last
 
-        Nothing ->
+        _ ->
             meant Reason.NotOpen -1
 
 
@@ -8784,11 +9230,14 @@ filesDue m =
 given to the view. -}
 filesTick : Int -> (taken m : Model) -> Model
 filesTick ms m =
-    when m.files is
-        Just f ->
+    when m.session.files is
+        Just ({ backing = Pretend p } as f) ->
             let
+                withs =
+                    filesWith m
+
                 asked =
-                    Array.foldl (FileViewDemo.give ms) f.demo f.queued
+                    Array.foldl (FileViewDemo.give ms) p.demo p.queued
 
                 got =
                     FileViewDemo.take ms asked
@@ -8798,7 +9247,7 @@ filesTick ms m =
                         (\a acc ->
                             let
                                 s =
-                                    FileView.answer filesWith a.side a.answer acc.view
+                                    FileView.answer withs a.side a.answer acc.view
                             in
                             { view = s.view, queued = acc.queued ++ s.outs }
                         )
@@ -8821,9 +9270,9 @@ filesTick ms m =
                     not (Array.isEmpty got.answers && Array.isEmpty got.events)
             in
             { m
-                | files = Just { f | demo = got.demo, view = told.view, queued = told.queued }
+                | session = { m.session | files = Just { f | view = told.view, backing = Pretend { demo = got.demo, queued = told.queued } } }
                 , urgent = m.urgent || (changed && f.shown)
             }
 
-        Nothing ->
+        _ ->
             meant Reason.NotOpen m

@@ -344,6 +344,33 @@ cases =
                     , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked renamed.view.remote)
                     }
       }
+    , { name = "F7 makes a folder and the pane stays in its folder, the new one highlighted, as a file manager's does (FT57)"
+      , test =
+            \_ ->
+                let
+                    w =
+                        opened |> press 0xFFC4 0 |> typed "fresh" |> press enter 0
+                in
+                Expect.equal
+                    { folder = "/srv/www/site", there = True, highlighted = [ "fresh" ] }
+                    { folder = folder Remote w
+                    , there = Array.member "fresh" (names Remote w)
+                    , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked w.view.remote)
+                    }
+      }
+    , { name = "a file found by the filter and renamed is shown by its new name: the filter let go of (FT57)"
+      , test =
+            \_ ->
+                let
+                    w =
+                        opened |> typed "robots" |> press 0xFFBF 0 |> press 0x61 2 |> typed "humans.txt" |> press enter 0
+                in
+                Expect.equal
+                    { filter = "", highlighted = [ "humans.txt" ] }
+                    { filter = w.view.remote.filter
+                    , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked w.view.remote)
+                    }
+      }
     , { name = "Tab goes to the other pane, and F5 with nothing highlighted asks nothing"
       , test =
             \_ ->

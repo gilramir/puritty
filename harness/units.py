@@ -278,8 +278,9 @@ SUITES = [
         # chosen for their word (SG33); 836: the picker's times in a zone
         # with summer time (sftp.md FT54); 844: the file tab's working
         # model against its pretend machines (FT55); 845: [window] language
-        # over the system's (FT56)
-        845,
+        # over the system's (FT56); 847: a pane's F7 and a rename over a
+        # filter (FT57)
+        847,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

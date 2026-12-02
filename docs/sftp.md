@@ -3017,3 +3017,68 @@ language changes, so a second `puritty settings` still finds it.
 `harness/settings.py`'s `language-chosen` case starts the window in
 Korean, chooses English in it, and pins the file; its picture, taken
 after the choice and before anything else, is in English.
+
+## FT57 · The hook-up, step 1: the panes over the host and this computer (2026-12-02)
+
+Gilbert, 2026-12-02, after the heads and the language: "proceed with
+development". FT55's *Not yet* is three steps: the panes over real files
+(this one), copies between them, and the file view a tab of its own.
+
+**Where it lives.** A tab's file view is its session's (`files`, beside
+`sending` and `choosing`), as each talks to its own session: a tab not
+shown is answered with its session swapped in (`atTab`), so the view's
+channels are answered there too. Ctrl+Shift+E on an ssh tab of puritty's
+own opens it, and goes between it and the terminal after; on a tab of
+this computer, or of OpenSSH's ssh, it says why there is none, in the
+note bar. Being a tab of its own is step 3; until then it is drawn over its
+ssh tab, as the working model was, and `--try-file-view` puts the working
+model on the first tab.
+
+**The host's side**, over two SFTP channels of the tab's session:
+
+- the panes' listings and new folders on one, `PickerSftp` as the folder
+  picker has it, so the host's names are read in the tab's character set
+  and links are followed as there (FT30);
+- renames and deletes on the other, `FileOps` (new): one operation at a
+  time, a request at a time. A delete looks at each name with `LSTAT`; a
+  folder is read (`OPENDIR`, `READDIR` to its end), what it holds removed,
+  deepest first, then the folder (`RMDIR`); a link is removed, never what
+  it leads to. It stops at the first refusal, saying the path and the
+  server's words. A rename is `posix-rename` where the server has it.
+  `FileOps` also walks folders (`STAT`, following links, 32 deep at most),
+  for the downloads of step 2.
+
+**This computer's side**, `FileLocal` (new), with `Os`: a folder listed
+with each entry's `linkMetadata` (a link's by what it leads to, and where),
+`Directory.create`, `File.move` refused when the new name is taken, and
+`Directory.removeAll` (which walks by handle on Windows and never into a
+junction, §OS57). Its paths are the picker's, `/` between names. **On
+Windows a drive is a folder of `/`**: the pane's `/C:/Users/me` is
+`C:/Users/me` to Windows, and `/` lists the drives there are, so the
+breadcrumb, the typed path and `..` need nothing of their own. The home is
+`HOME`, else `USERPROFILE`; the places add Desktop, Documents and
+Downloads where they are.
+
+**What the model taught**, changed in the picker's browsing role:
+
+- **F7 stays in the folder**, the new one highlighted, as mc's and Total
+  Commander's do. The folder picker still goes into a folder it made: there
+  the new folder is where the files go.
+- **A rename clears the filter**: a file found by typing `old` and renamed
+  `new name.txt` was hidden by the filter that found it.
+- **Esc lets go of the filter before the strip's line**; it went to the
+  line first, so the filter stayed.
+
+**Not yet:** a copy or a move between the panes says it comes with step 2.
+
+**Tested.**
+
+- `harness/fileviewhost.py` (new): puritty's own ssh to a local sshd with
+  OpenSSH's `sftp-server`, the host's pane at the folder the shell names by
+  OSC 7, the computer's at the harness's `HOME`. On the host a file is
+  renamed, a folder holding a folder and two files deleted, a folder made;
+  on this computer the same. The folders afterwards hold exactly what they
+  should, and the pictures were looked at.
+- The app suite's file view, 10 cases (847 in all, from 845): F7 in a
+  pane stays and highlights the new folder; a file found by the filter and
+  renamed is highlighted with the filter let go of.

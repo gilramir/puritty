@@ -1,0 +1,371 @@
+module FileLocal exposing (delete, homeOf, osPath, paneOf, rename, request, walk)
+
+{-| The file view's left pane, this computer's files (`docs/sftp.md`
+FT57): a pane's requests (`Picker.Request`) and its delete and rename done
+with `Os`, and a walk of folders for an upload.
+
+A pane's paths are as the picker has them, `/` between names and `/` the
+top. On Linux that is the system's own. On Windows a drive is a folder
+under `/`: the pane's `/C:/Users/me` is `C:/Users/me`, which Windows reads
+as it reads `C:\Users\me`, and `/` lists the drives, so the breadcrumb, the
+typed path and `..` work as they do on the host's side.
+-}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Int64
+import Os.Directory as Directory
+import Os.Error
+import Os.File as File
+import Os.Path as Path exposing (Path)
+import Picker exposing (Answer(..), Ask(..), Entry, Kind(..))
+import Platform
+import Reason
+import Task exposing (Task)
+import Time
+
+
+{-| This computer's home as a pane has it: `HOME`, else `USERPROFILE`
+(Windows' own, where `HOME` is seldom set). -}
+homeOf : Dict String String -> Bytes
+homeOf vars =
+    let
+        set name =
+            Dict.get name vars
+                |> Maybe.andThen
+                    (\v ->
+                        if v == "" then
+                            Nothing
+
+                        else
+                            Just v
+                    )
+    in
+    when set "HOME" is
+        Just h ->
+            paneOf (Bytes.fromString h)
+
+        Nothing ->
+            meant Reason.NotSet (paneOf (Bytes.fromString (Maybe.withDefault (meant Reason.FromOutside "/") (set "USERPROFILE"))))
+
+
+{-| Whether this computer is Windows, whose drives are folders of `/`. -}
+windows : Bool
+windows =
+    Platform.pathSeparator == "\\"
+
+
+{-| A system's path as a pane has it: on Windows `C:\Users\me` is
+`/C:/Users/me`. -}
+paneOf : Bytes -> Bytes
+paneOf system =
+    if windows then
+        let
+            slashed =
+                Bytes.fromString (String.replace "\\" "/" (Bytes.toStringLossy system))
+        in
+        if Bytes.slice 0 1 slashed == Bytes.fromString "/" then
+            slashed
+
+        else
+            Bytes.flatten [ Bytes.fromString "/", slashed ]
+
+    else
+        system
+
+
+{-| A pane's path as the system reads it: on Windows `/C:/Users/me` is
+`C:/Users/me`, and `/C:` is `C:/`, the drive's top. -}
+osPath : Bytes -> Path
+osPath pane =
+    if windows then
+        let
+            rest =
+                Bytes.slice 1 (Bytes.length pane) pane
+        in
+        if Bytes.length rest == 2 then
+            Path.fromBytes (Bytes.flatten [ rest, Bytes.fromString "/" ])
+
+        else
+            Path.fromBytes rest
+
+    else
+        Path.fromBytes pane
+
+
+{-| A path asked by a pane made whole: `~` the home, one not from `/`
+under the home, `.` and `..` taken out. -}
+real : Bytes -> Bytes -> Bytes
+real home asked =
+    let
+        text =
+            Bytes.toStringLossy asked
+
+        expanded =
+            if text == "~" || text == "." || text == "" then
+                Bytes.toStringLossy home
+
+            else if String.startsWith "~/" text then
+                Bytes.toStringLossy home ++ String.dropFirst 1 text
+
+            else if String.startsWith "/" text then
+                text
+
+            else
+                Bytes.toStringLossy home ++ "/" ++ text
+
+        names =
+            String.split "/" expanded
+                |> Array.foldl
+                    (\name acc ->
+                        if name == "" || name == "." then
+                            acc
+
+                        else if name == ".." then
+                            Array.dropLast 1 acc
+
+                        else
+                            Array.pushLast name acc
+                    )
+                    []
+    in
+    Bytes.fromString ("/" ++ String.join "/" names)
+
+
+under : Bytes -> Bytes -> Bytes
+under parent name =
+    if Bytes.get (Bytes.length parent - 1) parent == Bytes.get 0 (Bytes.fromString "/") then
+        Bytes.flatten [ parent, name ]
+
+    else
+        Bytes.flatten [ parent, Bytes.fromString "/", name ]
+
+
+seconds : Time.Posix -> Int64
+seconds t =
+    Time.posixToMillis t // Int64.fromInt 1000
+
+
+{-| A pane's request done. -}
+request : File.Permission -> Bytes -> Picker.Request -> Task x Answer
+request fs home r =
+    when r.ask is
+        List asked ->
+            let
+                path =
+                    real home asked
+            in
+            (if windows && path == Bytes.fromString "/" then
+                drives fs
+
+             else
+                listed fs path
+            )
+                |> Task.map (\entries -> Listed { id = r.id, path = path, entries = entries, more = False })
+                |> Task.onError (\e -> Task.succeed (Failed { id = r.id, why = Os.Error.toString e }))
+
+        MakeFolder asked ->
+            let
+                path =
+                    real home asked
+            in
+            Directory.create fs (osPath path)
+                |> Task.map (\_ -> Made { id = r.id, path = path })
+                |> Task.onError (\e -> Task.succeed (Failed { id = r.id, why = Os.Error.toString e }))
+
+
+{-| Windows' drives, as folders of `/`: each letter whose top can be
+looked at. -}
+drives : File.Permission -> Task Os.Error.Error (Array Entry)
+drives fs =
+    String.toArray "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        |> Array.map
+            (\letter ->
+                let
+                    name =
+                        String.fromChar letter ++ ":"
+                in
+                File.exists fs (Path.fromString (name ++ "/"))
+                    |> Task.map
+                        (\there ->
+                            if there then
+                                Just { name = Bytes.fromString name, kind = Folder, link = Nothing, size = Nothing, mtime = Nothing }
+
+                            else
+                                Nothing
+                        )
+                    |> Task.onError (\_ -> Task.succeed Nothing)
+            )
+        |> Task.sequence
+        |> Task.map (Array.mapAndKeepJust identity)
+
+
+{-| A folder's entries: what each is, a link by what it leads to and
+where, its size and time. An entry whose metadata can't be read is listed
+by name alone. -}
+listed : File.Permission -> Bytes -> Task Os.Error.Error (Array Entry)
+listed fs path =
+    Directory.list fs (osPath path)
+        |> Task.andThen
+            (\items ->
+                items
+                    |> Array.map
+                        (\item ->
+                            let
+                                name =
+                                    Path.filenameAsBytes item.path
+
+                                plain =
+                                    { name = name, kind = Other, link = Nothing, size = Nothing, mtime = Nothing }
+                            in
+                            when item.kind is
+                                File.Link ->
+                                    Task.map2 (\meta target -> { plain | kind = kindOf meta.kind, link = Just (paneOf (Path.toBytes target)), size = sizeOf meta, mtime = Just (seconds meta.modified) })
+                                        (File.metadata fs item.path)
+                                        (File.realPath fs item.path)
+                                        |> Task.onError (\_ -> Task.succeed { plain | link = Just Bytes.empty })
+
+                                _ ->
+                                    File.linkMetadata fs item.path
+                                        |> Task.map (\meta -> { plain | kind = kindOf meta.kind, size = sizeOf meta, mtime = Just (seconds meta.modified) })
+                                        |> Task.onError
+                                            (\_ ->
+                                                Task.succeed
+                                                    { plain
+                                                        | kind =
+                                                            when item.kind is
+                                                                File.Directory ->
+                                                                    Folder
+
+                                                                File.File ->
+                                                                    File
+
+                                                                _ ->
+                                                                    Other
+                                                    }
+                                            )
+                        )
+                    |> Task.sequence
+            )
+
+
+kindOf : File.Kind -> Kind
+kindOf k =
+    when k is
+        File.Directory ->
+            Folder
+
+        File.File ->
+            File
+
+        _ ->
+            Other
+
+
+sizeOf : File.Metadata -> Maybe Int64
+sizeOf meta =
+    if meta.kind == File.File then
+        Just meta.size
+
+    else
+        Nothing
+
+
+{-| Names in a pane's folder deleted, a folder with all it holds, a link
+without what it leads to; stopped at the first that fails, saying which. -}
+delete : File.Permission -> Bytes -> Array Bytes -> Task x (Result String {})
+delete fs folder names =
+    Array.foldl
+        (\name acc ->
+            acc
+                |> Task.andThen
+                    (\r ->
+                        when r is
+                            Ok _ ->
+                                Directory.removeAll fs (osPath (under folder name))
+                                    |> Task.map Ok
+                                    |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))
+
+                            Err _ ->
+                                -- stopped at the first that failed
+                                meant Reason.Refused (Task.succeed r)
+                    )
+        )
+        (Task.succeed (Ok {}))
+        names
+
+
+{-| A name in a pane's folder given another, which must not be taken:
+a rename never replaces a file. -}
+rename : File.Permission -> Bytes -> { from : Bytes, to : Bytes } -> Task x (Result String {})
+rename fs folder r =
+    let
+        to =
+            osPath (under folder r.to)
+    in
+    File.exists fs to
+        |> Task.onError (\_ -> Task.succeed False)
+        |> Task.andThen
+            (\there ->
+                if there then
+                    Task.succeed (Err (Bytes.toStringLossy r.to ++ " is there already"))
+
+                else
+                    File.move fs { from = osPath (under folder r.from), to = to }
+                        |> Task.map Ok
+                        |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))
+            )
+
+
+{-| What names in a pane's folder hold, for an upload: each file with its
+path under the folder (`a/b/c.txt`), its size and time; each folder by its
+path under it, before what it holds. Links are followed, no deeper than 32
+folders. -}
+walk : File.Permission -> Bytes -> Array Bytes -> Task Os.Error.Error (Result String { files : Array { path : Path, rel : Bytes, size : Int64, mtime : Maybe Int64 }, folders : Array Bytes })
+walk fs folder names =
+    Array.foldl
+        (\name acc -> acc |> Task.andThen (walkIn fs 0 (under folder name) name))
+        (Task.succeed (Ok { files = [], folders = [] }))
+        names
+
+
+walkIn : File.Permission -> Int -> Bytes -> Bytes -> Result String { files : Array { path : Path, rel : Bytes, size : Int64, mtime : Maybe Int64 }, folders : Array Bytes } -> Task Os.Error.Error (Result String { files : Array { path : Path, rel : Bytes, size : Int64, mtime : Maybe Int64 }, folders : Array Bytes })
+walkIn fs depth path rel acc =
+    when acc is
+        Err _ ->
+            -- stopped at the first that failed
+            meant Reason.Refused (Task.succeed acc)
+
+        Ok found ->
+            File.metadata fs (osPath path)
+                |> Task.andThen
+                    (\meta ->
+                        when meta.kind is
+                            File.Directory ->
+                                if depth >= 32 then
+                                    Task.succeed (Err (Bytes.toStringLossy path ++ ": folders too deep, by links that lead back up"))
+
+                                else
+                                    Directory.list fs (osPath path)
+                                        |> Task.andThen
+                                            (\items ->
+                                                Array.foldl
+                                                    (\item inner ->
+                                                        let
+                                                            name =
+                                                                Path.filenameAsBytes item.path
+                                                        in
+                                                        inner |> Task.andThen (walkIn fs (depth + 1) (under path name) (under rel name))
+                                                    )
+                                                    (Task.succeed (Ok { files = found.files, folders = Array.pushLast rel found.folders }))
+                                                    items
+                                            )
+
+                            File.File ->
+                                Task.succeed (Ok { files = Array.pushLast { path = osPath path, rel = rel, size = meta.size, mtime = Just (seconds meta.modified) } found.files, folders = found.folders })
+
+                            _ ->
+                                -- a device or a pipe is not copied
+                                Task.succeed acc
+                    )
+                |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))

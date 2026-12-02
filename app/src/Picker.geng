@@ -468,7 +468,9 @@ refreshed select p =
     in
     when select is
         Just name ->
-            { s | picker = { q | going = Maybe.map (\g -> { g | select = Just name }) q.going } }
+            -- the filter let go of, so that the name it is to highlight
+            -- (a rename's) is shown, though the filter would hide it
+            { s | picker = { q | filter = "", going = Maybe.map (\g -> { g | select = Just name }) q.going } }
 
         Nothing ->
             meant Reason.NotSet s
@@ -939,7 +941,14 @@ made m p =
         p1 =
             { p | waiting = Dict.remove m.id p.waiting, cache = Dict.remove (keyOf (parentOf m.path)) p.cache }
     in
-    goTo m.path Nothing { picker = p1, requests = [], outcome = Stay, clip = NoClip }
+    if isBrowsing p then
+        -- a pane stays in its folder, the new one highlighted, as a
+        -- file manager's does; the picker goes into it, the folder to send
+        -- to (FT55)
+        goTo (parentOf m.path) (Array.last (parts m.path)) { picker = p1, requests = [], outcome = Stay, clip = NoClip }
+
+    else
+        goTo m.path Nothing { picker = p1, requests = [], outcome = Stay, clip = NoClip }
 
 
 -- ROWS

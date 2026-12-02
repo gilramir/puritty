@@ -1,0 +1,510 @@
+module FileOps exposing (Done(..), Op(..), Ops, Walked, ask, broke, received, start)
+
+{-| The file view's work on the host besides listing (`docs/sftp.md`
+FT57): a rename, a delete of files and of folders with all they hold, and
+a walk of folders, which says every file and folder under them for a
+download. Over an SFTP channel of its own, beside the panes' listings
+(`PickerSftp`) and each transfer's (`Ssh.Transfer`).
+
+One operation at a time, in the order asked, and within one, one request
+at a time: a delete of a folder reads it (`OPENDIR`, `READDIR` to its end),
+removes what it holds, then the folder (`RMDIR`), deepest first. A delete
+looks at a link itself (`LSTAT`), so a link is removed and what it leads to
+is not; a walk follows links (`STAT`), as a download copies what a link
+leads to, no deeper than `deepest`.
+
+Pure, as `PickerSftp` is: told the channel's bytes, it answers bytes to
+send and what is done.
+-}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Int64
+import Reason
+import Ssh.Sftp as Sftp exposing (Request(..), Response(..))
+
+
+{-| What is asked: `id` is the caller's, in its `Done`. A walk's paths are
+each walked with the name it has where the walk is copied to (`as_`). -}
+type Op
+    = Rename { id : Int, from : Bytes, to : Bytes }
+    | Delete { id : Int, paths : Array Bytes }
+    | Walk { id : Int, roots : Array { path : Bytes, as_ : Bytes } }
+
+
+{-| What a walk found: each file with its host path, its path under the
+walk's root names (`a/b/c.txt`), its size and time; each folder by its path
+under them, a folder before what it holds. -}
+type alias Walked =
+    { files : Array { remote : Bytes, rel : Bytes, size : Int64, mtime : Maybe Int64 }
+    , folders : Array Bytes
+    }
+
+
+{-| An operation over: well, or why not, in the server's words with the
+path it was about; a walk with what it found. -}
+type Done
+    = Finished { id : Int, ended : Result String {} }
+    | WalkDone { id : Int, ended : Result String Walked }
+
+
+type Kind
+    = Renaming
+    | Deleting
+    | Walking
+
+
+{-| What is left of an operation, the next on top: a path to look at, a
+folder to remove once what it holds is gone, a rename. -}
+type Step
+    = Visit { path : Bytes, rel : Bytes, depth : Int }
+    | RemoveFolder Bytes
+    | Renamed { from : Bytes, to : Bytes }
+
+
+{-| The request an operation waits on. -}
+type Want
+    = Looked { path : Bytes, rel : Bytes, depth : Int }
+    | OpenedDir { path : Bytes, rel : Bytes, depth : Int }
+    | Reading { handle : Bytes, path : Bytes, rel : Bytes, depth : Int }
+    | Closed
+    | Removed Bytes
+    | FolderRemoved Bytes
+    | RenameDone Bytes
+
+
+type alias Work =
+    { id : Int
+    , kind : Kind
+    , stack : Array Step
+    , found : Walked
+    }
+
+
+type alias Ops =
+    { client : Sftp.Client
+    , ready : Bool
+    , queue : Array Op
+    , work : Maybe Work
+    , waiting : Maybe { id : Int, want : Want }
+    , broken : Maybe String
+    }
+
+
+type alias Acc =
+    { ops : Ops, send : Array Bytes, done : Array Done }
+
+
+type alias Out =
+    { ops : Ops, send : Bytes, done : Array Done }
+
+
+{-| How deep a walk follows folders, so a link to a folder above it ends. -}
+deepest : Int
+deepest =
+    32
+
+
+{-| Begun: its first bytes are SFTP's `INIT`, for the channel the caller
+opened. -}
+start : { ops : Ops, send : Bytes }
+start =
+    let
+        opened =
+            Sftp.start
+    in
+    { ops = { client = opened.client, ready = False, queue = [], work = Nothing, waiting = Nothing, broken = Nothing }
+    , send = opened.send
+    }
+
+
+out : Acc -> Out
+out acc =
+    { ops = acc.ops, send = Bytes.flatten acc.send, done = acc.done }
+
+
+{-| An operation asked: begun now when nothing else is under way. -}
+ask : Op -> Ops -> Out
+ask op o =
+    when o.broken is
+        Just why ->
+            out (failed (idOf op) (kindOf op) why { ops = o, send = [], done = [] })
+
+        Nothing ->
+            meant Reason.NotSet (out (next { ops = { o | queue = Array.pushLast op o.queue }, send = [], done = [] }))
+
+
+{-| The channel's bytes. -}
+received : Bytes -> Ops -> Out
+received bytes o0 =
+    let
+        got =
+            Sftp.received bytes o0.client
+    in
+    Array.foldl onEvent { ops = { o0 | client = got.client }, send = [], done = [] } got.events
+        |> out
+
+
+{-| The channel gone or refused: the operation under way and those
+queued fail, saying why, and every later one. -}
+broke : String -> Ops -> Out
+broke why o =
+    let
+        current =
+            when o.work is
+                Just w ->
+                    failed w.id w.kind why { ops = o, send = [], done = [] }
+
+                Nothing ->
+                    meant Reason.NotOpen { ops = o, send = [], done = [] }
+
+        queued =
+            Array.foldl (\op inner -> failed (idOf op) (kindOf op) why inner) current o.queue
+    in
+    out { queued | ops = { o | work = Nothing, waiting = Nothing, queue = [], broken = Just why } }
+
+
+idOf : Op -> Int
+idOf op =
+    when op is
+        Rename r ->
+            r.id
+
+        Delete d ->
+            d.id
+
+        Walk w ->
+            w.id
+
+
+kindOf : Op -> Kind
+kindOf op =
+    when op is
+        Rename _ ->
+            Renaming
+
+        Delete _ ->
+            Deleting
+
+        Walk _ ->
+            Walking
+
+
+failed : Int -> Kind -> String -> Acc -> Acc
+failed id kind why acc =
+    { acc
+        | done =
+            Array.pushLast
+                (when kind is
+                    Walking ->
+                        WalkDone { id = id, ended = Err why }
+
+                    _ ->
+                        Finished { id = id, ended = Err why }
+                )
+                acc.done
+    }
+
+
+onEvent : Sftp.Event -> Acc -> Acc
+onEvent e acc =
+    let
+        o =
+            acc.ops
+    in
+    when e is
+        Sftp.Ready _ ->
+            next { acc | ops = { o | ready = True } }
+
+        Sftp.Broken why ->
+            let
+                broken =
+                    "the host's SFTP answered what is not SFTP: " ++ why
+
+                current =
+                    when o.work is
+                        Just w ->
+                            failed w.id w.kind broken acc
+
+                        Nothing ->
+                            meant Reason.NotOpen acc
+
+                queued =
+                    Array.foldl (\op inner -> failed (idOf op) (kindOf op) broken inner) current o.queue
+            in
+            { queued | ops = { o | work = Nothing, waiting = Nothing, queue = [], broken = Just broken } }
+
+        Sftp.Answer a ->
+            when o.waiting is
+                Just w ->
+                    if w.id == a.id then
+                        answered w.want a.response { acc | ops = { o | waiting = Nothing } }
+
+                    else
+                        acc
+
+                Nothing ->
+                    meant Reason.NotKnown acc
+
+
+{-| The next request of the operation under way, or the next operation
+begun, or nothing while a request waits or the server has not said its
+version. -}
+next : Acc -> Acc
+next acc =
+    let
+        o =
+            acc.ops
+    in
+    if not o.ready || o.waiting /= Nothing then
+        acc
+
+    else
+        when o.work is
+            Just w ->
+                when Array.popLast w.stack is
+                    Just { last = step, initial = rest } ->
+                        stepOf step { acc | ops = { o | work = Just { w | stack = rest } } }
+
+                    Nothing ->
+                        -- nothing left: done, and the next begun
+                        meant Reason.NoMore
+                            (let
+                                ended =
+                                    when w.kind is
+                                        Walking ->
+                                            WalkDone { id = w.id, ended = Ok w.found }
+
+                                        _ ->
+                                            Finished { id = w.id, ended = Ok {} }
+                             in
+                             next { acc | ops = { o | work = Nothing }, done = Array.pushLast ended acc.done }
+                            )
+
+            Nothing ->
+                -- none under way: the next asked begun
+                meant Reason.NotOpen
+                    (when Array.popFirst o.queue is
+                        Just { first = op, rest } ->
+                            next { acc | ops = { o | queue = rest, work = Just (begun op) } }
+
+                        Nothing ->
+                            meant Reason.NoMore acc
+                    )
+
+
+begun : Op -> Work
+begun op =
+    let
+        work kind steps =
+            -- the stack's top is its last: the first asked is done first
+            { id = idOf op, kind = kind, stack = Array.reverse steps, found = { files = [], folders = [] } }
+    in
+    when op is
+        Rename r ->
+            work Renaming [ Renamed { from = r.from, to = r.to } ]
+
+        Delete d ->
+            work Deleting (Array.map (\p -> Visit { path = p, rel = p, depth = 0 }) d.paths)
+
+        Walk w ->
+            work Walking (Array.map (\r -> Visit { path = r.path, rel = r.as_, depth = 0 }) w.roots)
+
+
+request : Request -> Want -> Acc -> Acc
+request r want acc =
+    let
+        o =
+            acc.ops
+
+        q =
+            Sftp.request r o.client
+    in
+    { acc | ops = { o | client = q.client, waiting = Just { id = q.id, want = want } }, send = Array.pushLast q.send acc.send }
+
+
+stepOf : Step -> Acc -> Acc
+stepOf step acc =
+    when step is
+        Visit v ->
+            if isWalk acc then
+                request (Stat v.path) (Looked v) acc
+
+            else
+                request (LinkStat v.path) (Looked v) acc
+
+        RemoveFolder path ->
+            request (RemoveDir path) (FolderRemoved path) acc
+
+        Renamed r ->
+            request (Sftp.Rename { from = r.from, to = r.to }) (RenameDone r.from) acc
+
+
+isWalk : Acc -> Bool
+isWalk acc =
+    when acc.ops.work is
+        Just w ->
+            w.kind == Walking
+
+        Nothing ->
+            meant Reason.NotOpen False
+
+
+withWork : (Work -> Work) -> Acc -> Acc
+withWork f acc =
+    let
+        o =
+            acc.ops
+    in
+    { acc | ops = { o | work = Maybe.map f o.work } }
+
+
+{-| The operation under way stopped, saying why; the next begun. -}
+stopped : String -> Acc -> Acc
+stopped why acc =
+    let
+        o =
+            acc.ops
+    in
+    when o.work is
+        Just w ->
+            next (failed w.id w.kind why { acc | ops = { o | work = Nothing } })
+
+        Nothing ->
+            meant Reason.NotOpen acc
+
+
+isFolder : Sftp.Attrs -> Bool
+isFolder a =
+    Bitwise.and 0xF000 (Maybe.withDefault (meant Reason.FromOutside 0) a.permissions) == 0x4000
+
+
+under : Bytes -> Bytes -> Bytes
+under parent name =
+    if Bytes.isEmpty parent then
+        name
+
+    else if Bytes.get (Bytes.length parent - 1) parent == Bytes.get 0 (Bytes.fromString "/") then
+        Bytes.flatten [ parent, name ]
+
+    else
+        Bytes.flatten [ parent, Bytes.fromString "/", name ]
+
+
+said : Bytes -> String -> String
+said path message =
+    Bytes.toStringLossy path ++ ": " ++ message
+
+
+answered : Want -> Response -> Acc -> Acc
+answered want response acc =
+    when want is
+        Looked v ->
+            when response is
+                Attributes a ->
+                    if isFolder a then
+                        if isWalk acc && v.depth >= deepest then
+                            stopped (said v.path "folders too deep, by links that lead back up") acc
+
+                        else
+                            let
+                                kept =
+                                    if isWalk acc then
+                                        withWork (\w -> { w | found = { files = w.found.files, folders = Array.pushLast v.rel w.found.folders } }) acc
+
+                                    else
+                                        -- the folder removed after what it holds
+                                        withWork (\w -> { w | stack = Array.pushLast (RemoveFolder v.path) w.stack }) acc
+                            in
+                            request (OpenDir v.path) (OpenedDir v) kept
+
+                    else if isWalk acc then
+                        next
+                            (withWork
+                                (\w ->
+                                    { w
+                                        | found =
+                                            { files = Array.pushLast { remote = v.path, rel = v.rel, size = Maybe.withDefault (meant Reason.FromOutside (Int64.fromInt 0)) a.size, mtime = a.mtime } w.found.files
+                                            , folders = w.found.folders
+                                            }
+                                    }
+                                )
+                                acc
+                            )
+
+                    else
+                        request (Remove v.path) (Removed v.path) acc
+
+                Status s ->
+                    stopped (said v.path s.message) acc
+
+                _ ->
+                    stopped (said v.path "the host answered what was not asked") acc
+
+        OpenedDir v ->
+            when response is
+                Handle h ->
+                    request (ReadDir h) (Reading { handle = h, path = v.path, rel = v.rel, depth = v.depth }) acc
+
+                Status s ->
+                    stopped (said v.path s.message) acc
+
+                _ ->
+                    stopped (said v.path "the host answered what was not asked") acc
+
+        Reading r ->
+            when response is
+                Names entries ->
+                    let
+                        dots n =
+                            n == Bytes.fromString "." || n == Bytes.fromString ".."
+
+                        visits =
+                            Array.mapAndKeepJust
+                                (\e ->
+                                    if dots e.name then
+                                        Nothing
+
+                                    else
+                                        Just (Visit { path = under r.path e.name, rel = under r.rel e.name, depth = r.depth + 1 })
+                                )
+                                entries
+                    in
+                    withWork (\w -> { w | stack = w.stack ++ Array.reverse visits }) acc
+                        |> request (ReadDir r.handle) (Reading r)
+
+                Status s ->
+                    if s.code == Sftp.statusEof then
+                        request (Close r.handle) Closed acc
+
+                    else
+                        stopped (said r.path s.message) acc
+
+                _ ->
+                    stopped (said r.path "the host answered what was not asked") acc
+
+        Closed ->
+            next acc
+
+        Removed path ->
+            statusThen path response acc
+
+        FolderRemoved path ->
+            statusThen path response acc
+
+        RenameDone path ->
+            statusThen path response acc
+
+
+statusThen : Bytes -> Response -> Acc -> Acc
+statusThen path response acc =
+    when response is
+        Status s ->
+            if s.code == Sftp.statusOk then
+                next acc
+
+            else
+                stopped (said path s.message) acc
+
+        _ ->
+            stopped (said path "the host answered what was not asked") acc
