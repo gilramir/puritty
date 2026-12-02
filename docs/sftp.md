@@ -2995,7 +2995,8 @@ Korean is sometimes one he wants puritty in English on.
   (`Words.langFor`). It is a setting of its own, not `[font] language`,
   which is the forms Han characters are drawn in and keeps following the
   system. A picker or file view opened after a change speaks the new
-  language; the settings window takes it the next time it opens. A value
+  language, and the settings window redraws in it, its title too, the
+  moment it is chosen there or written in the file. A value
   other than the two is reported in the title, as any setting's is, and
   the system's language used.
 
@@ -3007,3 +3008,12 @@ left unset. `harness/fileview.py` takes a language and the setting
 (`harness/fileview.py ko_KR.UTF-8 en`); its pictures were looked at in
 English, in Korean, and on a Korean system with `language = "en"`, where
 every word of the view is English.
+
+Gilbert, the same day: the settings window should change language the
+moment one is chosen, "esp. for choosing the language". It now works its
+language out from the settings it holds each time it draws
+(`SettingsProgram.speaking`), and gives its title again when that
+language changes, so a second `puritty settings` still finds it.
+`harness/settings.py`'s `language-chosen` case starts the window in
+Korean, chooses English in it, and pins the file; its picture, taken
+after the choice and before anything else, is in English.

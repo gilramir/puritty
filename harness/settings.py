@@ -59,6 +59,9 @@ CASES = [
     # Enter opens a choice's list (SG13), Down picks the next, Enter takes it;
     # "paste" finds copy_to_clipboard first (WS27.2), then the paste button
     ("search-and-choice", None, ["ctrl+f", ("type", "paste"), DOWN, DOWN, ENTER, DOWN, ENTER]),
+    # puritty's language chosen in the window (FT56): it starts in Korean
+    # and its picture must be in English, the moment English is chosen
+    ("language-chosen", '[window]\nlanguage = "ko"\n', ["ctrl+f", ("type", "english"), DOWN, ENTER, "Up", ENTER]),
     # the color scheme's list left open, its picture in window.png; the file
     # is not written
     ("choice-list-open", None, [DOWN, DOWN, DOWN, ENTER, DOWN, DOWN]),
@@ -120,7 +123,8 @@ def run_case(env0, xdo, name, before, keys):
     window = subprocess.Popen([str(APP), "settings"], env=dict(env, PURITTY_SHOT=str(home / "window.ppm")),
                               stdout=subprocess.DEVNULL, stderr=log)
     try:
-        win = subprocess.run([xdo, "search", "--sync", "--name", "puritty settings"], env=env, capture_output=True,
+        # "puritty settings", or "puritty 설정" in Korean
+        win = subprocess.run([xdo, "search", "--sync", "--name", "^puritty "], env=env, capture_output=True,
                              text=True, timeout=10).stdout.split()[0]
         # with no window manager both windows open at the corner, and the
         # picture of a covered window is not defined
