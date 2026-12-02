@@ -63,8 +63,11 @@ Ctrl+Shift+F does nothing under `-CC` (`isSearchKey ... not (TmuxMode.isOn
 history here, so the bar can search the active pane as it does a tab.
 
 *Leaning:* the active pane first; then every pane of the session, as a list
-to choose from. **To measure:** how much of a pane's history puritty has
-after an attach, since a search can't find what was not captured.
+to choose from.
+
+**The active pane, done 2026-12-02 (TM160).** A pane's history here is
+1,000 rows, so that is as far as it finds. *Gilbert, 2026-12-02:* no deeper
+for now.
 
 ## TW4 · Keys shown after the prefix
 
@@ -87,6 +90,11 @@ the tree's preview has (TM35).
 | a pane | between windows, or the empty end | `break-pane -s -t` |
 | a window | between windows | `move-window`, or `swap-window` |
 
+- A click selects, a double click or Enter goes there and closes the map
+  (Gilbert, 2026-12-02), and a press that moves more than about 5 pixels
+  is a drag. He has two sessions at most: each is a row, none folded.
+- A mock-up he has dragged and likes:
+  claude.ai/artifact/BrR23Tg7ZKUPKY9hpa8xkn.
 - Where it would land is drawn before it is let go, and Esc puts it back.
 - By keys too, since Gilbert drives tmux by keyboard: the arrows choose, a
   key picks up, the arrows say where, Enter puts it down.

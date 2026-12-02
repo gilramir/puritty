@@ -5514,3 +5514,26 @@ alias: the Space, the tick and Esc, the box unticked the next time, a
 click and Enter, the file's other lines kept, and the next start not asked
 about. Its pictures before, ticked, asked again and started were looked
 at. Not run on Windows, nor in an ssh tab.
+
+## TM160 · Search in the active pane (2026-12-02)
+
+Ctrl+Shift+F did nothing under `-CC`. Its bar (`phase3-select.md` §23) now
+searches the active pane's terminal, whose rows puritty has: a match is
+selected in its pane and the pane's view scrolled to it, so Ctrl+Shift+C
+copies it, and the search is `Search`'s as on a tab (`TmuxMode.searchFind`,
+`searchTyped`, `searchShown`).
+
+- The pane is the active one at each key: another pane made active, the
+  match and what was missed go, and the next key searches there.
+- Not in copy mode, whose view and search are tmux's, nor with one of
+  tmux's screens or prompts up; the key goes on to tmux as before. The
+  bar closes at the next key when the pane comes to be in one.
+- **What is searched is what puritty keeps: 1,000 rows of a pane**
+  (`historyRows`, TM119), of tmux's `history-limit`, 2,000 by default. A
+  query found nowhere says in how many lines. *Gilbert, 2026-12-02:* for
+  now a search goes no deeper than what puritty keeps.
+
+**Tested.** `harness/tmuxsearch.py` (new), tmux 3.8, two panes: the newest
+match and the older, the copy, nothing typed reaching the program, the
+other pane's own match, the count, and no bar in copy mode; six pictures
+looked at. The app suite: a search's matches, on each tmux.

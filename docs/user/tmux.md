@@ -152,6 +152,11 @@ would take no more keys from puritty afterwards.
   triple-click a line; it covers the pane's scrollback and joins wrapped
   lines, and copies as everywhere else in puritty
   ([Copy and paste](copy-and-paste.md)).
+- **Search**: **Ctrl+Shift+F** searches the active pane, as in an ordinary
+  tab: Enter for the next match up, Shift+Enter down, Esc to close, and
+  Ctrl+Shift+C to copy the match. It looks through the last 1,000 lines of
+  the pane, which is what puritty keeps of it; for more, use tmux's copy
+  mode and its `/`.
 - **Pasting** (the middle button, Shift+Insert, Ctrl+Shift+V) hands the
   text to tmux, which pastes it into the active pane as its own client
   would: bracketed when the program asked for bracketed paste, line ends

@@ -280,8 +280,8 @@ SUITES = [
         # model against its pretend machines (FT55); 845: [window] language
         # over the system's (FT56); 847: a pane's F7 and a rename over a
         # filter (FT57); 848: a file tab's menu (FT58); 851: a host's file names
-        # (FT60)
-        851,
+        # (FT60); 857: a search in a pane, on each tmux (TM160)
+        857,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

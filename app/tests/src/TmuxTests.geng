@@ -1038,6 +1038,67 @@ onVersion version =
                         , overwritten = selecting (output "\\033[4;1Hchanged" (dragged {}))
                         }
           }
+        , { name = "a search finds the active pane's matches, older and newer, and shows one scrolled to and selected (TM160)"
+          , test =
+                \_ ->
+                    let
+                        begun =
+                            attached (start version)
+
+                        -- lines 0 to 99, two with a needle, far above the screen
+                        lines =
+                            Array.range 0 99
+                                |> Array.map
+                                    (\i ->
+                                        if i == 10 || i == 20 then
+                                            "Needle " ++ String.fromInt i
+
+                                        else
+                                            "line " ++ String.fromInt i
+                                    )
+                                |> String.join "\\015\\012"
+
+                        run =
+                            deliver (Bytes.fromString ("%output %0 \\033[2J\\033[H" ++ lines ++ "\u{000D}\n")) begun
+
+                        pane =
+                            TmuxMode.searching run.tmux
+
+                        bottom =
+                            TmuxMode.searchBottom run.tmux
+
+                        newest =
+                            (TmuxMode.searchTyped "needle" bottom Nothing run.tmux).match
+
+                        older =
+                            Maybe.andThen (\m -> TmuxMode.searchFind "needle" True (m.start.row - 1) run.tmux) newest
+
+                        none =
+                            Maybe.andThen (\m -> TmuxMode.searchFind "needle" True (m.start.row - 1) run.tmux) older
+
+                        apart =
+                            Maybe.map2 (\a b -> a.start.row - b.start.row) newest older
+
+                        shown =
+                            Maybe.map
+                                (\m ->
+                                    let
+                                        after =
+                                            TmuxMode.searchShown m run.tmux
+                                    in
+                                    { text = TmuxMode.selectedText after, moved = TmuxMode.searchBottom after < bottom }
+                                )
+                                older
+                    in
+                    Expect.equal
+                        { pane = Just 0, apart = Just 10, none = True, text = Just (Just "Needle"), moved = Just True }
+                        { pane = pane
+                        , apart = apart
+                        , none = none == Nothing
+                        , text = Maybe.map .text shown
+                        , moved = Maybe.map .moved shown
+                        }
+          }
         , { name = "a Kitty graphics image in a pane's output is shown on the canvas, cut to its pane (images IM18)"
           , test =
                 \_ ->

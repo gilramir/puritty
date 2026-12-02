@@ -1110,7 +1110,8 @@ and its columns count each character's cells (`Vt.Width`), so a match after
 Korean text is where it shows. A match is made the selection, which draws
 its highlight (§14) and is what a copy takes, and the view goes back far
 enough to show its row near the middle. A match across two rows is not
-found. On puritty's own terminal only, not in tmux's panes.
+found. On puritty's own terminal only, not in tmux's panes (which have it
+since `tmux.md` TM160).
 
 **The scrollbar** is a thumb at the right edge, shown while the view is
 scrolled back or the search bar is open: as tall as the screen is of the

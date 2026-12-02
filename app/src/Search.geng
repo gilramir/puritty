@@ -1,4 +1,4 @@
-module Search exposing (State, backFor, find, findTyped, matchesIn, start)
+module Search exposing (Missed, State, backFor, find, findTyped, matchesIn, start)
 
 {-| Scrollback search (`docs/phase3-select.md` §23): the query as typed,
 and the match shown, found row by row in the scrollback and the screen,
@@ -16,6 +16,9 @@ type alias State =
     , match : Maybe { start : Vt.Point, end : Vt.Point }
     , failed : Bool
     , missed : Maybe Missed
+    -- what is searched: a tmux pane's id, or -1 the tab's own terminal; a
+    -- match and a miss are in its rows, and go when it is another
+    , pane : Int
     }
 
 
@@ -31,7 +34,7 @@ type alias Missed =
 
 start : State
 start =
-    { query = "", match = Nothing, failed = False, missed = Nothing }
+    { query = "", match = Nothing, failed = False, missed = Nothing, pane = -1 }
 
 
 {-| `find` going older from `bottom`, for a query as it is typed. One that

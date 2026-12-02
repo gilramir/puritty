@@ -38,6 +38,12 @@ module TmuxMode exposing
     , read
     , resized
     , scrollKey
+    , searchBottom
+    , searchFind
+    , searchShown
+    , searchTyped
+    , searchedRows
+    , searching
     , selectedText
     , setBackground
     , setBar
@@ -6704,6 +6710,77 @@ withPane pane s f =
 
     else
         Nothing
+
+
+-- SEARCH (docs/tmux-wishes.md TW3, docs/tmux.md TM160)
+
+
+{-| The pane the search bar searches: the active one, or none while there
+is none, or it is in copy mode, whose view and search are tmux's. -}
+searching : State -> Maybe Int
+searching s =
+    if Array.member s.active s.ids && not (inCopy s.active s) then
+        Just s.active
+
+    else
+        Nothing
+
+
+{-| The rows of the active pane there are to search. -}
+searchedRows : State -> Int
+searchedRows s =
+    withPane s.active s (\t -> Vt.scrollbackRows t + t.rows) |> Maybe.withDefault (meant Reason.Gone 0)
+
+
+{-| The bottom row of the active pane's view, where a search begins. -}
+searchBottom : State -> Int
+searchBottom s =
+    withPane s.active s (\t -> Vt.rowsPushed t - backOf s.active s + t.rows - 1) |> Maybe.withDefault (meant Reason.Gone 0)
+
+
+{-| `Search.find` in the active pane. -}
+searchFind : String -> Bool -> Int -> State -> Maybe { start : Vt.Point, end : Vt.Point }
+searchFind query older from s =
+    withPane s.active s (Search.find query older from) |> Maybe.andThen identity
+
+
+{-| `Search.findTyped` in the active pane. -}
+searchTyped : String -> Int -> Maybe Search.Missed -> State -> { match : Maybe { start : Vt.Point, end : Vt.Point }, missed : Maybe Search.Missed }
+searchTyped query bottom missed s =
+    withPane s.active s (Search.findTyped query bottom missed) |> Maybe.withDefault (meant Reason.Gone { match = Nothing, missed = Nothing })
+
+
+{-| A match in the active pane shown: its view scrolled to it, and it
+selected, so it is highlighted and a copy takes it. -}
+searchShown : { start : Vt.Point, end : Vt.Point } -> (taken s : State) -> State
+searchShown match s =
+    let
+        pane =
+            s.active
+
+        shown =
+            withPane pane
+                s
+                (\t ->
+                    { text = Vt.selectionText match.start match.end t
+                    , alt = t.alt
+                    , back = Search.backFor match.start.row (backOf pane s) t
+                    }
+                )
+    in
+    when shown is
+        Just r ->
+            let
+                sel =
+                    { pane = pane, anchor = match.start, head = match.end, first = match.start, last = match.end, mode = 0, moved = True, made = True, text = r.text, alt = r.alt, hashes = Dict.empty }
+
+                hashes =
+                    Maybe.withDefault (meant Reason.Gone Dict.empty) (withPane pane s (selRowHashes sel))
+            in
+            { s | selection = Just { sel | hashes = hashes }, back = Dict.set pane r.back s.back }
+
+        Nothing ->
+            meant Reason.Gone s
 
 
 {-| How far back a pane's view is scrolled. -}

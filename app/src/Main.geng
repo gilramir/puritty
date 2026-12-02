@@ -4762,7 +4762,7 @@ handleOne ms rest ev m =
                                     -- on an ssh tab of puritty's own (FT55, FT57)
                                     filesKeyed m |> Task.andThen (handle ms rest)
 
-                                else if isSearchKey m.config k && not (TmuxMode.isOn m.session.tmux) then
+                                else if isSearchKey m.config k && canSearch m then
                                     handle ms rest { m | session = { m.session | search = Just Search.start }, urgent = True }
 
                                 else if isSettingsKey m.config k then
@@ -6152,14 +6152,65 @@ isSearchKey config k =
     k.action == 1 && bound config.keySearch k
 
 
+{-| Whether there is something to search: the tab's own terminal, or under
+tmux control mode the active pane (docs/tmux.md TM160), but with one of
+tmux's screens or prompts up. -}
+canSearch : Model -> Bool
+canSearch m =
+    not (TmuxMode.isOn m.session.tmux) || (TmuxMode.searching m.session.tmux /= Nothing && not (TmuxMode.isAsking m.session.tmux))
+
+
+{-| What is searched: a tmux pane's id, or -1 the tab's own terminal. -}
+searchedPane : Model -> Int
+searchedPane m =
+    if TmuxMode.isOn m.session.tmux then
+        Maybe.withDefault (meant Reason.Gone -1) (TmuxMode.searching m.session.tmux)
+
+    else
+        -1
+
+
+findIn : String -> Bool -> Int -> Model -> Maybe { start : Vt.Point, end : Vt.Point }
+findIn query older from m =
+    if TmuxMode.isOn m.session.tmux then
+        TmuxMode.searchFind query older from m.session.tmux
+
+    else
+        Search.find query older from m.session.term
+
+
+typedIn : String -> Int -> Maybe Search.Missed -> Model -> { match : Maybe { start : Vt.Point, end : Vt.Point }, missed : Maybe Search.Missed }
+typedIn query bottom missed m =
+    if TmuxMode.isOn m.session.tmux then
+        TmuxMode.searchTyped query bottom missed m.session.tmux
+
+    else
+        Search.findTyped query bottom missed m.session.term
+
+
 {-| A key while the search bar is open: Esc closes it; Enter finds the
 next match older, Shift+Enter newer; Backspace and typed text change the
 query, which is looked for again from the bottom of the view up. -}
 searchKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Search.State -> (taken m : Model) -> Model
-searchKey k s m =
+searchKey k s0 m =
     let
+        pane =
+            searchedPane m
+
+        -- what was found in one pane is nothing in another
+        s =
+            if pane == s0.pane then
+                s0
+
+            else
+                { s0 | match = Nothing, missed = Nothing, failed = False, pane = pane }
+
         viewBottom =
-            Vt.rowsPushed m.session.term - viewBack m + m.session.term.rows - 1
+            if TmuxMode.isOn m.session.tmux then
+                TmuxMode.searchBottom m.session.tmux
+
+            else
+                Vt.rowsPushed m.session.term - viewBack m + m.session.term.rows - 1
 
         typed =
             Bytes.toStringLossy k.text
@@ -6167,7 +6218,8 @@ searchKey k s m =
         ctrl =
             Bitwise.and k.mods 2 /= 0
     in
-    if k.sym == 0xFF1B then
+    if k.sym == 0xFF1B || not (canSearch m) then
+        -- closed, also when the pane is gone or in copy mode by now
         { m | session = { m.session | search = Nothing }, urgent = True }
 
     else if k.sym == 0xFF0D || k.sym == 0xFF8D then
@@ -6187,7 +6239,7 @@ searchKey k s m =
                     Nothing ->
                         meant Reason.NotYet viewBottom
         in
-        found s (Search.find s.query older from m.session.term) m
+        found s (findIn s.query older from m) m
 
     else if k.sym == 0xFF08 then
         let
@@ -6196,7 +6248,7 @@ searchKey k s m =
         in
         let
             r =
-                Search.findTyped query viewBottom s.missed m.session.term
+                typedIn query viewBottom s.missed m
         in
         found { s | query = query, missed = r.missed } r.match m
 
@@ -6208,7 +6260,7 @@ searchKey k s m =
             -- a query that begins with one found nowhere is not searched
             -- for again (review MAN1)
             r =
-                Search.findTyped query viewBottom s.missed m.session.term
+                typedIn query viewBottom s.missed m
         in
         found { s | query = query, missed = r.missed } r.match m
 
@@ -6222,14 +6274,18 @@ found : Search.State -> Maybe { start : Vt.Point, end : Vt.Point } -> (taken m :
 found s match m =
     when match is
         Just mt ->
-            let
-                sel =
-                    Selecting.matched mt m.session.term
+            if TmuxMode.isOn m.session.tmux then
+                { m | session = { m.session | search = Just { s | match = Just mt, failed = False }, tmux = TmuxMode.searchShown mt m.session.tmux }, urgent = True }
 
-                back =
-                    Search.backFor mt.start.row m.session.back m.session.term
-            in
-            { m | session = { m.session | search = Just { s | match = Just mt, failed = False }, selection = Just sel, back = back }, urgent = True }
+            else
+                let
+                    sel =
+                        Selecting.matched mt m.session.term
+
+                    back =
+                        Search.backFor mt.start.row m.session.back m.session.term
+                in
+                { m | session = { m.session | search = Just { s | match = Just mt, failed = False }, selection = Just sel, back = back }, urgent = True }
 
         Nothing ->
             meant Reason.NoMore { m | session = { m.session | search = Just { s | failed = s.query /= "" } }, urgent = True }
@@ -6697,8 +6753,15 @@ draw ms m =
             else
                 Bytes.empty
 
+        searchedRows =
+            if tmuxOn then
+                TmuxMode.searchedRows m.session.tmux
+
+            else
+                0
+
         searchDrawn =
-            if ownUp || tmuxOn then
+            if ownUp then
                 Nothing
 
             else
@@ -6708,7 +6771,11 @@ draw ms m =
                             { query = s.query
                             , placeholder = Words.say (speaking m) (Words.message "window.searchPlaceholder")
                             , note =
-                                if s.failed then
+                                if s.failed && tmuxOn then
+                                    -- a pane's history here is not all of tmux's
+                                    "Not in the last " ++ String.fromInt searchedRows ++ " lines"
+
+                                else if s.failed then
                                     "No match"
 
                                 else
