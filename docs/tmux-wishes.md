@@ -101,8 +101,39 @@ the tree's preview has (TM35).
 - A window's last pane dragged away closes that window, which is said.
 - Nothing is changed but by tmux's answer to its command.
 
-**To measure:** what each tmux from 2.7 takes of these; floating, modal and
-zoomed panes; panes of another session; a window linked in two.
+**Measured, 2026-12-02**: each move by `-d`, run on all 25 releases from
+2.7 to 3.8 (the builds of `app/tests/tmux-versions`), and the panes read
+back.
+
+| move | releases |
+|---|---|
+| `join-pane -h`/`-v`, `-b` too, from another window or session | all |
+| `join-pane` within one window | 3.2 on; before, "can't join a pane to its own window" |
+| the last pane of a window, or of a session, joined elsewhere: the window, or the session, closes | all |
+| `swap-pane` across windows and sessions | all |
+| `break-pane -t` a free index, or another session | all but 3.7 |
+| `break-pane -a`, `-b` | 3.2 on |
+| `break-pane` with no `-n` | **ends the server on 3.7** (tmux #5295, fixed in 3.7a); with `-n` it does not |
+| `move-window -t` a free index; `swap-window` | all |
+| `move-window -a` | **ends the server on 2.7 and 2.8** within one session; moves nothing on 2.9 to 3.1c; 3.2 on |
+| `move-window -b` | 3.2 on |
+| a join undone: `break-pane` back, then `select-layout` with the layout from before | all but 3.7, whose `break-pane` here had no `-n` |
+| a join onto a zoomed window | all; it is unzoomed |
+
+So:
+
+- **A command that ends a server is never sent.** `break-pane` has `-n` on
+  3.7, and `move-window -a` and `-b` are for 3.2 on.
+- Before 3.2 a window is put in its place by `swap-window`s along the row,
+  a broken-out pane likewise after `break-pane -t` a free index, and panes
+  of one window can be swapped and not joined: no edge lights up there.
+- **Undo** is the command back and then the layouts from before, of each
+  window touched. A window or a session that a move closed is made again
+  by `break-pane` or is gone: no Undo is offered for a session.
+
+**To measure still:** floating and modal panes; a window linked in two
+sessions; whether `-n` on 3.7 stops the window's automatic rename; whether
+each move's notifications tell puritty enough to draw it.
 
 *Gilbert, 2026-12-02:* a key and a button in the tab bar; and all the
 sessions.
