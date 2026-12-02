@@ -1,4 +1,4 @@
-module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedPrimary, sshConfig, start, stateDirectory, stateFolder)
+module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedPrimary, sshConfig, start, stateDirectory, stateFolder)
 
 {-| What puritty does differently on Linux and on Windows, other than its
 window (`docs/windows.md` WS10, V55): this module is `app/linux`'s, and
@@ -16,6 +16,13 @@ make (Windows asks its drive's type, the code review's VI11). -}
 localDrive : String -> Task x Bool
 localDrive _ =
     Task.succeed True
+
+
+{-| Where this computer's name is, which the file view says over its own
+side (`docs/sftp.md` FT56): on Linux, in a file the system keeps. -}
+machineName : Dict String String -> { name : Maybe String, file : Maybe String }
+machineName _ =
+    { name = Nothing, file = Just "/proc/sys/kernel/hostname" }
 
 
 {-| The directory of the settings file: `$XDG_CONFIG_HOME/puritty`, or

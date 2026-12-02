@@ -114,13 +114,17 @@ run r =
         given =
             { file = SettingsSource.settingsFile r.vars r.config, fs = r.fs, title = Nothing, program = [], tryPicker = False, tryFiles = False }
     in
-    -- the window's language, the system's (docs/settings-gui.md SG4)
-    Platform.locale r.vars
+    -- the window's language: the settings' `[window] language`, else the
+    -- system's (docs/settings-gui.md SG4)
+    Task.map2 (\locale read -> { locale = locale, read = read }) (Platform.locale r.vars) (SettingsSource.readSettings given)
         |> Task.andThen
-            (\locale ->
+            (\got ->
                 let
+                    lang =
+                        Words.langFor (speaksOf got.read) got.locale.language
+
                     said =
-                        Words.words (Words.langOf locale.language)
+                        Words.words lang
                 in
                 -- one settings window: a second raises the first and ends
                 -- (ST8); each host list is a session to be, so there may be
@@ -137,70 +141,74 @@ run r =
                                 Task.succeed Closed
 
                             else
-                                openWindow r given locale
+                                openWindow r given got.locale got.read lang
                         )
             )
 
 
-openWindow : Asked -> Given -> Platform.Locale -> Task String Outcome
-openWindow r given locale =
+openWindow : Asked -> Given -> Platform.Locale -> Read -> Words.Lang -> Task String Outcome
+openWindow r given locale read lang =
     let
-        lang =
-            Words.langOf locale.language
-
         said =
             Words.words lang
     in
-    SettingsSource.readSettings given
+    Window.open
+        { cols = size.cols
+        , rows = size.rows
+        , font = Platform.font
+        , points = Config.defaults.points
+        , lang = locale.language
+        , glyphCap = Config.defaults.glyphCacheMb * 1024 * 1024
+        , padding = { x = 0, y = 0 }
+        , title =
+            if r.launcher then
+                said.hostsTitle
+
+            else
+                said.title
+        }
         |> Task.andThen
-            (\read ->
-                Window.open
-                    { cols = size.cols
-                    , rows = size.rows
-                    , font = Platform.font
-                    , points = Config.defaults.points
-                    , lang = locale.language
-                    , glyphCap = Config.defaults.glyphCacheMb * 1024 * 1024
-                    , padding = { x = 0, y = 0 }
-                    , title =
-                        if r.launcher then
-                            said.hostsTitle
+            (\opened ->
+                when opened is
+                    Err why ->
+                        meant Reason.Refused Task.fail ("cannot open the window: " ++ why)
 
-                        else
-                            said.title
-                    }
-                    |> Task.andThen
-                        (\opened ->
-                            when opened is
-                                Err why ->
-                                    meant Reason.Refused Task.fail ("cannot open the window: " ++ why)
-
-                                Ok cell ->
-                                    Task.map3 (\events fonts elsewhere -> { events = events, fonts = fonts, aliases = elsewhere.aliases, putty = elsewhere.putty })
-                                        (SettingsSource.watchSettings given)
-                                        Window.fonts
-                                        -- the hosts of ~/.ssh/config and PuTTY's sessions (SG21)
-                                        (Task.map2 (\aliases putty -> { aliases = aliases, putty = putty })
-                                            (sshAliases r)
-                                            (PuttyStore.sessions r.fs r.vars |> Task.map Putty.hosts)
-                                        )
-                                        |> Task.andThen (\w -> recentsOf r |> Task.map (\recents -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = recents }))
-                                        -- the page it was last on while puritty runs (SG16)
-                                        |> Task.andThen (\w -> lastPage r |> Task.map (\at -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = at }))
-                                        -- the family the terminal shows for the file's font,
-                                        -- when it is not the system's (ST35)
-                                        |> Task.andThen (\w -> Window.fontUsed (fontOf read) |> Task.map (\used -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = w.page, used = used }))
-                                        -- an arrow over a window of choices, not the
-                                        -- terminal's I-beam (Gilbert, 2026-11-10)
-                                        |> Task.andThen (\w -> Window.setPointer Window.ArrowPointer |> Task.map (\_ -> w))
-                                        |> Task.andThen (\w -> Text.interfaceFont Platform.interfaceFont |> Task.map (\_ -> w))
-                                        |> Task.andThen (\w -> loop (first r given read cell w (Dict.get "PURITTY_SHOT" r.vars) lang))
-                                        -- and the I-beam back for a session that takes this
-                                        -- window, whose loop begins with one
-                                        |> Task.andThen (\s -> Window.setPointer Window.TextPointer |> Task.map (\_ -> s))
-                                        |> Task.map .outcome
-                        )
+                    Ok cell ->
+                        Task.map3 (\events fonts elsewhere -> { events = events, fonts = fonts, aliases = elsewhere.aliases, putty = elsewhere.putty })
+                            (SettingsSource.watchSettings given)
+                            Window.fonts
+                            -- the hosts of ~/.ssh/config and PuTTY's sessions (SG21)
+                            (Task.map2 (\aliases putty -> { aliases = aliases, putty = putty })
+                                (sshAliases r)
+                                (PuttyStore.sessions r.fs r.vars |> Task.map Putty.hosts)
+                            )
+                            |> Task.andThen (\w -> recentsOf r |> Task.map (\recents -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = recents }))
+                            -- the page it was last on while puritty runs (SG16)
+                            |> Task.andThen (\w -> lastPage r |> Task.map (\at -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = at }))
+                            -- the family the terminal shows for the file's font,
+                            -- when it is not the system's (ST35)
+                            |> Task.andThen (\w -> Window.fontUsed (fontOf read) |> Task.map (\used -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = w.page, used = used }))
+                            -- an arrow over a window of choices, not the
+                            -- terminal's I-beam (Gilbert, 2026-11-10)
+                            |> Task.andThen (\w -> Window.setPointer Window.ArrowPointer |> Task.map (\_ -> w))
+                            |> Task.andThen (\w -> Text.interfaceFont Platform.interfaceFont |> Task.map (\_ -> w))
+                            |> Task.andThen (\w -> loop (first r given read cell w (Dict.get "PURITTY_SHOT" r.vars) lang))
+                            -- and the I-beam back for a session that takes this
+                            -- window, whose loop begins with one
+                            |> Task.andThen (\s -> Window.setPointer Window.TextPointer |> Task.map (\_ -> s))
+                            |> Task.map .outcome
             )
+
+
+{-| The language the file names for puritty's own words, if any. -}
+speaksOf : Read -> Maybe String
+speaksOf read =
+    when read is
+        Gave g ->
+            g.config.speaks
+
+        Unread _ ->
+            Nothing
 
 
 {-| The font the file names, or the default's where it was not read. -}

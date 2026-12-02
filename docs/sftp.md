@@ -2972,3 +2972,38 @@ own beside its ssh tab, `[keys] files`, the panes over SFTP and this
 computer's files (`Ssh.Transfer` and `Sending`, the local side through
 `Os`, Windows' drive letters), completion in the copy box, what a deleted
 folder holds, and files dropped from the system on a pane.
+
+## FT56 · Each side says whose it is; a language of puritty's own (2026-12-02)
+
+Gilbert, trying the model on beelink1 (2026-12-02): the two panes should
+say which host is which, "enough for the user to be certain"; and puritty
+needs a setting for its own language, since a computer set to prefer
+Korean is sometimes one he wants puritty in English on.
+
+- **A head over each pane**: `This computer` and the computer's name at
+  the left, `Host` and `user@host` at the right, each with a mark of its
+  own color (green for this computer, amber for the host) so the two
+  never read alike at a glance, and the head of the side with the keys
+  lit, its frame in that color. The name is the system's:
+  `/proc/sys/kernel/hostname` on Linux, `COMPUTERNAME` on Windows
+  (`Platform.machineName` says where, `Main` reads it once as the window
+  opens; the node test build has no `Os` to read with); empty when it
+  cannot be read, and the head then says `This computer` alone.
+- **`[window] language`**, `"en"` or `"ko"`, on the settings window's
+  Text & language page as Language: the language of the settings window,
+  the host list, the folder picker and the file view, over the system's
+  (`Words.langFor`). It is a setting of its own, not `[font] language`,
+  which is the forms Han characters are drawn in and keeps following the
+  system. A picker or file view opened after a change speaks the new
+  language; the settings window takes it the next time it opens. A value
+  other than the two is reported in the title, as any setting's is, and
+  the system's language used.
+
+**Tested.** The app suite's Schema case "`[window] language` chooses
+puritty's own words over the system's" (845 in all, from 844): `en` gives
+English on a Korean system and `ko` Korean on an English one, unset gives
+the system's, `[font] language` stays unset, and `fr` is reported and
+left unset. `harness/fileview.py` takes a language and the setting
+(`harness/fileview.py ko_KR.UTF-8 en`); its pictures were looked at in
+English, in Korean, and on a Korean system with `language = "en"`, where
+every word of the view is English.

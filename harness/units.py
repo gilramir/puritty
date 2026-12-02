@@ -277,8 +277,9 @@ SUITES = [
         # forged guard leaving tmux, on each version; 835: Korean particles
         # chosen for their word (SG33); 836: the picker's times in a zone
         # with summer time (sftp.md FT54); 844: the file tab's working
-        # model against its pretend machines (FT55)
-        844,
+        # model against its pretend machines (FT55); 845: [window] language
+        # over the system's (FT56)
+        845,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

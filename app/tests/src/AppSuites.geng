@@ -698,6 +698,31 @@ schema =
                         , kept = (decoded "[font]\nlanguage = \"zh-hk\"\n").language
                         }
           }
+        , { name = "[window] language chooses puritty's own words over the system's, Han characters keep the system's, and a language it has no words for is reported (FT56)"
+          , test =
+                \_ ->
+                    let
+                        english =
+                            decoded "[window]\nlanguage = \"en\"\n"
+
+                        korean =
+                            decoded "[window]\nlanguage = \"ko\"\n"
+                    in
+                    Expect.equal
+                        { english = Words.English, korean = Words.Korean, system = Words.Korean, han = Nothing, french = True }
+                        { english = Words.langFor english.speaks "ko"
+                        , korean = Words.langFor korean.speaks "en"
+                        , system = Words.langFor (decoded "").speaks "ko"
+                        , han = english.language
+                        , french =
+                            when Schema.decode "[window]\nlanguage = \"fr\"\n" is
+                                Ok d ->
+                                    d.reports /= [] && d.config.speaks == Nothing
+
+                                Err _ ->
+                                    True
+                        }
+          }
         , { name = "a color scheme sets the foreground, the background and the 16 (ST29)"
           , test =
                 \_ ->

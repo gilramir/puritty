@@ -1,4 +1,4 @@
-module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedPrimary, sshConfig, start, stateDirectory, stateFolder, variable)
+module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedPrimary, sshConfig, start, stateDirectory, stateFolder, variable)
 
 {-| What puritty does differently on Windows and on Linux, other than its
 window (`docs/windows.md` WS10, V55): this module is `app/windows`'s, and
@@ -12,6 +12,13 @@ import Dict exposing (Dict)
 import Drives
 import Locale
 import Task exposing (Task)
+
+
+{-| Where this computer's name is, which the file view says over its own
+side (`docs/sftp.md` FT56): on Windows, `COMPUTERNAME`. -}
+machineName : Dict String String -> { name : Maybe String, file : Maybe String }
+machineName vars =
+    { name = variable "COMPUTERNAME" vars, file = Nothing }
 
 
 variable : String -> Dict String String -> Maybe String

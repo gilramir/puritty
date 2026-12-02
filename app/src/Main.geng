@@ -210,6 +210,8 @@ type alias Model =
     , recents : Array Recent
     -- the computer's time zone, for the folder picker's times
     , zone : Time.Zone
+    -- this computer's name, which the file view says over its side
+    , machine : String
     -- whether the last frame had a question's box over it, so that the
     -- frame it comes or goes in draws every cell (docs/ssh-client.md SC23)
     , overlaid : Bool
@@ -482,8 +484,40 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
                             )
                                 -- the folder picker's times in the computer's zone
                                 |> Task.andThen (\folders -> Time.here |> Task.map (\zone -> { folders = folders, zone = zone }))
-                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
+                                -- and this computer's name, for the file view
+                                |> Task.andThen (\got -> machineName settings.given.fs |> Task.map (\machine -> { folders = got.folders, zone = got.zone, machine = machine }))
+                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone, machine = got.machine } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
                         )
+            )
+
+
+{-| This computer's name, from where the platform keeps it
+(`Platform.machineName`); empty when it is not there. -}
+machineName : File.Permission -> Task x String
+machineName fs =
+    Os.Env.getEnvironmentVariables
+        |> Task.andThen
+            (\vars ->
+                let
+                    at =
+                        Platform.machineName vars
+                in
+                when at.name is
+                    Just name ->
+                        Task.succeed name
+
+                    Nothing ->
+                        -- Linux names a file instead
+                        meant Reason.NotSet
+                            (when at.file is
+                                Just file ->
+                                    File.readFile fs (Path.fromString file)
+                                        |> Task.map (\b -> String.trim (Bytes.toStringLossy b))
+                                        |> Task.onError (\_ -> Task.succeed "")
+
+                                Nothing ->
+                                    meant Reason.NotSet Task.succeed ""
+                            )
             )
 
 
@@ -527,7 +561,7 @@ hex8 n =
         |> String.join ""
 
 
-runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
+runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone, machine : String } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
 runWith started imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir =
     -- puritty's own text (its questions, the search bar, the tab
     -- bar) in the interface font, as the settings window's is, apart
@@ -612,7 +646,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                         Dropping.init
                             { picking =
                                 if settings.given.tryPicker then
-                                    Just (demoOpen (Words.langOf settings.locale.language) PickerDemo.files PickerDemo.places)
+                                    Just (demoOpen (Words.langFor config.speaks settings.locale.language) PickerDemo.files PickerDemo.places)
 
                                 else
                                     Nothing
@@ -621,7 +655,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                             }
                      , files =
                         if settings.given.tryFiles then
-                            Just (filesOpen (Words.langOf settings.locale.language))
+                            Just (filesOpen started.machine (Words.langFor config.speaks settings.locale.language))
 
                         else
                             Nothing
@@ -674,6 +708,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , clockStart = began - Int64.fromInt startAt
                      , recents = started.recents
                      , zone = started.zone
+                     , machine = started.machine
                      }
                         |> noteJumpList started.jumped
                     )
@@ -3644,7 +3679,7 @@ chooserOpened files at m =
         opened =
             Picker.open
                 { host = hostLabel m
-                , lang = Words.langOf m.settings.locale.language
+                , lang = speaking m
                 , files = files
                 , at =
                     if Bytes.isEmpty at then
@@ -6591,7 +6626,7 @@ draw ms m =
                     (\s ->
                         Dialog.searchBar overlay
                             { query = s.query
-                            , placeholder = Words.say (Words.langOf m.settings.locale.language) (Words.message "window.searchPlaceholder")
+                            , placeholder = Words.say (speaking m) (Words.message "window.searchPlaceholder")
                             , note =
                                 if s.failed then
                                     "No match"
@@ -8648,7 +8683,7 @@ pickerDropped bytes m =
                     m
 
                  else
-                    { m | drops = Dropping.withPicking (Just (demoOpen (Words.langOf m.settings.locale.language) dropped m.drops.places)) m.drops, urgent = True }
+                    { m | drops = Dropping.withPicking (Just (demoOpen (speaking m) dropped m.drops.places)) m.drops, urgent = True }
                 )
 
 
@@ -8666,12 +8701,20 @@ filesWith =
     { local = demoWith, remote = demoWith }
 
 
-filesOpen : Words.Lang -> Filing
-filesOpen lang =
+{-| The language puritty's own words are in: the settings' `[window]
+language`, else the system's. -}
+speaking : Model -> Words.Lang
+speaking m =
+    Words.langFor m.config.speaks m.settings.locale.language
+
+
+filesOpen : String -> Words.Lang -> Filing
+filesOpen machine lang =
     let
         s =
             FileView.open
                 { host = FileViewDemo.host
+                , machine = machine
                 , lang = lang
                 , localAt = FileViewDemo.localAt
                 , remoteAt = FileViewDemo.remoteAt

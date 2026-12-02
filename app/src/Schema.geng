@@ -263,6 +263,27 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "window", "language" ]
+      , kind = OneOf [ "en", "ko" ]
+      , optional = True
+      , label = "Language"
+      , description = "The language of puritty's settings window, host list, folder picker and file view: English or Korean. Your system's language when unset. The settings window changes to it the next time it opens. It does not change how Han characters are drawn; that is Han characters, below."
+      , words = [ "english", "korean", "interface", "translation", "locale", "speak" ]
+      , page = TextAndLanguage
+      , applies = AtOnce
+      , get = \c -> Maybe.withDefault (meant Reason.NotSet Unset) (Maybe.map Text c.speaks)
+      , set =
+            \v c ->
+                when v is
+                    Text t ->
+                        { c | speaks = Just t }
+
+                    Unset ->
+                        { c | speaks = Nothing }
+
+                    _ ->
+                        c
+      }
     , { key = [ "font", "family" ]
       , kind = FontFamily
       , optional = False
@@ -1338,7 +1359,18 @@ tableKey s =
 where it has none. The file holds the value (`zh-tw`). -}
 choiceLabel : Setting -> String -> String
 choiceLabel s value =
-    if s.key == [ "font", "language" ] then
+    if s.key == [ "window", "language" ] then
+        when value is
+            "en" ->
+                "English"
+
+            "ko" ->
+                "한국어 (Korean)"
+
+            _ ->
+                value
+
+    else if s.key == [ "font", "language" ] then
         when value is
             "ko" ->
                 "Korean"
@@ -2428,6 +2460,8 @@ example =
                                   # left and right edges
     padding_vertical = 4          # and its top and bottom edges
     title = "puritty"
+    language = "en"               # puritty's own words: "en" or "ko"; the
+                                  # system's language when left out
 
     [font]
     family = "DejaVu Sans Mono"   # as the system names it; on Windows

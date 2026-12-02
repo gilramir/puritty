@@ -108,6 +108,8 @@ type alias View =
     , remote : Picker
     , active : Side
     , host : String
+    -- this computer's name, said over the left pane (FT56)
+    , machine : String
     , lang : Words.Lang
     , asking : Maybe Question
     , conflict : Maybe { id : Int, names : Array Bytes, total : Int }
@@ -197,7 +199,7 @@ sayWith v k pairs =
 
 
 {-| The tab's two panes, each at its folder. -}
-open : { host : String, lang : Words.Lang, localAt : Bytes, remoteAt : Bytes, localPlaces : Picker.Places, remotePlaces : Picker.Places } -> Step
+open : { host : String, machine : String, lang : Words.Lang, localAt : Bytes, remoteAt : Bytes, localPlaces : Picker.Places, remotePlaces : Picker.Places } -> Step
 open o =
     let
         l =
@@ -211,6 +213,7 @@ open o =
         , remote = r.picker
         , active = Remote
         , host = o.host
+        , machine = o.machine
         , lang = o.lang
         , asking = Nothing
         , conflict = Nothing
@@ -828,6 +831,8 @@ type alias Layout =
     , w : Int
     , h : Int
     , pad : Int
+    , headY : Int
+    , headH : Int
     , localArea : Picker.Area
     , remoteArea : Picker.Area
     , stripY : Int
@@ -870,8 +875,12 @@ layout size =
         stripY =
             footY - px 8 - stripH
 
+        -- each pane's head, which says whose folders it shows
+        headH =
+            px 30
+
         paneY =
-            pad
+            pad + headH + px 4
 
         paneH =
             max (px 120) (stripY - px 8 - paneY)
@@ -885,6 +894,8 @@ layout size =
     , w = w
     , h = h
     , pad = pad
+    , headY = pad
+    , headH = headH
     , localArea = { x = pad, y = paneY, w = paneW, h = paneH }
     , remoteArea = { x = pad + paneW + gap, y = paneY, w = paneW, h = paneH }
     , stripY = stripY
@@ -1410,7 +1421,69 @@ draw size withs timeText preedit v0 =
         remoteDrawn =
             paneDrawn Remote
 
-        -- the pane heads: whose folders they are
+        -- the pane heads: whose folders they are, the side with the keys
+        -- lit, each with its own mark so the two never read alike (FT56)
+        head side =
+            let
+                a =
+                    areaOf l side
+
+                lit =
+                    v.active == side && v.asking == Nothing
+
+                kind =
+                    when side is
+                        Local ->
+                            say v "files.localHead"
+
+                        Remote ->
+                            say v "files.remoteHead"
+
+                name =
+                    when side is
+                        Local ->
+                            v.machine
+
+                        Remote ->
+                            v.host
+
+                kindW =
+                    Text.width body kind
+
+                x0 =
+                    a.x + px 16
+            in
+            Bytes.flatten
+                [ framed
+                    { x = a.x
+                    , y = l.headY
+                    , w = a.w
+                    , h = l.headH
+                    , r = px 5
+                    , color =
+                        if lit then
+                            look.pageOn
+
+                        else
+                            look.bg
+                    , border =
+                        if lit then
+                            sideMark side
+
+                        else
+                            look.line
+                    }
+                , box { x = a.x + px 5, y = l.headY + px 6, w = px 4, h = l.headH - px 12, r = px 2, color = sideMark side }
+                , text { x = x0, y = mid l.headY l.headH, size = body, color = look.dim, text = kind }
+                , text
+                    { x = x0 + kindW + px 8
+                    , y = mid l.headY l.headH
+                    , size = body
+                    , color = look.strong
+                    , text = Picker.middle body (a.w - (x0 - a.x) - kindW - px 16) name
+                    }
+                ]
+
         hover =
             hitAt (hitsOf l v) v.mouse
 
@@ -1561,6 +1634,8 @@ draw size withs timeText preedit v0 =
     { list =
         Bytes.flatten
             ([ box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }
+             , head Local
+             , head Remote
              , localDrawn.list
              , remoteDrawn.list
              ]
@@ -1584,6 +1659,18 @@ draw size withs timeText preedit v0 =
                             remoteDrawn.spot
                     )
     }
+
+
+{-| Each side's own color, on its head's mark: green for this computer,
+amber for the host. -}
+sideMark : Side -> Int
+sideMark side =
+    when side is
+        Local ->
+            0x4EAA5B
+
+        Remote ->
+            0xD7A03C
 
 
 {-| `95` as `1:35`, `4000` as `1:06:40`. -}

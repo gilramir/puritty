@@ -6,7 +6,9 @@ one pane to the other, a rename, a delete, the places' drop-down, and
 Ctrl+Shift+E to the terminal and back. Each step's picture is written to
 .harness-work/fileview/ to look at.
 
-    harness/fileview.py      (from puritty's devbox, after app/build.sh)
+    harness/fileview.py                  (from puritty's devbox, after app/build.sh)
+    harness/fileview.py ko_KR.UTF-8      in Korean, as the system speaks
+    harness/fileview.py ko_KR.UTF-8 en   in English all the same
 """
 import os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -21,11 +23,13 @@ DISPLAY = ":78"
 xdo = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "-f", str(ROOT / "harness/ime/imes.nix"), "xdotool"], capture_output=True, text=True, check=True).stdout.split()
 xdo = [l for l in xdo if not l.endswith("-man")][0] + "/bin/xdotool"
 lang = sys.argv[1] if len(sys.argv) > 1 else "C.UTF-8"
+# a second argument is the settings' [window] language, over LANG's (FT56)
+speaks = f'language = "{sys.argv[2]}"\n' if len(sys.argv) > 2 else ""
 env = dict(os.environ, DISPLAY=DISPLAY, FONTCONFIG_FILE=str(pixels.write_fonts_conf()), PURITTY_NO_XIM="1", PURITTY_DPI="96", LANG=lang)
 env.pop("LC_ALL", None)
 home = OUT / "home"; shutil.rmtree(home, ignore_errors=True); (home / "config" / "puritty").mkdir(parents=True)
 shot = home / "shot.ppm"
-(home / "config" / "puritty" / "config.toml").write_text("[window]\ncolumns = 150\nrows = 42\n")
+(home / "config" / "puritty" / "config.toml").write_text("[window]\ncolumns = 150\nrows = 42\n" + speaks)
 env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), PURITTY_SHOT=str(shot), SHELL="/bin/sh")
 xvfb = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1400x900x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.5)
