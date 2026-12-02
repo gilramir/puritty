@@ -2964,7 +2964,28 @@ menu =
     in
     run "Menu"
         [ { name = "the recent connections come newest first, and a host of the settings once, after them"
-          , test = \_ -> Expect.equal [ "Connect to db", "Connect to me@there", "Connect to web" ] (Array.dropFirst 7 (labels plain))
+          , test = \_ -> Expect.equal [ "-", "Connect to db", "Connect to me@there", "Connect to web" ] (Array.dropFirst 7 (labels plain))
+          }
+        , { name = "a line comes before the connections, none without any, and the keys and a press pass it by (SG34)"
+          , test =
+                \_ ->
+                    let
+                        none =
+                            labels (Menu.items defaults [])
+
+                        whole =
+                            Menu.at 0 0 plain
+
+                        p =
+                            { x = 15, y = 8 * 20 + 5, button = 1, cellWidth = 10, cellHeight = 20 }
+                    in
+                    Expect.equal { none = False, down = "moved to 8", back = "moved to 6", pressed = "moved to 0", drawn = True }
+                        { none = Array.member "-" none
+                        , down = picked (Menu.key 0xFF54 { whole | selected = 6 })
+                        , back = picked (Menu.key 0xFF52 { whole | selected = 8 })
+                        , pressed = picked (Menu.press p 80 24 whole)
+                        , drawn = Array.any (\l -> l.row == 8 && String.startsWith "├─" l.text && String.endsWith "─┤" l.text) (Menu.paints whole 80 24)
+                        }
           }
         , { name = "under tmux -CC, Customize tmux comes after New local window, not at the end (TM62)"
           , test =

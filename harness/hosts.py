@@ -76,7 +76,8 @@ CASES = [
     ("menu-connects", None, ["--title", "term", "--", "sh", "-c", "exec sleep 600"],
      # "Connect to bastion" is the menu's eighth: Settings…, Hosts…, New
      # tab, New local window, Rename tab…, Tab color…, Reopen closed tab
-     # (docs/tabs.md), then the connections (docs/settings-gui.md SG19)
+     # (docs/tabs.md), then a line, which Down passes by,
+     # and the connections (docs/settings-gui.md SG19, SG34)
      ("term", ["ctrl+button3"] + ["Down"] * 7 + ["Return"])),
     # a double click on a host in the settings window (ST27): the Hosts page
     # clicked, then the first host's row twice, at pixels of the drawn

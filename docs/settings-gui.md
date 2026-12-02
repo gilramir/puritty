@@ -1049,3 +1049,15 @@ The Korean was read over too, for what read as translated:
 
 Tests: particles for Hangul, numbers and Latin words, a pair kept where
 the reading could go either way, and two messages as the window says them.
+
+## SG34 · A line before the menu's connections (2026-12-02)
+
+*Gilbert, 2026-12-02:* the "Connect to …" items are another kind from those
+before them, so a line stands between. It is an item that does nothing
+(`Menu.Divides`): drawn in the box, the keys pass it by, a press on it
+leaves the menu up. On Windows it is the system's own separator, in the
+pop-up and the title bar's menu, which take an item `-` as one. With no
+connections there is no line.
+
+**Tested.** The app suite, and pictures of the drawn menu on Linux.
+Windows' menus are built by code that had the separator, and not looked at.

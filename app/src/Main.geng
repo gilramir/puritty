@@ -2532,6 +2532,9 @@ menuDo item m =
             else
                 Task.succeed m
 
+        Menu.Divides ->
+            Task.succeed m
+
         Menu.Customizes ->
             if TmuxMode.isOn m.session.tmux then
                 let
@@ -6685,14 +6688,18 @@ menuDrawn size open =
                 y =
                     (b.row + 1 + clamp 0 1000 i) * ch
             in
-            Bytes.flatten
-                [ if i == open.selected then
-                    SettingsGui.box { x = b.col * cw + 1, y = y, w = b.width * cw - 2, h = ch, r = 0, color = SettingsGui.look.selection }
+            if item.does == Menu.Divides then
+                SettingsGui.box { x = b.col * cw + 1, y = y + ch // 2, w = b.width * cw - 2, h = 1, r = 0, color = SettingsGui.look.line }
 
-                  else
-                    Bytes.empty
-                , SettingsGui.text { x = (b.col + 3) * cw, y = y + ch * 3 // 4, size = ch * 3 // 4, color = SettingsGui.look.strong, text = item.label }
-                ]
+            else
+                Bytes.flatten
+                    [ if i == open.selected then
+                        SettingsGui.box { x = b.col * cw + 1, y = y, w = b.width * cw - 2, h = ch, r = 0, color = SettingsGui.look.selection }
+
+                      else
+                        Bytes.empty
+                    , SettingsGui.text { x = (b.col + 3) * cw, y = y + ch * 3 // 4, size = ch * 3 // 4, color = SettingsGui.look.strong, text = item.label }
+                    ]
     in
     Bytes.flatten
         ([ SettingsGui.framed { x = b.col * cw, y = b.row * ch, w = b.width * cw, h = b.height * ch, r = 4, color = SettingsGui.look.field, border = SettingsGui.look.accent } ]
