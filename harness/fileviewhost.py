@@ -10,7 +10,9 @@ The host's pane opens at the folder the tab's shell names by OSC 7, a
 folder of the harness's own, and the computer's at the harness's HOME, so
 nothing outside them is touched.
 
-    harness/fileviewhost.py      (from puritty's devbox, after app/build.sh)
+    harness/fileviewhost.py            (from puritty's devbox, after app/build.sh)
+    harness/fileviewhost.py --openssh  the tab's ssh OpenSSH's, the file view
+                                       through its ControlMaster (FT31)
 """
 import getpass, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -40,6 +42,7 @@ def tree(top):
 
 
 def main():
+    client = "openssh" if "--openssh" in sys.argv else "built-in"
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir(parents=True)
     home = OUT / "home"
@@ -78,7 +81,7 @@ def main():
     (home / "config" / "puritty").mkdir(parents=True)
     (home / "config" / "puritty" / "config.toml").write_text(
         "[window]\ncolumns = 150\nrows = 42\n\n"
-        f'[hosts.test]\nhost = "127.0.0.1"\nport = {server.port}\nuser = "{getpass.getuser()}"\nidentity = "{keys["ed"]}"\nclient = "built-in"\n'
+        f'[hosts.test]\nhost = "127.0.0.1"\nport = {server.port}\nuser = "{getpass.getuser()}"\nidentity = "{keys["ed"]}"\nclient = "{client}"\n'
         f"command = {toml_text(f'sh -c {chr(39)}{osc7}; exec sh{chr(39)}')}\n"
         "\n[debug]\nlog = true\n")
     env = dict(os.environ, DISPLAY=DISPLAY, FONTCONFIG_FILE=str(pixels.write_fonts_conf()), PURITTY_NO_XIM="1", PURITTY_DPI="96",
@@ -86,6 +89,18 @@ def main():
                USER=getpass.getuser())
     env.pop("SSH_AUTH_SOCK", None)
     env.pop("LC_ALL", None)
+    if client == "openssh":
+        # OpenSSH reads the user's own ~/.ssh, not $HOME's: a wrapper first on
+        # PATH gives it a config of the harness's, as drop.py's does; the
+        # master's socket in a folder of its own
+        import tempfile
+        bindir = home / "bin"
+        bindir.mkdir()
+        conf = home / "ssh_config"
+        conf.write_text(f"Host *\n    UserKnownHostsFile {kh}\n    StrictHostKeyChecking yes\n    IdentitiesOnly yes\n")
+        (bindir / "ssh").write_text(f'#!/bin/sh\nexec {shutil.which("ssh")} -F {conf} "$@"\n')
+        (bindir / "ssh").chmod(0o755)
+        env = dict(env, PATH=f"{bindir}:{env['PATH']}", XDG_RUNTIME_DIR=tempfile.mkdtemp(prefix="fvh-"))
     xvfb = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1400x900x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.5)
 
@@ -189,11 +204,20 @@ def main():
         save("14-progress", 0.3)
         time.sleep(8)
         save("15-big-done")
-        # back to the terminal and again
+        # the file view a tab of its own (step 3): the tab before, its ssh
+        # tab's terminal; the tab after, the files again; Ctrl+Shift+E the
+        # same; the file tab closed alone, and opened again
+        press("ctrl+Prior")
+        save("16-terminal-tab")
+        press("ctrl+Next")
+        save("17-files-tab")
         press("ctrl+shift+e")
-        save("10-terminal")
+        save("18-terminal-by-key")
         press("ctrl+shift+e")
-        save("11-again")
+        press("ctrl+shift+w")
+        save("19-files-closed", 1.0)
+        press("ctrl+shift+e")
+        save("20-opened-again", 1.5)
     finally:
         p.terminate()
         p.wait()
@@ -201,7 +225,7 @@ def main():
         xvfb.wait()
         server.stop()
     host = tree(there)
-    local = [l for l in tree(home) if not l.strip().startswith(("config", ".ssh", ".local"))]
+    local = [l for l in tree(home) if not l.strip().startswith(("config", ".ssh", ".local", "bin", "ssh_config"))]
     print("the host's folder:")
     print("\n".join(host))
     print("this computer's:")

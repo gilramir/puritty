@@ -1,0 +1,104 @@
+# The file view
+
+*Status: this guide describes what is built as of 2026-12-02
+([`../sftp.md`](../sftp.md) FT55 to FT57).*
+
+An ssh tab's files, and this computer's beside them, in a tab of their
+own: copy, move, rename, delete and make folders, with the keys or the
+mouse, the way Norton Commander, Midnight Commander and WinSCP's Commander
+work.
+
+---
+
+## Opening it
+
+On an ssh tab, press **Ctrl+Shift+E**. A tab named after the host
+(`web1 · files`) opens after it, over the same connection: no second login.
+With puritty's own ssh that is more channels on its connection; with
+OpenSSH's `ssh` it goes through the tab's master connection, as dropped
+files do ([file-transfer.md](file-transfer.md)). On Windows, whose
+OpenSSH has no masters, the file view needs puritty's own ssh, the default
+there.
+Press Ctrl+Shift+E again, or go to the ssh tab, for the terminal;
+Ctrl+PageUp and Ctrl+PageDown go between them as between any tabs.
+**Ctrl+Shift+W** on the file tab closes it alone; the ssh tab stays.
+
+The key is `[keys] files` in the settings ([tabs.md](tabs.md)). On a tab
+of this computer there is no file view, since its files are already this
+computer's; the key says so.
+
+## The two sides
+
+**This computer at the left, the host at the right.** Each side's head
+says whose it is: `This computer` and the computer's name, in green;
+`Host` and `user@host`, in amber. The side with the keys is lit; **Tab**
+goes to the other, as does a click in it.
+
+The host's side opens at the folder the shell is in when puritty knows it
+(see OSC 7 in [file-transfer.md](file-transfer.md)), else at the home;
+this computer's at your home. On Windows, the drives are folders of `/`:
+`/C:/Users/me` is `C:\Users\me`, and `/` lists the drives.
+
+Each side is the folder picker's list: the path at the top, which you can
+click or type (`/`, `~` or Ctrl+L), and **▾** at its end, or **Ctrl+P**,
+for the places: home, `/`, Desktop, Documents and Downloads here; the
+shell's folder, recent folders and the folder picker's bookmarks on the
+host.
+Typing any other character filters the list; Esc lets go of the filter.
+
+## Choosing
+
+| | mouse | keys |
+|---|---|---|
+| highlight a row | click | Up, Down, PageUp, PageDown, Home, End |
+| select one more | Ctrl+click | Space or Insert |
+| select a range | Shift+click | Shift+Up, Shift+Down |
+| select all, none | | Ctrl+A; Esc |
+| go into a folder | double-click | Enter |
+| go up | `..`, or a part of the path | Backspace |
+
+What an action works on is the **selected** rows, or the highlighted row
+when none is selected.
+
+## What you can do
+
+| | button | keys |
+|---|---|---|
+| copy to the other side | Copy | F5 |
+| move to the other side | Move | F6 |
+| rename | Rename | F2 |
+| new folder | New folder | F7 |
+| delete | Delete | F8, Delete |
+
+**A copy goes to the folder the other side shows**, never to a row
+highlighted there. F5 and F6 ask first, naming what goes where, with the
+destination's path, which you can change; **dragging** rows onto the other
+side, or onto a folder row in it, asks nothing (Shift while dragging
+moves). Folders are copied with all they hold.
+
+**A name already there** brings one question for the copy: Replace, Keep
+both (the copy is named `name (2).ext`), Skip, or Replace if newer.
+
+**A move** removes each thing it moved only once all of it arrived; what
+failed or was skipped stays where it was.
+
+**Delete always asks**, and can't be undone: SFTP has no wastebasket, and
+for one rule on both sides this computer's side does not use it either.
+
+**While a copy runs** the strip above the buttons shows the file, how many
+of how many, how much of how much, the rate and the time left, and a
+**Cancel**. Copies run one at a time; one asked for meanwhile waits its
+turn. The file tab's name starts with `↕` while one runs, and the file tab
+can't be closed until it ends or is cancelled. A file is written under a
+name of its own (`.name.puritty-part`) and renamed when it is whole, so a
+copy that stops leaves no half file under the real name. Times are kept.
+
+## What it can't do yet
+
+- Complete a path with Tab in the copy box.
+- Say before a delete how much a folder holds.
+- Take files dropped on it from your file manager (a drop on the ssh tab
+  sends them, as [file-transfer.md](file-transfer.md) says).
+- Copy within one side.
+- Keep a bookmark made here (☆, Ctrl+D): it lasts until the tab closes.
+- Open a file: Enter on one says that comes with editing remote files.

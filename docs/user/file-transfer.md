@@ -2,8 +2,8 @@
 
 *Status: this guide describes what is built as of 2026-11-20
 ([`../sftp.md`](../sftp.md) FT22 to FT33): dropping files on a tab.
-Downloading, a file tab, and `get` and `put` typed in the shell are still
-to come.*
+Copying both ways in a file tab is in [file-view.md](file-view.md); `get`
+and `put` typed in the shell are still to come.*
 
 Drag files or folders from your file manager (Explorer, Nautilus, Nemo,
 Dolphin) onto puritty's window. What happens depends on the tab you drop

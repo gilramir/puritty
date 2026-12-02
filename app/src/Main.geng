@@ -4632,8 +4632,17 @@ handleOne ms rest ev m =
                 FilesUp f ->
                     -- the file view takes the keys (docs/sftp.md FT55);
                     -- Ctrl+Shift+E goes back to the terminal
-                    (if k.action /= 0 && isFilesKey k then
+                    (if k.action /= 0 && isFilesKey m.config k then
                         Task.succeed { m | session = { m.session | files = Just { f | shown = False } }, urgent = True }
+
+                     else if k.action /= 0 && tabAction k m /= Nothing then
+                        -- the tab keys are the bar's, a file tab's too (FT57)
+                        when tabAction k m is
+                            Just action ->
+                                tabDo action m
+
+                            Nothing ->
+                                meant Reason.NotSet (Task.succeed m)
 
                      else if k.action /= 0 then
                         filesStep ms (FileView.key (filesWith m) { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } f.view) f m
@@ -4733,7 +4742,7 @@ handleOne ms rest ev m =
                                 handle ms rest (searchKey k s m)
 
                             _ ->
-                                if isFilesKey k then
+                                if isFilesKey m.config k then
                                     -- the tab's file view shown, opened first
                                     -- on an ssh tab of puritty's own (FT55, FT57)
                                     filesKeyed m |> Task.andThen (handle ms rest)
@@ -5070,9 +5079,15 @@ handleOne ms rest ev m =
                                                 |> Task.andThen (\next -> handle ms rest next)
 
                                         FilesUp f ->
-                                            -- the file tab's working model takes the pointer, its motion too (FT55)
-                                            filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
-                                                |> Task.andThen (\next -> handle ms rest next)
+                                            if p.action == 0 && barRows m > 0 && p.y >= m.session.term.rows * max 1 p.cellHeight then
+                                                -- a press on the tab bar, under the file view
+                                                -- (FT57)
+                                                barPress ms p m |> Task.andThen (\next -> handle ms rest next)
+
+                                            else
+                                                -- the file view takes the pointer, its motion too (FT55)
+                                                filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
+                                                    |> Task.andThen (\next -> handle ms rest next)
 
                                         ChoosingUp c ->
                                             -- the folder picker takes the pointer, its motion too, for what is under it (docs/sftp.md FT32)
@@ -6866,8 +6881,9 @@ tabAction k m =
         tmuxOn =
             TmuxMode.isOn m.session.tmux
 
+        -- the bar's tabs, a file view's among them (FT57)
         others =
-            tabCount m > 1
+            tabCount m + fileTabCount m > 1
 
         on name =
             bound name k
@@ -6922,13 +6938,18 @@ tabDo action m =
             openTab m
 
         CloseTab ->
-            askClose m
+            if filesShown m then
+                -- the file tab closed, its ssh tab kept (FT57)
+                filesClose m
+
+            else
+                askClose m
 
         NextTab ->
-            Task.succeed (showTab (neighborId 1 m) m)
+            Task.succeed (showMark (neighborMark 1 m) m)
 
         PrevTab ->
-            Task.succeed (showTab (neighborId -1 m) m)
+            Task.succeed (showMark (neighborMark -1 m) m)
 
         MoveRight ->
             Task.succeed (moveShown 1 m)
@@ -6958,7 +6979,7 @@ tabCount m =
 (`[tabs] bar`). -}
 barRows : Model -> Int
 barRows m =
-    if tabCount m > 1 || m.config.tabsBar == "always" then
+    if tabCount m + fileTabCount m > 1 || m.config.tabsBar == "always" then
         1
 
     else
@@ -7008,7 +7029,7 @@ hiddenFrom i m acc =
 
 
 {-| What the bar needs of each tab not shown. -}
-labelsOf : Int -> Model -> Array { id : Int, label : String, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int } -> Array { id : Int, label : String, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int }
+labelsOf : Int -> Model -> Array { id : Int, label : String, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int, files : Bool, busy : Bool, name : String } -> Array { id : Int, label : String, bell : Bool, activity : Bool, lost : Bool, color : Maybe Int, files : Bool, busy : Bool, name : String }
 labelsOf i m acc =
     if i >= Builder.length m.tabs.slots then
         acc
@@ -7018,7 +7039,18 @@ labelsOf i m acc =
             m
             (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, label = Notices.statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title, bell = t.info.bell, activity = t.info.activity, lost = sessionLost t.ssh, color = tabColorOf m.config t.info } acc
+                    Array.pushLast
+                        { id = t.info.id
+                        , label = Notices.statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title
+                        , bell = t.info.bell
+                        , activity = t.info.activity
+                        , lost = sessionLost t.ssh
+                        , color = tabColorOf m.config t.info
+                        , files = Maybe.isJust t.files
+                        , busy = Maybe.map filesBusy t.files == Just True
+                        , name = TabBar.label t.info t.term.title
+                        }
+                        acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -7730,14 +7762,74 @@ barTabs m =
         shownMark =
             Notices.statusMark (Vt.programStatus m.session.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet ""))
 
+        filesUp =
+            filesShown m
+
+        lang =
+            speaking m
+
         one id =
             if id == m.session.info.id then
-                Just { id = id, label = lostMark (sessionLost m.session.ssh) (shownMark ++ sendingMark m.session.sending ++ TabBar.label m.session.info m.session.term.title), active = True, bell = False, activity = False, lost = sessionLost m.session.ssh, color = tabColorOf m.config m.session.info }
+                let
+                    tab =
+                        { id = id, label = lostMark (sessionLost m.session.ssh) (shownMark ++ sendingMark m.session.sending ++ TabBar.label m.session.info m.session.term.title), active = not filesUp, bell = False, activity = False, lost = sessionLost m.session.ssh, color = tabColorOf m.config m.session.info }
+                in
+                when m.session.files is
+                    Just f ->
+                        [ tab
+                        , { id = fileMark id
+                          , label =
+                                (if filesBusy f then
+                                    "↕ "
+
+                                 else
+                                    ""
+                                )
+                                    ++ Words.say lang (Words.message "files.tab" |> Words.with "host" (TabBar.label m.session.info m.session.term.title))
+                          , active = filesUp
+                          , bell = False
+                          , activity = False
+                          , lost = tab.lost
+                          , color = tab.color
+                          }
+                        ]
+
+                    Nothing ->
+                        meant Reason.NotOpen [ tab ]
 
             else
-                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { id = id, label = lostMark f.value.lost f.value.label, active = False, bell = f.value.bell, activity = f.value.activity, lost = f.value.lost, color = f.value.color })
+                when Array.findFirst (\h -> h.id == id) hidden is
+                    Just f ->
+                        let
+                            tab =
+                                { id = id, label = lostMark f.value.lost f.value.label, active = False, bell = f.value.bell, activity = f.value.activity, lost = f.value.lost, color = f.value.color }
+                        in
+                        if f.value.files then
+                            [ tab
+                            , { id = fileMark id
+                              , label =
+                                    (if f.value.busy then
+                                        "↕ "
+
+                                     else
+                                        ""
+                                    )
+                                        ++ Words.say lang (Words.message "files.tab" |> Words.with "host" f.value.name)
+                              , active = False
+                              , bell = False
+                              , activity = False
+                              , lost = tab.lost
+                              , color = tab.color
+                              }
+                            ]
+
+                        else
+                            [ tab ]
+
+                    Nothing ->
+                        meant Reason.Gone []
     in
-    TabBar.place (Text.width size) cw (m.session.term.cols * cw) (Array.mapAndKeepJust one m.tabs.order)
+    TabBar.place (Text.width size) cw (m.session.term.cols * cw) (Array.foldl (\id acc -> acc ++ one id) [] m.tabs.order)
 
 
 {-| The bar's records (docs/tabs.md TB1), drawn by `TabBar.paint`. -}
@@ -7764,30 +7856,35 @@ barPress ms p m =
     when TabBar.at p.x (barTabs m) is
         Just hit ->
             if p.button == 3 && m.config.tabsMiddleCloses then
-                -- shown first, so that a question is asked over its screen
-                askClose (showTab hit.id m)
+                -- shown first, so that a question is asked over its screen;
+                -- a file tab's closes it alone (FT57)
+                if hit.id < 0 then
+                    filesClose (showMark hit.id m)
 
-            else if p.button == 1 && hit.id == m.barClick.id && Clock.since m.barClick.at ms <= 500 then
+                else
+                    askClose (showMark hit.id m)
+
+            else if p.button == 1 && hit.id >= 0 && hit.id == m.barClick.id && Clock.since m.barClick.at ms <= 500 then
                 let
                     shown =
-                        showTab hit.id m
+                        showMark hit.id m
                 in
                 Task.succeed (startRenaming { shown | barClick = { at = -1000, id = -1 } })
 
             else if p.button == 1 then
                 let
                     shown =
-                        showTab hit.id m
+                        showMark hit.id m
                 in
                 Task.succeed { shown | barClick = { at = ms, id = hit.id } }
 
             else if p.button == 2 then
                 -- the right button: the menu, over the tab it was on, so
                 -- that its tab items are that tab's (TB9)
-                openMenu p (showTab hit.id m)
+                openMenu p (showMark hit.id m)
 
             else
-                Task.succeed (showTab hit.id m)
+                Task.succeed (showMark hit.id m)
 
         Nothing ->
             meant Reason.OutOfRange Task.succeed m
@@ -8078,7 +8175,17 @@ askClose m =
     else
         when open is
             Just host ->
-                Task.succeed { m | closing = Just { id = id, why = "Its ssh session to " ++ SshScreen.cleanText host ++ " is open.", window = False }, urgent = True }
+                let
+                    -- a copy in its file view goes with it, and is said
+                    -- (docs/sftp.md FT57)
+                    copying =
+                        if Maybe.map filesBusy m.session.files == Just True then
+                            " A copy is under way in its file view, and would stop."
+
+                        else
+                            ""
+                in
+                Task.succeed { m | closing = Just { id = id, why = "Its ssh session to " ++ SshScreen.cleanText host ++ " is open." ++ copying, window = False }, urgent = True }
 
             Nothing ->
                 meant Reason.NotOpen
@@ -8900,9 +9007,9 @@ filesOpenHosted m =
 
 
 {-| Ctrl+Shift+E, pressed: between the file view and the terminal. -}
-isFilesKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
-isFilesKey k =
-    k.action == 1 && bound "Ctrl+Shift+E" k
+isFilesKey : Config -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
+isFilesKey config k =
+    k.action == 1 && bound config.keyFiles k
 
 
 {-| Ctrl+Shift+E in a tab: its file view shown again, or opened on a tab of
@@ -8918,7 +9025,8 @@ filesKeyed m =
             -- none yet: opened
             meant Reason.NotOpen
                 (if Maybe.isJust m.session.remote.side then
-                    filesOpenHosted m
+                    -- its tab in the bar, the bar shown for it
+                    filesOpenHosted m |> Task.andThen (\opened -> relayout opened.session.term.cols opened)
 
                  else
                     let
@@ -8931,6 +9039,174 @@ filesKeyed m =
                     in
                     Task.succeed { m | note = Just { text = why, failed = False, until = Clock.after m.turnMs noteMs }, urgent = True }
                 )
+
+
+{-| A file view's place in the tab bar, after its ssh tab's (FT57): its
+own id, below every tab's, so the two never meet. -}
+fileMark : Int -> Int
+fileMark id =
+    -id - 1
+
+
+{-| How many of the tabs have a file view, so a tab in the bar each. -}
+fileTabCount : Model -> Int
+fileTabCount m =
+    Tabs.foldl
+        (\t acc ->
+            if Maybe.isJust t.files then
+                acc + 1
+
+            else
+                acc
+        )
+        (if Maybe.isJust m.session.files then
+            1
+
+         else
+            0
+        )
+        m.tabs
+
+
+{-| Whether the tab `id` has a file view. -}
+hasFiles : Int -> Model -> Bool
+hasFiles id m =
+    if id == m.session.info.id then
+        Maybe.isJust m.session.files
+
+    else
+        Tabs.slotOf tabId id m.tabs
+            |> Maybe.andThen (\slot -> Builder.get slot m.tabs.slots)
+            |> Maybe.andThen identity
+            |> Maybe.map (\t -> Maybe.isJust t.files)
+            |> Maybe.withDefault (meant Reason.Gone False)
+
+
+{-| The bar's tabs in its order, a file view's after its ssh tab's. -}
+markOrder : Model -> Array Int
+markOrder m =
+    Array.foldl
+        (\id acc ->
+            if hasFiles id m then
+                acc ++ [ id, fileMark id ]
+
+            else
+                Array.pushLast id acc
+        )
+        []
+        m.tabs.order
+
+
+{-| The bar's tab `by` along from the one shown, round past the ends:
+the marks before and after it found in one pass, no index sums. -}
+neighborMark : (by : Int where -1 <= by && by <= 1) -> Model -> Int
+neighborMark by m =
+    let
+        marks =
+            markOrder m
+
+        shown =
+            if filesShown m then
+                fileMark m.session.info.id
+
+            else
+                m.session.info.id
+
+        around =
+            Array.foldl
+                (\id acc ->
+                    { before =
+                        if id == shown then
+                            acc.last
+
+                        else
+                            acc.before
+                    , after =
+                        if acc.lastShown then
+                            Just id
+
+                        else
+                            acc.after
+                    , lastShown = id == shown
+                    , last = Just id
+                    }
+                )
+                { before = Nothing, after = Nothing, lastShown = False, last = Nothing }
+                marks
+    in
+    if by > 0 then
+        -- after the last, the first
+        Maybe.withDefault (meant Reason.OutOfRange (Maybe.withDefault (meant Reason.NoMore shown) (Array.first marks))) around.after
+
+    else if by < 0 then
+        -- before the first, the last
+        Maybe.withDefault (meant Reason.OutOfRange (Maybe.withDefault (meant Reason.NoMore shown) (Array.last marks))) around.before
+
+    else
+        shown
+
+
+{-| A tab of the bar shown: a file view's shows its ssh tab with the view
+over it, an ssh tab's its terminal. -}
+showMark : Int -> (taken m : Model) -> Model
+showMark mark m =
+    let
+        files =
+            mark < 0
+
+        shown =
+            showTab
+                (if files then
+                    -mark - 1
+
+                 else
+                    mark
+                )
+                m
+    in
+    { shown | session = { shown.session | files = Maybe.map (\f -> { f | shown = files }) shown.session.files }, urgent = True }
+
+
+{-| Whether a file view has a copy under way or waiting. -}
+filesBusy : Filing -> Bool
+filesBusy f =
+    when f.backing is
+        Hosted h ->
+            Maybe.isJust h.copy || Maybe.isJust h.walking || not (Array.isEmpty h.waiting)
+
+        Pretend _ ->
+            False
+
+
+{-| The shown tab's file view closed, its channels with it, and its tab
+gone from the bar; not while a copy is under way, which is said. -}
+filesClose : (taken m : Model) -> Task Error Model
+filesClose m =
+    let
+        cols =
+            m.session.term.cols
+    in
+    when m.session.files is
+        Just f ->
+            if filesBusy f then
+                Task.succeed { m | note = Just { text = Words.say (speaking m) (Words.message "files.busyToClose"), failed = False, until = Clock.after m.turnMs noteMs }, urgent = True }
+
+            else
+                (when { backing = f.backing, side = m.session.remote.side } is
+                    { backing = Hosted h, side = Just side } ->
+                        if h.opened then
+                            side (Session.SideClose h.listRef) |> Task.andThen (\_ -> side (Session.SideClose h.opsRef))
+
+                        else
+                            Task.succeed {}
+
+                    _ ->
+                        Task.succeed {}
+                )
+                    |> Task.andThen (\_ -> relayout cols (logLine "files" "the file view closed" { m | session = { m.session | files = Nothing }, urgent = True }))
+
+        Nothing ->
+            meant Reason.NotOpen (Task.succeed m)
 
 
 filesShown : Model -> Bool

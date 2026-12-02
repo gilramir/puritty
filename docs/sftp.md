@@ -3137,3 +3137,46 @@ and its end.
 **Not yet** (step 3 and after): the file view a tab of its own; completion
 in the copy box; what a deleted folder holds, said before; files dropped
 from the system on a pane; a copy within one pane.
+
+### Step 3: a tab of its own (2026-12-02)
+
+The file view is a **tab in the bar after its ssh tab**, `web1 · files`,
+not a second kind of session: the two share the ssh tab's session, and
+showing one or the other is whether its view is drawn (`files.shown`).
+That keeps one connection, one set of channels, and the session's own
+handling of a tab not shown (`atTab`) for both, which is FT55's "its
+connection is its ssh tab's".
+
+- **In the bar** a tab with a file view has a second mark after it, of
+  an id of its own below every tab's (`fileMark`, −id−1), drawn in the
+  tab's color, active when the view is shown; `↕` begins its name while a
+  copy runs or waits. The bar counts the marks, so one ssh tab with its
+  file view shows the bar, and the terminal is laid out again when the bar
+  comes or goes.
+- **Keys and the mouse**: a click on either mark shows it; the next and
+  previous tab keys go through the marks in the bar's order, a file tab
+  among them, from the file view too (the tab keys are taken before the
+  view's); Ctrl+Shift+E goes between the two. Ctrl+Shift+W, or the middle
+  button where it closes tabs, closes the file tab alone, its channels
+  with it; not while a copy runs or waits, which the note bar says. A
+  double click on the file mark renames nothing.
+- **`[keys] files`**, Ctrl+Shift+E by default, in the settings' Keys
+  page; empty for none.
+- **OpenSSH's ssh**: the file view works through the tab's master
+  connection, as drops do (FT31); `harness/fileviewhost.py --openssh`
+  runs every step so.
+- **The guide**: `docs/user/file-view.md` (new), in the site's guides
+  after file-transfer.
+
+**Tested.** `harness/fileviewhost.py`, both ways (`--openssh` too): the
+bar shows `test` and `test · files`; Ctrl+PgUp shows the terminal and
+Ctrl+PgDn the files; Ctrl+Shift+E goes back; Ctrl+Shift+W closes the file
+tab and the bar goes with it; Ctrl+Shift+E opens it again. The pictures
+were looked at. `harness/fileview.py`, the working model, as before.
+
+Closing the ssh tab while its session is open asks first, as it did; the
+question now also says that a copy under way in its file view would stop
+(FT55's leaning).
+
+**Not yet:** the tab menu has no Files item; the file tab is not restored
+with the others (`[tabs] restore`).
