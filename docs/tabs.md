@@ -1553,3 +1553,14 @@ puritty's own frames (the menu, the search bar, a scroll back) wait for
 it too, at most `sync_timeout_ms`. A frame draws the terminal's screen
 as it is, half updated under 2026, so drawing at once would show what
 2026 asks a terminal not to show, under the menu. The wait is kept.
+
+## TB48 · The bar's text is three quarters of the row (2026-12-02)
+
+Gilbert found the tabs' names "a bit too small to read comfortably". They
+were three fifths of the cell's height, 10 pixels in the default font's
+17-pixel row at 96 dpi; they are three quarters (`TabBar.textSize`), 12
+there, as the menu over the file view is. The row is as high as it was, so
+the terminal loses nothing; names are wider by as much, and many tabs are
+cut to one width (TB45) sooner. The text sits a pixel higher (`ch // 2 + size // 3`),
+since at the old place the tails of `jpgy` touched the tab's edge. Looked
+at on Linux, at the default size only.

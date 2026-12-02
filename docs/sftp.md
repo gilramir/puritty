@@ -3182,7 +3182,9 @@ file view, so a refused close said nothing.
 
 Closing the ssh tab while its session is open asks first, as it did; the
 question now also says that a copy under way in its file view would stop
-(FT55's leaning).
+(FT55's leaning). *Corrected by FT58:* that is a tab of puritty's own ssh.
+A tab of OpenSSH's is an idle shell to TB7, so it, or its window, closes
+unasked, a copy with it.
 
 **Not yet:** the tab menu has no Files item; the file tab is not restored
 with the others (`[tabs] restore`).

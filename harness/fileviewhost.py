@@ -228,21 +228,24 @@ def main():
         def logged():
             return sum(f.read_text(errors="replace").count("the file view closed") for f in (home / ".local/state/puritty/logs").glob("*.log"))
 
-        # the window's close button: the question over the file tab, Esc no
-        # (Xvfb has no window manager, so poke.c sends WM_DELETE_WINDOW)
-        poke = OUT / "poke"
-        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "xcb"], capture_output=True, text=True, check=True).stdout.split()
-        subprocess.run(["cc", "-O2", "-o", str(poke), str(ROOT / "probes/geng/x11/poke.c"), *flags], check=True)
-        title = subprocess.run([xdo, "getwindowname", wid], env=env, capture_output=True, text=True).stdout.strip()
-        subprocess.run([str(poke), title, "close"], env=env, check=True)
-        save("21-close-window", 1.0)
-        asked = any("question shown" in f.read_text(errors="replace") for f in (home / ".local/state/puritty/logs").glob("*.log"))
-        assert asked and p.poll() is None, "the window's close button did not ask"
-        press("Escape")
-        assert p.poll() is None, "Esc at the close question closed the window"
+        # an OpenSSH tab's ssh is an idle shell to TB7: its window closes
+        # unasked, so the question is puritty's own ssh's
+        if client == "built-in":
+            # the window's close button: the question over the file tab, Esc no
+            # (Xvfb has no window manager, so poke.c sends WM_DELETE_WINDOW)
+            poke = OUT / "poke"
+            flags = subprocess.run(["pkg-config", "--cflags", "--libs", "xcb"], capture_output=True, text=True, check=True).stdout.split()
+            subprocess.run(["cc", "-O2", "-o", str(poke), str(ROOT / "probes/geng/x11/poke.c"), *flags], check=True)
+            title = subprocess.run([xdo, "getwindowname", wid], env=env, capture_output=True, text=True).stdout.strip()
+            subprocess.run([str(poke), title, "close"], env=env, check=True)
+            save("21-close-window", 1.0)
+            asked = any("question shown" in f.read_text(errors="replace") for f in (home / ".local/state/puritty/logs").glob("*.log"))
+            assert asked and p.poll() is None, "the window's close button did not ask"
+            press("Escape")
+            assert p.poll() is None, "Esc at the close question closed the window"
         # a rename's box has the keys, and the view none of them
         press("ctrl+shift+r")
-        typ("zed")
+        typ("jpgy")
         save("22-rename-tab")
         press("Return")
         save("23-renamed-tab")
