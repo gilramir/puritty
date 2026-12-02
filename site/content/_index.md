@@ -122,16 +122,21 @@ alt = "puritty showing file names, a table and git commit messages in Korean, Ja
 kicker = "SSH"
 title = "A terminal with the ssh client built in"
 body = """
-On Windows puritty opens a list of your hosts, from its settings and your
+puritty keeps a list of your hosts, from its settings and your
 `~/.ssh/config`, with a quick-connect field. The connections you made last
-come first, and quick connect takes a command to run, as `ssh` does. Its
-own ssh client talks to the host directly: no OpenSSH and no console layer
-between them. But you can still open a local shell if you want.
+come first, and quick connect takes a command to run, as `ssh` does. Each
+host can have its own colors, font and tab color.
 
-It checks host keys against `known_hosts`, uses your keys, the Windows ssh
-agent or Pageant, asks for a passphrase or a password in the window, and
-goes through jump hosts. A selection is copied to the clipboard as you
-make it, as in PuTTY.
+**puritty has an ssh client of its own.** It talks to the host directly,
+checks host keys against `known_hosts`, uses your keys and your ssh agent,
+asks for a passphrase or a password in the window, and goes through jump
+hosts.
+
+- **On Windows** it's the default, with no OpenSSH and no console layer
+  between you and the host. puritty opens on the host list, and uses the
+  Windows ssh agent or Pageant. You can still open a local shell.
+- **On Linux** puritty runs your system's OpenSSH, unless you choose its
+  own client for a host. `puritty hosts` opens the list.
 """
 link = "@/guide/settings.md"
 link_text = "Hosts in the settings"
@@ -140,7 +145,7 @@ alt = "puritty's host list: a quick-connect field with the example user@host:por
 
 [[extra.features]]
 kicker = "Copying files"
-title = "Drop files on an ssh tab, or open its files beside yours"
+title = "Drop files onto an ssh tab, or use the SFTP interface"
 body = """
 Both use the tab's own connection, on Linux and Windows: no second login,
 and no `scp` to type.
