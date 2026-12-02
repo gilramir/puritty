@@ -444,17 +444,22 @@ listedBinding line =
             flagsFrom (wordEnd 0) { repeat = False, table = "", at = 0 }
 
         -- the key, unquoted: '...', "..." with backslashes, or a word
-        -- with backslashes
+        -- with backslashes; before 3.0 the keys `"` and `'` are printed
+        -- bare, a quote with nothing after it (TM162)
         keyRead =
-            when Array.get flagged.at chars is
-                Just '\'' ->
-                    quoted '\'' (flagged.at + 1) []
+            if Array.member (wordAt flagged.at) [ "\"", "'" ] then
+                bare flagged.at []
 
-                Just '"' ->
-                    quoted '"' (flagged.at + 1) []
+            else
+                when Array.get flagged.at chars is
+                    Just '\'' ->
+                        quoted '\'' (flagged.at + 1) []
 
-                _ ->
-                    meant Reason.NotKnown bare flagged.at []
+                    Just '"' ->
+                        quoted '"' (flagged.at + 1) []
+
+                    _ ->
+                        meant Reason.NotKnown bare flagged.at []
 
         quoted q i acc =
             when Array.get i chars is

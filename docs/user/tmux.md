@@ -164,6 +164,19 @@ would take no more keys from puritty afterwards.
   would: bracketed when the program asked for bracketed paste, line ends
   as they were.
 
+## Keys shown after the prefix
+
+Press the prefix and nothing for a second, and the keys that can follow
+are listed with what they do (tmux's notes, from 3.1 on; before, the
+commands). Any key does what it would have, and the list goes; so does a
+click. The same happens in a table of your own that a binding opens with
+`switch-client -T`. To turn it off:
+
+```toml
+[tmux]
+key_hints = false
+```
+
 ## The map
 
 **Ctrl+Shift+M** (`[keys] map`) or the **⊞** button shows every session as a

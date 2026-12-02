@@ -5581,3 +5581,32 @@ window, the double click, the button, typing reaching no pane. It passes on
 2.7, 3.1c, 3.2, 3.7 and 3.8. Pictures looked at. The app suite: six. **Not
 run**: Windows; the map over a file tab or under the menu; a floating pane;
 a linked window; more sessions than fit the window (scrolling).
+
+## TM162 · The keys shown after the prefix (2026-12-02)
+
+`tmux-wishes.md` TW4. The prefix and no key for a second, and the keys of
+the table the client waits in are shown in a box over the bottom of the
+panes, above the bar: the prefix's, or one a binding opens by
+`switch-client -T`. `TmuxHint` reads and draws them; `TmuxMode` times them.
+
+- **It takes no key and delays none**: it is looked at after the key has
+  gone its way (`hintTimed`). Any key that makes bytes takes it away, as a
+  press does. A repeat's time is not waited in.
+- The words are tmux's notes: `list-keys -F` from 3.7, `list-keys -N -a`
+  from 3.1, and before 3.1 the commands, from the bindings puritty has. They
+  are asked for the first time they are due, and again after the bindings
+  are read again.
+- Not shown over a box, the map, a file tab, the menu or the search bar.
+- `[tmux] key_hints = false` turns it off.
+- tmux 3.5's `prefix-timeout`, off by default, is not followed: with it set
+  the box stays past the time tmux has left the table.
+
+**Found by it: before 3.0 `list-keys` prints the keys `"` and `'` bare**,
+and puritty read each as the start of a quoted key, so `prefix "` did
+nothing on 2.7 to 2.9a. A quote with a space after it is the key now.
+
+**Tested.** `harness/tmuxhint.py [TMUX]` (new), a real tmux: nothing at
+0.4 s, shown after a second, the key after it splits and takes it away, a
+quick key, Esc, a click, a binding's table, and off; on 2.7, 2.9a, 3.0a,
+3.1, 3.7 and 3.8, the first failing on 2.7 before the quote keys. Pictures
+of 2.7, 3.1, 3.7 and 3.8 looked at. **Not run**: Windows.

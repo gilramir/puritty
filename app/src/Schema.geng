@@ -798,6 +798,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "tmux", "key_hints" ]
+      , kind = OnOff
+      , optional = False
+      , label = "Keys shown after tmux's prefix"
+      , description = "Under tmux -CC, the prefix pressed and no key after it for a second shows the keys that can follow and what they do. Any key does what it would, and takes them away."
+      , words = [ "tmux", "prefix", "keys", "hint", "help", "bindings" ]
+      , page = WindowPage
+      , applies = AtOnce
+      , get = \c -> Flag c.tmuxKeyHints
+      , set =
+            \v c ->
+                when v is
+                    Flag b ->
+                        { c | tmuxKeyHints = b }
+
+                    _ ->
+                        c
+      }
     , { key = [ "tabs", "bar" ]
       , kind = OneOf [ "auto", "always" ]
       , optional = False
@@ -2522,6 +2540,8 @@ example =
                                   # messages in a box, or on the bar's row
     start = "ask"                 # or "always": tmux -CC a tab did not
                                   # start itself asked about, or started
+    key_hints = true              # the keys after tmux's prefix shown when
+                                  # none comes for a second
 
     [tabs]
     bar = "auto"                  # or "always": the bar of puritty's own

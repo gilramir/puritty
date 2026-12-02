@@ -978,6 +978,21 @@ bindings =
                         [ Just "send-keys \"a  b\" \\; display-message \"  x  \"", Just "split-window" ]
                         [ Dict.get "root X" read |> Maybe.map .command, Dict.get "prefix \"" read |> Maybe.map .command ]
           }
+        , { name = "the quote keys printed bare, as before 3.0, are keys (TM162)"
+          , test =
+                \_ ->
+                    let
+                        read =
+                            Array.foldl Bindings.bindingOf
+                                Dict.empty
+                                [ "bind-key    -T prefix \"       split-window"
+                                , "bind-key    -T prefix '       command-prompt -p index \"select-window -t ':%%'\""
+                                ]
+                    in
+                    Expect.equal
+                        [ Just "split-window", Just "command-prompt -p index \"select-window -t ':%%'\"" ]
+                        [ Dict.get "prefix \"" read |> Maybe.map .command, Dict.get "prefix '" read |> Maybe.map .command ]
+          }
         , { name = "the prefixes and repeat time, None left out"
           , test = \_ -> Expect.equal { prefixes = [ "C-a" ], repeatMs = 600 } (Bindings.prefixesOf "C-a None 600 3.8")
           }

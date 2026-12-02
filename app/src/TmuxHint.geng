@@ -1,0 +1,190 @@
+module TmuxHint exposing (Row, draw, ofBindings, ofFormat, ofNotes)
+
+{-| The keys shown after the prefix (`docs/tmux-wishes.md` TW4,
+`docs/tmux.md` TM162): a table's keys and what each does, read from what
+tmux lists, and the box they are drawn in. Pure: when it shows is
+`TmuxMode`'s, and it takes no key. -}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Math
+import Reason
+import SettingsGui exposing (framed, look)
+import Text
+import Tmux.Bindings as Bindings
+
+
+{-| A key, as tmux names it, and its note, or its command without one. -}
+type alias Row =
+    { key : String, words : String }
+
+
+{-| A table's keys in `list-keys -F`'s lines (3.7 on,
+`Tmux.Customize.keyFormat`): table, key, repeat, note, command. -}
+ofFormat : String -> Array String -> Array Row
+ofFormat table lines =
+    Array.mapAndKeepJust
+        (\line ->
+            let
+                parts =
+                    String.split "\t" line
+            in
+            if Array.length parts < 5 || Array.getProven 0 parts /= table then
+                Nothing
+
+            else
+                Just
+                    { key = Array.getProven 1 parts
+                    , words =
+                        if Array.getProven 3 parts == "" then
+                            Array.getProven 4 parts
+
+                        else
+                            Array.getProven 3 parts
+                    }
+        )
+        lines
+
+
+{-| A table's keys in `list-keys -N -a`'s lines (3.1 to 3.6): the key,
+spaces, and the note, or the command. -}
+ofNotes : Array String -> Array Row
+ofNotes lines =
+    Array.mapAndKeepJust
+        (\line ->
+            let
+                words =
+                    String.split " " line
+
+                name =
+                    Array.getProven 0 words
+            in
+            if name == "" then
+                Nothing
+
+            else
+                Just { key = name, words = String.trimLeft (String.join " " (Array.dropFirst 1 words)) }
+        )
+        lines
+
+
+{-| A table's keys and their commands, from the bindings puritty has: all
+there is before 3.1. -}
+ofBindings : String -> Dict String Bindings.Binding -> Array Row
+ofBindings table bindings =
+    Dict.foldl
+        (\name b rows ->
+            if String.startsWith (table ++ " ") name then
+                Array.pushLast { key = String.dropFirst (String.count table + 1) name, words = b.command } rows
+
+            else
+                rows
+        )
+        []
+        bindings
+
+
+{-| The box, over the bottom of the panes: the rows in columns, as many as
+there is room for, and how many more there are. -}
+draw : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> { table : String, rows : Array Row } -> Bytes
+draw size hint =
+    let
+        w =
+            clamp 1 20000 size.cols * clamp 1 200 size.cellWidth
+
+        h =
+            clamp 1 20000 size.rows * clamp 1 400 size.cellHeight
+
+        k =
+            toFloat (clamp 1 400 size.cellHeight) / 17
+
+        px n =
+            max 1 (Math.round (toFloat n * k))
+
+        small =
+            px 12
+
+        step =
+            px 17
+
+        x0 =
+            px 14
+
+        columns =
+            max 1 ((w - 2 * x0) // max 1 (px 250))
+
+        -- the whole width, shared out
+        columnW =
+            max 1 ((w - 2 * x0) // columns)
+
+        total =
+            Array.length hint.rows
+
+        -- the box leaves a few rows of the panes above it
+        most =
+            max 1 ((h - px 64 - 4 * step) // max 1 step)
+
+        needed =
+            (total + columns - 1) // columns
+
+        down =
+            clamp 1 most needed
+
+        shown =
+            min total (columns * down)
+
+        boxH =
+            down * step + px 34
+
+        -- above a bar at the bottom
+        y0 =
+            h - boxH - px 6 - clamp 1 400 size.cellHeight
+
+        -- the widest key of a column, so that what it does lines up
+        keyW =
+            clamp (px 20) (px 80) (Array.foldl (\r wide -> max wide (Text.width small r.key)) 0 hint.rows + px 8)
+
+        rowDrawn i r =
+            let
+                x =
+                    x0 + i // max 1 down * columnW
+
+                y =
+                    y0 + px 34 + modBy (max 1 down) i * step + px 4
+            in
+            Bytes.flatten
+                [ SettingsGui.text { x = x, y = y, size = small, color = look.accentText, text = fitted small keyW r.key }
+                , SettingsGui.text { x = x + keyW, y = y, size = small, color = look.text, text = fitted small (columnW - keyW - px 12) r.words }
+                ]
+
+        more =
+            if shown < total then
+                "    and " ++ String.fromInt (total - shown) ++ " more"
+
+            else
+                ""
+    in
+    Bytes.flatten
+        ([ framed { x = px 4, y = y0, w = w - px 8, h = boxH, r = px 6, color = look.field, border = look.accent }
+         , SettingsGui.text { x = x0, y = y0 + px 18, size = small, color = look.strong, text = hint.table ++ more }
+         ]
+            ++ Array.indexedMap rowDrawn (Array.takeFirst shown hint.rows)
+        )
+
+
+fitted : Int -> Int -> String -> String
+fitted size room words =
+    if Text.width size words <= room then
+        words
+
+    else
+        cut size room (String.takeFirst 200 words)
+
+
+cut : Int -> Int -> String -> String
+cut size room words =
+    if words == "" || Text.width size (words ++ "…") <= room then
+        words ++ "…"
+
+    else
+        cut size room (String.dropLast 1 words)

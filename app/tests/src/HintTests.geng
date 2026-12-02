@@ -1,0 +1,36 @@
+module HintTests exposing (hint)
+
+{-| The keys shown after tmux's prefix (`docs/tmux.md` TM162): a table's
+rows read from each form tmux lists them in. -}
+
+import Expect
+import Task
+import Test.Runner.UnitNode as U
+import TmuxHint
+
+
+hint : U.Suite
+hint =
+    U.suite
+        { name = "tmux hint"
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests =
+            [ U.test "3.7's format: the table's own keys, the note or the command"
+                (\_ ->
+                    Task.succeed
+                        (Expect.equal [ { key = "c", words = "Create a new window" }, { key = "y", words = "switch-client -T mine" } ]
+                            (TmuxHint.ofFormat "prefix" [ "prefix\tc\t0\tCreate a new window\tnew-window", "root\tx\t0\t\tlist-keys", "prefix\ty\t0\t\tswitch-client -T mine", "broken" ])
+                        )
+                )
+            , U.test "3.1's notes: the key, its spaces, and the rest"
+                (\_ ->
+                    Task.succeed
+                        (Expect.equal [ { key = "\"", words = "Split window vertically" }, { key = "M-Right", words = "Resize  it" } ]
+                            (TmuxHint.ofNotes [ "\"       Split window vertically", "M-Right Resize  it", "" ])
+                        )
+                )
+            ]
+        }

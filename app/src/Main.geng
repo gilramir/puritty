@@ -118,6 +118,7 @@ import Tabs
 import Task exposing (Task)
 import Text
 import Time
+import TmuxHint
 import TmuxMap
 import TmuxMode
 import Toml.Edit
@@ -635,7 +636,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                                         meant Reason.NotSet (TmuxMode.startsTmux (String.join " " config.command))
                                 ) <|
                                 TmuxMode.setEmbedder (embedderOf config) <|
-                                    TmuxMode.setCell (paneCell cell) (TmuxMode.setBackground config.background (TmuxMode.setStart (config.tmuxStart == "always") <| TmuxMode.setLook (config.tmuxLook == "tmux") (TmuxMode.setBar (config.tmuxTabs == "top") (TmuxMode.idle {}))))
+                                    TmuxMode.setCell (paneCell cell) (TmuxMode.setBackground config.background (TmuxMode.setHints config.tmuxKeyHints <| TmuxMode.setStart (config.tmuxStart == "always") <| TmuxMode.setLook (config.tmuxLook == "tmux") (TmuxMode.setBar (config.tmuxTabs == "top") (TmuxMode.idle {}))))
                         , search = Nothing
                         , syncSince = -1
                         , upload = Nothing
@@ -2306,7 +2307,7 @@ lookTab old new m =
     { m
         | session =
             { m.session
-                | tmux = TmuxMode.setEmbedder (embedderOf new) <| TmuxMode.setBackground new.background (TmuxMode.setStart (new.tmuxStart == "always") <| TmuxMode.setLook (new.tmuxLook == "tmux") (TmuxMode.setBar (new.tmuxTabs == "top") m.session.tmux))
+                | tmux = TmuxMode.setEmbedder (embedderOf new) <| TmuxMode.setBackground new.background (TmuxMode.setHints new.tmuxKeyHints <| TmuxMode.setStart (new.tmuxStart == "always") <| TmuxMode.setLook (new.tmuxLook == "tmux") (TmuxMode.setBar (new.tmuxTabs == "top") m.session.tmux))
                 , term = term
                 , back = back
                 , charset =
@@ -4499,7 +4500,7 @@ rememberChanges m =
 background. -}
 freshTmux : Config -> Vt.Term -> Maybe String -> TmuxMode.State
 freshTmux config like command =
-    TmuxMode.setBackground config.background (TmuxMode.setStart (config.tmuxStart == "always") <| TmuxMode.setLook (config.tmuxLook == "tmux") (TmuxMode.setBar (config.tmuxTabs == "top") (TmuxMode.idle {})))
+    TmuxMode.setBackground config.background (TmuxMode.setHints config.tmuxKeyHints <| TmuxMode.setStart (config.tmuxStart == "always") <| TmuxMode.setLook (config.tmuxLook == "tmux") (TmuxMode.setBar (config.tmuxTabs == "top") (TmuxMode.idle {})))
         |> TmuxMode.setCell (paneCell { width = like.config.cellWidth, height = like.config.cellHeight })
         |> TmuxMode.setEmbedder (embedderOf config)
         -- control mode expected when the tab's command starts `tmux -CC`
@@ -5867,7 +5868,16 @@ pointer ms p m =
         -- (docs/tmux.md TM16, TM17); Shift selects
         let
             r =
-                TmuxMode.pointer { ms = ms, held = held, select = taken, boundaries = m.wordBoundaries, pasteButton = m.config.pasteButton } p (TmuxMode.clockedAt ms m.session.tmux)
+                TmuxMode.pointer { ms = ms, held = held, select = taken, boundaries = m.wordBoundaries, pasteButton = m.config.pasteButton }
+                    p
+                    (TmuxMode.clockedAt ms
+                        (if p.action == 0 then
+                            TmuxMode.hintGone m.session.tmux
+
+                         else
+                            m.session.tmux
+                        )
+                    )
         in
         sendCommands r.commands
             { m
@@ -6881,6 +6891,19 @@ draw ms m =
                 Nothing ->
                     meant Reason.NotOpen Bytes.empty
 
+        -- the keys after tmux's prefix (TM162), under whatever is up
+        hintDrawn =
+            if boxed || ownUp || filesShown m || Maybe.isJust m.menu || Maybe.isJust m.session.search then
+                Bytes.empty
+
+            else
+                when TmuxMode.hintShown m.session.tmux is
+                    Just hint ->
+                        TmuxHint.draw overlay hint
+
+                    Nothing ->
+                        meant Reason.NotOpen Bytes.empty
+
         -- over the file view, which covers the terminal (FT58): the note,
         -- and the menu, drawn where `Menu.press` looks for it
         filesOver =
@@ -6900,7 +6923,7 @@ draw ms m =
         -- every cell drawn while anything is over them, and in the frame
         -- the last of it goes: a scroll's copy would carry it along
         over =
-            boxed || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn)
+            boxed || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn)
 
         shadow0 =
             if over || m.overlaid then
@@ -7042,7 +7065,7 @@ draw ms m =
                             View.frameWith m.look m.focus preedit highlight m.session.term shadow0
     in
     -- the layers over the terminal that are up, in the order they are drawn
-    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver))
+    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->

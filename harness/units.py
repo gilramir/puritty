@@ -144,7 +144,7 @@ SUITES = [
     # 161 since TP13: an entry's start held to the next output; 163 since
     # the security review's P8: an expectation that lapses, two; 164 since
     # P6: a guard for a closed reply is a forgery
-    Suite("tmux", 164, runs_of("packages/tmux/tests")),
+    Suite("tmux", 165, runs_of("packages/tmux/tests")),
     Suite(
         "app",
         # 162 since TM70: a tmux -CC that never attaches, two. 170 since
@@ -282,8 +282,9 @@ SUITES = [
         # filter (FT57); 848: a file tab's menu (FT58); 851: a host's file names
         # (FT60); 857: a search in a pane, on each tmux (TM160);
         # 863: the map's moves, keys and pointer (TM161); 864:
-        # a line in the menu (SG34)
-        864,
+        # a line in the menu (SG34); 866: the keys after tmux's
+        # prefix read (TM162)
+        866,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

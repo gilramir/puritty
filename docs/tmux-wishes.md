@@ -52,6 +52,21 @@ themselves, which the tmux tools above do in their own forms.
 the title says in each state without `programStatus` (CL3: it keeps its
 glyph there), which would need no setup; and 2.7 to 3.3.
 
+**Measured 2026-12-02**, Claude Code 2.1.333/2.1.334 in a tmux 3.8 pane
+(not `-CC`), a hook on every event writing `OSC 7501` to the pane:
+
+- A hook has **no `/dev/tty`**; the pane's terminal is
+  `tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}'`, and what is
+  written there reaches the pane's output, every event's.
+- Events seen: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+  `PermissionRequest` (when it asked), `PostToolUse`, `Stop`, `SessionEnd`.
+  `Notification` did not fire in two short sessions.
+- **The title says nothing of the state**: `✳ Claude Code`, then the
+  conversation's subject after `✳`, working or not.
+
+So working is `UserPromptSubmit`, waiting is `PermissionRequest`, done is
+`Stop`, and the report is the hook's `printf` to the pane's tty.
+
 *Leaning:* a mark on tmux's window tabs and on each pane, as ordinary tabs
 have; a key for the next pane that waits; the report taken from any
 program, and Claude Code's hooks given in the guide.
@@ -76,6 +91,8 @@ the prefix pressed and nothing after it for a second, a box lists that
 table's keys and what they do, `-N` notes where tmux has them; any key goes
 on as it would, and the box is gone. Off by a setting. It must never take
 or delay a key.
+
+**Built 2026-12-02**: TM162.
 
 ## TW5 · The map
 
