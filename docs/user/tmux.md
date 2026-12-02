@@ -157,10 +157,33 @@ would take no more keys from puritty afterwards.
   Ctrl+Shift+C to copy the match. It looks through the last 1,000 lines of
   the pane, which is what puritty keeps of it; for more, use tmux's copy
   mode and its `/`.
+- **The map**: **Ctrl+Shift+M**, or the `⊞` at the end of the tab bar,
+  shows every session, window and pane ([below](#the-map)).
 - **Pasting** (the middle button, Shift+Insert, Ctrl+Shift+V) hands the
   text to tmux, which pastes it into the active pane as its own client
   would: bracketed when the program asked for bracketed paste, line ends
   as they were.
+
+## The map
+
+**Ctrl+Shift+M** (`[keys] map`) or the **⊞** button shows every session as a
+row, with its windows and their panes. Again, or Esc, closes it.
+
+| to | mouse | keys |
+|---|---|---|
+| choose | click | arrows |
+| go there | double-click | Enter |
+| move a pane | drag it: onto another's edge to sit beside it, onto its middle to swap, between windows to become one | Space picks it up, arrows say where, Tab which side, Enter puts it down |
+| move a window | drag its name between windows | Space on its name, arrows, Enter |
+| put the last move back | Undo | `u` |
+| find a window, command or text | click the box | `/` |
+| let go without moving | Esc | Esc |
+
+The line at the bottom shows the tmux command a move would run. Undo is not
+offered when a window closed with its last pane. A window moved back is in
+its place, though its number may differ. You can't move the last window of
+the session you are in to another session, since that would end it. Before
+tmux 3.2 a pane can't be joined to its own window, only swapped there.
 
 ## tmux's own screens
 

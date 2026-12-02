@@ -118,6 +118,7 @@ import Tabs
 import Task exposing (Task)
 import Text
 import Time
+import TmuxMap
 import TmuxMode
 import Toml.Edit
 import UInt8
@@ -4667,6 +4668,27 @@ handleOne ms rest ev m =
                     )
                         |> Task.andThen (\next -> owned ms rest next)
 
+                MapUp map ->
+                    -- tmux's map takes the keys, but the tabs' (TM161)
+                    (if k.action == 0 then
+                        Task.succeed m
+
+                     else if isMapKey m.config k then
+                        Task.succeed { m | session = { m.session | tmux = TmuxMode.mapClosed m.session.tmux }, urgent = True }
+
+                     else if tabAction k m /= Nothing then
+                        when tabAction k m is
+                            Just action ->
+                                tabDo action m
+
+                            Nothing ->
+                                meant Reason.NotSet (Task.succeed m)
+
+                     else
+                        Task.succeed (mapStep (TmuxMap.key (overlaySize m) { sym = k.sym, mods = k.mods, text = Bytes.toStringLossy k.text } map) m)
+                    )
+                        |> Task.andThen (\next -> handle ms rest next)
+
                 ChoosingUp c ->
                     -- the folder chooser takes the keys (docs/sftp.md FT24)
                     (if k.action /= 0 then
@@ -4757,7 +4779,15 @@ handleOne ms rest ev m =
                                 handle ms rest (searchKey k s m)
 
                             _ ->
-                                if isFilesKey m.config k then
+                                if isMapKey m.config k && TmuxMode.isOn m.session.tmux && not (TmuxMode.isAsking m.session.tmux) then
+                                    -- the map of tmux's sessions (TM161)
+                                    let
+                                        r =
+                                            TmuxMode.mapOpened m.session.tmux
+                                    in
+                                    handle ms rest (sendCommands r.commands { m | session = { m.session | tmux = r.state }, urgent = True })
+
+                                else if isFilesKey m.config k then
                                     -- the tab's file view shown, opened first
                                     -- on an ssh tab of puritty's own (FT55, FT57)
                                     filesKeyed m |> Task.andThen (handle ms rest)
@@ -4937,6 +4967,10 @@ handleOne ms rest ev m =
                     filesStep ms (FileView.key (filesWith m) { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } f.view) f m
                         |> Task.andThen (\next -> handle ms rest next)
 
+                MapUp map ->
+                    -- into the map's find box
+                    handle ms rest (mapStep { map = TmuxMap.text (Bytes.toStringLossy text) map, outs = [] } m)
+
                 ChoosingUp c ->
                     -- into the folder chooser's path or filter
                     chooserKey typed c m
@@ -5026,13 +5060,13 @@ handleOne ms rest ev m =
 
         Window.Pointer p ->
             if
-                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m) && not
-                                                                                                                                            (if TmuxMode.isOn m.session.tmux then
-                                                                                                                                                TmuxMode.anyMotion m.session.tmux
+                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapIsUp m) && not
+                                                                                                                                                        (if TmuxMode.isOn m.session.tmux then
+                                                                                                                                                            TmuxMode.anyMotion m.session.tmux
 
-                                                                                                                                             else
-                                                                                                                                                (Vt.mouseModes m.session.term).tracking == Mouse.any
-                                                                                                                                            )
+                                                                                                                                                         else
+                                                                                                                                                            (Vt.mouseModes m.session.term).tracking == Mouse.any
+                                                                                                                                                        )
             then
                 -- a motion with no button held that nothing asked for,
                 -- sent for the pointer's shape alone (TM38); under tmux
@@ -5103,6 +5137,14 @@ handleOne ms rest ev m =
                                                 -- the file view takes the pointer, its motion too (FT55)
                                                 filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
                                                     |> Task.andThen (\next -> handle ms rest next)
+
+                                        MapUp map ->
+                                            if p.action == 0 && barRows m > 0 && p.y >= m.session.term.rows * max 1 p.cellHeight then
+                                                -- a press on puritty's tab bar, under the map
+                                                barPress ms p m |> Task.andThen (\next -> handle ms rest next)
+
+                                            else
+                                                handle ms rest (mapStep (TmuxMap.pointer (overlaySize m) { action = p.action, button = p.button, x = p.x, y = p.y, ms = ms } map) m)
 
                                         ChoosingUp c ->
                                             -- the folder picker takes the pointer, its motion too, for what is under it (docs/sftp.md FT32)
@@ -6433,6 +6475,8 @@ type Dialog
     | Conflicting Sending.Sending
     | PickingUp Dropping.Picking
     | FilesUp Filing
+    -- the map of tmux's sessions (docs/tmux.md TM161)
+    | MapUp TmuxMap.Map
     | ChoosingUp Choosing
     | PasteAsking PicturePaste.Asking
     | ClosingUp { id : Int, why : String, window : Bool }
@@ -6527,11 +6571,32 @@ dialogFromFiles m =
             if f.shown && m.menu == Nothing then
                 FilesUp f
 
-            else
+            else if f.shown then
                 NoDialog
+
+            else
+                dialogFromMap m
+
+        { over = NoDialog } ->
+            dialogFromMap m
 
         { over = up } ->
             up
+
+
+{-| tmux's map, under every box and the menu, as the file view is. -}
+dialogFromMap : Model -> Dialog
+dialogFromMap m =
+    if TmuxMode.isOn m.session.tmux && m.menu == Nothing && not (TmuxMode.isAsking m.session.tmux) then
+        when TmuxMode.mapShown m.session.tmux is
+            Just map ->
+                MapUp map
+
+            Nothing ->
+                meant Reason.NotOpen NoDialog
+
+    else
+        NoDialog
 
 
 dialogFromChooser : Model -> Dialog
@@ -6682,6 +6747,10 @@ draw ms m =
                     -- the file tab's working model, drawn by `FileView.draw` below
                     Nothing
 
+                MapUp _ ->
+                    -- tmux's map, drawn by `TmuxMap.draw` below
+                    Nothing
+
                 ChoosingUp _ ->
                     -- and the chooser
                     Nothing
@@ -6732,7 +6801,7 @@ draw ms m =
                 Nothing
 
         boxed =
-            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m
+            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapUp /= Nothing
 
         own =
             if ownUp then
@@ -6785,6 +6854,13 @@ draw ms m =
                     )
                     m.session.search
 
+        mapUp =
+            if TmuxMode.isOn m.session.tmux then
+                TmuxMode.mapShown m.session.tmux
+
+            else
+                Nothing
+
         -- how the file view's names read, asked before the shadow is used
         filesWiths =
             filesWith m
@@ -6801,7 +6877,7 @@ draw ms m =
         -- over the file view, which covers the terminal (FT58): the note,
         -- and the menu, drawn where `Menu.press` looks for it
         filesOver =
-            if filesShown m then
+            if filesShown m || mapUp /= Nothing then
                 [ noteDrawn
                 , when m.menu is
                     Just open ->
@@ -6840,7 +6916,16 @@ draw ms m =
                         Just (FileView.draw overlay filesWiths Picker.utcText preedit.text filing.view)
 
                     else
-                        pickerDrawnFirst
+                        mapOver
+
+                Nothing ->
+                    meant Reason.NotOpen mapOver
+
+        -- tmux's map, over its panes (TM161)
+        mapOver =
+            when mapUp is
+                Just map ->
+                    Just (TmuxMap.draw overlay map)
 
                 Nothing ->
                     meant Reason.NotOpen pickerDrawnFirst
@@ -9257,6 +9342,31 @@ filesOpenHosted m =
                     { view = opened.view, shown = True, backing = Hosted hosted }
                     (logLine "files" "the file view opened" { m | uploads = m.uploads + filesRefs })
             )
+
+
+{-| The map's key, pressed (`[keys] map`). -}
+isMapKey : Config -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
+isMapKey config k =
+    k.action == 1 && bound config.keyMap k
+
+
+mapIsUp : Model -> Bool
+mapIsUp m =
+    when dialogUp m is
+        MapUp _ ->
+            True
+
+        _ ->
+            False
+
+
+mapStep : TmuxMap.Step -> (taken m : Model) -> Model
+mapStep took m =
+    let
+        r =
+            TmuxMode.mapStepped took m.session.tmux
+    in
+    sendCommands r.commands { m | session = { m.session | tmux = r.state }, urgent = True }
 
 
 {-| Ctrl+Shift+E, pressed: between the file view and the terminal. -}

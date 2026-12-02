@@ -28,6 +28,10 @@ module TmuxMode exposing
     , isOn
     , keys
     , linkAt
+    , mapClosed
+    , mapOpened
+    , mapShown
+    , mapStepped
     , newWindow
     , paint
     , paneCount
@@ -102,6 +106,7 @@ import TmuxExpect exposing (Context, Expect(..))
 import TmuxKeys exposing (byName, keyName, lookupName, namedKey)
 import TmuxListing exposing (Listing, drawListing, idOf, listFilterQuery, listQuery, listRows, listSortNames, listedPanes, searchListing)
 import TmuxLook exposing (activeColor, activeTabColor, alertTabColor, barColor, boxColor, busyTabColor, currentMatchColor, lineColor, markedColor, matchColor, messageColor, viewEdgeColor, viewTextColor)
+import TmuxMap
 import TmuxMenu exposing (MenuRow, Menuing, drawMenu, menuRows, readied, unstyled)
 import TmuxNumbers exposing (Numbering, bigDigit, modeOverlay, paneNumber)
 import TmuxPrompt exposing (Asking, askedInPane, caretWord, completed, completionMatches, editLine, incrementally, insert, isIncremental, noTime, oldBackward, oldForward, opening, stepTo, targetCompleted, targetWord, viBackward, viEnd, viForward, wordReplaced)
@@ -297,6 +302,10 @@ type alias State =
     -- change here
     , modeOrder : Array ModeKind
     , tree : Maybe Tree
+    -- the map of every session (docs/tmux.md TM161), and whether what it
+    -- shows is to be asked again once what is asked is in
+    , map : Maybe TmuxMap.Map
+    , mapStale : Bool
     -- choose-buffer's or choose-client's list, drawn by puritty (TM55)
     , listing : Maybe Listing
     -- tmux's commands and their aliases, for the prompt's Tab (TM57)
@@ -633,6 +642,8 @@ idle _ =
     , capsKnown = False
     , timeFormats = True
     , customizing = Nothing
+    , map = Nothing
+    , mapStale = False
     , dropMark = Nothing
     }
 
@@ -2088,7 +2099,7 @@ event size e acc =
                     { acc | state = { st | starting = Just (Array.pushLast line lines) } }
 
                 _ ->
-                    notice n acc
+                    noticeMapped n acc
 
 
 {-| What puritty asks when tmux has attached: the client's flags and size,
@@ -3356,6 +3367,45 @@ replied expect ok lines acc =
                     Nothing ->
                         meant Reason.NotOpen { acc | state = st }
 
+        ForMap ->
+            mapLoaded ok lines acc
+
+        ForMapCapture pane ->
+            let
+                st =
+                    acc.state
+            in
+            { acc
+                | state =
+                    { st
+                        | map =
+                            Maybe.map
+                                (TmuxMap.captured pane
+                                    (if ok then
+                                        Array.map Bytes.toStringLossy lines |> trimBlank
+
+                                     else
+                                        []
+                                    )
+                                )
+                                st.map
+                    }
+            }
+
+        ForMapMove e ->
+            let
+                st =
+                    acc.state
+            in
+            if not ok then
+                { acc | state = { st | map = Maybe.map (TmuxMap.answered (Err (Array.first lines |> Maybe.map Bytes.toStringLossy |> Maybe.withDefault (meant Reason.FromOutside "refused")))) st.map } }
+
+            else if e.last then
+                { acc | state = { st | map = Maybe.map (TmuxMap.answered (Ok {})) st.map } }
+
+            else
+                { acc | state = st }
+
         ForClientName ->
             let
                 st =
@@ -3731,6 +3781,47 @@ showWindow window layoutText name s =
                     else
                         name
             }
+
+
+{-| A notification, and the map asked again when it says that something
+it shows has changed (TM161). -}
+noticeMapped : Notice -> (taken acc : Acc) -> Acc
+noticeMapped n acc =
+    let
+        changes =
+            when n is
+                LayoutChange _ ->
+                    True
+
+                WindowAdd _ ->
+                    True
+
+                WindowClose _ ->
+                    True
+
+                WindowPaneChanged _ ->
+                    True
+
+                SessionWindowChanged _ ->
+                    True
+
+                SessionChanged _ ->
+                    True
+
+                UnlinkedWindowClose _ ->
+                    True
+
+                UnlinkedWindowRenamed _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    if changes then
+        mapAgain (notice n acc)
+
+    else
+        notice n acc
 
 
 notice : Notice -> (taken acc : Acc) -> Acc
@@ -6712,6 +6803,135 @@ withPane pane s f =
         Nothing
 
 
+-- THE MAP (docs/tmux.md TM161)
+
+
+mapAsk : { command : String, expect : Expect }
+mapAsk =
+    { command = Command.listPanesAll TmuxMap.format, expect = ForMap }
+
+
+{-| The map opened, and tmux asked what it has. -}
+mapOpened : (taken s : State) -> { state : State, commands : Array String }
+mapOpened s =
+    sendAsking [ mapAsk ] { s | map = Just (TmuxMap.open { here = s.sessionId, pane = s.active, caps = s.caps, version = s.version }), mapStale = False }
+
+
+mapClosed : (taken s : State) -> State
+mapClosed s =
+    { s | map = Nothing }
+
+
+mapShown : State -> Maybe TmuxMap.Map
+mapShown s =
+    s.map
+
+
+{-| A step of the map's: a move's commands sent on one line, which tmux
+leaves at the first it refuses, and then everything asked again; or the
+pane chosen gone to, and the map closed. -}
+mapStepped : TmuxMap.Step -> (taken s : State) -> { state : State, commands : Array String }
+mapStepped step s =
+    Array.foldl
+        (\o acc ->
+            when o is
+                TmuxMap.Run commands ->
+                    let
+                        n =
+                            Array.length commands
+
+                        list =
+                            Array.indexedMap (\i c -> { command = c, expect = ForMapMove { last = i == n - 1 } }) commands
+
+                        after =
+                            sendAsking [ { command = windowQuery, expect = ForWindow }, { command = tabsQuery, expect = ForTabs }, mapAsk ] (expectedLine list acc.state)
+                    in
+                    { state = after.state, commands = acc.commands ++ [ String.join " ; " commands ] ++ after.commands }
+
+                TmuxMap.Go commands ->
+                    let
+                        after =
+                            sent commands acc.state
+
+                        gone =
+                            after.state
+                    in
+                    { state = { gone | map = Nothing }, commands = acc.commands ++ after.commands }
+
+                TmuxMap.Shut ->
+                    let
+                        shut =
+                            acc.state
+                    in
+                    { state = { shut | map = Nothing }, commands = acc.commands }
+        )
+        { state = { s | map = Just step.map }, commands = [] }
+        step.outs
+
+
+{-| What tmux has changed while the map is up: asked again, once what is
+asked already is in. -}
+mapAgain : (taken acc : Acc) -> Acc
+mapAgain acc =
+    let
+        st =
+            acc.state
+    in
+    if st.map == Nothing then
+        { acc | state = st }
+
+    else if Array.any (\a -> isMapAsk a.expect) st.expecting then
+        { acc | state = { st | mapStale = True } }
+
+    else
+        ask [ mapAsk ] { acc | state = st }
+
+
+isMapAsk : Expect -> Bool
+isMapAsk e =
+    when e is
+        ForMap ->
+            True
+
+        _ ->
+            False
+
+
+{-| What tmux has, shown, and the panes not seen yet asked for their text. -}
+mapLoaded : Bool -> Array Bytes -> (taken acc : Acc) -> Acc
+mapLoaded ok lines acc =
+    let
+        st =
+            acc.state
+    in
+    when st.map is
+        Just map ->
+            if not ok then
+                { acc | state = st }
+
+            else
+                let
+                    next =
+                        TmuxMap.loaded (Array.map Bytes.toStringLossy lines) { map | here = st.sessionId, caps = st.caps, version = st.version }
+
+                    stale =
+                        st.mapStale
+
+                    asks =
+                        Array.map (\id -> { command = Command.captureTarget ("%" ++ String.fromInt id), expect = ForMapCapture id }) (TmuxMap.uncaptured next)
+                            ++ (if stale then
+                                    [ mapAsk ]
+
+                                else
+                                    []
+                               )
+                in
+                ask asks { acc | state = { st | map = Just next, mapStale = False } }
+
+        Nothing ->
+            meant Reason.NotOpen { acc | state = st }
+
+
 -- SEARCH (docs/tmux-wishes.md TW3, docs/tmux.md TM160)
 
 
@@ -7289,16 +7509,21 @@ pointerHere how p s0 =
                     plain (runHeld { pane = s.active, mouse = Just { col = col, row = row } } "" "" binding s)
 
                 { drag = Nothing, tab = Just hit, menu = Nothing, status = _, mode = Nothing } ->
-                    -- a tab selects its window; `+` makes one
+                    -- a tab selects its window; `+` makes one; `⊞` is the
+                    -- map (TM161)
                     plain
-                        (sent
-                            [ if hit.window < 0 then
-                                Command.newWindow
+                        (if hit.window == -2 then
+                            mapOpened s
 
-                              else
-                                Command.selectWindow ("@" ++ String.fromInt hit.window)
-                            ]
-                            s
+                         else
+                            sent
+                                [ if hit.window < 0 then
+                                    Command.newWindow
+
+                                  else
+                                    Command.selectWindow ("@" ++ String.fromInt hit.window)
+                                ]
+                                s
                         )
 
                 _ ->
@@ -8323,7 +8548,7 @@ puritySTabs cols row s =
                     }
                 )
                 s.tabs
-                ++ [ { window = -1, marks = "", text = " + " } ]
+                ++ [ { window = -1, marks = "", text = " + " }, { window = -2, marks = "", text = " ⊞ " } ]
 
         laid =
             Array.foldl

@@ -1,0 +1,187 @@
+module MapTests exposing (map)
+
+{-| The map of tmux's sessions (`docs/tmux.md` TM161): the commands each
+move comes to, by what the tmux takes, and what the keys and the pointer
+make of it. -}
+
+import Array
+import Expect exposing (Expectation)
+import Task
+import Test.Runner.UnitNode as U
+import Tmux.Caps as Caps exposing (Caps)
+import TmuxMap exposing (Land(..), Map, Out(..), Side(..))
+
+
+map : U.Suite
+map =
+    U.suite
+        { name = "tmux map"
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests = Array.map (\c -> U.test c.name (\_ -> Task.succeed (c.test {}))) cases
+        }
+
+
+new : Caps
+new =
+    Caps.fromUsage [ "break-pane [-abdP] [-F format]", "move-window [-abdkr] [-s src-window]" ]
+
+
+old : Caps
+old =
+    Caps.fromUsage [ "break-pane [-dP] [-F format]", "move-window [-dkr] [-s src-window]" ]
+
+
+{-| Two sessions: `$0 work` of two panes and one, `$1 other` of one. -}
+lines : Array String
+lines =
+    [ line "0" "1" "0" "0" "1" "0" "1" "b1c4,100x30,0,0{50x30,0,0,0,49x30,51,0,1}" "work" "edit"
+    , line "0" "1" "0" "0" "1" "1" "0" "b1c4,100x30,0,0{50x30,0,0,0,49x30,51,0,1}" "work" "edit"
+    , line "0" "1" "1" "1" "0" "2" "1" "b25f,100x30,0,0,2" "work" "logs"
+    , line "1" "0" "2" "0" "1" "3" "1" "b260,100x30,0,0,3" "other" "db"
+    ]
+
+
+line : String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String
+line session attached window index current pane active layout sessionName windowName =
+    String.join "\t" [ "M", "$" ++ session, attached, "@" ++ window, index, current, "%" ++ pane, active, layout, sessionName, windowName, "vi" ]
+
+
+mapOf : Caps -> Int -> Map
+mapOf caps version =
+    TmuxMap.loaded lines (TmuxMap.open { here = 0, pane = 0, caps = caps, version = version })
+
+
+commands : Caps -> Int -> TmuxMap.Held -> Land -> Array String
+commands caps version held land =
+    when TmuxMap.planned held land (mapOf caps version) is
+        Just (Ok plan) ->
+            plan.commands
+
+        Just (Err why) ->
+            [ "refused: " ++ why ]
+
+        Nothing ->
+            [ "nothing" ]
+
+
+pane0 : TmuxMap.Held
+pane0 =
+    { session = 0, window = 0, pane = 0 }
+
+
+size : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int }
+size =
+    { cols = 122, rows = 34, cellWidth = 9, cellHeight = 17 }
+
+
+cases : Array { name : String, test : {} -> Expectation }
+cases =
+    [ { name = "a pane dropped on an edge is a join, on the middle a swap (TM161)"
+      , test =
+            \_ ->
+                Expect.equal
+                    [ [ "join-pane -d -h -b -s '%0' -t '%2'" ], [ "swap-pane -d -s '%0' -t '%2'" ] ]
+                    [ commands new 38 pane0 (OnPane { session = 0, window = 1, pane = 2, side = Left })
+                    , commands new 38 pane0 (OnPane { session = 0, window = 1, pane = 2, side = Swap })
+                    ]
+      }
+    , { name = "before 3.2 a pane is not joined to its own window, and a window goes to a free index and is swapped along"
+      , test =
+            \_ ->
+                Expect.equal
+                    { same = [ "refused: This tmux joins no pane to its own window; its middle swaps them" ]
+                    , moved = [ "move-window -d -s '$0:@1' -t '$0:2'", "swap-window -d -s '@1' -t '@0'" ]
+                    , newer = [ "move-window -d -b -s '$0:@1' -t '$0:@0'" ]
+                    , unknown = [ "move-window -d -s '$0:@1' -t '$0:2'", "swap-window -d -s '@1' -t '@0'" ]
+                    }
+                    { same = commands old 31 pane0 (OnPane { session = 0, window = 0, pane = 1, side = Left })
+                    , moved = commands old 31 { session = 0, window = 1, pane = -1 } (Between { session = 0, at = 0 })
+                    , newer = commands new 38 { session = 0, window = 1, pane = -1 } (Between { session = 0, at = 0 })
+                    , unknown = commands Caps.assumed 0 { session = 0, window = 1, pane = -1 } (Between { session = 0, at = 0 })
+                    }
+      }
+    , { name = "a pane broken out on 3.7 is given a name, which its server ends without, and its renaming is kept on"
+      , test =
+            \_ ->
+                Expect.equal
+                    { v37 = [ "break-pane -d -a -n 'vi' -s '%0' -t '$0:@1'", "set-option -u -w -t '%0' 'automatic-rename'" ]
+                    , v38 = [ "break-pane -d -a -s '%0' -t '$0:@1'" ]
+                    , named = True
+                    }
+                    { v37 = commands new 37 pane0 (Between { session = 0, at = 2 })
+                    , v38 = commands new 38 pane0 (Between { session = 0, at = 2 })
+                    , named = Array.any (String.contains "-n 'vi'") (commands Caps.assumed 0 pane0 (Between { session = 0, at = 2 }))
+                    }
+      }
+    , { name = "the last window of the session puritty is in is not moved out, and one that stays where it is is nothing"
+      , test =
+            \_ ->
+                let
+                    one =
+                        TmuxMap.loaded (Array.dropFirst 2 lines) (TmuxMap.open { here = 0, pane = 2, caps = new, version = 38 })
+
+                    said land =
+                        when TmuxMap.planned { session = 0, window = 1, pane = -1 } land one is
+                            Just (Err _) ->
+                                "refused"
+
+                            Just (Ok _) ->
+                                "moved"
+
+                            Nothing ->
+                                "nothing"
+                in
+                Expect.equal [ "refused", "nothing" ] [ said (Between { session = 1, at = 0 }), said (Between { session = 0, at = 0 }) ]
+      }
+    , { name = "Space picks up, an arrow says where, Enter sends the move, and Undo is offered once tmux has done it"
+      , test =
+            \_ ->
+                let
+                    press sym text step =
+                        TmuxMap.key size { sym = sym, mods = 0, text = text } step.map
+
+                    put =
+                        { map = mapOf new 38, outs = [] } |> press 0x20 " " |> press 0xFF53 "" |> press 0xFF0D ""
+
+                    before =
+                        TmuxMap.key size { sym = 0x75, mods = 0, text = "u" } put.map
+
+                    undone =
+                        TmuxMap.key size { sym = 0x75, mods = 0, text = "u" } (TmuxMap.answered (Ok {}) put.map)
+
+                    refused =
+                        TmuxMap.key size { sym = 0x75, mods = 0, text = "u" } (TmuxMap.answered (Err "no") put.map)
+                in
+                Expect.equal
+                    { sent = [ Run [ "join-pane -d -h -s '%0' -t '%1'" ] ], early = [], undo = 1, refused = [] }
+                    { sent = put.outs, early = before.outs, undo = Array.length undone.outs, refused = refused.outs }
+      }
+    , { name = "a press that moves 2 pixels is a click and one that moves 40 is a drag; two clicks go there"
+      , test =
+            \_ ->
+                let
+                    -- the second window's pane: cards are 236 wide from 38,
+                    -- 16 apart, and the first row's panes begin at 102
+                    point action x ms m =
+                        TmuxMap.pointer size { action = action, button = 1, x = x, y = 180, ms = ms } m
+
+                    clicked =
+                        point 1 342 10 (point 2 342 5 (point 0 340 0 (mapOf new 38)).map).map
+
+                    again =
+                        point 1 340 120 (point 0 340 110 clicked.map).map
+
+                    dragged =
+                        point 1 100 10 (point 2 100 5 (point 0 340 0 (mapOf new 38)).map).map
+                in
+                Expect.equal
+                    { clicked = [], gone = [ Go [ "select-window -t '$0:@1'", "select-pane -t '%2'" ] ], dragged = True }
+                    { clicked = clicked.outs
+                    , gone = again.outs
+                    , dragged = not (Array.isEmpty dragged.outs)
+                    }
+      }
+    ]

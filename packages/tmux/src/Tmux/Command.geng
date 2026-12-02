@@ -3,6 +3,8 @@ module Tmux.Command exposing
     , Shape
     , bindKey
     , bindingLine
+    , breakBeside
+    , breakPane
     , capture
     , captureTarget
     , catalog
@@ -19,6 +21,7 @@ module Tmux.Command exposing
     , flagsOf
     , globalValue
     , ifShellMouse
+    , joinPane
     , killPane
     , killSession
     , killWindow
@@ -38,11 +41,14 @@ module Tmux.Command exposing
     , listWindowsAll
     , listWindowsTarget
     , markPane
+    , moveBeside
     , movePane
+    , moveWindow
     , newWindow
     , nextWindow
     , pasteBytes
     , pasteTemplate
+    , placesWindows
     , popup
     , previousWindow
     , probe
@@ -52,6 +58,7 @@ module Tmux.Command exposing
     , resizePane
     , rootTable
     , runsOthers
+    , selectLayout
     , selectPane
     , selectTemplate
     , selectWindow
@@ -74,8 +81,10 @@ module Tmux.Command exposing
     , sizeComma
     , subscribe
     , suspendClient
+    , swapPane
     , swapWindow
     , switchTemplate
+    , switchTo
     , typeText
     , unbindKey
     , unmarkPanes
@@ -625,6 +634,117 @@ swapWindowShape =
     { name = "swap-window", parts = [ Flag "d", Value "s", Value "t" ], allowed = anyTmux }
 
 
+-- THE MAP'S MOVES (puritty `docs/tmux.md` TM161)
+
+
+joinPaneShape : Shape
+joinPaneShape =
+    { name = "join-pane", parts = [ Flag "d", OptFlag "h", OptFlag "v", OptFlag "b", Value "s", Value "t" ], allowed = anyTmux }
+
+
+swapPaneShape : Shape
+swapPaneShape =
+    { name = "swap-pane", parts = [ Flag "d", Value "s", Value "t" ], allowed = anyTmux }
+
+
+breakPaneShape : Shape
+breakPaneShape =
+    { name = "break-pane", parts = [ Flag "d", OptValue "n", Value "s", Value "t" ], allowed = anyTmux }
+
+
+breakBesideShape : Shape
+breakBesideShape =
+    { name = "break-pane", parts = [ Flag "d", OptFlag "a", OptFlag "b", OptValue "n", Value "s", Value "t" ], allowed = placesWindows }
+
+
+moveWindowShape : Shape
+moveWindowShape =
+    { name = "move-window", parts = [ Flag "d", Value "s", Value "t" ], allowed = anyTmux }
+
+
+moveBesideShape : Shape
+moveBesideShape =
+    { name = "move-window", parts = [ Flag "d", OptFlag "a", OptFlag "b", Value "s", Value "t" ], allowed = placesWindows }
+
+
+selectLayoutShape : Shape
+selectLayoutShape =
+    { name = "select-layout", parts = [ Value "t", Rest ], allowed = anyTmux }
+
+
+{-| Whether this tmux puts a window before or after another (3.2). Before,
+`break-pane` has no `-a`, and `move-window -a` ends 2.7's and 2.8's server
+and moves nothing on 2.9 to 3.1. Not before tmux has said what it takes
+(`Caps.assumed` takes everything). -}
+placesWindows : Caps -> Bool
+placesWindows c =
+    c.known && Caps.has "break-pane" "b" c && Caps.has "move-window" "b" c
+
+
+{-| `join-pane -d`: a pane beside another, `-h` or above and below, `-b`
+before it. -}
+joinPane : { across : Bool, before : Bool, source : String, target : String } -> String
+joinPane j =
+    render joinPaneShape [ flagIf j.across, flagIf (not j.across), flagIf j.before, quote j.source, quote j.target ]
+
+
+swapPane : String -> String -> String
+swapPane source target =
+    render swapPaneShape [ quote source, quote target ]
+
+
+{-| `break-pane -d -t SESSION:INDEX`, an index that is free. The name is
+empty but on 3.7, whose server a `break-pane` with none ends (tmux #5295). -}
+breakPane : { name : String, source : String, target : String } -> String
+breakPane b =
+    render breakPaneShape [ nameOf b.name, quote b.source, quote b.target ]
+
+
+{-| `break-pane -d -a` or `-b`: a window after or before the target. -}
+breakBeside : { before : Bool, name : String, source : String, target : String } -> String
+breakBeside b =
+    render breakBesideShape [ flagIf (not b.before), flagIf b.before, nameOf b.name, quote b.source, quote b.target ]
+
+
+{-| `move-window -d` to a session and an index that is free. -}
+moveWindow : String -> String -> String
+moveWindow source target =
+    render moveWindowShape [ quote source, quote target ]
+
+
+moveBeside : { before : Bool, source : String, target : String } -> String
+moveBeside m =
+    render moveBesideShape [ flagIf (not m.before), flagIf m.before, quote m.source, quote m.target ]
+
+
+selectLayout : String -> String -> String
+selectLayout target layout =
+    render selectLayoutShape [ quote target, quote layout ]
+
+
+switchTo : String -> String
+switchTo target =
+    render (targeted "switch-client") [ quote target ]
+
+
+flagIf : Bool -> String
+flagIf on =
+    if on then
+        "yes"
+
+    else
+        ""
+
+
+nameOf : String -> String
+nameOf name =
+    if name == "" then
+        ""
+
+    else
+        quote name
+
+
 detachSelfShape : Shape
 detachSelfShape =
     { name = "detach-client", parts = [], allowed = anyTmux }
@@ -1087,6 +1207,7 @@ catalog =
         ++ Array.map targeted [ "select-window", "select-pane", "kill-pane", "kill-window", "kill-session", "detach-client", "suspend-client" ]
         ++ [ setOptionShape, unsetOptionShape, setHookShape, showHooksShape, setEnvironmentShape, bindKeyShape, unbindKeyShape, templatePasteShape, targeted "switch-client" ]
         ++ [ markShape, unmarkShape, swapWindowShape, detachKillShape, deleteBufferShape, rootShape, resizeShape, moveShape, setPaneShape, setPaneFormatShape, setPaneUnexpandedShape, ifShellShape, popupShape ]
+        ++ [ joinPaneShape, swapPaneShape, breakPaneShape, breakBesideShape, moveWindowShape, moveBesideShape, selectLayoutShape ]
 
 
 {-| `list-commands` with no format: each command's usage line, which

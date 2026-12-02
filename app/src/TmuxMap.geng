@@ -1,0 +1,1951 @@
+module TmuxMap exposing
+    ( Held
+    , Land(..)
+    , Map
+    , Out(..)
+    , Session
+    , Side(..)
+    , Spot
+    , Step
+    , Window
+    , answered
+    , captured
+    , draw
+    , format
+    , key
+    , landed
+    , loaded
+    , open
+    , planned
+    , pointer
+    , text
+    , uncaptured
+    )
+
+{-| The map of tmux (`docs/tmux-wishes.md` TW5, `docs/tmux.md` TM161): every
+session a row, its windows along it, their panes in their own shapes with
+their text; a pane dragged to another's edge joins it there, to its middle
+swaps with it, between windows becomes one; a window dragged by its name is
+put elsewhere. By keys too.
+
+Pure: told what tmux has (`loaded`, `captured`) and what became of its
+commands (`answered`), it answers commands to send and where to go. What it
+shows is always what tmux last said: a move changes nothing here until
+tmux has been asked again.
+-}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Clock
+import Math
+import Reason
+import SettingsGui exposing (box, clip, framed, look, noClip)
+import SettingsGui
+import Text
+import Tmux.Caps exposing (Caps)
+import Tmux.Command as Command
+import Tmux.Layout as Layout
+
+
+type alias Pane =
+    { id : Int, x : Int, y : Int, w : Int, h : Int, floats : Bool, active : Bool, command : String, lines : Array String }
+
+
+type alias Window =
+    { id : Int, index : Int, name : String, current : Bool, layout : String, inOrder : Bool, w : Int, h : Int, panes : Array Pane }
+
+
+type alias Session =
+    { id : Int, name : String, attached : Bool, windows : Array Window }
+
+
+{-| What is chosen, or held: a pane, or with `pane` -1 a window, in a
+session (a window linked in two is in each). -}
+type alias Spot =
+    { session : Int, window : Int, pane : Int }
+
+
+type alias Held =
+    Spot
+
+
+type Side
+    = Left
+    | Right
+    | Above
+    | Below
+    | Swap
+
+
+{-| Where what is held would be put: at a pane, or among a session's
+windows, before the one at `at`, or at the end. -}
+type Land
+    = OnPane { session : Int, window : Int, pane : Int, side : Side }
+    | Between { session : Int, at : Int }
+
+
+type alias Map =
+    { sessions : Array Session
+    , ready : Bool
+    -- the session puritty is in
+    , here : Int
+    , caps : Caps
+    , version : Int
+    , pick : Spot
+    , held : Maybe Held
+    , land : Maybe Land
+    , side : Side
+    -- a press, and whether it has become a drag
+    , press : Maybe { x : Int, y : Int, spot : Spot, dragging : Bool }
+    , mouse : { x : Int, y : Int }
+    , click : { at : Int, spot : Spot }
+    , find : String
+    , finding : Bool
+    , top : Int
+    , note : { text : String, failed : Bool }
+    -- the commands that put the last move back, once it is done
+    , undo : Array String
+    , pending : Array String
+    }
+
+
+type Out
+    = Run (Array String)
+    | Go (Array String)
+    | Shut
+
+
+type alias Step =
+    { map : Map, outs : Array Out }
+
+
+type alias Size =
+    { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int }
+
+
+open : { here : Int, pane : Int, caps : Caps, version : Int } -> Map
+open o =
+    { sessions = []
+    , ready = False
+    , here = o.here
+    , caps = o.caps
+    , version = o.version
+    , pick = { session = o.here, window = -1, pane = o.pane }
+    , held = Nothing
+    , land = Nothing
+    , side = Right
+    , press = Nothing
+    , mouse = { x = -1, y = -1 }
+    , click = { at = -1000, spot = nowhere }
+    , find = ""
+    , finding = False
+    , top = 0
+    , note = { text = "", failed = False }
+    , undo = []
+    , pending = []
+    }
+
+
+nowhere : Spot
+nowhere =
+    { session = -1, window = -1, pane = -1 }
+
+
+-- WHAT TMUX HAS
+
+
+{-| A line a pane (`list-panes -a -F`), its window's and session's with
+it; the names last, as they may hold anything but a tab. -}
+format : String
+format =
+    "M\t#{session_id}\t#{session_attached}\t#{window_id}\t#{window_index}\t#{window_active}\t#{pane_id}\t#{pane_active}\t#{window_layout}\t#{session_name}\t#{window_name}\t#{pane_current_command}"
+
+
+type alias Line =
+    { session : Int, attached : Bool, window : Int, index : Int, current : Bool, pane : Int, active : Bool, layout : String, sessionName : String, windowName : String, command : String }
+
+
+lineOf : String -> Maybe Line
+lineOf line =
+    when String.split "\t" line is
+        [ "M", session, attached, window, index, current, pane, active, layout, sessionName, windowName, command ] ->
+            when { s = idOf session, w = idOf window, i = String.toInt index, p = idOf pane } is
+                { s = Just s, w = Just w, i = Just i, p = Just p } ->
+                    Just { session = s, attached = attached /= "0" && attached /= "", window = w, index = i, current = current == "1", pane = p, active = active == "1", layout = layout, sessionName = sessionName, windowName = windowName, command = command }
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+{-| `$1`, `@2`, `%3`: the number. -}
+idOf : String -> Maybe Int
+idOf word =
+    String.toInt (String.dropFirst 1 word)
+
+
+{-| What tmux has now, in its order; the panes' text kept for those that
+are still there. What was chosen, held or pressed and is gone is let go. -}
+loaded : Array String -> Map -> Map
+loaded lines m =
+    let
+        old =
+            Array.mapAndFlatten .windows m.sessions |> Array.mapAndFlatten .panes
+
+        textOf id =
+            Array.findFirst (\p -> p.id == id) old |> Maybe.map (\f -> f.value.lines) |> Maybe.withDefault (meant Reason.NotYet [])
+
+        all =
+            Array.mapAndKeepJust lineOf lines
+
+        sessions =
+            Array.foldl
+                (\l acc ->
+                    if Array.any (\s -> s.id == l.session) acc then
+                        acc
+
+                    else
+                        Array.pushLast { id = l.session, name = l.sessionName, attached = l.attached, windows = windowsOf textOf (Array.keepIf (\k -> k.session == l.session) all) } acc
+                )
+                []
+                all
+
+        next =
+            { m | sessions = sessions, ready = True }
+
+        kept spot =
+            isThere spot next
+
+        pick =
+            if kept m.pick then
+                m.pick
+
+            else
+                firstSpot next
+    in
+    { next
+        | pick = pick
+        , held =
+            if Maybe.map kept m.held == Just True then
+                m.held
+
+            else
+                Nothing
+        , land = Nothing
+        , press =
+            when m.press is
+                Just p ->
+                    if kept p.spot then
+                        m.press
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    meant Reason.NotOpen Nothing
+    }
+
+
+windowsOf : (Int -> Array String) -> Array Line -> Array Window
+windowsOf textOf lines =
+    Array.foldl
+        (\l acc ->
+            if Array.any (\w -> w.id == l.window) acc then
+                acc
+
+            else
+                let
+                    mine =
+                        Array.keepIf (\k -> k.window == l.window) lines
+
+                    laid =
+                        when Layout.parse l.layout is
+                            Ok cell ->
+                                Layout.panes cell
+
+                            Err _ ->
+                                meant Reason.FromOutside []
+
+                    panes =
+                        Array.mapAndKeepJust
+                            (\q ->
+                                Array.findFirst (\k -> k.pane == q.id) mine
+                                    |> Maybe.map (\k -> { id = q.id, x = q.x, y = q.y, w = q.w, h = q.h, floats = q.z /= Nothing, active = k.value.active, command = k.value.command, lines = textOf q.id })
+                            )
+                            laid
+
+                    far side =
+                        Array.foldl (\q most -> max most (side q)) 1 laid
+                in
+                Array.pushLast { id = l.window, index = l.index, name = l.windowName, current = l.current, layout = l.layout, inOrder = Array.map .id (Array.keepIf (\q -> q.z == Nothing) laid) == Array.keepIf (\id -> not (Array.any (\q -> q.id == id && q.z /= Nothing) laid)) (Array.map .pane mine), w = far (\q -> q.x + q.w), h = far (\q -> q.y + q.h), panes = panes } acc
+        )
+        []
+        lines
+
+
+{-| The panes whose text has not been asked for. -}
+uncaptured : Map -> Array Int
+uncaptured m =
+    Array.mapAndFlatten .windows m.sessions
+        |> Array.mapAndFlatten .panes
+        |> Array.keepIf (\p -> Array.isEmpty p.lines)
+        |> Array.map .id
+
+
+captured : Int -> Array String -> Map -> Map
+captured pane lines m =
+    let
+        -- one line at least, so that an empty pane is not asked again
+        shown =
+            if Array.isEmpty lines then
+                [ "" ]
+
+            else
+                lines
+    in
+    { m
+        | sessions =
+            Array.map
+                (\s ->
+                    { s
+                        | windows =
+                            Array.map
+                                (\w ->
+                                    { w
+                                        | panes =
+                                            Array.map
+                                                (\p ->
+                                                    if p.id == pane then
+                                                        { p | lines = shown }
+
+                                                    else
+                                                        p
+                                                )
+                                                w.panes
+                                    }
+                                )
+                                s.windows
+                    }
+                )
+                m.sessions
+    }
+
+
+{-| A move's commands answered: the last one well, or one refused, in
+tmux's words. -}
+answered : Result String {} -> Map -> Map
+answered r m =
+    when r is
+        Ok _ ->
+            { m | undo = m.pending, pending = [] }
+
+        Err why ->
+            meant Reason.Refused { m | undo = [], pending = [], note = { text = "tmux: " ++ why, failed = True } }
+
+
+sessionOf : Int -> Map -> Maybe Session
+sessionOf id m =
+    Array.findFirst (\s -> s.id == id) m.sessions |> Maybe.map .value
+
+
+windowIn : Int -> Session -> Maybe { index : Int, value : Window }
+windowIn id s =
+    Array.findFirst (\w -> w.id == id) s.windows
+
+
+paneIn : Int -> Window -> Maybe { index : Int, value : Pane }
+paneIn id w =
+    Array.findFirst (\p -> p.id == id) w.panes
+
+
+isThere : Spot -> Map -> Bool
+isThere spot m =
+    when sessionOf spot.session m |> Maybe.andThen (windowIn spot.window) is
+        Just w ->
+            spot.pane < 0 || paneIn spot.pane w.value /= Nothing
+
+        Nothing ->
+            meant Reason.Gone False
+
+
+{-| Where the map opens: the pane puritty is in, whichever window that is,
+else the first there is. -}
+firstSpot : Map -> Spot
+firstSpot m =
+    let
+        all =
+            Array.mapAndFlatten (\s -> Array.mapAndFlatten (\w -> Array.map (\p -> { session = s.id, window = w.id, pane = p.id }) w.panes) s.windows) m.sessions
+    in
+    when Array.findFirst (\x -> x.pane == m.pick.pane && x.session == m.here) all is
+        Just f ->
+            f.value
+
+        Nothing ->
+            meant Reason.Gone (Maybe.withDefault (meant Reason.NoMore nowhere) (Array.first all))
+
+
+-- THE MOVES
+
+
+type alias Plan =
+    { commands : Array String, say : String, undo : Array String }
+
+
+dollar : Int -> String
+dollar id =
+    "$" ++ String.fromInt id
+
+
+at : Int -> String
+at id =
+    "@" ++ String.fromInt id
+
+
+percent : Int -> String
+percent id =
+    "%" ++ String.fromInt id
+
+
+{-| What putting `held` at `land` comes to: its commands, what is said of
+it, and the commands that put it back (none when it can't be). Why not,
+when tmux would refuse it or it would end what puritty is in; nothing when
+it would change nothing. -}
+planned : Held -> Land -> Map -> Maybe (Result String Plan)
+planned held land m =
+    when sessionOf held.session m |> Maybe.andThen (\s -> windowIn held.window s |> Maybe.map (\w -> { session = s, window = w.value, place = w.index })) is
+        Just from ->
+            if held.pane < 0 then
+                windowPlanned from land m
+
+            else
+                when paneIn held.pane from.window is
+                    Just p ->
+                        panePlanned from p land m
+
+                    Nothing ->
+                        meant Reason.Gone Nothing
+
+        Nothing ->
+            meant Reason.Gone Nothing
+
+
+type alias From =
+    { session : Session, window : Window, place : Int }
+
+
+{-| 3.7 or 3.7a, or not said yet. -}
+mayBe37 : Map -> Bool
+mayBe37 m =
+    m.version == 37 || m.version <= 0
+
+
+newer : Map -> Bool
+newer m =
+    Command.placesWindows m.caps
+
+
+{-| Why a window can't leave its session: it is the last of the one
+puritty is in, which would end. -}
+endsHere : From -> Map -> Bool
+endsHere from m =
+    from.session.id == m.here && Array.length from.session.windows == 1
+
+
+{-| What a window leaving closes, said. -}
+closing : From -> String
+closing from =
+    if Array.length from.session.windows == 1 then
+        ", and session " ++ from.session.name ++ " ends with its last window; it can't be undone"
+
+    else
+        ""
+
+
+windowPlanned : From -> Land -> Map -> Maybe (Result String Plan)
+windowPlanned from land m =
+    when land is
+        OnPane _ ->
+            Nothing
+
+        Between b ->
+            when sessionOf b.session m is
+                Just to ->
+                    if to.id == from.session.id && (b.at == from.place || b.at == from.place + 1) then
+                        Nothing
+
+                    else if to.id /= from.session.id && endsHere from m then
+                        Just (Err "It is the last window of the session puritty is in, which would end")
+
+                    else if to.id /= from.session.id && windowIn from.window.id to /= Nothing then
+                        Just (Err "That session has this window already, linked")
+
+                    else
+                        let
+                            -- the windows it goes among, without itself
+                            others =
+                                Array.keepIf (\w -> w.id /= from.window.id) to.windows
+
+                            place =
+                                if to.id == from.session.id && b.at > from.place then
+                                    b.at - 1
+
+                                else
+                                    b.at
+
+                            back =
+                                Array.keepIf (\w -> w.id /= from.window.id) from.session.windows
+                        in
+                        Just
+                            (Ok
+                                { commands = windowTo 0 m (dollar from.session.id ++ ":" ++ at from.window.id) (at from.window.id) to others place
+                                , say =
+                                    "Window "
+                                        ++ from.window.name
+                                        ++ " to "
+                                        ++ to.name
+                                        ++ (if to.id == from.session.id then
+                                                ""
+
+                                            else
+                                                closing from
+                                           )
+                                , undo =
+                                    if Array.isEmpty back then
+                                        []
+
+                                    else
+                                        windowTo 1 m (dollar to.id ++ ":" ++ at from.window.id) (at from.window.id) from.session back from.place
+                                }
+                            )
+
+                Nothing ->
+                    meant Reason.Gone Nothing
+
+
+{-| A window put among a session's `others` before the one at `place`, or
+at the end. Before 3.2 it goes to a free index and is swapped along, by
+ids, which no renumbering changes. -}
+windowTo : Int -> Map -> String -> String -> Session -> Array Window -> Int -> Array String
+windowTo past m source id to others place =
+    if newer m then
+        when { before = Array.get place others, last = Array.last others } is
+            { before = Just w } ->
+                [ Command.moveBeside { before = True, source = source, target = dollar to.id ++ ":" ++ at w.id } ]
+
+            { last = Just w } ->
+                [ Command.moveBeside { before = False, source = source, target = dollar to.id ++ ":" ++ at w.id } ]
+
+            _ ->
+                [ Command.moveWindow source (free past to) ]
+
+    else
+        [ Command.moveWindow source (free past to) ] ++ swappedTo id others place
+
+
+swappedTo : String -> Array Window -> Int -> Array String
+swappedTo id others place =
+    Array.dropFirst place others |> Array.reverse |> Array.map (\w -> Command.swapWindow id (at w.id))
+
+
+{-| A session's first index past all its windows', or the one after, which
+a move that took the first has left free for putting it back. -}
+free : Int -> Session -> String
+free past s =
+    dollar s.id ++ ":" ++ String.fromInt (Array.foldl (\w most -> max most (clamp 0 1000000 w.index + 1)) 0 s.windows + clamp 0 1 past)
+
+
+panePlanned : From -> { index : Int, value : Pane } -> Land -> Map -> Maybe (Result String Plan)
+panePlanned from p land m =
+    let
+        id =
+            percent p.value.id
+
+        alone =
+            Array.length from.window.panes == 1
+    in
+    if p.value.floats then
+        Just (Err "A floating pane can't be moved here")
+
+    else
+        when land is
+            Between b ->
+                if alone then
+                    -- its window is what moves
+                    windowPlanned from land m
+
+                else
+                    Maybe.map (\to -> Ok (brokenOut from p to b.at m)) (sessionOf b.session m)
+
+            OnPane o ->
+                when sessionOf o.session m |> Maybe.andThen (windowIn o.window) is
+                    Just w ->
+                        if o.pane == p.value.id then
+                            Nothing
+
+                        else if Maybe.map (\q -> q.value.floats) (paneIn o.pane w.value) == Just True then
+                            Just (Err "A floating pane is not a place to put one")
+
+                        else if o.side == Swap then
+                            Just
+                                (Ok
+                                    { commands = [ Command.swapPane id (percent o.pane) ]
+                                    , say = "Swap " ++ p.value.command ++ " with " ++ (paneIn o.pane w.value |> Maybe.map (\q -> q.value.command) |> Maybe.withDefault (meant Reason.Gone ""))
+                                    , undo = [ Command.swapPane id (percent o.pane) ]
+                                    }
+                                )
+
+                        else if w.value.id == from.window.id && not (newer m) then
+                            Just (Err "This tmux joins no pane to its own window; its middle swaps them")
+
+                        else if alone && endsHere from m && w.value.id /= from.window.id then
+                            Just (Err "It is the last pane of the session puritty is in, which would end")
+
+                        else
+                            Just (Ok (joined from p o w.value))
+
+                    Nothing ->
+                        meant Reason.Gone Nothing
+
+
+joined : From -> { index : Int, value : Pane } -> { session : Int, window : Int, pane : Int, side : Side } -> Window -> Plan
+joined from p o to =
+    let
+        alone =
+            Array.length from.window.panes == 1
+
+        across =
+            o.side == Left || o.side == Right
+    in
+    { commands = [ Command.joinPane { across = across, before = o.side == Left || o.side == Above, source = percent p.value.id, target = percent o.pane } ]
+    , say =
+        p.value.command
+            ++ " to window "
+            ++ to.name
+            ++ (if alone then
+                    ", and window "
+                        ++ from.window.name
+                        ++ " closes with its last pane"
+                        ++ (if Array.length from.session.windows == 1 then
+                                ", and session " ++ from.session.name ++ " ends"
+
+                            else
+                                ""
+                           )
+                        ++ "; it can't be undone"
+
+                else
+                    ""
+               )
+    , undo =
+        if alone || not (from.window.inOrder && to.inOrder) then
+            []
+
+        else
+            putBack from p
+                ++ (if to.id == from.window.id then
+                        []
+
+                    else
+                        [ Command.selectLayout (at to.id) to.layout ]
+                   )
+    }
+
+
+{-| A pane back in its window where it was in tmux's list, and then the
+window's layout from before, which `select-layout` gives the panes by that
+list. After the pane before it; when it was the first, after the next and
+swapped with it, since before 3.2 `join-pane -b` goes before on the screen
+and after in the list. Nothing when the window's screen order is not its
+list's, whose layout could not be given back. -}
+putBack : From -> { index : Int, value : Pane } -> Array String
+putBack from p =
+    let
+        id =
+            percent p.value.id
+
+        others =
+            Array.keepIf (\q -> not q.floats && q.id /= p.value.id) from.window.panes
+
+        ahead =
+            Array.length (Array.keepIf (\q -> not q.floats) (Array.takeFirst p.index from.window.panes))
+
+        after q =
+            Command.joinPane { across = False, before = False, source = id, target = percent q }
+
+        back =
+            when { prior = Array.last (Array.takeFirst ahead others), next = Array.first others } is
+                { prior = Just q } ->
+                    [ after q.id ]
+
+                { next = Just q } ->
+                    [ after q.id, Command.swapPane id (percent q.id) ]
+
+                _ ->
+                    []
+    in
+    if Array.isEmpty back || not from.window.inOrder then
+        []
+
+    else
+        back ++ [ Command.selectLayout (at from.window.id) from.window.layout ]
+
+
+brokenOut : From -> { index : Int, value : Pane } -> Session -> Int -> Map -> Plan
+brokenOut from p to place m =
+    let
+        id =
+            percent p.value.id
+
+        -- 3.7's server ends on a break-pane with no name (tmux #5295), and
+        -- 3.7a, which reads as the same version, stops renaming one that
+        -- has it, so that is unset
+        name =
+            if mayBe37 m then
+                p.value.command
+
+            else
+                ""
+
+        others =
+            to.windows
+    in
+    { commands =
+        (if newer m then
+            when { before = Array.get place others, last = Array.last others } is
+                { before = Just w } ->
+                    [ Command.breakBeside { before = True, name = name, source = id, target = dollar to.id ++ ":" ++ at w.id } ]
+
+                { last = Just w } ->
+                    [ Command.breakBeside { before = False, name = name, source = id, target = dollar to.id ++ ":" ++ at w.id } ]
+
+                _ ->
+                    [ Command.breakPane { name = name, source = id, target = free 0 to } ]
+
+         else
+            [ Command.breakPane { name = name, source = id, target = free 0 to } ] ++ swappedTo id others place
+        )
+            ++ (if mayBe37 m then
+                    [ Command.unsetOption 5 id "automatic-rename" ]
+
+                else
+                    []
+               )
+    , say = p.value.command ++ " to a window of its own in " ++ to.name
+    , undo = putBack from p
+    }
+
+
+landed : Map -> Maybe (Result String Plan)
+landed m =
+    when { held = holding m, land = m.land } is
+        { held = Just h, land = Just l } ->
+            planned h l m
+
+        _ ->
+            Nothing
+
+
+{-| What is held, by the keys or by a drag. -}
+holding : Map -> Maybe Held
+holding m =
+    when m.press is
+        Just p ->
+            if p.dragging then
+                Just p.spot
+
+            else
+                m.held
+
+        Nothing ->
+            meant Reason.NotOpen m.held
+
+
+put : Map -> Step
+put m =
+    let
+        freed =
+            { m | held = Nothing, press = Nothing, land = Nothing }
+    in
+    when landed m is
+        Just (Ok plan) ->
+            { map = { freed | pending = plan.undo, undo = [], note = { text = plan.say, failed = False } }, outs = [ Run plan.commands ] }
+
+        Just (Err why) ->
+            { map = { freed | note = { text = why, failed = True } }, outs = [] }
+
+        Nothing ->
+            meant Reason.NotOpen { map = freed, outs = [] }
+
+
+still : Map -> Step
+still m =
+    { map = m, outs = [] }
+
+
+{-| Going to what is chosen: its session, window and pane. -}
+goTo : Spot -> Map -> Step
+goTo spot m =
+    when sessionOf spot.session m |> Maybe.andThen (windowIn spot.window) is
+        Just w ->
+            let
+                pane =
+                    if spot.pane >= 0 then
+                        spot.pane
+
+                    else
+                        Array.findFirst .active w.value.panes |> Maybe.map (\p -> p.value.id) |> Maybe.withDefault (meant Reason.Gone -1)
+            in
+            if pane < 0 then
+                still m
+
+            else
+                { map = m
+                , outs =
+                    [ Go
+                        ((if spot.session == m.here then
+                            []
+
+                          else
+                            [ Command.switchTo (dollar spot.session) ]
+                         )
+                            ++ [ Command.selectWindow (dollar spot.session ++ ":" ++ at spot.window), Command.selectPane (percent pane) ]
+                        )
+                    ]
+                }
+
+        Nothing ->
+            meant Reason.Gone (still m)
+
+
+-- KEYS
+
+
+key : Size -> { sym : Int, mods : Int, text : String } -> Map -> Step
+key size k m =
+    let
+        arrow =
+            if k.sym == 0xFF51 then
+                Just { dx = -1, dy = 0 }
+
+            else if k.sym == 0xFF53 then
+                Just { dx = 1, dy = 0 }
+
+            else if k.sym == 0xFF52 then
+                Just { dx = 0, dy = -1 }
+
+            else if k.sym == 0xFF54 then
+                Just { dx = 0, dy = 1 }
+
+            else
+                Nothing
+
+        plain =
+            Bitwise.and k.mods 6 == 0
+
+        printable =
+            plain && k.text /= "" && String.all (\c -> Char.toCode c >= 0x20 && Char.toCode c /= 0x7F) k.text
+    in
+    if k.sym == 0xFF1B then
+        if holding m /= Nothing then
+            still { m | held = Nothing, press = Nothing, land = Nothing, note = { text = "Let go. Nothing moved.", failed = False } }
+
+        else if m.finding || m.find /= "" then
+            still { m | find = "", finding = False }
+
+        else
+            { map = m, outs = [ Shut ] }
+
+    else if m.finding && k.sym == 0xFF08 then
+        still { m | find = String.dropLast 1 m.find }
+
+    else if m.finding && (k.sym == 0xFF0D || k.sym == 0xFF8D) then
+        still (toFound { m | finding = False })
+
+    else if m.finding && printable then
+        still (toFound { m | find = m.find ++ k.text })
+
+    else
+        when arrow is
+            Just d ->
+                still (seen size (moved size d m))
+
+            Nothing ->
+                meant Reason.NotKnown
+                    (if k.sym == 0xFF0D || k.sym == 0xFF8D then
+                        if m.held /= Nothing then
+                            put m
+
+                        else
+                            goTo m.pick m
+
+                     else if k.sym == 0xFF09 && m.held /= Nothing then
+                        still (turned m)
+
+                     else if k.sym == 0x20 && plain && m.held == Nothing then
+                        still { m | held = Just m.pick, land = Nothing, side = Right, note = { text = "Arrows say where.", failed = False } }
+
+                     else if k.text == "u" && plain then
+                        undone m
+
+                     else if k.text == "/" && plain then
+                        still { m | finding = True }
+
+                     else if k.text == "q" && plain && m.held == Nothing then
+                        { map = m, outs = [ Shut ] }
+
+                     else
+                        still m
+                    )
+
+
+undone : Map -> Step
+undone m =
+    if Array.isEmpty m.undo then
+        still m
+
+    else
+        { map = { m | undo = [], pending = [], held = Nothing, land = Nothing, note = { text = "Put back.", failed = False } }, outs = [ Run m.undo ] }
+
+
+{-| The next side for a pane held over another. -}
+turned : Map -> Map
+turned m =
+    let
+        next =
+            when m.side is
+                Right ->
+                    Below
+
+                Below ->
+                    Left
+
+                Left ->
+                    Above
+
+                Above ->
+                    Swap
+
+                Swap ->
+                    Right
+    in
+    { m
+        | side = next
+        , land =
+            when m.land is
+                Just (OnPane o) ->
+                    Just (OnPane { o | side = next })
+
+                _ ->
+                    meant Reason.NotOpen m.land
+    }
+
+
+{-| An arrow: what is chosen moved, or, while something is held, where it
+would be put: for a pane the panes and the ends of the rows, for a window
+the places between windows. -}
+moved : Size -> { dx : Int, dy : Int } -> Map -> Map
+moved size d m =
+    let
+        l =
+            placed size m
+
+        targets =
+            when m.held is
+                Nothing ->
+                    meant Reason.NotOpen (Array.map (\h -> { rect = h.rect, to = Choose h.spot }) l.heads ++ Array.map (\p -> { rect = p.rect, to = Choose p.spot }) l.panes)
+
+                Just h ->
+                    if h.pane < 0 then
+                        Array.map (\g -> { rect = g.rect, to = Landing (Between { session = g.session, at = g.at }) }) l.gaps
+
+                    else
+                        Array.map (\p -> { rect = p.rect, to = Landing (OnPane { session = p.spot.session, window = p.spot.window, pane = p.spot.pane, side = m.side }) }) (Array.keepIf (\p -> p.spot.pane /= h.pane) l.panes)
+                            ++ Array.map (\g -> { rect = g.rect, to = Landing (Between { session = g.session, at = g.at }) }) (Array.keepIf .end l.gaps)
+
+        from =
+            when { held = m.held, land = m.land } is
+                { held = Just _, land = Just land } ->
+                    landRect land l |> Maybe.withDefault (meant Reason.Gone (pickRect m l))
+
+                _ ->
+                    pickRect m l
+    in
+    when nearest from d targets is
+        Just found ->
+            when found.to is
+                Choose spot ->
+                    { m | pick = spot }
+
+                Landing land ->
+                    { m | land = Just land }
+
+        Nothing ->
+            meant Reason.NoMore m
+
+
+type Target
+    = Choose Spot
+    | Landing Land
+
+
+nearest : Rect -> { dx : Int, dy : Int } -> Array { rect : Rect, to : Target } -> Maybe { rect : Rect, to : Target }
+nearest from d targets =
+    let
+        middle r =
+            { x = clamp -100000 100000 r.x + r.w // 2, y = clamp -100000 100000 r.y + r.h // 2 }
+
+        f =
+            middle from
+    in
+    Array.foldl
+        (\t best ->
+            let
+                c =
+                    middle t.rect
+
+                dx =
+                    c.x - f.x
+
+                dy =
+                    c.y - f.y
+
+                along =
+                    if d.dx /= 0 then
+                        if d.dx > 0 then
+                            dx
+
+                        else
+                            0 - dx
+
+                    else if d.dy > 0 then
+                        dy
+
+                    else
+                        0 - dy
+
+                off =
+                    if d.dx /= 0 then
+                        apart dy
+
+                    else
+                        apart dx
+
+                cost =
+                    clamp 0 1000000 along + 2 * clamp 0 1000000 off
+            in
+            if along <= 2 then
+                best
+
+            else
+                when best is
+                    Just b ->
+                        if cost < b.cost then
+                            Just { cost = cost, target = t }
+
+                        else
+                            best
+
+                    Nothing ->
+                        meant Reason.NotYet (Just { cost = cost, target = t })
+        )
+        Nothing
+        targets
+        |> Maybe.map .target
+
+
+{-| How far a number is from 0. -}
+apart : Int -> Int
+apart n =
+    max n (0 - n)
+
+
+pickRect : Map -> Laid -> Rect
+pickRect m l =
+    (if m.pick.pane < 0 then
+        Array.findFirst (\h -> h.spot == m.pick) l.heads |> Maybe.map (\f -> f.value.rect)
+
+     else
+        Array.findFirst (\p -> p.spot == m.pick) l.panes |> Maybe.map (\f -> f.value.rect)
+    )
+        |> Maybe.withDefault (meant Reason.Gone { x = 0, y = 0, w = 1, h = 1 })
+
+
+landRect : Land -> Laid -> Maybe Rect
+landRect land l =
+    when land is
+        OnPane o ->
+            Array.findFirst (\p -> p.spot == { session = o.session, window = o.window, pane = o.pane }) l.panes |> Maybe.map (\f -> f.value.rect)
+
+        Between b ->
+            Array.findFirst (\g -> g.session == b.session && g.at == b.at) l.gaps |> Maybe.map (\f -> f.value.rect)
+
+
+{-| The map scrolled so that what is chosen, or would be landed on, is in
+the rows' part of the window. -}
+seen : Size -> Map -> Map
+seen size m =
+    let
+        l =
+            placed size m
+
+        r =
+            when m.land is
+                Just land ->
+                    landRect land l |> Maybe.withDefault (meant Reason.Gone (pickRect m l))
+
+                Nothing ->
+                    meant Reason.NotOpen (pickRect m l)
+
+        up =
+            l.lanesY - r.y
+
+        down =
+            r.y + r.h - l.lanesEnd
+    in
+    if up > 0 then
+        { m | top = max 0 (m.top - up - l.px 30) }
+
+    else if down > 0 then
+        { m | top = min l.most (m.top + down + l.px 12) }
+
+    else
+        m
+
+
+{-| What is found by: a window's name, a pane's command or its text. -}
+finds : Map -> String -> Bool
+finds m hay =
+    m.find == "" || String.contains (String.toLower m.find) (String.toLower hay)
+
+
+foundPane : Map -> Window -> Pane -> Bool
+foundPane m w p =
+    finds m w.name || finds m p.command || Array.any (finds m) p.lines
+
+
+toFound : Map -> Map
+toFound m =
+    if m.find == "" then
+        m
+
+    else
+        let
+            all =
+                Array.mapAndFlatten (\s -> Array.mapAndFlatten (\w -> Array.keepIf (foundPane m w) w.panes |> Array.map (\p -> { session = s.id, window = w.id, pane = p.id })) s.windows) m.sessions
+        in
+        if Array.member m.pick all then
+            m
+
+        else
+            { m | pick = Maybe.withDefault (meant Reason.NoMore m.pick) (Array.first all) }
+
+
+-- THE POINTER
+
+
+pointer : Size -> { action : Int, button : Int, x : Int, y : Int, ms : Int } -> Map -> Step
+pointer size p m0 =
+    let
+        m =
+            { m0 | mouse = { x = p.x, y = p.y } }
+
+        l =
+            placed size m
+
+        here =
+            spotAt p.x p.y l
+    in
+    if p.action == 0 && (p.button == 4 || p.button == 5) then
+        still
+            { m
+                | top =
+                    clamp 0
+                        l.most
+                        (m.top
+                            + (if p.button == 5 then
+                                l.px 60
+
+                               else
+                                0 - l.px 60
+                              )
+                        )
+            }
+
+    else if p.action == 0 && p.button == 1 then
+        if inside p.x p.y l.undo then
+            undone m
+
+        else if inside p.x p.y l.findBox then
+            still { m | finding = True }
+
+        else
+            when here is
+                Just spot ->
+                    still { m | pick = spot, held = Nothing, land = Nothing, finding = False, press = Just { x = p.x, y = p.y, spot = spot, dragging = False } }
+
+                Nothing ->
+                    meant Reason.OutOfRange (still { m | held = Nothing, land = Nothing, finding = False })
+
+    else if p.action == 2 then
+        when m.press is
+            Just pr ->
+                let
+                    -- a press is a drag once it has moved this far
+                    far =
+                        apart (clamp 0 100000 p.x - clamp 0 100000 pr.x) + apart (clamp 0 100000 p.y - clamp 0 100000 pr.y) >= l.px 5
+
+                    dragging =
+                        pr.dragging || far
+                in
+                if dragging then
+                    still { m | press = Just { pr | dragging = True }, land = landAt p.x p.y pr.spot l }
+
+                else
+                    still m
+
+            Nothing ->
+                meant Reason.NotOpen (still m)
+
+    else if p.action == 1 && p.button == 1 then
+        when m.press is
+            Just pr ->
+                if pr.dragging then
+                    put m
+
+                else if pr.spot == m.click.spot && Clock.since m.click.at p.ms >= 0 && Clock.since m.click.at p.ms < 400 then
+                    goTo pr.spot { m | press = Nothing, click = { at = -1000, spot = nowhere } }
+
+                else
+                    still { m | press = Nothing, click = { at = p.ms, spot = pr.spot } }
+
+            Nothing ->
+                meant Reason.NotOpen (still m)
+
+    else
+        still m
+
+
+inside : Int -> Int -> Rect -> Bool
+inside x y r =
+    x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+
+
+spotAt : Int -> Int -> Laid -> Maybe Spot
+spotAt x y l =
+    if y < l.lanesY || y >= l.lanesEnd then
+        Nothing
+
+    else
+        when Array.findLast (\p -> inside x y p.rect) l.panes is
+            Just f ->
+                Just f.value.spot
+
+            Nothing ->
+                meant Reason.OutOfRange (Array.findFirst (\h -> inside x y h.rect) l.heads |> Maybe.map (\f -> f.value.spot))
+
+
+landAt : Int -> Int -> Spot -> Laid -> Maybe Land
+landAt x y held l =
+    if y < l.lanesY || y >= l.lanesEnd then
+        Nothing
+
+    else
+        when Array.findFirst (\g -> inside x y g.rect) l.gaps is
+            Just g ->
+                Just (Between { session = g.value.session, at = g.value.at })
+
+            Nothing ->
+                meant Reason.OutOfRange
+                    (if held.pane < 0 then
+                        Array.findFirst (\c -> inside x y c.rect) l.cards
+                            |> Maybe.map
+                                (\c ->
+                                    Between
+                                        { session = c.value.session
+                                        , at =
+                                            if x < c.value.rect.x + c.value.rect.w // 2 then
+                                                c.value.at
+
+                                            else
+                                                c.value.at + 1
+                                        }
+                                )
+
+                     else
+                        Array.findLast (\p -> inside x y p.rect) l.panes
+                            |> Maybe.map (\p -> OnPane { session = p.value.spot.session, window = p.value.spot.window, pane = p.value.spot.pane, side = sideAt x y p.value.rect })
+                    )
+
+
+{-| Which part of a pane: within a quarter of an edge, that edge's; else
+the middle. -}
+sideAt : Int -> Int -> Rect -> Side
+sideAt x y r =
+    let
+        part n of_ =
+            toFloat n / toFloat (max 1 of_)
+
+        all =
+            [ { side = Left, far = part (x - r.x) r.w }
+            , { side = Right, far = part (r.x + r.w - x) r.w }
+            , { side = Above, far = part (y - r.y) r.h }
+            , { side = Below, far = part (r.y + r.h - y) r.h }
+            ]
+
+        near =
+            Array.foldl
+                (\a b ->
+                    if a.far < b.far then
+                        a
+
+                    else
+                        b
+                )
+                { side = Swap, far = 0.28 }
+                all
+    in
+    near.side
+
+
+-- THE LAYOUT
+
+
+type alias Rect =
+    { x : Int, y : Int, w : Int, h : Int }
+
+
+type alias Laid =
+    { px : Int -> Int
+    , w : Int
+    , h : Int
+    , lanesY : Int
+    , lanesEnd : Int
+    , most : Int
+    , lanes : Array { rect : Rect, session : Int }
+    , cards : Array { rect : Rect, session : Int, at : Int, window : Int }
+    , heads : Array { rect : Rect, spot : Spot }
+    , panes : Array { rect : Rect, spot : Spot, floats : Bool }
+    , gaps : Array { rect : Rect, session : Int, at : Int, end : Bool }
+    , findBox : Rect
+    , undo : Rect
+    }
+
+
+{-| Where everything is, the rows scrolled by `top`. A session's windows
+wrap onto more rows when they don't fit. -}
+placed : Size -> Map -> Laid
+placed size m =
+    let
+        w =
+            clamp 1 20000 size.cols * clamp 1 200 size.cellWidth
+
+        h =
+            clamp 1 20000 size.rows * clamp 1 400 size.cellHeight
+
+        k =
+            toFloat (clamp 1 400 size.cellHeight) / 17
+
+        px n =
+            max 1 (Math.round (toFloat n * k))
+
+        pad =
+            px 12
+
+        lanesY =
+            px 48
+
+        lanesEnd =
+            h - px 40
+
+        cardW =
+            min (px 236) (max (px 60) (w - 2 * pad - px 60))
+
+        headH =
+            px 24
+
+        cardH =
+            headH + px 140
+
+        gapW =
+            px 16
+
+        endW =
+            px 92
+
+        left =
+            pad + px 10
+
+        right =
+            w - pad - px 10
+
+        -- a session's cards and gaps from `y`, and where they end
+        row s y0 =
+            let
+                begun =
+                    { x = left, y = y0 + px 30, cards = [], gaps = [] }
+
+                cards =
+                    Array.foldl
+                        (\c acc ->
+                            let
+                                wraps =
+                                    acc.x > left && acc.x + gapW + cardW > right
+
+                                x =
+                                    if wraps then
+                                        left
+
+                                    else
+                                        acc.x
+
+                                y =
+                                    if wraps then
+                                        acc.y + cardH + px 10
+
+                                    else
+                                        acc.y
+                            in
+                            { x = x + gapW + cardW
+                            , y = y
+                            , cards = Array.pushLast { rect = { x = x + gapW, y = y, w = cardW, h = cardH }, session = s.id, at = c.index, window = c.value.id } acc.cards
+                            , gaps = Array.pushLast { rect = { x = x, y = y, w = gapW, h = cardH }, session = s.id, at = c.index, end = False } acc.gaps
+                            }
+                        )
+                        begun
+                        (Array.indexedMap (\i c -> { index = i, value = c }) s.windows)
+
+                endWraps =
+                    cards.x > left && cards.x + gapW + endW > right
+
+                ex =
+                    if endWraps then
+                        left + gapW
+
+                    else
+                        cards.x + px 6
+
+                ey =
+                    if endWraps then
+                        cards.y + cardH + px 10
+
+                    else
+                        cards.y
+            in
+            { cards = cards.cards
+            , gaps = Array.pushLast { rect = { x = ex, y = ey, w = endW, h = cardH }, session = s.id, at = Array.length s.windows, end = True } cards.gaps
+            , end = ey + cardH + px 12
+            }
+
+        rows =
+            Array.foldl
+                (\s acc ->
+                    let
+                        r =
+                            row s acc.y
+                    in
+                    { y = r.end + px 10
+                    , lanes = Array.pushLast { rect = { x = pad, y = acc.y, w = w - 2 * pad, h = r.end - acc.y }, session = s.id } acc.lanes
+                    , cards = acc.cards ++ r.cards
+                    , gaps = acc.gaps ++ r.gaps
+                    }
+                )
+                { y = lanesY, lanes = [], cards = [], gaps = [] }
+                m.sessions
+
+        most =
+            max 0 (rows.y - lanesEnd)
+
+        top =
+            clamp 0 most m.top
+
+        raised r =
+            { r | rect = raisedBy top r.rect }
+
+        cardsUp =
+            Array.map raised rows.cards
+
+        windowOf c =
+            sessionOf c.session m |> Maybe.andThen (windowIn c.window)
+
+        panes =
+            Array.mapAndFlatten
+                (\c ->
+                    when windowOf c is
+                        Just found ->
+                            panesPlaced { x = c.rect.x + px 3, y = c.rect.y + headH, w = c.rect.w - px 6, h = c.rect.h - headH - px 3 } c.session found.value
+
+                        Nothing ->
+                            meant Reason.Gone []
+                )
+                cardsUp
+    in
+    { px = px
+    , w = w
+    , h = h
+    , lanesY = lanesY
+    , lanesEnd = lanesEnd
+    , most = most
+    , lanes = Array.map raised rows.lanes
+    , cards = cardsUp
+    , heads = Array.map (\c -> { rect = { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = headH }, spot = { session = c.session, window = c.window, pane = -1 } }) cardsUp
+    , panes = panes
+    , gaps = Array.map raised rows.gaps
+    , findBox = { x = px 210, y = px 10, w = px 230, h = px 28 }
+    , undo = { x = px 452, y = px 10, w = px 78, h = px 28 }
+    }
+
+
+raisedBy : Int -> Rect -> Rect
+raisedBy by r =
+    { r | y = r.y - by }
+
+
+{-| A window's panes in a card's room, in their own shapes; the floating
+ones last, over the others. -}
+panesPlaced : Rect -> Int -> Window -> Array { rect : Rect, spot : Spot, floats : Bool }
+panesPlaced room session w =
+    let
+        scaled n of_ into =
+            Math.round (toFloat n * toFloat into / toFloat (max 1 of_))
+
+        one p =
+            let
+                x0 =
+                    scaled p.x w.w room.w
+
+                y0 =
+                    scaled p.y w.h room.h
+
+                x1 =
+                    scaled (p.x + p.w) w.w room.w
+
+                y1 =
+                    scaled (p.y + p.h) w.h room.h
+            in
+            { rect = { x = room.x + x0 + 1, y = room.y + y0 + 1, w = max 3 (x1 - x0 - 1), h = max 3 (y1 - y0 - 1) }, spot = { session = session, window = w.id, pane = p.id }, floats = p.floats }
+    in
+    Array.map one (Array.keepIf (\p -> not p.floats) w.panes ++ Array.keepIf .floats w.panes)
+
+
+-- DRAWING
+
+
+{-| The map over the whole terminal. -}
+draw : Size -> Map -> { list : Bytes, spot : { x : Int, y : Int } }
+draw size m =
+    let
+        l =
+            placed size m
+
+        px =
+            l.px
+
+        body =
+            px 14
+
+        small =
+            px 12
+
+        tiny =
+            px 8
+
+        write x y s color words =
+            SettingsGui.text { x = x, y = y, size = s, color = color, text = words }
+
+        middled r s =
+            r.y + r.h // 2 + s // 3
+
+        held =
+            holding m
+
+        plan =
+            landed m
+
+        laneDrawn lane =
+            when sessionOf lane.session m is
+                Just s ->
+                    Bytes.flatten
+                        [ framed { x = lane.rect.x, y = lane.rect.y, w = lane.rect.w, h = lane.rect.h, r = px 7, color = 0x1F1F1F, border = look.line }
+                        , write (lane.rect.x + px 10) (lane.rect.y + px 20) body look.strong (fitted body (px 300) s.name)
+                        , write (lane.rect.x + px 20 + Text.width body (fitted body (px 300) s.name))
+                            (lane.rect.y + px 20)
+                            small
+                            look.dim
+                            (if s.id == m.here then
+                                "attached here"
+
+                             else if s.attached then
+                                "attached elsewhere"
+
+                             else
+                                "not attached"
+                            )
+                        ]
+
+                Nothing ->
+                    meant Reason.Gone Bytes.empty
+
+        cardDrawn c =
+            when sessionOf c.session m |> Maybe.andThen (windowIn c.window) is
+                Just found ->
+                    let
+                        w =
+                            found.value
+
+                        mine =
+                            c.session == m.here && w.current
+
+                        spot =
+                            { session = c.session, window = c.window, pane = -1 }
+
+                        ink =
+                            if mine then
+                                0x1C1C1C
+
+                            else if finds m w.name || Array.any (foundPane m w) w.panes then
+                                look.strong
+
+                            else
+                                0x6B6B6B
+
+                        edge =
+                            if m.pick == spot then
+                                look.accentText
+
+                            else if mine then
+                                amber
+
+                            else
+                                look.fieldLine
+
+                        head =
+                            { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = px 24 }
+                    in
+                    Bytes.flatten
+                        [ framed { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = c.rect.h, r = px 5, color = 0x262626, border = edge }
+                        , if mine then
+                            box { x = c.rect.x + 1, y = c.rect.y + 1, w = c.rect.w - 2, h = px 22, r = px 4, color = amber }
+
+                          else
+                            Bytes.empty
+                        , write (head.x + px 8) (middled head small) small ink (fitted small (head.w - px 16) (String.fromInt w.index ++ "  " ++ w.name))
+                        ]
+
+                Nothing ->
+                    meant Reason.Gone Bytes.empty
+
+        paneDrawn p =
+            when sessionOf p.spot.session m |> Maybe.andThen (windowIn p.spot.window) |> Maybe.andThen (\w -> paneIn p.spot.pane w.value |> Maybe.map (\q -> { window = w.value, pane = q.value })) is
+                Just found ->
+                    let
+                        q =
+                            found.pane
+
+                        r =
+                            p.rect
+
+                        here =
+                            foundPane m found.window q
+
+                        faded =
+                            held == Just p.spot
+
+                        rows =
+                            max 0 ((r.h - px 18) // (tiny + px 3))
+
+                        lines =
+                            Array.takeFirst rows q.lines
+                    in
+                    Bytes.flatten
+                        ([ framed
+                            { x = r.x
+                            , y = r.y
+                            , w = r.w
+                            , h = r.h
+                            , r = px 3
+                            , color =
+                                if faded then
+                                    0x202020
+
+                                else if p.floats then
+                                    0x22262B
+
+                                else
+                                    0x161819
+                            , border =
+                                if m.pick == p.spot then
+                                    amber
+
+                                else
+                                    look.fieldLine
+                            }
+                         , if m.pick == p.spot then
+                            framed
+                                { x = r.x + 1
+                                , y = r.y + 1
+                                , w = r.w - 2
+                                , h = r.h - 2
+                                , r = px 3
+                                , color =
+                                    if faded then
+                                        0x202020
+
+                                    else
+                                        0x161819
+                                , border = amber
+                                }
+
+                           else
+                            Bytes.empty
+                         , clip { x = r.x + 2, y = max l.lanesY (r.y + 2), w = max 0 (r.w - 4), h = max 0 (min (r.y + r.h - 2) l.lanesEnd - max l.lanesY (r.y + 2)) }
+                         , write (r.x + px 5)
+                            (r.y + px 13)
+                            (px 11)
+                            (if here && not faded then
+                                look.strong
+
+                             else
+                                0x6B6B6B
+                            )
+                            q.command
+                         ]
+                            ++ Array.indexedMap
+                                (\i line ->
+                                    write (r.x + px 5)
+                                        (r.y + px 25 + i * (tiny + px 3))
+                                        tiny
+                                        (if here && not faded then
+                                            0xA8A8A8
+
+                                         else
+                                            0x555555
+                                        )
+                                        (String.takeFirst 200 line)
+                                )
+                                lines
+                            ++ [ laneClip ]
+                        )
+
+                Nothing ->
+                    meant Reason.Gone Bytes.empty
+
+        laneClip =
+            clip { x = 0, y = l.lanesY - px 4, w = l.w, h = max 0 (l.lanesEnd - l.lanesY + px 4) }
+
+        endDrawn g =
+            if g.end then
+                Bytes.flatten
+                    [ framed { x = g.rect.x, y = g.rect.y, w = g.rect.w, h = g.rect.h, r = px 5, color = 0x1F1F1F, border = look.line }
+                    , write (g.rect.x + max 0 ((g.rect.w - Text.width small "new window") // 2)) (middled g.rect small) small look.dim "new window"
+                    ]
+
+            else
+                Bytes.empty
+
+        -- where it would land, only where it would
+        mark =
+            when { plan = plan, land = m.land } is
+                { plan = Just (Ok _), land = Just land } ->
+                    when landRect land l is
+                        Just r ->
+                            marked (markRect land r)
+
+                        Nothing ->
+                            meant Reason.Gone Bytes.empty
+
+                _ ->
+                    Bytes.empty
+
+        ghost =
+            when m.press is
+                Just p ->
+                    if p.dragging then
+                        let
+                            words =
+                                fitted small (px 200) (nameOfSpot p.spot m)
+                        in
+                        Bytes.flatten
+                            [ framed { x = m.mouse.x + px 12, y = m.mouse.y + px 10, w = Text.width small words + px 18, h = px 24, r = px 4, color = look.field, border = amber }
+                            , write (m.mouse.x + px 21) (m.mouse.y + px 26) small look.strong words
+                            ]
+
+                    else
+                        Bytes.empty
+
+                Nothing ->
+                    meant Reason.NotOpen Bytes.empty
+
+        rail =
+            if plan /= Nothing || held /= Nothing then
+                when plan is
+                    Just (Ok p) ->
+                        { words = p.say ++ "    " ++ String.join " ; " p.commands, color = look.accentText }
+
+                    Just (Err why) ->
+                        { words = why, color = look.error }
+
+                    Nothing ->
+                        meant Reason.OutOfRange
+                            { words =
+                                if m.held /= Nothing then
+                                    "Arrows say where, Tab which side, Enter puts it down, Esc lets go."
+
+                                else
+                                    "Over nothing it can land on. Esc lets go."
+                            , color = look.dim
+                            }
+
+            else if m.note.text /= "" then
+                { words =
+                    m.note.text
+                        ++ (if Array.isEmpty m.undo then
+                                ""
+
+                            else
+                                "    u puts it back"
+                           )
+                , color =
+                    if m.note.failed then
+                        look.error
+
+                    else
+                        look.text
+                }
+
+            else if not m.ready then
+                { words = "Asking tmux…", color = look.dim }
+
+            else
+                { words = "Drag a pane or a window's name. Arrows choose, Enter goes there, Space picks up, / finds, Esc closes.", color = look.dim }
+
+        find =
+            SettingsGui.field
+                { box = l.findBox
+                , chars = String.toArray m.find
+                , caret = String.count m.find
+                , anchor = String.count m.find
+                , preedit = ""
+                , hidden = False
+                , frame = True
+                , focused = m.finding
+                , placeholder = "/  window, command, text"
+                , border =
+                    if m.finding then
+                        look.accent
+
+                    else
+                        look.fieldLine
+                , size = small
+                , px = px
+                }
+    in
+    { list =
+        Bytes.flatten
+            ([ box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }, laneClip ]
+                ++ Array.map laneDrawn l.lanes
+                ++ Array.map endDrawn l.gaps
+                ++ Array.map cardDrawn l.cards
+                ++ Array.map paneDrawn l.panes
+                ++ [ mark, noClip ]
+                ++ [ write (px 14) (px 29) (px 16) look.strong "tmux sessions"
+                   , find.list
+                   , noClip
+                   , framed { x = l.undo.x, y = l.undo.y, w = l.undo.w, h = l.undo.h, r = px 4, color = look.field, border = look.fieldLine }
+                   , write (l.undo.x + px 12)
+                        (middled l.undo small)
+                        small
+                        (if Array.isEmpty m.undo then
+                            0x6B6B6B
+
+                         else
+                            look.strong
+                        )
+                        "Undo  u"
+                   , write (px 14) (l.h - px 15) small rail.color (fitted small (l.w - px 28) rail.words)
+                   , ghost
+                   ]
+            )
+    , spot = { x = find.spot.x // max 1 size.cellWidth, y = find.spot.y // max 1 size.cellHeight }
+    }
+
+
+amber : Int
+amber =
+    0xFFAF00
+
+
+{-| The part of a pane, or the gap, that is lit. -}
+markRect : Land -> Rect -> Rect
+markRect land r =
+    when land is
+        Between _ ->
+            r
+
+        OnPane o ->
+            when o.side is
+                Left ->
+                    { r | w = r.w // 2 }
+
+                Right ->
+                    { r | x = r.x + r.w - r.w // 2, w = r.w // 2 }
+
+                Above ->
+                    { r | h = r.h // 2 }
+
+                Below ->
+                    { r | y = r.y + r.h - r.h // 2, h = r.h // 2 }
+
+                Swap ->
+                    r
+
+
+marked : Rect -> Bytes
+marked r =
+    Bytes.flatten
+        [ framed { x = r.x, y = r.y, w = r.w, h = r.h, r = 3, color = 0x14507F, border = look.accentText }
+        , framed { x = r.x + 1, y = r.y + 1, w = r.w - 2, h = r.h - 2, r = 2, color = 0x14507F, border = look.accentText }
+        ]
+
+
+nameOfSpot : Spot -> Map -> String
+nameOfSpot spot m =
+    when sessionOf spot.session m |> Maybe.andThen (windowIn spot.window) is
+        Just w ->
+            if spot.pane < 0 then
+                w.value.name
+
+            else
+                paneIn spot.pane w.value |> Maybe.map (\p -> p.value.command) |> Maybe.withDefault (meant Reason.Gone "")
+
+        Nothing ->
+            meant Reason.Gone ""
+
+
+fitted : Int -> Int -> String -> String
+fitted size room words =
+    if Text.width size words <= room then
+        words
+
+    else
+        cut size room (String.takeFirst 300 words)
+
+
+cut : Int -> Int -> String -> String
+cut size room words =
+    if words == "" || Text.width size (words ++ "…") <= room then
+        words ++ "…"
+
+    else
+        cut size room (String.dropLast (max 1 (String.count words // 12)) words)
+
+
+{-| Text typed by the input method or pasted, into the find box. -}
+text : String -> Map -> Map
+text typed m =
+    if m.finding then
+        toFound { m | find = m.find ++ String.replace "\n" " " typed }
+
+    else
+        m

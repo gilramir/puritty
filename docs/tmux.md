@@ -5537,3 +5537,47 @@ copies it, and the search is `Search`'s as on a tab (`TmuxMode.searchFind`,
 match and the older, the copy, nothing typed reaching the program, the
 other pane's own match, the count, and no bar in copy mode; six pictures
 looked at. The app suite: a search's matches, on each tmux.
+
+## TM161 · The map of the sessions (2026-12-02)
+
+`tmux-wishes.md` TW5. Every session a row, its windows along it, their panes
+in their own shapes with their text. It opens by **Ctrl+Shift+M**
+(`[keys] map`) or the `⊞` at the end of puritty's tab bar (tmux's own look
+has no button). `TmuxMap` is pure: lines of tmux's answer in, commands and
+where to go out; `TmuxMode.mapStepped` sends them.
+
+- **What it shows is what tmux last said** (`list-panes -a`, one line a
+  pane; each pane's text by `capture-pane`, once a map). It is asked again
+  after each move, and at a notice of a layout, a window or a session.
+- A pane to another's quarter nearest an edge (0.28) joins it there, to its
+  middle swaps, to a gap or the row's end is a window; a window by its name
+  to a gap. By keys too. The rail at the bottom shows the command.
+- A click chooses, a double click or Enter goes there and closes the map,
+  a press that moves 5 px, scaled, is a drag.
+- **Never a command that ends a server**: `-a` and `-b` of `break-pane` and
+  `move-window` only when tmux's own usage lines have them (3.2), and a
+  name for `break-pane` on 3.7, or before the version is known. Before 3.2,
+  a free index and then `swap-window`s.
+- **The last window or pane of the session puritty is in is not moved out
+  of it**: the session would end, and control mode with it. Floating panes
+  are neither moved nor landed on.
+- **Undo** (`u`, the last move only, while the map is up): a swap again, a
+  window moved back, a pane joined back and the layouts from before. None
+  when a window or session closed with its last pane, or when a window's
+  screen order is not tmux's list's. A window put back is in its place, its
+  index not always the old one (`renumber-windows` aside).
+- It is under every box and the menu, as the file view is.
+
+**Found on the way, by running old releases**: an undo by `join-pane -b`
+put the panes back in the wrong order on 3.1c, and an undo of a window's
+move aimed at the index the move had just taken. Both fixed; a pane is put
+back after the one before it, and a first one swapped into place.
+
+**Tested.** `harness/tmuxmap.py [TMUX]` (new), a real tmux, two sessions:
+eight moves by the mouse, each held to `tmux list-panes` and each put back
+with `u` and held to the panes and layouts from before, a window's last
+pane by the keys, Esc on the way, a 2-pixel click, find, the refused last
+window, the double click, the button, typing reaching no pane. It passes on
+2.7, 3.1c, 3.2, 3.7 and 3.8. Pictures looked at. The app suite: six. **Not
+run**: Windows; the map over a file tab or under the menu; a floating pane;
+a linked window; more sessions than fit the window (scrolling).

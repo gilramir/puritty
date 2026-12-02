@@ -131,9 +131,16 @@ So:
   window touched. A window or a session that a move closed is made again
   by `break-pane` or is gone: no Undo is offered for a session.
 
-**To measure still:** floating and modal panes; a window linked in two
-sessions; whether `-n` on 3.7 stops the window's automatic rename; whether
-each move's notifications tell puritty enough to draw it.
+**Measured as it was built (TM161):** `break-pane -n` stops the window's
+automatic rename on 2.7, 3.0a, 3.1c, 3.2, 3.6, 3.7a and 3.8 and not on
+3.7, so on both 3.7s it is unset after; before 3.2 (3.1c seen) a
+`join-pane -b` goes before on the screen and after in tmux's list, which
+`select-layout` goes by. **Not measured:** a move of a floating pane, which
+the map refuses, and of a window linked in two sessions, which it refuses
+only onto a session that has it. The notifications are not relied on: the
+map asks tmux again after its own moves, and at a notice.
+
+**Built 2026-12-02**: TM161.
 
 *Gilbert, 2026-12-02:* a key and a button in the tab bar; and all the
 sessions.
