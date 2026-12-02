@@ -102,6 +102,7 @@ import Selecting
 import Sending
 import SessionFile
 import SettingsFile
+import SettingsGui
 import SettingsSource exposing (Read(..), Settings, readSettings, reloadDelayMs)
 import SideEvents
 import Source exposing (Source)
@@ -2463,7 +2464,7 @@ isMenuPress p =
 under -CC (`Menu.popup`). -}
 popupItems : Model -> Array Menu.Item
 popupItems m =
-    Menu.popup (TmuxMode.isOn m.session.tmux) (Menu.items m.config m.recents)
+    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m } (Menu.items m.config m.recents)
 
 
 {-| The recent connections read again, as another window may have made
@@ -2515,6 +2516,15 @@ menuDo item m =
 
             else
                 openTab m
+
+        Menu.ClosesFiles ->
+            -- the file tab alone (FT58); nothing when another is shown by
+            -- now, so that it never closes an ssh tab
+            if filesShown m then
+                filesClose m
+
+            else
+                Task.succeed m
 
         Menu.Customizes ->
             if TmuxMode.isOn m.session.tmux then
@@ -6446,18 +6456,21 @@ dialogFromPicker m =
             meant Reason.NotOpen (dialogFromFiles m)
 
 
+{-| The file view, under every box: one that is up over it (the close
+question, the rename and color boxes) takes the keys, and so does the menu
+(docs/sftp.md FT58). -}
 dialogFromFiles : Model -> Dialog
 dialogFromFiles m =
-    when m.session.files is
-        Just f ->
-            if f.shown then
+    when { over = dialogFromChooser m, files = m.session.files } is
+        { over = NoDialog, files = Just f } ->
+            if f.shown && m.menu == Nothing then
                 FilesUp f
 
             else
-                dialogFromChooser m
+                NoDialog
 
-        Nothing ->
-            meant Reason.NotOpen (dialogFromChooser m)
+        { over = up } ->
+            up
 
 
 dialogFromChooser : Model -> Dialog
@@ -6525,6 +6538,40 @@ noteBarSending p m =
 
     else
         Nothing
+
+
+{-| The menu drawn in pixels, for over the file view (FT58): the box and
+rows of cells `Menu.box` says. -}
+menuDrawn : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Menu.Menu -> Bytes
+menuDrawn size open =
+    let
+        b =
+            Menu.box open (clamp 1 1000 size.cols) (clamp 1 1000 size.rows)
+
+        cw =
+            clamp 1 1000 size.cellWidth
+
+        ch =
+            clamp 1 1000 size.cellHeight
+
+        line i item =
+            let
+                y =
+                    (b.row + 1 + clamp 0 1000 i) * ch
+            in
+            Bytes.flatten
+                [ if i == open.selected then
+                    SettingsGui.box { x = b.col * cw + 1, y = y, w = b.width * cw - 2, h = ch, r = 0, color = SettingsGui.look.selection }
+
+                  else
+                    Bytes.empty
+                , SettingsGui.text { x = (b.col + 3) * cw, y = y + ch * 3 // 4, size = ch * 3 // 4, color = SettingsGui.look.strong, text = item.label }
+                ]
+    in
+    Bytes.flatten
+        ([ SettingsGui.framed { x = b.col * cw, y = b.row * ch, w = b.width * cw, h = b.height * ch, r = 4, color = SettingsGui.look.field, border = SettingsGui.look.accent } ]
+            ++ Array.indexedMap line open.items
+        )
 
 
 {-| A frame drawn, and the window's title made the program's. -}
@@ -6679,6 +6726,22 @@ draw ms m =
                 Nothing ->
                     meant Reason.NotOpen Bytes.empty
 
+        -- over the file view, which covers the terminal (FT58): the note,
+        -- and the menu, drawn where `Menu.press` looks for it
+        filesOver =
+            if filesShown m then
+                [ noteDrawn
+                , when m.menu is
+                    Just open ->
+                        menuDrawn overlay open
+
+                    Nothing ->
+                        meant Reason.NotOpen Bytes.empty
+                ]
+
+            else
+                []
+
         -- every cell drawn while anything is over them, and in the frame
         -- the last of it goes: a scroll's copy would carry it along
         over =
@@ -6699,8 +6762,9 @@ draw ms m =
         pickerDrawn =
             when m.session.files is
                 Just filing ->
-                    if filing.shown && not (Maybe.isJust m.drops.picking) && dialog == Nothing then
-                        -- the file view, over the whole terminal (FT55)
+                    if filing.shown && not (Maybe.isJust m.drops.picking) then
+                        -- the file view, over the whole terminal (FT55), and
+                        -- under the box of a dialog over it (FT58)
                         Just (FileView.draw overlay filesWiths Picker.utcText preedit.text filing.view)
 
                     else
@@ -6708,6 +6772,14 @@ draw ms m =
 
                 Nothing ->
                     meant Reason.NotOpen pickerDrawnFirst
+
+        -- what is typed goes to the box over it, when one is up
+        pickerSpot =
+            if dialog == Nothing then
+                pickerDrawn
+
+            else
+                Nothing
 
         pickerDrawnFirst =
             when m.drops.picking is
@@ -6806,8 +6878,8 @@ draw ms m =
                             View.frameWith m.look m.focus preedit highlight m.session.term shadow0
     in
     -- the layers over the terminal that are up, in the order they are drawn
-    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list boxDrawn, Maybe.map .list pickerDrawn ]))
-        |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerDrawn, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
+    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver))
+        |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->
                 (if title /= m.title then

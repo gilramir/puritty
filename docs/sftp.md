@@ -3171,8 +3171,14 @@ connection is its ssh tab's".
 **Tested.** `harness/fileviewhost.py`, both ways (`--openssh` too): the
 bar shows `test` and `test · files`; Ctrl+PgUp shows the terminal and
 Ctrl+PgDn the files; Ctrl+Shift+E goes back; Ctrl+Shift+W closes the file
-tab and the bar goes with it; Ctrl+Shift+E opens it again. The pictures
-were looked at. `harness/fileview.py`, the working model, as before.
+tab and the bar goes with it; Ctrl+Shift+E opens it again. Three pictures
+were looked at, of the run with puritty's own ssh: the files' tab, the
+terminal's and the bar gone; the `--openssh` run's folders and bytes were
+checked, and its pictures not looked at. `harness/fileview.py`, the
+working model, was run, and its pictures not looked at.
+
+*Corrected by FT58:* the note that a copy is under way was drawn under the
+file view, so a refused close said nothing.
 
 Closing the ssh tab while its session is open asks first, as it did; the
 question now also says that a copy under way in its file view would stop
@@ -3180,3 +3186,30 @@ question now also says that a copy under way in its file view would stop
 
 **Not yet:** the tab menu has no Files item; the file tab is not restored
 with the others (`[tabs] restore`).
+
+## FT58 · Closing a file tab from its menu, and boxes over the file view (2026-12-02)
+
+Gilbert, using it on beelink1: the right-click menu on `host · files` needs
+a "close this tab"; and the window's close button, pressed with the file
+tab shown, seemed to do nothing, since its question was on the host's tab.
+
+- **Close this tab**, after Tab color…, only in the menu over a file tab
+  (`Menu.popup`). It closes the file tab as Ctrl+Shift+W does, and nothing
+  when a file tab is no longer the one shown, so it never closes an ssh
+  tab. Windows shows the menu itself; on Linux puritty's was painted into
+  the terminal's cells, under the file view, and is drawn over it now
+  (`menuDrawn`, where `Menu.press` looks for it).
+- **A box over the file view has the keys.** `FilesUp` came before the
+  close question, the rename and color boxes in `dialogUp`, so a box up
+  over it was not drawn, and what was typed went to the view. It is last
+  now, and gives way to the menu. The view stays drawn under the box.
+- **The note bar is drawn over the file view**; a close refused because a
+  copy is under way said nothing anyone could see.
+
+**Tested.** `harness/fileviewhost.py`, on Linux, six pictures looked
+at: the window's close button (`WM_DELETE_WINDOW`) asks over the file tab
+and Esc keeps the window; a rename typed in its box, with the view's
+filter left empty; the menu over the file tab, Close this tab by its keys,
+and a middle click, each closing the file tab alone; and Ctrl+Shift+W
+during a conflict question, refused with its note. The app suite is 848,
+from 847. Not run on Windows: its own menu, and its close button.

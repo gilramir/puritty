@@ -21,7 +21,8 @@ OpenSSH has no masters, the file view needs puritty's own ssh, the default
 there.
 Press Ctrl+Shift+E again, or go to the ssh tab, for the terminal;
 Ctrl+PageUp and Ctrl+PageDown go between them as between any tabs.
-**Ctrl+Shift+W** on the file tab closes it alone; the ssh tab stays.
+**Ctrl+Shift+W** on the file tab closes it alone, as a middle click on it
+or **Close this tab** in its right-click menu does; the ssh tab stays.
 
 The key is `[keys] files` in the settings ([tabs.md](tabs.md)). On a tab
 of this computer there is no file view, since its files are already this

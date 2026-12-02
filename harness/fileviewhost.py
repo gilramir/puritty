@@ -218,6 +218,61 @@ def main():
         save("19-files-closed", 1.0)
         press("ctrl+shift+e")
         save("20-opened-again", 1.5)
+        # boxes and the menu over the file tab (FT58), its mark at 85,710
+        def click(x, y, button):
+            subprocess.run([xdo, "mousemove", "--window", wid, str(x), str(y)], env=env)
+            time.sleep(0.3)
+            subprocess.run([xdo, "click", str(button)], env=env)
+            time.sleep(0.9)
+
+        def logged():
+            return sum(f.read_text(errors="replace").count("the file view closed") for f in (home / ".local/state/puritty/logs").glob("*.log"))
+
+        # the window's close button: the question over the file tab, Esc no
+        # (Xvfb has no window manager, so poke.c sends WM_DELETE_WINDOW)
+        poke = OUT / "poke"
+        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "xcb"], capture_output=True, text=True, check=True).stdout.split()
+        subprocess.run(["cc", "-O2", "-o", str(poke), str(ROOT / "probes/geng/x11/poke.c"), *flags], check=True)
+        title = subprocess.run([xdo, "getwindowname", wid], env=env, capture_output=True, text=True).stdout.strip()
+        subprocess.run([str(poke), title, "close"], env=env, check=True)
+        save("21-close-window", 1.0)
+        asked = any("question shown" in f.read_text(errors="replace") for f in (home / ".local/state/puritty/logs").glob("*.log"))
+        assert asked and p.poll() is None, "the window's close button did not ask"
+        press("Escape")
+        assert p.poll() is None, "Esc at the close question closed the window"
+        # a rename's box has the keys, and the view none of them
+        press("ctrl+shift+r")
+        typ("zed")
+        save("22-rename-tab")
+        press("Return")
+        save("23-renamed-tab")
+        # the menu's item closes the file tab alone
+        before = logged()
+        click(85, 710, 3)
+        save("24-menu")
+        press(*["Down"] * 6)
+        save("25-menu-close-marked")
+        press("Return")
+        save("26-closed-by-menu", 1.0)
+        assert logged() == before + 1, "Close this tab did not close the file tab"
+        assert p.poll() is None, "Close this tab closed the window"
+        # a middle click closes it too
+        press("ctrl+shift+e")
+        time.sleep(1.5)
+        click(85, 710, 2)
+        save("27-closed-by-middle", 1.0)
+        assert logged() == before + 2, "a middle click did not close the file tab"
+        # a copy asking its question is under way: not closed, and said
+        press("ctrl+shift+e")
+        time.sleep(1.5)
+        press("Tab")
+        typ("keep")
+        press("F5", "Return")
+        time.sleep(1.5)
+        press("ctrl+shift+w")
+        save("28-busy", 0.5)
+        assert logged() == before + 2, "the file tab was closed while a copy was under way"
+        press("Escape")
     finally:
         p.terminate()
         p.wait()

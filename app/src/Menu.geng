@@ -30,7 +30,8 @@ type alias Item =
 
 {-| This program started again with these arguments, the shown tab
 renamed or colored (docs/tabs.md TB9), the closed tab opened again, the
-diagnostic log marked, a new tab opened, or tmux's customize-mode. -}
+diagnostic log marked, a new tab opened, tmux's customize-mode, or the
+shown file tab closed (docs/sftp.md FT58). -}
 type Does
     = Starts (Array String)
     | Renames
@@ -39,6 +40,7 @@ type Does
     | Marks
     | OpensTab
     | Customizes
+    | ClosesFiles
 
 
 {-| What a key or a press on the menu comes to: the menu with another item
@@ -81,19 +83,34 @@ tmux…" after the local window's, which opens tmux's customize-mode
 (TM62). The system menu keeps the menu's own, whose places are fixed when
 it is made. The place is found by what the item does: found by its words,
 it was lost when "New window" became "New local window", and the item
-went to the end, after every host. -}
-popup : Bool -> Array Item -> Array Item
-popup tmuxOn menuItems =
-    if tmuxOn then
-        when Array.findFirst (\i -> i.does == Starts [ "shell" ]) menuItems is
-            Just found ->
-                Array.takeFirst (found.index + 1) menuItems ++ [ { label = "Customize tmux…", does = Customizes } ] ++ Array.dropFirst (found.index + 1) menuItems
+went to the end, after every host. Over a file tab, "Close this tab" comes
+after the tab's color (docs/sftp.md FT58). -}
+popup : { tmux : Bool, files : Bool } -> Array Item -> Array Item
+popup over menuItems =
+    let
+        withClose =
+            if over.files then
+                after Colors { label = "Close this tab", does = ClosesFiles } menuItems
 
-            Nothing ->
-                meant Reason.NotKnown (Array.pushLast { label = "Customize tmux…", does = Customizes } menuItems)
+            else
+                menuItems
+    in
+    if over.tmux then
+        after (Starts [ "shell" ]) { label = "Customize tmux…", does = Customizes } withClose
 
     else
-        menuItems
+        withClose
+
+
+{-| An item put after the one that does `does`, at the end without it. -}
+after : Does -> Item -> Array Item -> Array Item
+after does item menuItems =
+    when Array.findFirst (\i -> i.does == does) menuItems is
+        Just found ->
+            Array.takeFirst (found.index + 1) menuItems ++ [ item ] ++ Array.dropFirst (found.index + 1) menuItems
+
+        Nothing ->
+            meant Reason.NotKnown (Array.pushLast item menuItems)
 
 
 {-| The menu opened at a cell, its first item marked. -}

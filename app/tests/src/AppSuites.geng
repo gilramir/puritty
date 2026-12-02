@@ -2969,7 +2969,19 @@ menu =
           , test =
                 \_ ->
                     Expect.equal { on = [ "New tab", "New local window", "Customize tmux…", "Rename tab…" ], off = labels plain }
-                        { on = Array.slice 2 6 (labels (Menu.popup True plain)), off = labels (Menu.popup False plain) }
+                        { on = Array.slice 2 6 (labels (Menu.popup { tmux = True, files = False } plain)), off = labels (Menu.popup { tmux = False, files = False } plain) }
+          }
+        , { name = "over a file tab, Close this tab comes after the tab's color, under tmux -CC too (FT58)"
+          , test =
+                \_ ->
+                    let
+                        closing over =
+                            Array.slice 5 7 (labels (Menu.popup over plain))
+                    in
+                    Expect.equal { files = [ "Tab color…", "Close this tab" ], both = [ "Rename tab…", "Tab color…", "Close this tab" ] }
+                        { files = closing { tmux = False, files = True }
+                        , both = Array.slice 5 8 (labels (Menu.popup { tmux = True, files = True } plain))
+                        }
           }
         , { name = "Up from the first marks the last, Down from the last the first, Enter chooses, any other key closes"
           , test =
