@@ -1,0 +1,1754 @@
+module FileView exposing
+    ( Choice(..)
+    , Ended(..)
+    , Event(..)
+    , Out(..)
+    , Side(..)
+    , Step
+    , Verb(..)
+    , View
+    , Withs
+    , answer
+    , draw
+    , event
+    , key
+    , open
+    , pasted
+    , pointer
+    )
+
+{-| The file tab (`docs/sftp.md` FT55): this computer's folders at the
+left, the host's at the right, and files copied, moved, renamed and
+deleted between and within them.
+
+Each pane is a `Picker` in its browsing role, so the list, the
+breadcrumb, the typed path, completion and the filter are the picker's.
+What is around them is here: which pane has the keys, the questions asked
+before a copy, a move, a rename or a delete, the conflict question a copy
+can come to, the strip that shows the transfer under way, and the footer's
+buttons.
+
+Pure, as the picker is: told keys, pointer events, the panes' listings and
+what became of each job, it answers `Out`s, the panes' requests and the
+jobs to do. Where they are done is the caller's: SFTP and this computer's
+files, or `FileViewDemo`'s pretend ones.
+-}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Int64
+import Math
+import Picker exposing (Entry, Kind(..), Picker)
+import Reason
+import SettingsGui exposing (box, clip, framed, look, noClip, text)
+import SettingsGui
+import Text
+import TextEdit
+import Words
+
+
+-- WHAT IT HOLDS
+
+
+type Side
+    = Local
+    | Remote
+
+
+type Verb
+    = Copying
+    | Moving
+
+
+{-| A conflict question's answer: FT4's four, or the job cancelled. -}
+type Choice
+    = Replace
+    | KeepBoth
+    | Skip
+    | IfNewer
+    | CancelJob
+
+
+{-| What the caller is asked to do. A transfer goes from `from`'s side to
+the other's; `names` are in `fromFolder`. -}
+type Out
+    = ToPane { side : Side, request : Picker.Request }
+    | Transfer { id : Int, verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, toFolder : Bytes }
+    | Delete { id : Int, side : Side, folder : Bytes, names : Array Bytes }
+    | Rename { id : Int, side : Side, folder : Bytes, from : Bytes, to : Bytes }
+    | Resolve { id : Int, choice : Choice }
+    | Cancel Int
+    | CopyText String
+    | PasteWanted
+
+
+{-| What became of a job: its progress (the file it is on, of how many,
+bytes done of the total, at `ms`), the names already where it would write,
+or its end, with the host's or the system's words when it failed. -}
+type Event
+    = Progress { id : Int, name : Bytes, file : Int, files : Int, done : Int64, total : Int64, ms : Int }
+    | Conflicts { id : Int, names : Array Bytes, total : Int }
+    | Finished { id : Int, ended : Ended }
+
+
+{-| How a job ended: well, or with the host's or the system's words. -}
+type Ended
+    = Done
+    | Failed String
+
+
+{-| How each side's names read and are written: the host's character set
+on the right, this computer's on the left. -}
+type alias Withs =
+    { local : Picker.With, remote : Picker.With }
+
+
+type alias View =
+    { local : Picker
+    , remote : Picker
+    , active : Side
+    , host : String
+    , lang : Words.Lang
+    , asking : Maybe Question
+    , conflict : Maybe { id : Int, names : Array Bytes, total : Int }
+    , jobs : Array Job
+    , running : Maybe Running
+    , note : Maybe { text : String, failed : Bool }
+    , nextId : Int
+    , mouse : { x : Int, y : Int }
+    -- the pane a press began in, which has the pointer until it is let go
+    , holder : Maybe Side
+    -- the pane a drag from the other is over
+    , dropOn : Maybe Side
+    }
+
+
+{-| A job asked for and not finished: what to say when it ends, and the
+folders it writes in, listed again then. -}
+type alias Job =
+    { id : Int, done : String, touched : Array { side : Side, folder : Bytes }, select : Maybe Bytes }
+
+
+type alias Running =
+    { id : Int, name : Bytes, file : Int, files : Int, done : Int64, total : Int64, startMs : Int, ms : Int }
+
+
+type Question
+    = Confirm { verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, what : String, edit : TextEdit.Edit, problem : Maybe String }
+    | ConfirmDelete { side : Side, folder : Bytes, names : Array Bytes, what : String }
+    | NameIt { side : Side, folder : Bytes, old : Bytes, edit : TextEdit.Edit, problem : Maybe String }
+
+
+type alias Step =
+    { view : View, outs : Array Out }
+
+
+other : Side -> Side
+other s =
+    when s is
+        Local ->
+            Remote
+
+        Remote ->
+            Local
+
+
+paneOf : Side -> View -> Picker
+paneOf s v =
+    when s is
+        Local ->
+            v.local
+
+        Remote ->
+            v.remote
+
+
+withPane : Side -> Picker -> View -> View
+withPane s p v =
+    when s is
+        Local ->
+            { v | local = p }
+
+        Remote ->
+            { v | remote = p }
+
+
+withOf : Withs -> Side -> Picker.With
+withOf withs s =
+    when s is
+        Local ->
+            withs.local
+
+        Remote ->
+            withs.remote
+
+
+say : View -> String -> String
+say v k =
+    Words.say v.lang (Words.message k)
+
+
+sayWith : View -> String -> Array { placeholder : String, replacement : String } -> String
+sayWith v k pairs =
+    Words.say v.lang (Array.foldl (\pr m -> Words.with pr.placeholder pr.replacement m) (Words.message k) pairs)
+
+
+-- OPENING
+
+
+{-| The tab's two panes, each at its folder. -}
+open : { host : String, lang : Words.Lang, localAt : Bytes, remoteAt : Bytes, localPlaces : Picker.Places, remotePlaces : Picker.Places } -> Step
+open o =
+    let
+        l =
+            Picker.browse { host = "", at = o.localAt, places = o.localPlaces, lang = o.lang }
+
+        r =
+            Picker.browse { host = o.host, at = o.remoteAt, places = o.remotePlaces, lang = o.lang }
+    in
+    { view =
+        { local = l.picker
+        , remote = r.picker
+        , active = Remote
+        , host = o.host
+        , lang = o.lang
+        , asking = Nothing
+        , conflict = Nothing
+        , jobs = []
+        , running = Nothing
+        , note = Nothing
+        , nextId = 1
+        , mouse = { x = -1, y = -1 }
+        , holder = Nothing
+        , dropOn = Nothing
+        }
+    , outs = Array.map (\q -> ToPane { side = Local, request = q }) l.requests ++ Array.map (\q -> ToPane { side = Remote, request = q }) r.requests
+    }
+
+
+-- WHAT THE CALLER TELLS IT
+
+
+{-| A pane's listing answered. -}
+answer : Withs -> Side -> Picker.Answer -> View -> Step
+answer withs side a v =
+    paneStep side (Picker.answer (withOf withs side) a (paneOf side v)) v
+
+
+{-| A pane's step taken into the view: its requests, its clipboard asks,
+and a file opened, which waits for remote edit (FT10 step 9). -}
+paneStep : Side -> Picker.Step -> View -> Step
+paneStep side s v =
+    let
+        v1 =
+            withPane side s.picker v
+
+        clipOuts =
+            when s.clip is
+                Picker.CopyText t ->
+                    [ CopyText t ]
+
+                Picker.PasteWanted ->
+                    [ PasteWanted ]
+
+                Picker.NoClip ->
+                    []
+
+        v2 =
+            when s.outcome is
+                Picker.Open _ ->
+                    { v1 | note = Just { text = say v "files.opening", failed = False } }
+
+                _ ->
+                    v1
+    in
+    { view = v2, outs = Array.map (\q -> ToPane { side = side, request = q }) s.requests ++ clipOuts }
+
+
+{-| What became of a job. -}
+event : Event -> View -> Step
+event e v =
+    when e is
+        Progress p ->
+            let
+                start =
+                    when v.running is
+                        Just r ->
+                            if r.id == p.id then
+                                r.startMs
+
+                            else
+                                p.ms
+
+                        Nothing ->
+                            meant Reason.NotYet p.ms
+            in
+            { view = { v | running = Just { id = p.id, name = p.name, file = p.file, files = p.files, done = p.done, total = p.total, startMs = start, ms = p.ms } }, outs = [] }
+
+        Conflicts c ->
+            { view = { v | conflict = Just { id = c.id, names = c.names, total = c.total } }, outs = [] }
+
+        Finished f ->
+            let
+                job =
+                    Array.findFirst (\j -> j.id == f.id) v.jobs |> Maybe.map .value
+
+                note =
+                    when f.ended is
+                        Failed why ->
+                            { text = why, failed = True }
+
+                        Done ->
+                            { text = Maybe.map .done job |> Maybe.withDefault (meant Reason.NotKnown ""), failed = False }
+
+                v1 =
+                    { v
+                        | jobs = Array.keepIf (\j -> j.id /= f.id) v.jobs
+                        , running =
+                            when v.running is
+                                Just r ->
+                                    if r.id == f.id then
+                                        Nothing
+
+                                    else
+                                        v.running
+
+                                Nothing ->
+                                    meant Reason.NotOpen Nothing
+                        , conflict =
+                            when v.conflict is
+                                Just c ->
+                                    if c.id == f.id then
+                                        Nothing
+
+                                    else
+                                        v.conflict
+
+                                Nothing ->
+                                    meant Reason.NotOpen Nothing
+                        , note = Just note
+                    }
+
+                touched =
+                    Maybe.map .touched job |> Maybe.withDefault (meant Reason.NotKnown [])
+            in
+            -- each pane in a folder the job wrote in is read again
+            Array.foldl
+                (\side acc ->
+                    let
+                        p =
+                            paneOf side acc.view
+                    in
+                    if Array.any (\t -> t.side == side && Just t.folder == Picker.folderOf p) touched then
+                        let
+                            s =
+                                paneStep side (Picker.refreshed (Maybe.andThen .select job) p) acc.view
+                        in
+                        { view = s.view, outs = acc.outs ++ s.outs }
+
+                    else
+                        acc
+                )
+                { view = v1, outs = [] }
+                [ Local, Remote ]
+
+
+-- KEYS
+
+
+{-| A key, `unshifted` the key's own symbol (a letter's small one). -}
+key : Withs -> { sym : Int, unshifted : Int, mods : Int, text : String } -> View -> Step
+key withs k v =
+    when v.asking is
+        Just q ->
+            questionKey withs k q v
+
+        Nothing ->
+            meant Reason.NotOpen
+                (when v.conflict is
+                    Just c ->
+                        conflictKey k c v
+
+                    Nothing ->
+                        meant Reason.NotOpen (viewKey withs k v)
+                )
+
+
+viewKey : Withs -> { sym : Int, unshifted : Int, mods : Int, text : String } -> View -> Step
+viewKey withs k v =
+    let
+        side =
+            v.active
+
+        p =
+            paneOf side v
+
+        free =
+            not (Picker.editing p)
+
+        ctrl =
+            Bitwise.and k.mods 2 /= 0
+
+        shift =
+            Bitwise.and k.mods 1 /= 0
+    in
+    if free && (k.sym == 0xFF09 || k.sym == 0xFE20) then
+        { view = { v | active = other side }, outs = [] }
+
+    else if free && (k.sym == 0xFFC2 || ctrl && shift && towardOther side k.sym) then
+        { view = confirmTransfer withs Copying v, outs = [] }
+
+    else if free && k.sym == 0xFFC3 then
+        { view = confirmTransfer withs Moving v, outs = [] }
+
+    else if free && k.sym == 0xFFBF then
+        { view = startRename withs v, outs = [] }
+
+    else if free && k.sym == 0xFFC4 then
+        -- F7 is the pane's Ctrl+N
+        paneStep side (Picker.key (withOf withs side) { sym = 0x6E, unshifted = 0x6E, mods = 2, text = "" } p) v
+
+    else if free && (k.sym == 0xFFC5 || k.sym == 0xFFFF) then
+        { view = confirmDelete withs v, outs = [] }
+
+    else if k.sym == 0xFF1B && free && v.note /= Nothing && Picker.selectedCount p == 0 then
+        { view = { v | note = Nothing }, outs = [] }
+
+    else
+        paneStep side (Picker.key (withOf withs side) k p) { v | note = clearedNote v }
+
+
+{-| A key clears a note of a finished job, not one of a failure. -}
+clearedNote : View -> Maybe { text : String, failed : Bool }
+clearedNote v =
+    when v.note is
+        Just n ->
+            if n.failed then
+                v.note
+
+            else
+                Nothing
+
+        Nothing ->
+            meant Reason.NotOpen Nothing
+
+
+{-| Ctrl+Shift with the arrow that points at the other pane. -}
+towardOther : Side -> Int -> Bool
+towardOther side sym =
+    when side is
+        Local ->
+            sym == 0xFF53
+
+        Remote ->
+            sym == 0xFF51
+
+
+{-| A folder's path as the box says it: the host's `user@host:` before it
+on the host's side. -}
+placeText : Withs -> View -> Side -> Bytes -> String
+placeText withs v side folder =
+    let
+        path =
+            (withOf withs side).decode folder
+    in
+    when side is
+        Remote ->
+            v.host ++ ":" ++ path
+
+        Local ->
+            path
+
+
+{-| What a command works on, said: a name, or a count and the files'
+size. -}
+whatText : Withs -> View -> Side -> Array Entry -> String
+whatText withs v side entries =
+    when entries is
+        [ e ] ->
+            (withOf withs side).decode e.name
+                ++ (if e.kind == Folder then
+                        "/"
+
+                    else
+                        ""
+                   )
+
+        _ ->
+            let
+                bytes =
+                    Array.foldl (\e acc -> acc + Maybe.withDefault (meant Reason.NotSet (Int64.fromInt 0)) e.size) (Int64.fromInt 0) (Array.keepIf (\e -> e.kind /= Folder) entries)
+            in
+            Picker.countText v.lang (Array.length entries) ++ " (" ++ Picker.sizeText bytes ++ ")"
+
+
+confirmTransfer : Withs -> Verb -> View -> View
+confirmTransfer withs verb v =
+    let
+        side =
+            v.active
+
+        p =
+            paneOf side v
+
+        entries =
+            Picker.picked p
+    in
+    when { from = Picker.folderOf p, to = Picker.folderOf (paneOf (other side) v) } is
+        { from = Just from, to = Just to } ->
+            if Array.isEmpty entries then
+                { v | note = Just { text = say v "files.nothingChosen", failed = False } }
+
+            else
+                let
+                    start =
+                        String.toArray ((withOf withs (other side)).decode to)
+
+                    n =
+                        Array.length start
+                in
+                { v
+                    | asking =
+                        Just
+                            (Confirm
+                                { verb = verb
+                                , from = side
+                                , fromFolder = from
+                                , names = Array.map .name entries
+                                , what = whatText withs v side entries
+                                , edit = { chars = start, caret = n, anchor = 0 }
+                                , problem = Nothing
+                                }
+                            )
+                }
+
+        _ ->
+            -- a pane not listed yet
+            v
+
+
+confirmDelete : Withs -> View -> View
+confirmDelete withs v =
+    let
+        side =
+            v.active
+
+        p =
+            paneOf side v
+
+        entries =
+            Picker.picked p
+    in
+    when Picker.folderOf p is
+        Just folder ->
+            if Array.isEmpty entries then
+                { v | note = Just { text = say v "files.nothingChosen", failed = False } }
+
+            else
+                { v | asking = Just (ConfirmDelete { side = side, folder = folder, names = Array.map .name entries, what = whatText withs v side entries }) }
+
+        Nothing ->
+            meant Reason.NotYet v
+
+
+startRename : Withs -> View -> View
+startRename withs v =
+    let
+        side =
+            v.active
+
+        p =
+            paneOf side v
+    in
+    when { folder = Picker.folderOf p, entries = Picker.picked p } is
+        { folder = Just folder, entries = [ e ] } ->
+            let
+                start =
+                    String.toArray ((withOf withs side).decode e.name)
+
+                n =
+                    Array.length start
+            in
+            { v | asking = Just (NameIt { side = side, folder = folder, old = e.name, edit = { chars = start, caret = n, anchor = 0 }, problem = Nothing }) }
+
+        { folder = Just _, entries = [] } ->
+            { v | note = Just { text = say v "files.nothingChosen", failed = False } }
+
+        _ ->
+            { v | note = Just { text = say v "files.renameOne", failed = False } }
+
+
+{-| A key while a box asks. -}
+questionKey : Withs -> { sym : Int, unshifted : Int, mods : Int, text : String } -> Question -> View -> Step
+questionKey withs k q v =
+    let
+        enter =
+            k.sym == 0xFF0D || k.sym == 0xFF8D
+
+        esc =
+            k.sym == 0xFF1B
+
+        closed =
+            { v | asking = Nothing }
+    in
+    if esc then
+        { view = closed, outs = [] }
+
+    else
+        when q is
+            Confirm c ->
+                if enter then
+                    goTransfer withs c v
+
+                else
+                    editKey k c.edit (\e -> Confirm { c | edit = e, problem = Nothing }) v
+
+            ConfirmDelete d ->
+                if enter || k.sym == 0x79 || k.sym == 0x59 then
+                    goDelete withs d v
+
+                else if k.sym == 0x6E || k.sym == 0x4E then
+                    { view = closed, outs = [] }
+
+                else
+                    { view = v, outs = [] }
+
+            NameIt r ->
+                if enter then
+                    goRename withs r v
+
+                else
+                    editKey k r.edit (\e -> NameIt { r | edit = e, problem = Nothing }) v
+
+
+{-| A key in a box's field. -}
+editKey : { sym : Int, unshifted : Int, mods : Int, text : String } -> TextEdit.Edit -> (TextEdit.Edit -> Question) -> View -> Step
+editKey k edit rebuilt v =
+    when TextEdit.key { sym = k.sym, mods = k.mods, text = k.text } edit is
+        TextEdit.Edited e ->
+            { view = { v | asking = Just (rebuilt e) }, outs = [] }
+
+        TextEdit.Copied c ->
+            { view = { v | asking = Just (rebuilt c.edit) }, outs = [ CopyText c.text ] }
+
+        TextEdit.PasteAsked ->
+            { view = v, outs = [ PasteWanted ] }
+
+        TextEdit.NotMine ->
+            { view = v, outs = [] }
+
+
+{-| Text pasted: into the box's field, else the pane's. -}
+pasted : Withs -> String -> View -> Step
+pasted withs t v =
+    let
+        into edit =
+            TextEdit.replaceSelection (TextEdit.oneLine t) edit
+    in
+    when v.asking is
+        Just (Confirm c) ->
+            { view = { v | asking = Just (Confirm { c | edit = into c.edit }) }, outs = [] }
+
+        Just (NameIt r) ->
+            { view = { v | asking = Just (NameIt { r | edit = into r.edit }) }, outs = [] }
+
+        Just (ConfirmDelete _) ->
+            { view = v, outs = [] }
+
+        Nothing ->
+            meant Reason.NotOpen (paneStep v.active (Picker.pasted (withOf withs v.active) t (paneOf v.active v)) v)
+
+
+goTransfer : Withs -> { verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, what : String, edit : TextEdit.Edit, problem : Maybe String } -> View -> Step
+goTransfer withs c v =
+    let
+        typed =
+            String.fromArray c.edit.chars
+
+        trimmed =
+            if String.count typed > 1 && String.endsWith "/" typed then
+                String.dropLast 1 typed
+
+            else
+                typed
+    in
+    when (withOf withs (other c.from)).encode trimmed is
+        Just to ->
+            if String.isEmpty trimmed then
+                { view = { v | asking = Just (Confirm { c | problem = Just (say v "files.noPlace") }) }, outs = [] }
+
+            else
+                transfer withs { verb = c.verb, from = c.from, fromFolder = c.fromFolder, names = c.names, what = c.what, to = to } { v | asking = Nothing }
+
+        Nothing ->
+            meant Reason.FromOutside { view = { v | asking = Just (Confirm { c | problem = Just (Words.say v.lang (Words.message "picker.badCharset")) }) }, outs = [] }
+
+
+{-| A transfer asked of the caller, and said in the strip when it ends. -}
+transfer : Withs -> { verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, what : String, to : Bytes } -> View -> Step
+transfer withs t v =
+    let
+        id =
+            v.nextId
+
+        place =
+            placeText withs v (other t.from) t.to
+
+        doneText =
+            sayWith v
+                (when t.verb is
+                    Copying ->
+                        "files.copied"
+
+                    Moving ->
+                        "files.moved"
+                )
+                [ { placeholder = "what", replacement = t.what }, { placeholder = "place", replacement = place } ]
+
+        touched =
+            [ { side = other t.from, folder = t.to } ]
+                ++ (when t.verb is
+                        Moving ->
+                            [ { side = t.from, folder = t.fromFolder } ]
+
+                        Copying ->
+                            []
+                   )
+    in
+    { view = { v | nextId = id + 1, jobs = Array.pushLast { id = id, done = doneText, touched = touched, select = Nothing } v.jobs, note = Nothing }
+    , outs = [ Transfer { id = id, verb = t.verb, from = t.from, fromFolder = t.fromFolder, names = t.names, toFolder = t.to } ]
+    }
+
+
+goDelete : Withs -> { side : Side, folder : Bytes, names : Array Bytes, what : String } -> View -> Step
+goDelete withs d v =
+    let
+        id =
+            v.nextId
+
+        doneText =
+            sayWith v "files.deleted" [ { placeholder = "what", replacement = d.what }, { placeholder = "place", replacement = placeText withs v d.side d.folder } ]
+
+        p =
+            paneOf d.side v
+    in
+    { view =
+        withPane d.side
+            (Picker.cleared p)
+            { v | asking = Nothing, nextId = id + 1, jobs = Array.pushLast { id = id, done = doneText, touched = [ { side = d.side, folder = d.folder } ], select = Nothing } v.jobs, note = Nothing }
+    , outs = [ Delete { id = id, side = d.side, folder = d.folder, names = d.names } ]
+    }
+
+
+goRename : Withs -> { side : Side, folder : Bytes, old : Bytes, edit : TextEdit.Edit, problem : Maybe String } -> View -> Step
+goRename withs r v =
+    let
+        typed =
+            String.fromArray r.edit.chars
+
+        bad =
+            String.isEmpty typed || String.contains "/" typed || typed == "." || typed == ".."
+    in
+    if bad then
+        { view = { v | asking = Just (NameIt { r | problem = Just (Words.say v.lang (Words.message "picker.badName")) }) }, outs = [] }
+
+    else
+        when (withOf withs r.side).encode typed is
+            Just to ->
+                if to == r.old then
+                    { view = { v | asking = Nothing }, outs = [] }
+
+                else
+                    let
+                        id =
+                            v.nextId
+
+                        doneText =
+                            sayWith v "files.renamed" [ { placeholder = "from", replacement = (withOf withs r.side).decode r.old }, { placeholder = "to", replacement = typed } ]
+                    in
+                    { view = { v | asking = Nothing, nextId = id + 1, jobs = Array.pushLast { id = id, done = doneText, touched = [ { side = r.side, folder = r.folder } ], select = Just to } v.jobs, note = Nothing }
+                    , outs = [ Rename { id = id, side = r.side, folder = r.folder, from = r.old, to = to } ]
+                    }
+
+            Nothing ->
+                meant Reason.FromOutside { view = { v | asking = Just (NameIt { r | problem = Just (Words.say v.lang (Words.message "picker.badCharset")) }) }, outs = [] }
+
+
+{-| A key while the conflict question is up: R, K, S, N, as the drop's
+(FT25); Enter replaces; Esc cancels the job. -}
+conflictKey : { sym : Int, unshifted : Int, mods : Int, text : String } -> { id : Int, names : Array Bytes, total : Int } -> View -> Step
+conflictKey k c v =
+    let
+        letter =
+            if k.unshifted > 0 then
+                k.unshifted
+
+            else
+                k.sym
+
+        choice =
+            if k.sym == 0xFF0D || k.sym == 0xFF8D || letter == 0x72 then
+                Just Replace
+
+            else if letter == 0x6B then
+                Just KeepBoth
+
+            else if letter == 0x73 then
+                Just Skip
+
+            else if letter == 0x6E then
+                Just IfNewer
+
+            else if k.sym == 0xFF1B then
+                Just CancelJob
+
+            else
+                Nothing
+    in
+    when choice is
+        Just ch ->
+            resolve c.id ch v
+
+        Nothing ->
+            meant Reason.FromOutside { view = v, outs = [] }
+
+
+resolve : Int -> Choice -> View -> Step
+resolve id ch v =
+    { view = { v | conflict = Nothing }, outs = [ Resolve { id = id, choice = ch } ] }
+
+
+-- THE LAYOUT
+
+
+type alias Layout =
+    { px : Int -> Int
+    , body : Int
+    , small : Int
+    , w : Int
+    , h : Int
+    , pad : Int
+    , localArea : Picker.Area
+    , remoteArea : Picker.Area
+    , stripY : Int
+    , stripH : Int
+    , footY : Int
+    , footH : Int
+    }
+
+
+layout : Picker.Size -> Layout
+layout size =
+    let
+        w =
+            size.cols * size.cellWidth
+
+        h =
+            size.rows * size.cellHeight
+
+        k =
+            toFloat size.cellHeight / 17
+
+        px n =
+            max 1 (Math.round (toFloat n * k))
+
+        pad =
+            px 10
+
+        gap =
+            px 8
+
+        footH =
+            px 32
+
+        footY =
+            h - pad - footH
+
+        stripH =
+            px 28
+
+        stripY =
+            footY - px 8 - stripH
+
+        paneY =
+            pad
+
+        paneH =
+            max (px 120) (stripY - px 8 - paneY)
+
+        paneW =
+            max (px 160) ((w - 2 * pad - gap) // 2)
+    in
+    { px = px
+    , body = px 14
+    , small = px 12
+    , w = w
+    , h = h
+    , pad = pad
+    , localArea = { x = pad, y = paneY, w = paneW, h = paneH }
+    , remoteArea = { x = pad + paneW + gap, y = paneY, w = paneW, h = paneH }
+    , stripY = stripY
+    , stripH = stripH
+    , footY = footY
+    , footH = footH
+    }
+
+
+{-| The panes told where they are drawn and which has the keys. -}
+arranged : Layout -> View -> View
+arranged l v =
+    { v
+        | local = Picker.placedIn l.localArea (v.active == Local && v.asking == Nothing) v.local
+        , remote = Picker.placedIn l.remoteArea (v.active == Remote && v.asking == Nothing) v.remote
+    }
+
+
+areaOf : Layout -> Side -> Picker.Area
+areaOf l side =
+    when side is
+        Local ->
+            l.localArea
+
+        Remote ->
+            l.remoteArea
+
+
+inArea : Picker.Area -> { x : Int, y : Int } -> Bool
+inArea a at =
+    at.x >= a.x && at.x < a.x + a.w && at.y >= a.y && at.y < a.y + a.h
+
+
+sideAt : Layout -> { x : Int, y : Int } -> Maybe Side
+sideAt l at =
+    if inArea l.localArea at then
+        Just Local
+
+    else if inArea l.remoteArea at then
+        Just Remote
+
+    else
+        Nothing
+
+
+type Target
+    = Nowhere
+    | Foot Act
+    | StripCancel
+    | Answer Int
+
+
+type Act
+    = ActCopy
+    | ActMove
+    | ActRename
+    | ActNewFolder
+    | ActDelete
+
+
+type alias Hit =
+    { x : Int, y : Int, w : Int, h : Int, target : Target }
+
+
+hitAt : Array Hit -> { x : Int, y : Int } -> Target
+hitAt hits at =
+    when Array.findLast (\h -> at.x >= h.x && at.x < h.x + h.w && at.y >= h.y && at.y < h.y + h.h) hits is
+        Just found ->
+            found.value.target
+
+        Nothing ->
+            meant Reason.OutOfRange Nowhere
+
+
+{-| The footer's buttons: each label, its key and what it does. -}
+footButtons : View -> Array { label : String, keys : String, act : Act }
+footButtons v =
+    [ { label =
+            when v.active is
+                Local ->
+                    say v "files.copy" ++ " →"
+
+                Remote ->
+                    "← " ++ say v "files.copy"
+      , keys = "F5"
+      , act = ActCopy
+      }
+    , { label =
+            when v.active is
+                Local ->
+                    say v "files.move" ++ " →"
+
+                Remote ->
+                    "← " ++ say v "files.move"
+      , keys = "F6"
+      , act = ActMove
+      }
+    , { label = say v "files.rename", keys = "F2", act = ActRename }
+    , { label = Words.say v.lang (Words.message "picker.newFolder"), keys = "F7", act = ActNewFolder }
+    , { label = say v "files.delete", keys = "F8", act = ActDelete }
+    ]
+
+
+footPlaced : Layout -> View -> Array { x : Int, w : Int, label : String, keys : String, act : Act }
+footPlaced l v =
+    let
+        px =
+            l.px
+    in
+    Array.foldl
+        (\b acc ->
+            let
+                w =
+                    Text.width l.body b.label + Text.width l.small b.keys + 3 * px 10
+            in
+            { x = acc.x + w + px 8, out = Array.pushLast { x = acc.x, w = w, label = b.label, keys = b.keys, act = b.act } acc.out }
+        )
+        { x = l.pad, out = [] }
+        (footButtons v)
+        |> .out
+
+
+{-| The question's box and its buttons. -}
+questionBox : Layout -> View -> Maybe { x : Int, y : Int, w : Int, h : Int, buttons : Array { x : Int, w : Int, label : String, primary : Bool }, buttonY : Int }
+questionBox l v =
+    let
+        px =
+            l.px
+
+        labels =
+            when v.asking is
+                Just (Confirm c) ->
+                    Just
+                        { lines = 2
+                        , buttons =
+                            [ { label =
+                                    when c.verb is
+                                        Copying ->
+                                            say v "files.copy"
+
+                                        Moving ->
+                                            say v "files.move"
+                              , primary = True
+                              }
+                            , { label = Words.say v.lang (Words.message "picker.cancel"), primary = False }
+                            ]
+                        }
+
+                Just (ConfirmDelete _) ->
+                    Just { lines = 2, buttons = [ { label = say v "files.delete", primary = True }, { label = Words.say v.lang (Words.message "picker.cancel"), primary = False } ] }
+
+                Just (NameIt _) ->
+                    Just { lines = 2, buttons = [ { label = say v "files.rename", primary = True }, { label = Words.say v.lang (Words.message "picker.cancel"), primary = False } ] }
+
+                Nothing ->
+                    meant Reason.NotOpen
+                        (when v.conflict is
+                            Just c ->
+                                Just
+                                    { lines = 1 + min 6 (Array.length c.names)
+                                    , buttons =
+                                        [ { label = say v "files.replace", primary = True }
+                                        , { label = say v "files.keepBoth", primary = False }
+                                        , { label = say v "files.skip", primary = False }
+                                        , { label = say v "files.ifNewer", primary = False }
+                                        , { label = Words.say v.lang (Words.message "picker.cancel"), primary = False }
+                                        ]
+                                    }
+
+                            Nothing ->
+                                meant Reason.NotOpen Nothing
+                        )
+    in
+    Maybe.map
+        (\q ->
+            let
+                bw =
+                    min (l.w - 2 * l.pad) (px 640)
+
+                bh =
+                    px 24 + q.lines * px 30 + px 16 + l.footH + px 16
+
+                bx =
+                    (l.w - bw) // 2
+
+                by =
+                    max 0 ((l.h - bh) // 3)
+
+                buttonY =
+                    by + bh - px 16 - l.footH
+
+                -- right-aligned, the first rightmost-but-one as dialogs have it
+                widths =
+                    Array.map (\b -> { label = b.label, primary = b.primary, w = Text.width l.body b.label + 2 * px 16 }) q.buttons
+
+                total =
+                    Array.foldl (\b acc -> acc + b.w + px 8) 0 widths
+
+                placed =
+                    Array.foldl
+                        (\b acc -> { x = acc.x + b.w + px 8, out = Array.pushLast { x = acc.x, w = b.w, label = b.label, primary = b.primary } acc.out })
+                        { x = bx + bw - px 16 - total + px 8, out = [] }
+                        widths
+            in
+            { x = bx, y = by, w = bw, h = bh, buttons = placed.out, buttonY = buttonY }
+        )
+        labels
+
+
+hitsOf : Layout -> View -> Array Hit
+hitsOf l v =
+    when questionBox l v is
+        Just q ->
+            Array.indexedMap (\i b -> { x = b.x, y = q.buttonY, w = b.w, h = l.footH, target = Answer i }) q.buttons
+
+        Nothing ->
+            meant Reason.NotOpen
+                (Array.map (\b -> { x = b.x, y = l.footY, w = b.w, h = l.footH, target = Foot b.act }) (footPlaced l v)
+                    ++ (when v.running is
+                            Just _ ->
+                                [ { x = l.w - l.pad - cancelW l v, y = l.stripY, w = cancelW l v, h = l.stripH, target = StripCancel } ]
+
+                            Nothing ->
+                                meant Reason.NotOpen []
+                       )
+                )
+
+
+cancelW : Layout -> View -> Int
+cancelW l v =
+    Text.width l.small (Words.say v.lang (Words.message "picker.cancel")) + 2 * l.px 12
+
+
+-- THE POINTER
+
+
+{-| A press, release or motion (`action` 0, 1, 2; `button` 1 the left,
+4 and 5 the wheel; `mods` Shift 1, Ctrl 2), at `ms`. -}
+pointer : Picker.Size -> Withs -> { action : Int, button : Int, mods : Int, x : Int, y : Int, ms : Int } -> View -> Step
+pointer size withs e v0 =
+    let
+        l =
+            layout size
+
+        v =
+            arranged l { v0 | mouse = { x = e.x, y = e.y } }
+
+        at =
+            { x = e.x, y = e.y }
+
+        target =
+            hitAt (hitsOf l v) at
+
+        toPane side v1 =
+            paneStep side (Picker.pointer size (withOf withs side) e (paneOf side v1)) v1
+    in
+    if v.asking /= Nothing || v.conflict /= Nothing then
+        if e.action == 0 && e.button == 1 then
+            when target is
+                Answer i ->
+                    answerButton withs i v
+
+                _ ->
+                    { view = v, outs = [] }
+
+        else
+            { view = v, outs = [] }
+
+    else
+        when v.holder is
+            Just side ->
+                holding size withs side e v
+
+            Nothing ->
+                meant Reason.NotOpen
+                    (if e.action == 2 then
+                        -- each pane told where the pointer is, for its hover
+                        let
+                            a =
+                                toPane Local v
+
+                            b =
+                                toPane Remote a.view
+                        in
+                        { view = b.view, outs = a.outs ++ b.outs }
+
+                     else if e.action == 0 then
+                        when target is
+                            Foot act ->
+                                if e.button == 1 then
+                                    footAct withs act v
+
+                                else
+                                    { view = v, outs = [] }
+
+                            StripCancel ->
+                                when v.running is
+                                    Just r ->
+                                        { view = v, outs = [ Cancel r.id ] }
+
+                                    Nothing ->
+                                        meant Reason.NotOpen { view = v, outs = [] }
+
+                            _ ->
+                                when sideAt l at is
+                                    Just side ->
+                                        if e.button == 1 then
+                                            toPane side { v | active = side, holder = Just side, note = clearedNote v }
+
+                                        else if e.button == 4 || e.button == 5 then
+                                            toPane side v
+
+                                        else
+                                            { view = v, outs = [] }
+
+                                    Nothing ->
+                                        meant Reason.OutOfRange { view = v, outs = [] }
+
+                     else
+                        { view = v, outs = [] }
+                    )
+
+
+{-| A pointer's event while a press that began in `side` is held: the pane
+has it, and a drag of its rows over the other pane can be dropped there. -}
+holding : Picker.Size -> Withs -> Side -> { action : Int, button : Int, mods : Int, x : Int, y : Int, ms : Int } -> View -> Step
+holding size withs side e v =
+    let
+        l =
+            layout size
+
+        at =
+            { x = e.x, y = e.y }
+
+        there =
+            other side
+
+        moved =
+            paneStep side (Picker.pointer size (withOf withs side) e (paneOf side v)) v
+
+        overThere =
+            inArea (areaOf l there) at
+
+        dragging =
+            Picker.dragged (paneOf side moved.view)
+    in
+    if e.action == 2 then
+        let
+            pane =
+                paneOf there moved.view
+        in
+        when dragging is
+            Just _ ->
+                if overThere then
+                    { moved | view = withPane there (Picker.dragOver at pane) { moved.view | dropOn = Just there } }
+
+                else
+                    { moved | view = withPane there (Picker.dragLeft pane) { moved.view | dropOn = Nothing } }
+
+            Nothing ->
+                meant Reason.NotYet moved
+
+    else if e.action == 1 then
+        let
+            pane =
+                paneOf there v
+
+            src =
+                paneOf side v
+
+            left =
+                withPane there (Picker.dragLeft pane) (withPane side (Picker.letGo src) { v | holder = Nothing, dropOn = Nothing })
+        in
+        when { entries = Picker.dragged src, from = Picker.folderOf src } is
+            { entries = Just entries, from = Just from } ->
+                if overThere then
+                    when Picker.dropTarget size (withOf withs there) at pane is
+                        Just to ->
+                            transfer withs
+                                { verb =
+                                    if Bitwise.and e.mods 1 /= 0 then
+                                        Moving
+
+                                    else
+                                        Copying
+                                , from = side
+                                , fromFolder = from
+                                , names = Array.map .name entries
+                                , what = whatText withs v side entries
+                                , to = to
+                                }
+                                left
+
+                        Nothing ->
+                            meant Reason.NotYet { view = left, outs = [] }
+
+                else
+                    { view = left, outs = [] }
+
+            _ ->
+                -- no rows dragged: the pane's own release
+                paneStep side (Picker.pointer size (withOf withs side) e src) { v | holder = Nothing, dropOn = Nothing }
+
+    else
+        moved
+
+
+footAct : Withs -> Act -> View -> Step
+footAct withs act v =
+    when act is
+        ActCopy ->
+            { view = confirmTransfer withs Copying v, outs = [] }
+
+        ActMove ->
+            { view = confirmTransfer withs Moving v, outs = [] }
+
+        ActRename ->
+            { view = startRename withs v, outs = [] }
+
+        ActNewFolder ->
+            paneStep v.active (Picker.key (withOf withs v.active) { sym = 0x6E, unshifted = 0x6E, mods = 2, text = "" } (paneOf v.active v)) v
+
+        ActDelete ->
+            { view = confirmDelete withs v, outs = [] }
+
+
+answerButton : Withs -> Int -> View -> Step
+answerButton withs i v =
+    when v.asking is
+        Just (Confirm c) ->
+            if i == 0 then
+                goTransfer withs c v
+
+            else
+                { view = { v | asking = Nothing }, outs = [] }
+
+        Just (ConfirmDelete d) ->
+            if i == 0 then
+                goDelete withs d v
+
+            else
+                { view = { v | asking = Nothing }, outs = [] }
+
+        Just (NameIt r) ->
+            if i == 0 then
+                goRename withs r v
+
+            else
+                { view = { v | asking = Nothing }, outs = [] }
+
+        Nothing ->
+            meant Reason.NotOpen
+                (when v.conflict is
+                    Just c ->
+                        resolve c.id
+                            (when i is
+                                0 ->
+                                    Replace
+
+                                1 ->
+                                    KeepBoth
+
+                                2 ->
+                                    Skip
+
+                                3 ->
+                                    IfNewer
+
+                                _ ->
+                                    CancelJob
+                            )
+                            v
+
+                    Nothing ->
+                        meant Reason.NotOpen { view = v, outs = [] }
+                )
+
+
+-- DRAWING
+
+
+{-| The tab's records for a window of `cols` by `rows` cells, and where the
+caret is, in cells, for an input method's window. -}
+draw : Picker.Size -> Withs -> (Int64 -> String) -> String -> View -> { list : Bytes, spot : { x : Int, y : Int } }
+draw size withs timeText preedit v0 =
+    let
+        l =
+            layout size
+
+        v =
+            arranged l v0
+
+        px =
+            l.px
+
+        body =
+            l.body
+
+        small =
+            l.small
+
+        mid y h =
+            y + h // 2 + body // 3
+
+        midSmall y h =
+            y + h // 2 + small // 3
+
+        paneDrawn side =
+            Picker.draw size
+                (withOf withs side)
+                timeText
+                (if v.active == side && v.asking == Nothing then
+                    preedit
+
+                 else
+                    ""
+                )
+                (paneOf side v)
+
+        localDrawn =
+            paneDrawn Local
+
+        remoteDrawn =
+            paneDrawn Remote
+
+        -- the pane heads: whose folders they are
+        hover =
+            hitAt (hitsOf l v) v.mouse
+
+        button x y w h label keys primary hot =
+            Bytes.flatten
+                [ framed
+                    { x = x
+                    , y = y
+                    , w = w
+                    , h = h
+                    , r = px 5
+                    , color =
+                        if primary then
+                            look.accent
+
+                        else if hot then
+                            look.pageOn
+
+                        else
+                            look.field
+                    , border =
+                        if primary then
+                            look.accent
+
+                        else
+                            look.fieldLine
+                    }
+                , text { x = x + px 10, y = mid y h, size = body, color = look.strong, text = label }
+                , if keys == "" then
+                    Bytes.empty
+
+                  else
+                    text { x = x + w - px 10 - Text.width small keys, y = midSmall y h, size = small, color = look.dim, text = keys }
+                ]
+
+        footRecords =
+            Array.map (\b -> button b.x l.footY b.w l.footH b.label b.keys False (hover == Foot b.act)) (footPlaced l v)
+                ++ [ text
+                        { x = l.w - l.pad - Text.width small (say v "files.tabHint")
+                        , y = midSmall l.footY l.footH
+                        , size = small
+                        , color = look.dim
+                        , text = say v "files.tabHint"
+                        }
+                   ]
+
+        -- the strip: the transfer under way, else the last job's end, else
+        -- a hint
+        stripRecords =
+            when v.running is
+                Just r ->
+                    let
+                        cw =
+                            cancelW l v
+
+                        barW =
+                            px 160
+
+                        barX =
+                            l.w - l.pad - cw - px 10 - barW
+
+                        frac =
+                            if Int64.toFloat r.total <= 0 then
+                                0
+
+                            else
+                                Int64.toFloat r.done / Int64.toFloat r.total
+
+                        secs =
+                            toFloat (max 1 (r.ms - r.startMs)) / 1000
+
+                        rate =
+                            Int64.toFloat r.done / secs
+
+                        left =
+                            if rate <= 0 then
+                                ""
+
+                            else
+                                secondsText (Math.round ((Int64.toFloat r.total - Int64.toFloat r.done) / rate))
+
+                        line =
+                            sayWith v
+                                "files.progress"
+                                [ { placeholder = "name", replacement = withs.local.decode r.name }
+                                , { placeholder = "n", replacement = String.fromInt r.file }
+                                , { placeholder = "count", replacement = String.fromInt r.files }
+                                , { placeholder = "done", replacement = Picker.sizeText r.done }
+                                , { placeholder = "total", replacement = Picker.sizeText r.total }
+                                , { placeholder = "rate", replacement = Picker.sizeText (Int64.fromInt (Math.round rate)) }
+                                , { placeholder = "left", replacement = left }
+                                ]
+                    in
+                    [ text { x = l.pad + px 4, y = midSmall l.stripY l.stripH, size = small, color = look.text, text = Picker.middle small (barX - l.pad - px 14) line }
+                    , box { x = barX, y = l.stripY + l.stripH // 2 - px 3, w = barW, h = px 6, r = px 3, color = look.field }
+                    , box { x = barX, y = l.stripY + l.stripH // 2 - px 3, w = max (px 6) (Math.round (frac * toFloat barW)), h = px 6, r = px 3, color = look.accent }
+                    , button (l.w - l.pad - cw) l.stripY cw l.stripH (Words.say v.lang (Words.message "picker.cancel")) "" False (hover == StripCancel)
+                    ]
+
+                Nothing ->
+                    meant Reason.NotOpen
+                        (when v.note is
+                            Just n ->
+                                [ text
+                                    { x = l.pad + px 4
+                                    , y = midSmall l.stripY l.stripH
+                                    , size = small
+                                    , color =
+                                        if n.failed then
+                                            look.error
+
+                                        else
+                                            look.text
+                                    , text = Picker.middle small (l.w - 2 * l.pad) n.text
+                                    }
+                                ]
+
+                            Nothing ->
+                                meant Reason.NotOpen [ text { x = l.pad + px 4, y = midSmall l.stripY l.stripH, size = small, color = look.dim, text = say v "files.hint" } ]
+                        )
+
+        -- a drag of rows from one pane, beside the pointer
+        ghost =
+            when v.holder is
+                Just side ->
+                    when Picker.dragged (paneOf side v) is
+                        Just entries ->
+                            let
+                                label =
+                                    Picker.middle body (px 300) (whatText withs v side entries)
+
+                                gw =
+                                    Text.width body label + px 20
+                            in
+                            [ framed { x = v.mouse.x + px 12, y = v.mouse.y + px 8, w = gw, h = px 26, r = px 5, color = look.side, border = look.accent }
+                            , text { x = v.mouse.x + px 22, y = mid (v.mouse.y + px 8) (px 26), size = body, color = look.strong, text = label }
+                            ]
+
+                        Nothing ->
+                            meant Reason.NotYet []
+
+                Nothing ->
+                    meant Reason.NotOpen []
+
+        question =
+            questionRecords l withs v hover preedit
+    in
+    { list =
+        Bytes.flatten
+            ([ box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }
+             , localDrawn.list
+             , remoteDrawn.list
+             ]
+                ++ stripRecords
+                ++ footRecords
+                ++ ghost
+                ++ question.list
+            )
+    , spot =
+        when question.spot is
+            Just s ->
+                { x = s.x // max 1 size.cellWidth, y = s.y // max 1 size.cellHeight }
+
+            Nothing ->
+                meant Reason.NotOpen
+                    (when v.active is
+                        Local ->
+                            localDrawn.spot
+
+                        Remote ->
+                            remoteDrawn.spot
+                    )
+    }
+
+
+{-| `95` as `1:35`, `4000` as `1:06:40`. -}
+secondsText : Int -> String
+secondsText s =
+    let
+        two n =
+            String.padLeft 2 '0' (String.fromInt n)
+    in
+    if s >= 3600 then
+        String.fromInt (s // 3600) ++ ":" ++ two (modBy 60 (s // 60)) ++ ":" ++ two (modBy 60 s)
+
+    else
+        String.fromInt (s // 60) ++ ":" ++ two (modBy 60 s)
+
+
+questionRecords : Layout -> Withs -> View -> Target -> String -> { list : Array Bytes, spot : Maybe { x : Int, y : Int } }
+questionRecords l withs v hover preedit =
+    when questionBox l v is
+        Just q ->
+            let
+                px =
+                    l.px
+
+                body =
+                    l.body
+
+                small =
+                    l.small
+
+                mid y h =
+                    y + h // 2 + body // 3
+
+                lineY i =
+                    q.y + px 24 + i * px 30
+
+                inner =
+                    q.w - 2 * px 16
+
+                title t =
+                    text { x = q.x + px 16, y = mid (lineY 0) (px 30), size = body, color = look.strong, text = Picker.middle body inner t }
+
+                fieldAt edit =
+                    SettingsGui.field
+                        { box = { x = q.x + px 16, y = lineY 1 + px 2, w = inner, h = px 28 }
+                        , chars = edit.chars
+                        , caret = edit.caret
+                        , anchor = edit.anchor
+                        , preedit = preedit
+                        , hidden = False
+                        , frame = True
+                        , focused = True
+                        , placeholder = ""
+                        , border = look.accent
+                        , size = body
+                        , px = px
+                        }
+
+                problemLine pr =
+                    when pr is
+                        Just why ->
+                            [ text { x = q.x + px 16, y = mid (lineY 2) (px 24), size = small, color = look.error, text = Picker.middle small inner why } ]
+
+                        Nothing ->
+                            meant Reason.NotOpen []
+
+                content =
+                    when v.asking is
+                        Just (Confirm c) ->
+                            let
+                                f =
+                                    fieldAt c.edit
+
+                                verb =
+                                    when c.verb is
+                                        Copying ->
+                                            "files.copyTo"
+
+                                        Moving ->
+                                            "files.moveTo"
+
+                                whereTo =
+                                    when other c.from is
+                                        Remote ->
+                                            v.host
+
+                                        Local ->
+                                            say v "files.thisComputer"
+                            in
+                            { list = [ title (sayWith v verb [ { placeholder = "what", replacement = c.what }, { placeholder = "where", replacement = whereTo } ]), f.list, noClip ] ++ problemLine c.problem
+                            , spot = Just f.spot
+                            }
+
+                        Just (ConfirmDelete d) ->
+                            { list =
+                                [ title (sayWith v "files.deleteWhat" [ { placeholder = "what", replacement = d.what }, { placeholder = "place", replacement = placeText withs v d.side d.folder } ])
+                                , text { x = q.x + px 16, y = mid (lineY 1) (px 30), size = body, color = look.text, text = say v "files.noUndo" }
+                                ]
+                            , spot = Nothing
+                            }
+
+                        Just (NameIt r) ->
+                            let
+                                f =
+                                    fieldAt r.edit
+                            in
+                            { list = [ title (sayWith v "files.renameTo" [ { placeholder = "name", replacement = (withOf withs r.side).decode r.old } ]), f.list, noClip ] ++ problemLine r.problem
+                            , spot = Just f.spot
+                            }
+
+                        Nothing ->
+                            meant Reason.NotOpen
+                                (when v.conflict is
+                                    Just c ->
+                                        { list =
+                                            [ title (sayWith v "files.conflict" [ { placeholder = "count", replacement = String.fromInt (Array.length c.names) }, { placeholder = "total", replacement = String.fromInt c.total } ]) ]
+                                                ++ Array.indexedMap
+                                                    (\i name ->
+                                                        text { x = q.x + px 28, y = mid (lineY (i + 1)) (px 30), size = body, color = look.text, text = Picker.middle body (inner - px 12) ("◆ " ++ withs.local.decode name) }
+                                                    )
+                                                    (Array.takeFirst 6 c.names)
+                                        , spot = Nothing
+                                        }
+
+                                    Nothing ->
+                                        meant Reason.NotOpen { list = [], spot = Nothing }
+                                )
+
+                buttons =
+                    Array.indexedMap
+                        (\i b ->
+                            Bytes.flatten
+                                [ framed
+                                    { x = b.x
+                                    , y = q.buttonY
+                                    , w = b.w
+                                    , h = l.footH
+                                    , r = px 5
+                                    , color =
+                                        if b.primary then
+                                            look.accent
+
+                                        else if hover == Answer i then
+                                            look.pageOn
+
+                                        else
+                                            look.field
+                                    , border =
+                                        if b.primary then
+                                            look.accent
+
+                                        else
+                                            look.fieldLine
+                                    }
+                                , text { x = b.x + px 16, y = mid q.buttonY l.footH, size = body, color = look.strong, text = b.label }
+                                ]
+                        )
+                        q.buttons
+            in
+            { list =
+                [ framed { x = q.x, y = q.y, w = q.w, h = q.h, r = px 10, color = look.bg, border = look.fieldLine } ]
+                    ++ content.list
+                    ++ buttons
+            , spot = content.spot
+            }
+
+        Nothing ->
+            meant Reason.NotOpen { list = [], spot = Nothing }

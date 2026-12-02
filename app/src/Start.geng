@@ -66,7 +66,7 @@ clockFrom vars =
 
 
 type Command
-    = Run { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool }
+    = Run { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool }
 
 
 {-| What the first word asked for (`docs/settings.md` ST11, V64): nothing
@@ -79,7 +79,7 @@ type Mode
     | RestoreOne
 
 
-cli : Argparse.Parser.Command (Array String) { config : Maybe Path.Path, title : Maybe String, host : Maybe String, tryPicker : Bool } Command
+cli : Argparse.Parser.Command (Array String) { config : Maybe Path.Path, title : Maybe String, host : Maybe String, tryPicker : Bool, tryFiles : Bool } Command
 cli =
     { word = ""
     , arguments =
@@ -88,15 +88,16 @@ cli =
             , help = "The program to run, and its arguments; $SHELL (on Windows PowerShell) when none is given"
             }
     , flags =
-        Argparse.Parser.initFlags (\config title host tryPicker -> { config = config, title = title, host = host, tryPicker = tryPicker })
+        Argparse.Parser.initFlags (\config title host tryPicker tryFiles -> { config = config, title = title, host = host, tryPicker = tryPicker, tryFiles = tryFiles })
             |> Argparse.Parser.flag (Argparse.Parser.LongOnly "config") (Argparse.Parser.pathParser Path.fromString) "The settings file, instead of ~/.config/puritty/config.toml (on Windows %APPDATA%\\puritty\\config.toml)"
             |> Argparse.Parser.flag (Argparse.Parser.LongOnly "title") Argparse.Parser.stringParser "The window's title while the program has set none"
             |> Argparse.Parser.flag (Argparse.Parser.LongOnly "host") Argparse.Parser.stringParser "A host of the settings, connected to with ssh; a name they do not have is ssh's own (an alias of ~/.ssh/config)"
             |> Argparse.Parser.toggle (Argparse.Parser.LongOnly "try-folder-picker") "The folder picker's working model, on a pretend host: drop files on the window to open it again"
+            |> Argparse.Parser.toggle (Argparse.Parser.LongOnly "try-file-view") "The file tab's working model, on a pretend computer and host: Ctrl+Shift+E goes between it and the terminal"
     , commonDescription = Nothing
     , summary = "Runs a program on a terminal in an X window:"
     , example = PP.words "puritty --title notes -- vim -O a.txt b.txt"
-    , builder = \program flags -> Run { config = flags.config, title = flags.title, host = flags.host, program = program, tryPicker = flags.tryPicker }
+    , builder = \program flags -> Run { config = flags.config, title = flags.title, host = flags.host, program = program, tryPicker = flags.tryPicker, tryFiles = flags.tryFiles }
     }
 
 
@@ -173,6 +174,7 @@ terminalMain run mode env =
                         , title = asked.title
                         , program = asked.program
                         , tryPicker = asked.tryPicker
+                        , tryFiles = asked.tryFiles
                         }
                 in
                 readSettings given
@@ -285,7 +287,7 @@ restoredConfig state config =
 {-| The connection a window starts as, kept among the recent ones the host
 list offers (`docs/settings-gui.md` SG14): what `puritty ssh` was given, a
 host `--host` or `start` names; none for a shell or a program. -}
-recentOf : Mode -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> Config -> Maybe Recent
+recentOf : Mode -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool } -> Config -> Maybe Recent
 recentOf mode asked config =
     if not (Array.isEmpty asked.program) then
         Nothing
@@ -327,7 +329,7 @@ rememberStart fs dir config recent =
 command line, else what the first word or `--host` asked, else what
 `start` says. A host's session takes its look and title (`Hosts.session`),
 under `--title` when one is given. -}
-choose : Mode -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> Config -> { config : Result String Config, problems : Array String }
+choose : Mode -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool } -> Config -> { config : Result String Config, problems : Array String }
 choose mode asked config =
     let
         titled c =
@@ -375,7 +377,7 @@ choose mode asked config =
 
 {-| The host list (V64, V65): the settings window on its Hosts page, whose
 Connect makes the same window the host's session, its font the host's. -}
-hostList : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> { config : Config, problems : Array String } -> Task String {}
+hostList : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool } -> { config : Config, problems : Array String } -> Task String {}
 hostList run cp fs vars given asked got =
     SettingsProgram.run { fs = fs, vars = vars, config = asked.config, launcher = True, opener = Nothing }
         |> Task.andThen
@@ -396,7 +398,7 @@ hostList run cp fs vars given asked got =
 {-| The host list's window becoming the session chosen in it, a host's or
 the local shell: its font, the session's size or the last window's,
 maximized as it was (WP8), and the session begun. -}
-becomeSession : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool } -> { config : Config, problems : Array String } -> Config -> Task String {}
+becomeSession : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool } -> { config : Config, problems : Array String } -> Config -> Task String {}
 becomeSession run cp fs vars given asked got chosen =
     let
         config =

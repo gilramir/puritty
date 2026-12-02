@@ -1,4 +1,4 @@
-module PickerDemo exposing (Demo, due, files, host, places, request, start, take)
+module PickerDemo exposing (Demo, due, file, files, folder, host, places, request, start, take, withFolders)
 
 {-| A pretend host for the folder picker's working model (`docs/sftp.md`
 FT32): folders held in memory, each listing answered after a delay as a
@@ -48,6 +48,7 @@ places =
     , home = Just (Bytes.fromString home)
     , recent = [ Bytes.fromString "/srv/www/site/assets", Bytes.fromString "/home/me/projects/website" ]
     , bookmarks = [ Bytes.fromString "/var/log" ]
+    , usual = []
     }
 
 
@@ -180,6 +181,13 @@ tree =
 start : Demo
 start =
     { folders = tree, pending = [] }
+
+
+{-| Another pretend machine's folders: the file view's computer
+(`FileViewDemo`). -}
+withFolders : Dict String (Array Entry) -> Demo
+withFolders folders =
+    { folders = folders, pending = [] }
 
 
 {-| A path read as the host would: `~` its home, `.` and `..` read away,

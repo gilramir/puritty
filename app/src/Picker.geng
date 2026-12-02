@@ -1,5 +1,6 @@
 module Picker exposing
     ( Answer(..)
+    , Area
     , Ask(..)
     , Clip(..)
     , Entry
@@ -14,21 +15,33 @@ module Picker exposing
     , With
     , answer
     , bookmarks
+    , browse
+    , cleared
+    , countText
     , dragLeft
     , dragOver
     , dragPoint
+    , dragged
     , draw
     , dropTarget
+    , editing
     , failed
     , folderOf
     , keptFitting
     , key
     , layout
+    , letGo
     , listed
     , made
+    , middle
     , open
     , pasted
+    , picked
+    , placedIn
     , pointer
+    , refreshed
+    , selectedCount
+    , sizeText
     , trouble
     , utcText
     , zonedText
@@ -49,7 +62,9 @@ reads and writes them (`With`).
 -}
 
 import Array.Builder as Builder exposing (Builder)
+import Bitwise
 import Bytes exposing (Bytes)
+import Clock
 import Dict exposing (Dict)
 import Int64
 import Math
@@ -88,6 +103,9 @@ type alias Places =
     , home : Maybe Bytes
     , recent : Array Bytes
     , bookmarks : Array Bytes
+    -- the computer's usual folders (Desktop, Documents, Downloads), shown
+    -- after `/` by their last names: the file view's local pane's (FT55)
+    , usual : Array Bytes
     }
 
 
@@ -117,6 +135,8 @@ type Outcome
     = Stay
     | Send Bytes
     | Cancelled
+    -- a file's row opened in a pane of the file view (FT55)
+    | Open Bytes
 
 
 type alias Step =
@@ -154,6 +174,18 @@ type Purpose
 type Focus
     = InList
     | InPlaces
+
+
+{-| Where a pane is drawn, in pixels. -}
+type alias Area =
+    { x : Int, y : Int, w : Int, h : Int }
+
+
+{-| A pane of the file view (`docs/sftp.md` FT55) rather than the picker:
+its area, the names selected in the folder it is in, the selection's
+anchor for a range, and whether it has the keys. -}
+type alias Browse =
+    { area : Area, selected : Array Bytes, anchor : Int, active : Bool }
 
 
 type alias Listing =
@@ -218,6 +250,8 @@ type alias Picker =
     -- a row pressed, and dragged once it moves far enough: to the places,
     -- a bookmark
     , pressed : Maybe { row : Int, x : Int, y : Int, moved : Bool }
+    -- a pane of the file view, `Nothing` for the picker (FT55)
+    , browsing : Maybe Browse
     }
 
 
@@ -257,12 +291,187 @@ open o =
             , crumbMenu = False
             , lastClick = { target = Nowhere, ms = 0 }
             , pressed = Nothing
+            , browsing = Nothing
             }
 
         s =
             goTo o.at Nothing { picker = p0, requests = [], outcome = Stay, clip = NoClip }
     in
     { picker = s.picker, requests = s.requests }
+
+
+{-| A pane of the file view (`docs/sftp.md` FT55) at `at`, on `host`:
+the picker's list, breadcrumb, typed path and filter, without its title,
+places column and send button; its places a drop-down, its rows
+selectable. Where it is drawn is told by [`placedIn`](#placedIn). -}
+browse : { host : String, at : Bytes, places : Places, lang : Words.Lang } -> { picker : Picker, requests : Array Request }
+browse o =
+    let
+        opened =
+            open { host = o.host, files = [], at = o.at, places = o.places, lang = o.lang }
+
+        p =
+            opened.picker
+    in
+    { picker = { p | browsing = Just { area = { x = 0, y = 0, w = 0, h = 0 }, selected = [], anchor = -1, active = False } }
+    , requests = opened.requests
+    }
+
+
+{-| A pane put in its area, with the keys or without them. -}
+placedIn : Area -> Bool -> Picker -> Picker
+placedIn area active p =
+    when p.browsing is
+        Just b ->
+            { p | browsing = Just { b | area = area, active = active } }
+
+        Nothing ->
+            meant Reason.NotOpen p
+
+
+{-| What a pane's command works on: the entries selected, else the row
+highlighted (never `..`). -}
+picked : Picker -> Array Entry
+picked p =
+    let
+        selected =
+            selectedNames p
+    in
+    if Array.isEmpty selected then
+        when rowAt p.highlight p is
+            Just (Item e) ->
+                [ e ]
+
+            _ ->
+                -- `..` highlighted, or no row: nothing to work on
+                meant Reason.OutOfRange []
+
+    else
+        Array.keepIf (\e -> Array.member e.name selected) p.entries
+
+
+selectedNames : Picker -> Array Bytes
+selectedNames p =
+    when p.browsing is
+        Just b ->
+            b.selected
+
+        Nothing ->
+            meant Reason.NotOpen []
+
+
+selectedCount : Picker -> Int
+selectedCount p =
+    Array.length (selectedNames p)
+
+
+withSelected : Array Bytes -> Picker -> Picker
+withSelected names p =
+    when p.browsing is
+        Just b ->
+            { p | browsing = Just { b | selected = names } }
+
+        Nothing ->
+            meant Reason.NotOpen p
+
+
+withAnchor : Int -> Picker -> Picker
+withAnchor i p =
+    when p.browsing is
+        Just b ->
+            { p | browsing = Just { b | anchor = i } }
+
+        Nothing ->
+            meant Reason.NotOpen p
+
+
+isBrowsing : Picker -> Bool
+isBrowsing p =
+    Maybe.isJust p.browsing
+
+
+{-| Whether the places are shown: the picker's column always, a pane's
+drop-down while it has the keys. -}
+placesUp : Picker -> Bool
+placesUp p =
+    not (isBrowsing p) || p.focus == InPlaces
+
+
+{-| Whether a path or a new folder's name is being typed: the keys are
+the field's, Tab and Delete among them. -}
+editing : Picker -> Bool
+editing p =
+    p.typing /= Nothing || p.naming /= Nothing || p.focus == InPlaces
+
+
+{-| Whether a pane has the keys; the picker always has. -}
+isActive : Picker -> Bool
+isActive p =
+    when p.browsing is
+        Just b ->
+            b.active
+
+        Nothing ->
+            meant Reason.NotOpen True
+
+
+{-| The rows a press in a pane is dragging, once it has moved far enough:
+what the pane's command would work on, the pressed row's entry when it is
+not among the selected. -}
+dragged : Picker -> Maybe (Array Entry)
+dragged p =
+    when p.pressed is
+        Just pr ->
+            if pr.moved then
+                when rowAt pr.row p is
+                    Just (Item e) ->
+                        if Array.member e.name (selectedNames p) then
+                            Just (picked p)
+
+                        else
+                            Just [ e ]
+
+                    _ ->
+                        -- `..` is not dragged
+                        meant Reason.OutOfRange Nothing
+
+            else
+                Nothing
+
+        Nothing ->
+            meant Reason.NotOpen Nothing
+
+
+{-| The selection let go of: its rows deleted, or about to be. -}
+cleared : Picker -> Picker
+cleared p =
+    withSelected [] p
+
+
+{-| The press let go of elsewhere: in the other pane, which took the drop. -}
+letGo : Picker -> Picker
+letGo p =
+    { p | pressed = Nothing }
+
+
+{-| The folder read again after something changed it (a copy into it, a
+rename, a delete), `select` highlighted when given, else the highlighted
+row's name kept highlighted. -}
+refreshed : Maybe Bytes -> Picker -> Step
+refreshed select p =
+    let
+        s =
+            refresh { picker = p, requests = [], outcome = Stay, clip = NoClip }
+
+        q =
+            s.picker
+    in
+    when select is
+        Just name ->
+            { s | picker = { q | going = Maybe.map (\g -> { g | select = Just name }) q.going } }
+
+        Nothing ->
+            meant Reason.NotSet s
 
 
 {-| The bookmarks as they are now, for the caller to keep. -}
@@ -512,10 +721,28 @@ entered path l select p =
     let
         p1 =
             relisted { p | folder = Just path, entries = l.entries, keyed = l.keys, complete = l.complete, top = 0, highlight = -1, focus = InList }
+                |> (if p.folder == Just path then
+                        -- the same folder read again: the selection kept
+                        -- (`picked` reads only what is still there)
+                        identity
+
+                    else
+                        withSelected []
+                   )
     in
     when select is
         Just name ->
-            highlightName name p1
+            if p.folder == Just path && not (Array.any (\r -> rowName r == Just name) (rows p1)) then
+                -- the same folder read again and the row gone (deleted,
+                -- renamed): the highlight kept at its place
+                let
+                    at =
+                        min p.highlight (Array.length (rows p1) - 1)
+                in
+                shownRow at { p1 | highlight = at }
+
+            else
+                highlightName name p1
 
         Nothing ->
             meant Reason.NotSet p1
@@ -934,6 +1161,87 @@ layout size =
     }
 
 
+{-| The picker's layout, or a pane's in its area. -}
+layoutOf : Size -> Picker -> Layout
+layoutOf size p =
+    when p.browsing is
+        Just b ->
+            paneLayout size b.area
+
+        Nothing ->
+            meant Reason.NotOpen (layout size)
+
+
+{-| A pane of the file view (FT55): the path bar at its top, the list, its
+status line at its foot; no title, places column or footer. The places'
+drop-down hangs from the path bar's right end. -}
+paneLayout : Size -> Area -> Layout
+paneLayout size a =
+    let
+        k =
+            toFloat size.cellHeight / 17
+
+        px n =
+            max 1 (Math.round (toFloat n * k))
+
+        pad =
+            px 8
+
+        barY =
+            a.y + pad
+
+        barH =
+            px 32
+
+        bodyY =
+            barY + barH + px 6
+
+        footY =
+            a.y + a.h
+
+        statusY =
+            footY - pad - px 18
+
+        bodyBottom =
+            statusY - px 6
+
+        placesW =
+            min (px 280) (a.w - 2 * pad)
+
+        headerH =
+            px 22
+
+        rowH =
+            px 24
+    in
+    { px = px
+    , body = px 14
+    , small = px 12
+    , bx = a.x
+    , by = a.y
+    , bw = a.w
+    , bh = a.h
+    , pad = pad
+    , barX = a.x + pad
+    , barY = barY
+    , barW = a.w - 2 * pad
+    , barH = barH
+    , placesX = a.x + a.w - pad - placesW
+    , placesW = placesW
+    , bodyY = bodyY
+    , bodyBottom = bodyBottom
+    , listX = a.x + pad
+    , listW = a.w - 2 * pad
+    , headerH = headerH
+    , rowsY = bodyY + headerH
+    , rowH = rowH
+    , shownRows = max 1 ((bodyBottom - bodyY - headerH) // rowH)
+    , statusY = statusY
+    , footY = footY
+    , footH = 0
+    }
+
+
 {-| The highlighted row brought into view. -}
 shownRow : Int -> Picker -> Picker
 shownRow i p =
@@ -958,6 +1266,7 @@ type Target
     | Ellipsis
     | MenuItem Bytes
     | Star
+    | PlacesButton
     | ClearFilter
     | Place Bytes
     | Unmark Bytes
@@ -1109,11 +1418,30 @@ freeKey with k s0 how =
         else if p.filter /= "" then
             { s0 | picker = relisted { p | filter = "", highlight = -1, top = 0 } }
 
+        else if isBrowsing p then
+            -- a pane is not closed by Esc: it lets go of the places, then
+            -- of the selection
+            if p.focus == InPlaces then
+                { s0 | picker = { p | focus = InList } }
+
+            else
+                { s0 | picker = withSelected [] p }
+
         else
             { s0 | outcome = Cancelled }
 
     else if enter && ctrl then
-        sendHere s0
+        if isBrowsing p then
+            s0
+
+        else
+            sendHere s0
+
+    else if isBrowsing p && ctrl && letter == 0x61 then
+        { s0 | picker = withSelected (Array.map .name p.entries) p }
+
+    else if isBrowsing p && (ctrl && letter == 0x70 || altOf k.mods && k.sym == 0xFF54) then
+        { s0 | picker = { p | focus = InPlaces, placeAt = max 0 p.placeAt, placesTop = Nothing, crumbMenu = False } }
 
     else if ctrl && letter == 0x64 then
         { s0 | picker = toggleMark p }
@@ -1600,8 +1928,58 @@ listKey with k s =
 
         printable =
             not (ctrlOf k.mods) && not (altOf k.mods) && k.text /= "" && String.all (\ch -> Char.toCode ch >= 32 && Char.toCode ch /= 127) k.text
+
+        browsing =
+            isBrowsing p
+
+        shift =
+            modBy 2 k.mods == 1
     in
-    if k.sym == 0xFF54 then
+    if browsing && shift && (k.sym == 0xFF54 || k.sym == 0xFF52) && count > 0 then
+        -- a range from the anchor to the row moved to
+        let
+            from =
+                if p.highlight < 0 then
+                    0
+
+                else
+                    p.highlight
+
+            to =
+                clamp 0
+                    (count - 1)
+                    (if k.sym == 0xFF54 then
+                        from + 1
+
+                     else
+                        from - 1
+                    )
+        in
+        { s | picker = rangeTo to p }
+
+    else if browsing && (k.sym == 0xFF63 || (k.sym == 0x20 || k.text == " ") && p.filter == "" && not (ctrlOf k.mods)) then
+        -- Space or Insert: the highlighted row's entry selected or not,
+        -- and down one
+        let
+            toggled =
+                when rowAt p.highlight p is
+                    Just (Item e) ->
+                        toggleSelected e.name p
+
+                    _ ->
+                        -- `..` is not selected
+                        meant Reason.OutOfRange p
+
+            next =
+                clamp 0 (max 0 (count - 1)) (p.highlight + 1)
+        in
+        if count == 0 then
+            s
+
+        else
+            { s | picker = withAnchor next (shownRow next { toggled | highlight = next }) }
+
+    else if k.sym == 0xFF54 then
         moveTo (p.highlight + 1)
 
     else if k.sym == 0xFF52 then
@@ -1680,11 +2058,60 @@ openRow i s =
                     Nothing ->
                         meant Reason.NotYet s
 
+            else if isBrowsing p then
+                { s | outcome = Open e.name }
+
             else
                 s
 
         Nothing ->
             meant Reason.OutOfRange s
+
+
+{-| A row's entry selected, or no longer. -}
+toggleSelected : Bytes -> Picker -> Picker
+toggleSelected name p =
+    let
+        now =
+            selectedNames p
+    in
+    if Array.member name now then
+        withSelected (Array.keepIf (\n -> n /= name) now) p
+
+    else
+        withSelected (Array.pushLast name now) p
+
+
+{-| The rows from the anchor (else the highlighted row) to row `i`
+selected, and `i` highlighted. -}
+rangeTo : Int -> Picker -> Picker
+rangeTo i p =
+    let
+        anchor0 =
+            when p.browsing is
+                Just b ->
+                    b.anchor
+
+                Nothing ->
+                    meant Reason.NotOpen -1
+
+        anchor =
+            if anchor0 < 0 then
+                max 0 p.highlight
+
+            else
+                anchor0
+
+        lo =
+            min anchor i
+
+        hi =
+            max anchor i
+
+        names =
+            Array.slice lo (hi + 1) (rows p) |> Array.mapAndKeepJust rowName
+    in
+    shownRow i (withAnchor anchor (withSelected names { p | highlight = i }))
 
 
 {-| A key in the places. -}
@@ -1810,6 +2237,7 @@ placeRows with p =
                             meant Reason.NotYet []
                    )
                 ++ [ { label = "/", path = Just slash, removable = False, heading = False } ]
+                ++ Array.map (\u -> { label = with.decode (lastPart u), path = Just u, removable = False, heading = False }) p.places.usual
 
         recent =
             if Array.isEmpty p.places.recent then
@@ -1836,7 +2264,7 @@ placeRows with p =
 
 {-| A press, release or motion (`action` 0, 1, 2; `button` 1 the left,
 4 and 5 the wheel), at `ms`. -}
-pointer : Size -> With -> { action : Int, button : Int, x : Int, y : Int, ms : Int } -> Picker -> Step
+pointer : Size -> With -> { action : Int, button : Int, mods : Int, x : Int, y : Int, ms : Int } -> Picker -> Step
 pointer size with e p =
     let
         hits =
@@ -1852,7 +2280,7 @@ pointer size with e p =
             { picker = p1, requests = [], outcome = Stay, clip = NoClip }
 
         l =
-            layout size
+            layoutOf size p
 
         rowCount =
             Array.length (rows p)
@@ -1873,7 +2301,7 @@ pointer size with e p =
                     released =
                         { p1 | pressed = Nothing }
                 in
-                if pr.moved && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
+                if pr.moved && not (isBrowsing p1) && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
                     -- a row dropped on the places: a bookmark
                     when rowAt pr.row p1 |> Maybe.andThen (rowFolder p1) is
                         Just path ->
@@ -1888,7 +2316,7 @@ pointer size with e p =
             Nothing ->
                 meant Reason.NotOpen s0
 
-    else if (e.button == 4 || e.button == 5) && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
+    else if (e.button == 4 || e.button == 5) && placesUp p1 && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
         -- the wheel over the places scrolls them (PS19), three rows a notch
         let
             prows =
@@ -1949,15 +2377,51 @@ pointer size with e p =
                 { s0 | picker = closed }
 
             double =
-                p1.lastClick.target == target && e.ms - p1.lastClick.ms < 400
+                p1.lastClick.target == target && Clock.since p1.lastClick.ms e.ms >= 0 && Clock.since p1.lastClick.ms e.ms < 400
         in
         when target is
             RowAt i ->
                 if double then
                     openRow i { s1 | picker = { closed | lastClick = { target = Nowhere, ms = 0 } } }
 
+                else if isBrowsing closed && Bitwise.and e.mods 1 /= 0 then
+                    -- Shift: a range from the anchor
+                    { s1 | picker = rangeTo i { closed | focus = InList } }
+
+                else if isBrowsing closed && Bitwise.and e.mods 2 /= 0 then
+                    -- Ctrl: one more, or one less
+                    { s1
+                        | picker =
+                            withAnchor i
+                                (when rowAt i closed is
+                                    Just (Item en) ->
+                                        toggleSelected en.name { closed | highlight = i, focus = InList }
+
+                                    _ ->
+                                        meant Reason.OutOfRange { closed | highlight = i, focus = InList }
+                                )
+                    }
+
                 else
-                    { s1 | picker = { closed | highlight = i, focus = InList, pressed = Just { row = i, x = e.x, y = e.y, moved = False } } }
+                    let
+                        -- a press on a selected row keeps the selection, to
+                        -- drag it; on another, it is let go of
+                        onSelected =
+                            when rowAt i closed is
+                                Just (Item en) ->
+                                    Array.member en.name (selectedNames closed)
+
+                                _ ->
+                                    meant Reason.OutOfRange False
+
+                        kept =
+                            if onSelected then
+                                closed
+
+                            else
+                                withSelected [] closed
+                    in
+                    { s1 | picker = withAnchor i { kept | highlight = i, focus = InList, pressed = Just { row = i, x = e.x, y = e.y, moved = False } } }
 
             Crumb path ->
                 goTo path Nothing s1
@@ -1976,6 +2440,16 @@ pointer size with e p =
 
             Place path ->
                 goTo path Nothing s1
+
+            PlacesButton ->
+                { s1
+                    | picker =
+                        if closed.focus == InPlaces then
+                            { closed | focus = InList }
+
+                        else
+                            { closed | focus = InPlaces, placeAt = 0, placesTop = Nothing }
+                }
 
             Unmark path ->
                 { s1 | picker = unmark path closed }
@@ -2354,7 +2828,7 @@ lay out and encode the whole frame (the code review's PS16). -}
 geometry size with p0 =
     let
         l =
-            layout size
+            layoutOf size p0
 
         px =
             l.px
@@ -2379,9 +2853,20 @@ geometry size with p0 =
         allRows =
             rows p
 
-        -- the path bar: the filter and the star at its right end
+        -- the path bar: the filter and the star at its right end, and in a
+        -- pane the places' ▾ after the star
         starW =
             px 30
+
+        placesBtnW =
+            if isBrowsing p then
+                px 30
+
+            else
+                0
+
+        barEnd =
+            l.barX + l.barW - placesBtnW
 
         filterText =
             if p.filter == "" then
@@ -2398,7 +2883,7 @@ geometry size with p0 =
                 little (Text.width small filterText) + little (px 16)
 
         crumbRoom =
-            bounded l.barW - little starW - little filterW - little (px 16)
+            bounded l.barW - little starW - little placesBtnW - little filterW - little (px 16)
 
         sep =
             " › "
@@ -2491,9 +2976,15 @@ geometry size with p0 =
                         []
 
                     else
-                        [ { x = l.barX + l.barW - starW - filterW, y = l.barY, w = filterW, h = l.barH, target = ClearFilter } ]
+                        [ { x = barEnd - starW - filterW, y = l.barY, w = filterW, h = l.barH, target = ClearFilter } ]
                    )
-                ++ [ { x = l.barX + l.barW - starW, y = l.barY, w = starW, h = l.barH, target = Star } ]
+                ++ [ { x = barEnd - starW, y = l.barY, w = starW, h = l.barH, target = Star } ]
+                ++ (if isBrowsing p then
+                        [ { x = barEnd, y = l.barY, w = placesBtnW, h = l.barH, target = PlacesButton } ]
+
+                    else
+                        []
+                   )
 
         -- the places column
         prows =
@@ -2535,6 +3026,10 @@ geometry size with p0 =
 
         removeW =
             px 22
+
+        -- a pane's drop-down as tall as its rows, at most the list's height
+        dropDownH =
+            min (l.bodyBottom - l.bodyY) (Array.length prows * placeRowH + px 8)
 
         unmarkHits =
             Array.indexedMap (\i r -> { i = i, r = r }) prows
@@ -2586,10 +3081,14 @@ geometry size with p0 =
             sendX - px 8 - cancelW
 
         footHits =
-            [ { x = l.bx + l.pad, y = l.footY, w = newW, h = l.footH, target = NewFolder }
-            , { x = cancelX, y = l.footY, w = cancelW, h = l.footH, target = CancelButton }
-            , { x = sendX, y = l.footY, w = sendW, h = l.footH, target = SendButton }
-            ]
+            if isBrowsing p then
+                []
+
+            else
+                [ { x = l.bx + l.pad, y = l.footY, w = newW, h = l.footH, target = NewFolder }
+                , { x = cancelX, y = l.footY, w = cancelW, h = l.footH, target = CancelButton }
+                , { x = sendX, y = l.footY, w = sendW, h = l.footH, target = SendButton }
+                ]
 
         -- the completions under the path being typed, and the menu of the
         -- breadcrumb's hidden segments
@@ -2631,9 +3130,19 @@ geometry size with p0 =
                     else
                         []
                    )
-                ++ placeHits
-                ++ unmarkHits
-                ++ rowHits
+                ++ (if isBrowsing p then
+                        -- the places' drop-down over the rows, while it is open
+                        rowHits
+                            ++ (if placesUp p then
+                                    [ { x = l.placesX, y = l.bodyY, w = l.placesW, h = dropDownH, target = Inside } ] ++ placeHits ++ unmarkHits
+
+                                else
+                                    []
+                               )
+
+                    else
+                        placeHits ++ unmarkHits ++ rowHits
+                   )
                 ++ footHits
                 ++ compHits
                 ++ menuHits
@@ -2642,6 +3151,8 @@ geometry size with p0 =
     , p = p
     , allRows = allRows
     , starW = starW
+    , barEnd = barEnd
+    , placesBtnW = placesBtnW
     , filterText = filterText
     , filterW = filterW
     , sep = sep
@@ -2652,6 +3163,7 @@ geometry size with p0 =
     , placesTop = placesTop
     , chosenPlace = chosenPlace
     , removeW = removeW
+    , dropDownH = dropDownH
     , shownRows = shownRows
     , newW = newW
     , cancelW = cancelW
@@ -2705,6 +3217,12 @@ sceneWith size with timeText preedit p0 =
 
         starW =
             g.starW
+
+        barEnd =
+            g.barEnd
+
+        placesBtnW =
+            g.placesBtnW
 
         filterText =
             g.filterText
@@ -2820,11 +3338,38 @@ sceneWith size with timeText preedit p0 =
         dragTarget =
             Maybe.map (\at -> hitAt hits at) p.dragAt
 
+        browsing =
+            isBrowsing p
+
+        active =
+            isActive p
+
+        selected =
+            selectedNames p
+
         -- RECORDS
         frame =
-            [ framed { x = l.bx, y = l.by, w = l.bw, h = l.bh, r = px 10, color = look.bg, border = look.fieldLine }
-            , title
-            ]
+            if browsing then
+                [ framed
+                    { x = l.bx
+                    , y = l.by
+                    , w = l.bw
+                    , h = l.bh
+                    , r = px 6
+                    , color = look.bg
+                    , border =
+                        if active then
+                            look.accent
+
+                        else
+                            look.fieldLine
+                    }
+                ]
+
+            else
+                [ framed { x = l.bx, y = l.by, w = l.bw, h = l.bh, r = px 10, color = look.bg, border = look.fieldLine }
+                , title
+                ]
 
         -- the path typed and the new folder's name: the one field the
         -- settings window and the dialogs draw, with its selection, its
@@ -2920,14 +3465,14 @@ sceneWith size with timeText preedit p0 =
                     else
                         let
                             fx =
-                                l.barX + l.barW - starW - filterW
+                                barEnd - starW - filterW
                         in
                         [ box { x = fx, y = l.barY + px 5, w = filterW - px 6, h = l.barH - px 10, r = px 4, color = look.pageOn }
                         , text { x = fx + px 6, y = midSmall l.barY l.barH, size = small, color = look.strong, text = filterText }
                         ]
                    )
                 ++ [ text
-                        { x = l.barX + l.barW - starW + px 6
+                        { x = barEnd - starW + px 6
                         , y = mid l.barY l.barH + px 2
                         , size = px 19
                         , color =
@@ -2947,11 +3492,43 @@ sceneWith size with timeText preedit p0 =
                                 "☆"
                         }
                    ]
+                ++ (if browsing then
+                        [ text
+                            { x = barEnd + px 8
+                            , y = mid l.barY l.barH
+                            , size = body
+                            , color =
+                                if p.focus == InPlaces || hover == PlacesButton then
+                                    look.strong
+
+                                else
+                                    look.dim
+                            , text = "▾"
+                            }
+                        ]
+
+                    else
+                        []
+                   )
 
         placesRecords =
-            [ box { x = l.placesX, y = l.bodyY, w = l.placesW, h = l.bodyBottom - l.bodyY, r = px 6, color = look.side }
-            , clip { x = l.placesX, y = l.bodyY, w = l.placesW, h = l.bodyBottom - l.bodyY }
-            ]
+            if placesUp p then
+                placesShown
+
+            else
+                []
+
+        placesShown =
+            (if browsing then
+                [ framed { x = l.placesX, y = l.bodyY, w = l.placesW, h = g.dropDownH, r = px 6, color = look.side, border = look.fieldLine }
+                , clip { x = l.placesX, y = l.bodyY, w = l.placesW, h = g.dropDownH }
+                ]
+
+             else
+                [ box { x = l.placesX, y = l.bodyY, w = l.placesW, h = l.bodyBottom - l.bodyY, r = px 6, color = look.side }
+                , clip { x = l.placesX, y = l.bodyY, w = l.placesW, h = l.bodyBottom - l.bodyY }
+                ]
+            )
                 ++ Array.indexedMap
                     (\i r ->
                         let
@@ -3139,8 +3716,20 @@ sceneWith size with timeText preedit p0 =
                                 nameRoom =
                                     nameW - px 22 - tagW
 
+                                isSelected =
+                                    when r is
+                                        Item e ->
+                                            Array.member e.name selected
+
+                                        Up ->
+                                            False
+
+                                -- a pane's files are what is copied, not dimmed
                                 color =
-                                    if isFolder then
+                                    if isSelected then
+                                        look.accentText
+
+                                    else if isFolder || browsing then
                                         look.text
 
                                     else
@@ -3179,12 +3768,15 @@ sceneWith size with timeText preedit p0 =
                                         , h = l.rowH - px 2
                                         , r = px 4
                                         , color =
-                                            if p.focus == InList && p.typing == Nothing then
+                                            if p.focus == InList && p.typing == Nothing && active then
                                                 look.selection
 
                                             else
                                                 look.pageOn
                                         }
+
+                                  else if isSelected then
+                                    box { x = l.listX + px 2, y = y + px 1, w = l.listW - px 4, h = l.rowH - px 2, r = px 4, color = look.focusRow }
 
                                   else if hover == RowAt i then
                                     box { x = l.listX + px 2, y = y + px 1, w = l.listW - px 4, h = l.rowH - px 2, r = px 4, color = look.focusRow }
@@ -3197,7 +3789,10 @@ sceneWith size with timeText preedit p0 =
                                     , size = body
                                     , color = color
                                     , text =
-                                        if isFolder then
+                                        if isSelected then
+                                            "✓"
+
+                                        else if isFolder then
                                             "▸"
 
                                         else
@@ -3348,7 +3943,17 @@ sceneWith size with timeText preedit p0 =
         status =
             when dragFolder is
                 Just f ->
-                    { line = sayWith p "picker.dropToSend" [ { placeholder = "path", replacement = shown with p.places.home f } ], color = look.accentText }
+                    { line =
+                        sayWith p
+                            (if browsing then
+                                "files.dropToCopy"
+
+                             else
+                                "picker.dropToSend"
+                            )
+                            [ { placeholder = "path", replacement = shown with p.places.home f } ]
+                    , color = look.accentText
+                    }
 
                 Nothing ->
                     meant Reason.NotOpen hoverStatus
@@ -3373,6 +3978,9 @@ sceneWith size with timeText preedit p0 =
 
                          else if p.folder == Nothing then
                             { line = "", color = look.dim }
+
+                         else if browsing && not (Array.isEmpty selected) then
+                            { line = countText p.lang (Array.length p.entries) ++ " · " ++ selectedText p, color = look.dim }
 
                          else
                             { line = countText p.lang (Array.length p.entries), color = look.dim }
@@ -3407,6 +4015,13 @@ sceneWith size with timeText preedit p0 =
             p.folder /= Nothing && p.going == Nothing
 
         footRecords =
+            if browsing then
+                []
+
+            else
+                footButtons
+
+        footButtons =
             [ button (l.bx + l.pad) newW (say p "picker.newFolder") False
             , text { x = l.bx + l.pad + px 16, y = mid l.footY l.footH, size = body, color = look.strong, text = say p "picker.newFolder" }
             , button cancelX cancelW (say p "picker.cancel") False
@@ -3442,7 +4057,7 @@ sceneWith size with timeText preedit p0 =
         ghost =
             when p.pressed is
                 Just pr ->
-                    if pr.moved then
+                    if pr.moved && not browsing then
                         when rowAt pr.row p |> Maybe.andThen (rowFolder p) is
                             Just f ->
                                 let
@@ -3485,9 +4100,20 @@ sceneWith size with timeText preedit p0 =
         Bytes.flatten
             (frame
                 ++ bar
-                ++ placesRecords
+                ++ (if browsing then
+                        []
+
+                    else
+                        placesRecords
+                   )
                 ++ listing
                 ++ namingRecords
+                ++ (if browsing then
+                        placesRecords
+
+                    else
+                        []
+                   )
                 ++ statusRecords
                 ++ footRecords
                 ++ compRecords
@@ -3567,6 +4193,19 @@ little n =
 
     else
         n
+
+
+{-| How many are selected and their files' size: `3 selected, 12.4 MB`. -}
+selectedText : Picker -> String
+selectedText p =
+    let
+        these =
+            picked p
+
+        bytes =
+            Array.foldl (\e acc -> acc + Maybe.withDefault (meant Reason.NotSet (Int64.fromInt 0)) e.size) (Int64.fromInt 0) (Array.keepIf (\e -> e.kind /= Folder) these)
+    in
+    sayWith p "files.selected" [ { placeholder = "count", replacement = String.fromInt (Array.length these) }, { placeholder = "size", replacement = sizeText bytes } ]
 
 
 countText : Words.Lang -> Int -> String

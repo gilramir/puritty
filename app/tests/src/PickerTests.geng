@@ -31,7 +31,7 @@ folderNamed name =
 
 opened : { picker : Picker.Picker, requests : Array Picker.Request }
 opened =
-    Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [] } }
+    Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [], usual = [] } }
 
 
 {-| The picker at `/x`, its listing come in two parts: `a`, then `b`. -}
@@ -133,7 +133,7 @@ cases =
                         (press 0xFF57 0xFF57 0 many).picker
 
                     wheel p =
-                        (Picker.pointer size with { action = 0, button = 4, x = 300, y = 300, ms = 0 } p).picker
+                        (Picker.pointer size with { action = 0, button = 4, mods = 0, x = 300, y = 300, ms = 0 } p).picker
 
                     once =
                         wheel ended
@@ -238,17 +238,17 @@ cases =
                         Array.range 0 19 |> Array.map (\i -> Bytes.fromString ("/b" ++ String.padLeft 2 '0' (String.fromInt i)))
 
                     p0 =
-                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = marks } }).picker
+                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = marks, usual = [] } }).picker
 
                     x =
                         l.placesX + 10
 
                     at button y p =
-                        Picker.pointer size with { action = 0, button = button, x = x, y = y, ms = 0 } p
+                        Picker.pointer size with { action = 0, button = button, mods = 0, x = x, y = y, ms = 0 } p
 
                     clicked y p =
                         asks (at 1 y p).requests
-                            ++ asks (Picker.pointer size with { action = 1, button = 1, x = x, y = y, ms = 0 } (at 1 y p).picker).requests
+                            ++ asks (Picker.pointer size with { action = 1, button = 1, mods = 0, x = x, y = y, ms = 0 } (at 1 y p).picker).requests
 
                     scrolled =
                         Array.foldl (\_ p -> (at 5 (l.bodyY + 5) p).picker) p0 (Array.range 1 10)

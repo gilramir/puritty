@@ -56,6 +56,8 @@ import Dialog
 import Dict exposing (Dict)
 import Drop
 import Dropping
+import FileView
+import FileViewDemo
 import FolderFile
 import Folders
 import Frame
@@ -139,6 +141,9 @@ type alias Model =
     , blinkAt : Int
     , picture : PicturePaste.State
     , drops : Dropping.State
+    -- the file tab's working model, with `--try-file-view`
+    -- (docs/sftp.md FT55)
+    , files : Maybe Filing
     , note : Maybe Note
     , uploads : Int
     , title : String
@@ -614,6 +619,12 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                             , places = PickerDemo.places
                             , folders = started.folders
                             }
+                     , files =
+                        if settings.given.tryFiles then
+                            Just (filesOpen (Words.langOf settings.locale.language))
+
+                        else
+                            Nothing
                      , note = Nothing
                      , uploads = 0
                      , title = ""
@@ -851,6 +862,7 @@ nextAt m =
         , Diag.due m.diag
         , noteDue m
         , pickerDue m
+        , filesDue m
         ]
 
 
@@ -1662,7 +1674,7 @@ race m0 =
 
                                             Due ->
                                                 tmuxDue remote ms m
-                                                    |> Task.andThen (\t -> reloadIfDue ms (expireNote ms (expireClosed ms (blink ms (pickerTick ms t)))))
+                                                    |> Task.andThen (\t -> reloadIfDue ms (expireNote ms (expireClosed ms (blink ms (filesTick ms (pickerTick ms t))))))
                                                     |> Task.andThen (saveIfDue ms)
                                                     |> Task.andThen (\next -> step ms next)
 
@@ -3640,7 +3652,7 @@ chooserOpened files at m =
 
                     else
                         at
-                , places = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = marks }
+                , places = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = marks, usual = [] }
                 }
 
         begun =
@@ -3942,6 +3954,10 @@ chooserStep s c m0 =
             chooserClosed c (logLine "drop" "the folder chooser cancelled" m)
                 |> Task.andThen (marksKept c s.picker)
 
+        Picker.Open _ ->
+            -- only a pane of the file view opens a file (FT55)
+            chooserIo { m | session = { m.session | choosing = Just { c | picker = s.picker } }, urgent = True }
+
 
 {-| What a picker's box asked of the clipboard (the code review's PS13):
 its text copied, made the clipboard's by `owned` as the terminal's
@@ -3963,7 +3979,7 @@ clipAsked clip m =
 {-| Whether a folder picker is up, which a paste goes to. -}
 pickerUp : Model -> Bool
 pickerUp m =
-    Maybe.isJust m.session.choosing || Maybe.isJust m.drops.picking
+    Maybe.isJust m.session.choosing || Maybe.isJust m.drops.picking || filesShown m
 
 
 {-| A key in the folder picker. -}
@@ -3976,7 +3992,7 @@ chooserKey k c m =
 nothing reaches the terminal under it. -}
 chooserPointer : Window.PointerEvent -> Int -> Choosing -> (taken m : Model) -> Task Error Model
 chooserPointer p ms c m =
-    chooserStep (Picker.pointer (overlaySize m) (hostWith m) { action = p.action, button = p.button, x = p.x, y = p.y, ms = ms } c.picker) c m
+    chooserStep (Picker.pointer (overlaySize m) (hostWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } c.picker) c m
 
 
 {-| The picker gone, its channel closed. -}
@@ -4566,6 +4582,20 @@ handleOne ms rest ev m =
                         -- through `owned`: a copy or paste the box asked for
                         |> Task.andThen (\next -> owned ms rest next)
 
+                FilesUp f ->
+                    -- the file tab's working model takes the keys (docs/sftp.md
+                    -- FT55); Ctrl+Shift+E goes back to the terminal
+                    (if k.action /= 0 && isFilesKey k then
+                        Task.succeed { m | files = Just { f | shown = False }, urgent = True }
+
+                     else if k.action /= 0 then
+                        filesStep ms (FileView.key filesWith { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } f.view) f m
+
+                     else
+                        Task.succeed m
+                    )
+                        |> Task.andThen (\next -> owned ms rest next)
+
                 ChoosingUp c ->
                     -- the folder chooser takes the keys (docs/sftp.md FT24)
                     (if k.action /= 0 then
@@ -4656,7 +4686,11 @@ handleOne ms rest ev m =
                                 handle ms rest (searchKey k s m)
 
                             _ ->
-                                if isSearchKey m.config k && not (TmuxMode.isOn m.session.tmux) then
+                                if Maybe.isJust m.files && isFilesKey k then
+                                    -- the file tab's working model shown again (FT55)
+                                    handle ms rest { m | files = Maybe.map (\f -> { f | shown = True }) m.files, urgent = True }
+
+                                else if isSearchKey m.config k && not (TmuxMode.isOn m.session.tmux) then
                                     handle ms rest { m | session = { m.session | search = Just Search.start }, urgent = True }
 
                                 else if isSettingsKey m.config k then
@@ -4826,6 +4860,11 @@ handleOne ms rest ev m =
                     pickerStep (Picker.key demoWith { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } pk.picker) pk m
                         |> Task.andThen (\next -> handle ms rest next)
 
+                FilesUp f ->
+                    -- into the file tab's field or filter
+                    filesStep ms (FileView.key filesWith { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } f.view) f m
+                        |> Task.andThen (\next -> handle ms rest next)
+
                 ChoosingUp c ->
                     -- into the folder chooser's path or filter
                     chooserKey typed c m
@@ -4915,13 +4954,13 @@ handleOne ms rest ev m =
 
         Window.Pointer p ->
             if
-                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing) && not
-                                                                                                                            (if TmuxMode.isOn m.session.tmux then
-                                                                                                                                TmuxMode.anyMotion m.session.tmux
+                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m) && not
+                                                                                                                                            (if TmuxMode.isOn m.session.tmux then
+                                                                                                                                                TmuxMode.anyMotion m.session.tmux
 
-                                                                                                                             else
-                                                                                                                                (Vt.mouseModes m.session.term).tracking == Mouse.any
-                                                                                                                            )
+                                                                                                                                             else
+                                                                                                                                                (Vt.mouseModes m.session.term).tracking == Mouse.any
+                                                                                                                                            )
             then
                 -- a motion with no button held that nothing asked for,
                 -- sent for the pointer's shape alone (TM38); under tmux
@@ -4979,7 +5018,12 @@ handleOne ms rest ev m =
                                     (when up is
                                         PickingUp pk ->
                                             -- the folder picker's working model takes the pointer, its motion too, for what is under it
-                                            pickerStep (Picker.pointer (overlaySize m) demoWith { action = p.action, button = p.button, x = p.x, y = p.y, ms = ms } pk.picker) pk m
+                                            pickerStep (Picker.pointer (overlaySize m) demoWith { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } pk.picker) pk m
+                                                |> Task.andThen (\next -> handle ms rest next)
+
+                                        FilesUp f ->
+                                            -- the file tab's working model takes the pointer, its motion too (FT55)
+                                            filesStep ms (FileView.pointer (overlaySize m) filesWith { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
                                                 |> Task.andThen (\next -> handle ms rest next)
 
                                         ChoosingUp c ->
@@ -5092,19 +5136,27 @@ handleOne ms rest ev m =
                                     |> Task.andThen (handle ms rest)
 
                             _ ->
-                                toAsker more
-                                    (\one ->
-                                        Task.succeed
-                                            (when one.session.clipRead is
-                                                Just r ->
-                                                    clipReadIn more text r one
+                                when dialogUp m is
+                                    FilesUp f ->
+                                        -- the file tab's working model: into its box's field
+                                        -- or its pane's filter (FT55)
+                                        filesStep ms (FileView.pasted filesWith (Bytes.toStringLossy text) f.view) f m
+                                            |> Task.andThen (handle ms rest)
 
-                                                Nothing ->
-                                                    meant Reason.NotOpen pasteIn more text one
+                                    _ ->
+                                        toAsker more
+                                            (\one ->
+                                                Task.succeed
+                                                    (when one.session.clipRead is
+                                                        Just r ->
+                                                            clipReadIn more text r one
+
+                                                        Nothing ->
+                                                            meant Reason.NotOpen pasteIn more text one
+                                                    )
                                             )
-                                    )
-                                    m
-                                    |> Task.andThen (handle ms rest)
+                                            m
+                                            |> Task.andThen (handle ms rest)
                     )
 
         Window.PastedImage more ->
@@ -6246,6 +6298,7 @@ type Dialog
     | DropAsking { folder : Bytes, files : Array Bytes, tab : Int }
     | Conflicting Sending.Sending
     | PickingUp Dropping.Picking
+    | FilesUp Filing
     | ChoosingUp Choosing
     | PasteAsking PicturePaste.Asking
     | ClosingUp { id : Int, why : String, window : Bool }
@@ -6325,6 +6378,20 @@ dialogFromPicker m =
     when m.drops.picking is
         Just pk ->
             PickingUp pk
+
+        Nothing ->
+            meant Reason.NotOpen (dialogFromFiles m)
+
+
+dialogFromFiles : Model -> Dialog
+dialogFromFiles m =
+    when m.files is
+        Just f ->
+            if f.shown then
+                FilesUp f
+
+            else
+                dialogFromChooser m
 
         Nothing ->
             meant Reason.NotOpen (dialogFromChooser m)
@@ -6440,6 +6507,10 @@ draw ms m =
                     -- the folder picker, drawn by `Picker.draw` below
                     Nothing
 
+                FilesUp _ ->
+                    -- the file tab's working model, drawn by `FileView.draw` below
+                    Nothing
+
                 ChoosingUp _ ->
                     -- and the chooser
                     Nothing
@@ -6490,7 +6561,7 @@ draw ms m =
                 Nothing
 
         boxed =
-            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing
+            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m
 
         own =
             if ownUp then
@@ -6559,6 +6630,19 @@ draw ms m =
         -- the folder picker, the working model's or a tab's (docs/sftp.md
         -- FT32)
         pickerDrawn =
+            when m.files is
+                Just filing ->
+                    if filing.shown && not (Maybe.isJust m.drops.picking) && dialog == Nothing then
+                        -- the file tab's working model, over the whole terminal (FT55)
+                        Just (FileView.draw overlay filesWith Picker.utcText preedit.text filing.view)
+
+                    else
+                        pickerDrawnFirst
+
+                Nothing ->
+                    meant Reason.NotOpen pickerDrawnFirst
+
+        pickerDrawnFirst =
             when m.drops.picking is
                 Just pk ->
                     Just (Picker.draw overlay demoWith Picker.utcText preedit.text pk.picker)
@@ -8443,6 +8527,10 @@ pickerStep s pk m0 =
                     { m | drops = Dropping.withPlaces placesKept (Dropping.withPicking Nothing m.drops), urgent = True }
                 )
 
+        Picker.Open _ ->
+            -- only a pane of the file view opens a file (FT55)
+            Task.succeed { m | drops = Dropping.withPicking (Just next) m.drops, urgent = True }
+
 
 {-| When the pretend host next answers: at once while requests wait to be
 given to it. -}
@@ -8562,3 +8650,137 @@ pickerDropped bytes m =
                  else
                     { m | drops = Dropping.withPicking (Just (demoOpen (Words.langOf m.settings.locale.language) dropped m.drops.places)) m.drops, urgent = True }
                 )
+
+
+-- THE FILE TAB'S WORKING MODEL (docs/sftp.md FT55)
+
+
+{-| The file view, the pretend machines it is answered by, the requests
+not yet given to them, and whether it is shown (Ctrl+Shift+E). -}
+type alias Filing =
+    { view : FileView.View, demo : FileViewDemo.Demo, queued : Array FileView.Out, shown : Bool }
+
+
+filesWith : FileView.Withs
+filesWith =
+    { local = demoWith, remote = demoWith }
+
+
+filesOpen : Words.Lang -> Filing
+filesOpen lang =
+    let
+        s =
+            FileView.open
+                { host = FileViewDemo.host
+                , lang = lang
+                , localAt = FileViewDemo.localAt
+                , remoteAt = FileViewDemo.remoteAt
+                , localPlaces = FileViewDemo.localPlaces
+                , remotePlaces = FileViewDemo.remotePlaces
+                }
+    in
+    { view = s.view, demo = FileViewDemo.start, queued = s.outs, shown = True }
+
+
+{-| Ctrl+Shift+E, pressed: between the file tab's model and the terminal. -}
+isFilesKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
+isFilesKey k =
+    k.action == 1 && bound "Ctrl+Shift+E" k
+
+
+filesShown : Model -> Bool
+filesShown m =
+    when m.files is
+        Just f ->
+            f.shown
+
+        Nothing ->
+            meant Reason.NotOpen False
+
+
+{-| A key's or the pointer's step: the view kept, its outs queued for the
+pretend machines, the clipboard's asked for. -}
+filesStep : Int -> FileView.Step -> Filing -> (taken m : Model) -> Task Error Model
+filesStep ms s f m =
+    let
+        clipped =
+            Array.foldl
+                (\o acc ->
+                    when o is
+                        FileView.CopyText t ->
+                            { acc | toOwn = Just { which = Window.Clipboard, text = t } }
+
+                        FileView.PasteWanted ->
+                            { acc | toPaste = Just Window.Clipboard }
+
+                        _ ->
+                            acc
+                )
+                m
+                s.outs
+    in
+    Task.succeed { clipped | files = Just { f | view = s.view, queued = f.queued ++ s.outs }, urgent = True }
+
+
+{-| When the pretend machines next answer: at once while outs wait. -}
+filesDue : Model -> Int
+filesDue m =
+    when m.files is
+        Just f ->
+            if Array.isEmpty f.queued then
+                FileViewDemo.due f.demo
+
+            else
+                m.last
+
+        Nothing ->
+            meant Reason.NotOpen -1
+
+
+{-| The outs given to the pretend machines, and what they answer by `ms`
+given to the view. -}
+filesTick : Int -> (taken m : Model) -> Model
+filesTick ms m =
+    when m.files is
+        Just f ->
+            let
+                asked =
+                    Array.foldl (FileViewDemo.give ms) f.demo f.queued
+
+                got =
+                    FileViewDemo.take ms asked
+
+                answered =
+                    Array.foldl
+                        (\a acc ->
+                            let
+                                s =
+                                    FileView.answer filesWith a.side a.answer acc.view
+                            in
+                            { view = s.view, queued = acc.queued ++ s.outs }
+                        )
+                        { view = f.view, queued = [] }
+                        got.answers
+
+                told =
+                    Array.foldl
+                        (\e acc ->
+                            let
+                                s =
+                                    FileView.event e acc.view
+                            in
+                            { view = s.view, queued = acc.queued ++ s.outs }
+                        )
+                        answered
+                        got.events
+
+                changed =
+                    not (Array.isEmpty got.answers && Array.isEmpty got.events)
+            in
+            { m
+                | files = Just { f | demo = got.demo, view = told.view, queued = told.queued }
+                , urgent = m.urgent || (changed && f.shown)
+            }
+
+        Nothing ->
+            meant Reason.NotOpen m

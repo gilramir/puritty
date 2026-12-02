@@ -1,0 +1,357 @@
+module FileViewTests exposing (fileView)
+
+{-| The file tab's working model (`docs/sftp.md` FT55): the view driven by
+keys against `FileViewDemo`'s pretend computer and host, the clock moved on
+until nothing is left to answer. -}
+
+import Bytes exposing (Bytes)
+import Expect exposing (Expectation)
+import FileView exposing (Out(..), Side(..), Verb(..))
+import FileViewDemo
+import Picker
+import Task
+import Test.Runner.UnitNode as U
+import Words
+
+
+type alias World =
+    { view : FileView.View, demo : FileViewDemo.Demo, ms : Int, outs : Array Out }
+
+
+with : Picker.With
+with =
+    { decode = Bytes.toStringLossy, encode = \s -> Just (Bytes.fromString s) }
+
+
+withs : FileView.Withs
+withs =
+    { local = with, remote = with }
+
+
+{-| The outs given to the pretend machines, and the clock moved on until
+nothing is due: every listing answered, every job finished. -}
+settle : FileView.Step -> World -> World
+settle s w =
+    settleFrom 0 { w | view = s.view, demo = Array.foldl (FileViewDemo.give w.ms) w.demo s.outs, outs = w.outs ++ s.outs }
+
+
+settleFrom : Int -> World -> World
+settleFrom n w =
+    let
+        at =
+            FileViewDemo.due w.demo
+    in
+    if at < 0 || n > 2000 then
+        w
+
+    else
+        let
+            ms =
+                max at w.ms
+
+            got =
+                FileViewDemo.take ms w.demo
+
+            answered =
+                Array.foldl
+                    (\a acc ->
+                        let
+                            s =
+                                FileView.answer withs a.side a.answer acc.view
+                        in
+                        { view = s.view, outs = acc.outs ++ s.outs }
+                    )
+                    { view = w.view, outs = [] }
+                    got.answers
+
+            told =
+                Array.foldl
+                    (\e acc ->
+                        let
+                            s =
+                                FileView.event e acc.view
+                        in
+                        { view = s.view, outs = acc.outs ++ s.outs }
+                    )
+                    answered
+                    got.events
+        in
+        settleFrom (n + 1)
+            { view = told.view
+            , demo = Array.foldl (FileViewDemo.give ms) got.demo told.outs
+            , ms = ms
+            , outs = w.outs ++ told.outs
+            }
+
+
+opened : World
+opened =
+    let
+        s =
+            FileView.open
+                { host = FileViewDemo.host
+                , lang = Words.English
+                , localAt = FileViewDemo.localAt
+                , remoteAt = FileViewDemo.remoteAt
+                , localPlaces = FileViewDemo.localPlaces
+                , remotePlaces = FileViewDemo.remotePlaces
+                }
+    in
+    settle s { view = s.view, demo = FileViewDemo.start, ms = 1000, outs = [] }
+
+
+{-| A key, its outs given and the clock moved on. -}
+press : Int -> Int -> World -> World
+press sym mods w =
+    settle (FileView.key withs { sym = sym, unshifted = sym, mods = mods, text = "" } w.view) { w | outs = [] }
+
+
+typed : String -> World -> World
+typed text w =
+    Array.foldl (\ch acc -> settle (FileView.key withs { sym = 0, unshifted = 0, mods = 0, text = String.fromChar ch } acc.view) acc) { w | outs = [] } (String.toArray text)
+
+
+names : Side -> World -> Array String
+names side w =
+    let
+        p =
+            when side is
+                Local ->
+                    w.view.local
+
+                Remote ->
+                    w.view.remote
+    in
+    Array.map (\e -> Bytes.toStringLossy e.name) p.entries
+
+
+folder : Side -> World -> String
+folder side w =
+    let
+        p =
+            when side is
+                Local ->
+                    w.view.local
+
+                Remote ->
+                    w.view.remote
+    in
+    Maybe.map Bytes.toStringLossy (Picker.folderOf p) |> Maybe.withDefault "(none)"
+
+
+{-| What was asked of the machines besides listings, said. -}
+jobs : World -> Array String
+jobs w =
+    Array.mapAndKeepJust
+        (\o ->
+            when o is
+                Transfer t ->
+                    Just
+                        ((when t.verb is
+                            Copying ->
+                                "copy "
+
+                            Moving ->
+                                "move "
+                         )
+                            ++ String.join "," (Array.map Bytes.toStringLossy t.names)
+                            ++ " from "
+                            ++ Bytes.toStringLossy t.fromFolder
+                            ++ " to "
+                            ++ Bytes.toStringLossy t.toFolder
+                        )
+
+                Delete d ->
+                    Just ("delete " ++ String.join "," (Array.map Bytes.toStringLossy d.names) ++ " in " ++ Bytes.toStringLossy d.folder)
+
+                Rename r ->
+                    Just ("rename " ++ Bytes.toStringLossy r.from ++ " to " ++ Bytes.toStringLossy r.to)
+
+                Resolve _ ->
+                    Just "resolve"
+
+                _ ->
+                    Nothing
+        )
+        w.outs
+
+
+tab : Int
+tab =
+    0xFF09
+
+
+down : Int
+down =
+    0xFF54
+
+
+enter : Int
+enter =
+    0xFF0D
+
+
+{-| The local pane at a folder typed in its path box. -}
+localAt : String -> World -> World
+localAt path w =
+    press tab 0 w
+        |> press 0x6C 2
+        |> press 0x61 2
+        |> typed path
+        |> press enter 0
+
+
+fileView : U.Suite
+fileView =
+    U.suite
+        { name = "file view"
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests = Array.map (\c -> U.test c.name (\_ -> Task.succeed (c.test {}))) cases
+        }
+
+
+cases : Array { name : String, test : {} -> Expectation }
+cases =
+    [ { name = "the tab opens with the computer's home at the left and the host's folder at the right, both listed (FT55)"
+      , test =
+            \_ ->
+                Expect.equal
+                    { local = "/home/me", remote = "/srv/www/site", localHas = True, remoteHas = True }
+                    { local = folder Local opened
+                    , remote = folder Remote opened
+                    , localHas = Array.member "notes.txt" (names Local opened)
+                    , remoteHas = Array.member "index.html" (names Remote opened)
+                    }
+      }
+    , { name = "two rows selected with Space and copied with F5 and Enter go to the other pane's folder, never a highlighted row there"
+      , test =
+            \_ ->
+                let
+                    w =
+                        localAt "~/Documents" opened
+                            -- `..`, letters/, budget.xlsx, taxes-2025.pdf: the
+                            -- first Down highlights `..`
+                            |> press down 0
+                            |> press down 0
+                            |> press down 0
+                            |> press 0x20 0
+                            |> press 0x20 0
+                            |> press 0xFFC2 0
+                            |> press enter 0
+                in
+                Expect.equal
+                    { jobs = [ "copy budget.xlsx,taxes-2025.pdf from /home/me/Documents to /srv/www/site" ], there = True }
+                    { jobs = jobs w, there = Array.member "budget.xlsx" (names Remote w) && Array.member "taxes-2025.pdf" (names Remote w) }
+      }
+    , { name = "a name already there asks first; K keeps both, the copy beside it as name (2).ext (FT4)"
+      , test =
+            \_ ->
+                let
+                    asked =
+                        localAt "~/Pictures" opened
+                            |> typed "logo"
+                            |> press 0xFFC2 0
+                            |> press enter 0
+
+                    kept =
+                        press 0x6B 0 asked
+                in
+                Expect.equal
+                    { conflict = Just [ "logo.png" ], before = False, after = True, original = True }
+                    { conflict = Maybe.map (\c -> Array.map Bytes.toStringLossy c.names) asked.view.conflict
+                    , before = Array.member "logo (2).png" (names Remote asked)
+                    , after = Array.member "logo (2).png" (names Remote kept)
+                    , original = Array.member "logo.png" (names Remote kept)
+                    }
+      }
+    , { name = "F6 moves: the file is on the host and gone from the computer"
+      , test =
+            \_ ->
+                let
+                    w =
+                        localAt "~/Desktop" opened
+                            |> typed "todo"
+                            |> press 0xFFC3 0
+                            |> press enter 0
+                in
+                Expect.equal
+                    { here = False, there = True }
+                    { here = Array.member "todo.txt" (names Local w), there = Array.member "todo.txt" (names Remote w) }
+      }
+    , { name = "from the host's side Ctrl+Shift+Left copies to the computer's folder"
+      , test =
+            \_ ->
+                let
+                    w =
+                        opened
+                            |> typed "robots"
+                            |> press 0xFF51 3
+                            |> press enter 0
+                in
+                Expect.equal
+                    { jobs = [ "copy robots.txt from /srv/www/site to /home/me" ], here = True }
+                    { jobs = jobs w, here = Array.member "robots.txt" (names Local w) }
+      }
+    , { name = "Delete asks; Esc asks nothing more and deletes nothing, Enter deletes, and the highlight stays at its place"
+      , test =
+            \_ ->
+                let
+                    -- `..`, assets/, css/, img/, releases/, index.html, logo.png, robots.txt
+                    at =
+                        opened |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0
+
+                    asked =
+                        press 0xFFFF 0 at
+
+                    backed =
+                        press 0xFF1B 0 asked
+
+                    deleted =
+                        press 0xFFFF 0 backed |> press enter 0
+                in
+                Expect.equal
+                    { asked = True, backedJobs = [], gone = False, jobs = [ "delete logo.png in /srv/www/site" ], highlighted = [ "robots.txt" ] }
+                    { asked = asked.view.asking /= Nothing
+                    , backedJobs = jobs backed
+                    , gone = Array.member "logo.png" (names Remote deleted)
+                    , jobs = jobs deleted
+                    , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked deleted.view.remote)
+                    }
+      }
+    , { name = "F2 renames; a name with / in it is refused and nothing is asked of the host"
+      , test =
+            \_ ->
+                let
+                    at =
+                        opened |> press down 0 |> press down 0 |> press down 0
+
+                    refused =
+                        press 0xFFBF 0 at |> press 0x61 2 |> typed "a/b" |> press enter 0
+
+                    renamed =
+                        press 0xFFBF 0 at |> press 0x61 2 |> typed "styles" |> press enter 0
+                in
+                Expect.equal
+                    { refused = [], stillAsking = True, renamed = [ "rename css to styles" ], there = True, highlighted = [ "styles" ] }
+                    { refused = jobs refused
+                    , stillAsking = refused.view.asking /= Nothing
+                    , renamed = jobs renamed
+                    , there = Array.member "styles" (names Remote renamed)
+                    , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked renamed.view.remote)
+                    }
+      }
+    , { name = "Tab goes to the other pane, and F5 with nothing highlighted asks nothing"
+      , test =
+            \_ ->
+                let
+                    w =
+                        press tab 0 opened |> press 0xFFC2 0
+                in
+                Expect.equal
+                    { active = Local, asking = False, jobs = [] }
+                    { active = w.view.active, asking = w.view.asking /= Nothing, jobs = jobs w }
+      }
+    ]

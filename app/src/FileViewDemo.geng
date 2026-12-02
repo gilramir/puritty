@@ -1,0 +1,656 @@
+module FileViewDemo exposing
+    ( Demo
+    , Taken
+    , cancel
+    , delete
+    , due
+    , give
+    , host
+    , localAt
+    , localPlaces
+    , remoteAt
+    , remotePlaces
+    , rename
+    , request
+    , resolve
+    , start
+    , take
+    , transfer
+    )
+
+{-| The pretend computer and host for the file tab's working model
+(`docs/sftp.md` FT55). The host is the folder picker's pretend one
+(`PickerDemo`: the slow folder, the big one, the long names, the link);
+the computer is a home folder of its own. Listings are answered after a
+delay, as `PickerDemo` answers them; a copy or a move runs as progress at
+8 MB/s and is then in the other tree; a delete or a rename takes a moment.
+Nothing is read from or written to a real file.
+-}
+
+import Bytes exposing (Bytes)
+import Clock
+import Dict exposing (Dict)
+import FileView exposing (Choice(..), Ended(..), Event(..), Side(..), Verb(..))
+import Int64
+import Picker exposing (Entry, Kind(..))
+import PickerDemo
+import Reason
+
+
+type alias Demo =
+    { local : PickerDemo.Demo
+    , remote : PickerDemo.Demo
+    , jobs : Array Job
+    , events : Array { at : Int, event : Event }
+    , last : Int
+    }
+
+
+{-| A transfer: its files with their sizes, all of it in bytes, when it
+began (-1 while its conflict question waits), and the answer to that. -}
+type alias Job =
+    { id : Int
+    , verb : Verb
+    , from : Side
+    , fromFolder : String
+    , names : Array Bytes
+    , toFolder : String
+    , files : Array { name : Bytes, size : Int }
+    , total : Int
+    , started : Int
+    , choice : Choice
+    }
+
+
+host : String
+host =
+    PickerDemo.host
+
+
+{-| Bytes a second. -}
+rate : Int
+rate =
+    8 * 1024 * 1024
+
+
+localAt : Bytes
+localAt =
+    Bytes.fromString "/home/me"
+
+
+remoteAt : Bytes
+remoteAt =
+    Bytes.fromString "/srv/www/site"
+
+
+localPlaces : Picker.Places
+localPlaces =
+    { shell = Nothing
+    , home = Just (Bytes.fromString "/home/me")
+    , recent = []
+    , bookmarks = []
+    , usual = [ Bytes.fromString "/home/me/Desktop", Bytes.fromString "/home/me/Documents", Bytes.fromString "/home/me/Downloads" ]
+    }
+
+
+remotePlaces : Picker.Places
+remotePlaces =
+    PickerDemo.places
+
+
+localTree : Dict String (Array Entry)
+localTree =
+    let
+        f =
+            PickerDemo.folder
+
+        file =
+            PickerDemo.file
+    in
+    Dict.fromStringPairs
+        [ { key = "/", value = [ f "home" 1, f "tmp" 2 ] }
+        , { key = "/tmp", value = [] }
+        , { key = "/home", value = [ f "me" 1 ] }
+        , { key = "/home/me"
+          , value =
+                [ f "Desktop" 1
+                , f "Documents" 2
+                , f "Downloads" 3
+                , f "Pictures" 4
+                , f "projects" 5
+                , file "notes.txt" 1812 1
+                , file "report-2026-11.pdf" 2381022 2
+                ]
+          }
+        , { key = "/home/me/Desktop", value = [ file "screenshot 2026-11-30.png" 412000 1, file "todo.txt" 310 2 ] }
+        , { key = "/home/me/Documents", value = [ f "letters" 1, file "budget.xlsx" 88000 1, file "taxes-2025.pdf" 381022 2 ] }
+        , { key = "/home/me/Documents/letters", value = [ file "landlord.odt" 21000 1 ] }
+        , { key = "/home/me/Downloads", value = [ file "puritty-0.3.0-windows-x64.zip" 31810221 1, file "dataset-2026.tar.gz" 96000000 2 ] }
+        , { key = "/home/me/Pictures", value = [ file "logo.png" 14000 1, file "hero.jpg" 512221 2, f "holiday" 1 ] }
+        , { key = "/home/me/Pictures/holiday", value = Array.initialize 24 1 (\i -> file ("IMG_" ++ String.padLeft 4 '0' (String.fromInt (1000 + i)) ++ ".jpg") (2400000 + i * 7001) i) }
+        , { key = "/home/me/projects", value = [ f "website" 1 ] }
+        , { key = "/home/me/projects/website", value = [ f "css" 1, file "index.html" 5120 1, file "robots.txt" 64 2 ] }
+        , { key = "/home/me/projects/website/css", value = [ file "site.css" 9100 1 ] }
+        ]
+
+
+start : Demo
+start =
+    { local = PickerDemo.withFolders localTree
+    , remote = PickerDemo.start
+    , jobs = []
+    , events = []
+    , last = 0
+    }
+
+
+machine : Side -> Demo -> PickerDemo.Demo
+machine side d =
+    when side is
+        Local ->
+            d.local
+
+        Remote ->
+            d.remote
+
+
+withMachine : Side -> PickerDemo.Demo -> Demo -> Demo
+withMachine side m d =
+    when side is
+        Local ->
+            { d | local = m }
+
+        Remote ->
+            { d | remote = m }
+
+
+other : Side -> Side
+other s =
+    when s is
+        Local ->
+            Remote
+
+        Remote ->
+            Local
+
+
+{-| A pane's request, answered as `PickerDemo` answers. -}
+request : Int -> Side -> Picker.Request -> Demo -> Demo
+request ms side r d =
+    withMachine side (PickerDemo.request ms r (machine side d)) d
+
+
+{-| What the view asked, given to the machine it is for. -}
+give : Int -> FileView.Out -> Demo -> Demo
+give ms o d =
+    when o is
+        FileView.ToPane t ->
+            request ms t.side t.request d
+
+        FileView.Transfer t ->
+            transfer ms t d
+
+        FileView.Delete r ->
+            delete ms r d
+
+        FileView.Rename r ->
+            rename ms r d
+
+        FileView.Resolve r ->
+            resolve ms r d
+
+        FileView.Cancel id ->
+            cancel ms id d
+
+        FileView.CopyText _ ->
+            d
+
+        FileView.PasteWanted ->
+            d
+
+
+-- PATHS
+
+
+under : String -> String -> String
+under folder name =
+    if folder == "/" then
+        "/" ++ name
+
+    else
+        folder ++ "/" ++ name
+
+
+isWithin : String -> String -> Bool
+isWithin top path =
+    path == top || String.startsWith (top ++ "/") path
+
+
+entriesIn : String -> PickerDemo.Demo -> Array Entry
+entriesIn path m =
+    Dict.get path m.folders |> Maybe.withDefault (meant Reason.NotKnown [])
+
+
+{-| Every file under an entry, with its size, folders walked. -}
+filesOf : PickerDemo.Demo -> String -> Entry -> Array { name : Bytes, size : Int }
+filesOf m folder e =
+    let
+        path =
+            under folder (Bytes.toStringLossy e.name)
+    in
+    when e.kind is
+        Folder ->
+            Array.foldl (\inner acc -> acc ++ filesOf m path inner) [] (entriesIn path m)
+
+        _ ->
+            [ { name = e.name, size = Maybe.map Int64.toInt e.size |> Maybe.withDefault (meant Reason.NotSet 0) } ]
+
+
+-- JOBS
+
+
+{-| A copy or a move from `from`'s side to the other's. The names already
+there are asked about first. -}
+transfer : Int -> { id : Int, verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, toFolder : Bytes } -> Demo -> Demo
+transfer ms t d =
+    let
+        src =
+            machine t.from d
+
+        dst =
+            machine (other t.from) d
+
+        fromFolder =
+            Bytes.toStringLossy t.fromFolder
+
+        toFolder =
+            Bytes.toStringLossy t.toFolder
+
+        entries =
+            Array.keepIf (\e -> Array.member e.name t.names) (entriesIn fromFolder src)
+
+        there =
+            entriesIn toFolder dst
+
+        clashes =
+            Array.keepIf (\e -> Array.any (\x -> x.name == e.name) there) entries |> Array.map .name
+
+        files =
+            Array.foldl (\e acc -> acc ++ filesOf src fromFolder e) [] entries
+
+        job =
+            { id = t.id
+            , verb = t.verb
+            , from = t.from
+            , fromFolder = fromFolder
+            , names = t.names
+            , toFolder = toFolder
+            , files = files
+            , total = Array.foldl (\x acc -> acc + x.size) 0 files
+            , started =
+                if Array.isEmpty clashes then
+                    ms
+
+                else
+                    -1
+            , choice = Replace
+            }
+    in
+    if not (Dict.member toFolder dst.folders) then
+        finishLater ms t.id (Failed (toFolder ++ ": No such file or directory")) d
+
+    else if Array.isEmpty clashes then
+        { d | jobs = Array.pushLast job d.jobs }
+
+    else
+        { d
+            | jobs = Array.pushLast job d.jobs
+            , events = Array.pushLast { at = Clock.after ms 60, event = Conflicts { id = t.id, names = clashes, total = Array.length entries } } d.events
+        }
+
+
+finishLater : Int -> Int -> Ended -> Demo -> Demo
+finishLater ms id ended d =
+    { d | events = Array.pushLast { at = Clock.after ms 200, event = Finished { id = id, ended = ended } } d.events }
+
+
+{-| The conflict question answered: the job starts, or is dropped. -}
+resolve : Int -> { id : Int, choice : Choice } -> Demo -> Demo
+resolve ms r d =
+    if r.choice == CancelJob then
+        finishLater ms r.id (Failed "Cancelled: nothing was copied") { d | jobs = Array.keepIf (\j -> j.id /= r.id) d.jobs }
+
+    else
+        { d
+            | jobs =
+                Array.map
+                    (\j ->
+                        if j.id == r.id then
+                            { j | started = ms, choice = r.choice }
+
+                        else
+                            j
+                    )
+                    d.jobs
+        }
+
+
+cancel : Int -> Int -> Demo -> Demo
+cancel ms id d =
+    finishLater ms id (Failed "Cancelled: what was not yet copied was left") { d | jobs = Array.keepIf (\j -> j.id /= id) d.jobs }
+
+
+delete : Int -> { id : Int, side : Side, folder : Bytes, names : Array Bytes } -> Demo -> Demo
+delete ms r d =
+    let
+        m =
+            machine r.side d
+
+        folder =
+            Bytes.toStringLossy r.folder
+
+        gone =
+            Array.foldl (\name acc -> removed folder name acc) m r.names
+    in
+    finishLater ms r.id Done (withMachine r.side gone d)
+
+
+rename : Int -> { id : Int, side : Side, folder : Bytes, from : Bytes, to : Bytes } -> Demo -> Demo
+rename ms r d =
+    let
+        m =
+            machine r.side d
+
+        folder =
+            Bytes.toStringLossy r.folder
+
+        entries =
+            entriesIn folder m
+
+        newName =
+            Bytes.toStringLossy r.to
+    in
+    if Array.any (\e -> e.name == r.to) entries then
+        finishLater ms r.id (Failed (newName ++ ": File exists")) d
+
+    else
+        let
+            oldPath =
+                under folder (Bytes.toStringLossy r.from)
+
+            newPath =
+                under folder newName
+
+            moved =
+                rekeyed oldPath newPath m.folders
+
+            renamed =
+                Array.map
+                    (\e ->
+                        if e.name == r.from then
+                            { e | name = r.to }
+
+                        else
+                            e
+                    )
+                    entries
+        in
+        finishLater ms r.id Done (withMachine r.side { m | folders = Dict.set folder renamed moved } d)
+
+
+{-| An entry and everything under it taken out of a folder. -}
+removed : String -> Bytes -> PickerDemo.Demo -> PickerDemo.Demo
+removed folder name m =
+    let
+        path =
+            under folder (Bytes.toStringLossy name)
+    in
+    { m
+        | folders =
+            Dict.keepIf (\k _ -> not (isWithin path k)) m.folders
+                |> Dict.set folder (Array.keepIf (\e -> e.name /= name) (entriesIn folder m))
+    }
+
+
+{-| The folders under `from` moved to be under `to`. -}
+rekeyed : String -> String -> Dict String (Array Entry) -> Dict String (Array Entry)
+rekeyed from to folders =
+    Dict.foldl
+        (\k v acc ->
+            if isWithin from k then
+                Dict.set (to ++ String.dropFirst (String.count from) k) v acc
+
+            else
+                Dict.set k v acc
+        )
+        Dict.empty
+        folders
+
+
+{-| The folders under `from` in one tree copied to be under `to` in
+another. -}
+copiedTree : String -> Dict String (Array Entry) -> String -> Dict String (Array Entry) -> Dict String (Array Entry)
+copiedTree from src to dst =
+    Dict.foldl
+        (\k v acc ->
+            if isWithin from k then
+                Dict.set (to ++ String.dropFirst (String.count from) k) v acc
+
+            else
+                acc
+        )
+        dst
+        src
+
+
+{-| `name (2).ext`, the first free from 2 (FT17's keep both). -}
+freeName : Array Entry -> Bytes -> Bytes
+freeName there name =
+    let
+        s =
+            Bytes.toStringLossy name
+
+        parts =
+            String.split "." s
+
+        stem =
+            if Array.length parts > 1 && not (String.startsWith "." s) then
+                String.join "." (Array.dropLast 1 parts)
+
+            else
+                s
+
+        ext =
+            if Array.length parts > 1 && not (String.startsWith "." s) then
+                "." ++ String.join "" (Array.takeLast 1 parts)
+
+            else
+                ""
+
+        try n =
+            let
+                candidate =
+                    Bytes.fromString (stem ++ " (" ++ String.fromInt n ++ ")" ++ ext)
+            in
+            if n > 99 || not (Array.any (\e -> e.name == candidate) there) then
+                candidate
+
+            else
+                try (n + 1)
+    in
+    try 2
+
+
+{-| A finished job's entries put in the other tree, as its answer to the
+conflict question says, and taken from their own for a move. -}
+applied : Job -> Demo -> Demo
+applied j d =
+    let
+        src =
+            machine j.from d
+
+        dst0 =
+            machine (other j.from) d
+
+        entries =
+            Array.keepIf (\e -> Array.member e.name j.names) (entriesIn j.fromFolder src)
+
+        step e acc =
+            let
+                there =
+                    entriesIn j.toFolder acc
+
+                existing =
+                    Array.findFirst (\x -> x.name == e.name) there |> Maybe.map .value
+
+                newer =
+                    when { a = e.mtime, b = Maybe.andThen .mtime existing } is
+                        { a = Just a, b = Just b } ->
+                            Int64.toInt a > Int64.toInt b
+
+                        _ ->
+                            -- a time not known: the copy is taken as newer
+                            True
+
+                put name m =
+                    let
+                        fresh =
+                            removed j.toFolder name m
+
+                        copied =
+                            copiedTree (under j.fromFolder (Bytes.toStringLossy e.name)) src.folders (under j.toFolder (Bytes.toStringLossy name)) fresh.folders
+                    in
+                    { fresh | folders = Dict.set j.toFolder (Array.pushLast { e | name = name } (entriesIn j.toFolder fresh)) copied }
+            in
+            when existing is
+                Just _ ->
+                    when j.choice is
+                        Replace ->
+                            put e.name acc
+
+                        KeepBoth ->
+                            put (freeName there e.name) acc
+
+                        IfNewer ->
+                            if newer then
+                                put e.name acc
+
+                            else
+                                acc
+
+                        Skip ->
+                            acc
+
+                        CancelJob ->
+                            acc
+
+                Nothing ->
+                    meant Reason.NotSet (put e.name acc)
+
+        dst =
+            Array.foldl step dst0 entries
+
+        withDst =
+            withMachine (other j.from) dst d
+    in
+    when j.verb is
+        Copying ->
+            withDst
+
+        Moving ->
+            withMachine j.from (Array.foldl (\e acc -> removed j.fromFolder e.name acc) src entries) withDst
+
+
+{-| When the next answer, event or tick of progress is due, -1 for none. -}
+due : Demo -> Int
+due d =
+    let
+        answers =
+            Clock.soonest (PickerDemo.due d.local) (PickerDemo.due d.remote)
+
+        events =
+            Array.foldl (\e acc -> Clock.soonest acc e.at) answers d.events
+    in
+    if Array.any (\j -> j.started >= 0) d.jobs then
+        Clock.soonest events (Clock.after d.last 100)
+
+    else
+        events
+
+
+type alias Taken =
+    { demo : Demo, answers : Array { side : Side, answer : Picker.Answer }, events : Array Event }
+
+
+{-| The answers and events due by `ms`, and the running job's progress:
+one job at a time, in the order asked. -}
+take : Int -> Demo -> Taken
+take ms d =
+    let
+        l =
+            PickerDemo.take ms d.local
+
+        r =
+            PickerDemo.take ms d.remote
+
+        split =
+            Array.partition (\e -> Clock.reached e.at ms) d.events
+
+        d1 =
+            { d | local = l.demo, remote = r.demo, events = split.falses, last = ms }
+
+        progressed =
+            when Array.findFirst (\j -> j.started >= 0) d1.jobs is
+                Just found ->
+                    let
+                        j =
+                            found.value
+
+                        done =
+                            min j.total (((ms - j.started) * (rate // 1000)))
+
+                        -- the file the bytes done are in
+                        at =
+                            Array.foldl
+                                (\x acc ->
+                                    if acc.sum + x.size <= done && acc.n < Array.length j.files then
+                                        { sum = acc.sum + x.size, n = acc.n + 1, name = acc.name }
+
+                                    else if acc.name == Nothing then
+                                        { acc | name = Just x.name }
+
+                                    else
+                                        acc
+                                )
+                                { sum = 0, n = 0, name = Nothing }
+                                j.files
+
+                        name =
+                            at.name |> Maybe.withDefault (meant Reason.NoMore (Array.last j.files |> Maybe.map .name |> Maybe.withDefault (meant Reason.NoMore Bytes.empty)))
+
+                        progress =
+                            Progress
+                                { id = j.id
+                                , name = name
+                                , file = min (Array.length j.files) (at.n + 1)
+                                , files = Array.length j.files
+                                , done = Int64.fromInt done
+                                , total = Int64.fromInt j.total
+                                , ms = ms
+                                }
+                    in
+                    if done >= j.total then
+                        { demo = applied j { d1 | jobs = Array.keepIf (\x -> x.id /= j.id) d1.jobs }
+                        , events = [ progress, Finished { id = j.id, ended = Done } ]
+                        }
+
+                    else
+                        { demo = d1, events = [ progress ] }
+
+                Nothing ->
+                    meant Reason.NoMore { demo = d1, events = [] }
+    in
+    { demo = progressed.demo
+    , answers = Array.map (\a -> { side = Local, answer = a }) l.answers ++ Array.map (\a -> { side = Remote, answer = a }) r.answers
+    , events = Array.map .event split.trues ++ progressed.events
+    }

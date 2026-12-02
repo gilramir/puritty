@@ -2763,3 +2763,212 @@ is `07:00` and 2025-01-02 12:00 UTC is `06:00`. Under the old `here`, both
 would have had one offset. The zone itself is checked in geng-lang
 (`time-zones.md` TZ6): every zone against Python's `zoneinfo`, and `here`
 natively, on the BEAM, on node, under Wine and on beelink1.
+
+## FT55 · Step 6 begun: the file tab, decided and designed (2026-12-01)
+
+FT5's first question was left open in FT6, and FT32 since spent part of
+its premise: Gilbert chose an overlay over a docked pane for the picker.
+Asked again with that in mind, his answers (2026-12-01):
+
+- **A tab in the bar** (FT2's C), not a panel beside the terminal and not
+  an overlay over it. Full width; the terminal's size never changes; a
+  transfer goes on while the terminal tab is shown.
+- **Two panes, this computer's and the host's**, copied between, as
+  Norton Commander and WinSCP's Commander do (FT5 question 7's leaning:
+  the same view on Linux and Windows, no GTK or Explorer dialogs).
+- **A working model first**, as the picker had (FT32), driven by a
+  pretend host, before it is hooked to SFTP and real transfers.
+
+What follows is the design. Where it says *leaning*, it is a choice made
+here for the model, for Gilbert to try and overrule.
+
+### The tab
+
+- **Opened from an ssh tab**: the tab menu's **Files** and `[keys] files`,
+  Ctrl+Shift+E by default (Ctrl+Shift+F is search). It opens beside its
+  ssh tab, named `web1 · files` with a folder mark; a second press on the
+  ssh tab shows the file tab it already has, so a session has one. From a
+  file tab, the same key goes back to its terminal tab.
+- **Its connection is its ssh tab's**, on an SFTP channel of its own (as
+  the picker's is, FT33). *Leaning:* closing the ssh tab asks first when
+  the file tab has transfers under way, and closes both; a file tab
+  doesn't hold a connection open by itself.
+- A local tab has no file tab: its files are already the computer's.
+
+### The panes
+
+Local at the left, the host at the right (WinSCP's default; the
+direction a user reads "from here to there"). Each pane is the picker's
+list (FT32) without its places column, title and send button:
+
+- **The path bar**: the breadcrumb with its long-path rules, ☆ for a
+  bookmark, and ▾, which drops down the **places** (FT32's places,
+  per pane: on the host the shell's folder, home, `/`, recent folders and
+  bookmarks; here home, Desktop, Documents, Downloads, and `/` on Linux or
+  the drives on Windows). Places are a menu, not a column: two columns of
+  places would take a third of the width. Alt+Down or Ctrl+P opens it.
+- **The list**: `..`, folders, files, hidden ones last; Name, Size,
+  Modified. Unlike the picker's, files are not dimmed: they are what is
+  copied.
+- **A pane's status line**: what is under the pointer, or what the listing
+  is doing, or the count (`48 items · 3 selected, 12.4 MB`).
+- **The pane with the keys** has its path bar drawn in the accent color;
+  Tab goes to the other, as does a click.
+- *Leaning:* the host's pane opens at the shell's folder when puritty
+  knows it (tmux's pane path, OSC 7; FT23, FT29), else home; the local pane
+  at the last local folder used with this host, else home. The place it
+  came from is the one drawn marked in the places menu.
+
+### Choosing what to copy
+
+The FT32 rule, kept and carried over: **where files go is the other
+pane's folder, never a highlighted row in it.** What is copied is the
+**selected** rows, or the highlighted row when none is selected.
+
+| action | mouse | keys |
+|---|---|---|
+| highlight | click a row | Up, Down, PgUp, PgDn, Home, End |
+| select one more | Ctrl+click | Space or Insert (and down one) |
+| select a range | Shift+click | Shift+Up, Shift+Down |
+| select all, none | — | Ctrl+A; Esc with nothing typed |
+| go into a folder | double-click | Enter, Right |
+| go up | a breadcrumb segment, `..` | Backspace, Left |
+| the other pane | click in it | Tab |
+| places | ▾ | Alt+Down, Ctrl+P |
+| type a path | the breadcrumb's blank end | `/`, `~`, Ctrl+L; Tab completes |
+| filter | — | any other character |
+| copy to the other pane | drag to it, or the button | F5, Ctrl+Shift+Right or Left (toward the other pane) |
+| move to the other pane | Shift+drag, or the button | F6 |
+| rename | the button | F2 |
+| new folder | the button | F7, Ctrl+N |
+| delete | the button | F8, Delete |
+| refresh | — | Ctrl+R |
+| bookmark the folder | ☆ | Ctrl+D |
+
+F-keys are fine here, unlike in the picker, which is over a terminal whose
+program may own them: a file tab has no program. Each still has a button
+and a second key.
+
+### What asks first
+
+- **A copy or move by key or button** asks once, in a box that says what
+  and where: `Copy 3 items (12.4 MB) to this folder on deploy@web1:` over
+  the destination's path, which can be edited, Enter to go, Esc not to.
+  (Tab completing it, as the path bar's does, is not built yet.)
+  FT32's "say exactly where it goes" (FileZilla #2191). A **drag** onto
+  the other pane or a folder row asks nothing: the target is drawn while
+  the drag is over it, as the picker's rows are.
+- **A name already there** is the conflict question the drop has
+  (`Sending`, FT25): Replace, Keep both, Skip, Replace if newer.
+- **Delete always asks**, naming what and where (`Delete stylesheets/
+  from deploy@web1:/srv/www/site?`) and that it can't be undone: SFTP has
+  no wastebasket. Saying what a folder holds (`The folders hold 310
+  more.`) needs a listing of each, and is not built yet. On the
+  local side too, *leaning*, though the system's wastebasket would be
+  possible; one rule for both panes is easier to trust.
+- **A move** is a copy, then the sources removed only where each copy
+  ended well; a move within one pane is a rename (`posix-rename`, or the
+  local rename).
+
+### Transfers
+
+They run in the tab's background (`Sending`'s batches and
+`Ssh.Transfer`), and a strip above the footer shows the one under way:
+the file, `3 of 12`, bytes done of the total, the rate, the time left,
+and a cancel; queued batches as a count beside it. Its tab's title marks
+it (FT6) while another tab is shown. A finished batch leaves its outcome
+in the strip until the next begins, and the panes list again the folders
+it wrote into.
+
+### Opening a file
+
+Enter or a double-click on a file does nothing yet, and the status line
+says that opening a file comes with remote edit (step 9). *Leaning:* a
+local file opens in its program then too.
+
+### The working model
+
+As FT32's was: the real code, pure, driven by a pretend host.
+
+- **`app/src/FileView.geng`**: the two panes, the boxes, the strip, told
+  keys, pointer events, listings and transfer progress, answering what to
+  list, make, rename, delete and copy. Each pane is a `Picker` in a new
+  browsing role, so the list, the breadcrumb, the typed path, completion
+  and the filter are the picker's code, not a second copy.
+- **`app/src/FileViewDemo.geng`**: two pretend trees, the computer's and
+  the host's (`PickerDemo`'s, which has the slow folder, the big one, the
+  long names and the links), answering after a delay; a copy runs as
+  pretend progress at a few MB/s and then is in the tree, so the strip,
+  the conflict question and the relisting can be tried. Nothing touches a
+  real file.
+- **`puritty --try-file-view`** opens the file view at start, drawn over the
+  whole window under the tab bar, Ctrl+Shift+E going between it and the
+  terminal. Being a tab of its own comes with the hook-up, after Gilbert
+  has used the model.
+
+### The model, built (2026-12-01)
+
+As designed above, with these differences: the progress strip shows from
+the first progress, not after a second (the pretend copy runs at 8 MB/s,
+so most copies would show none); a key or a click clears a finished
+job's line from the strip, not a failure's.
+
+- **`Picker` in a browsing role** (`Picker.browse`): the pane is drawn in
+  an area it is given (`placedIn`), without the title, the places column
+  or the footer; its places are a drop-down from ▾ at the path bar's end
+  (Ctrl+P, Alt+Down), as tall as its rows; a `usual` field of `Places`
+  adds this computer's Desktop, Documents and Downloads after `/`. Rows are
+  selected by Space and Insert (and down one), Ctrl+click, Shift+click and
+  Shift+Up or Down from an anchor, Ctrl+A; Esc lets go of the places, then
+  of the selection, and never closes the pane. A press on a selected row
+  keeps the selection, so that the selection is what a drag takes; on
+  another row it lets go of it. `picked` is what a command works on, the
+  selected entries, else the highlighted row, never `..`. Enter on a file
+  answers `Open`, which the view says comes with remote edit. A folder
+  read again keeps the selection, and when the highlighted row is gone (a
+  delete) the highlight stays at its place; after a rename the new name is
+  highlighted.
+- **`FileView`** holds the two panes, the copy, move, delete and rename
+  boxes, the conflict question (R, K, S, N, Enter, Esc, and its buttons),
+  the strip (the file, `n of N`, bytes of the total, the rate, the time
+  left, a bar and Cancel), and the footer's buttons, whose arrows point the
+  way a copy goes. A press in a pane keeps the pointer until it is let go
+  (`holder`): a drag of rows over the other pane marks the row or the
+  folder it would land in (`Drop into img/`, the status line `Drop to copy
+  to /srv/www/site/img`), and letting go there copies, Shift moving.
+  Each finished job lists again the panes in the folders it wrote in.
+- **`FileViewDemo`**: the computer's pretend home (a holiday folder of 24
+  pictures, a 96 MB download to try Cancel on) and `PickerDemo`'s host;
+  copies and moves walk folders, keep the modification times, and answer
+  the conflict question as `Ssh.Transfer` does, keep both as `name
+  (2).ext`.
+- **`puritty --try-file-view`** opens it over the terminal;
+  Ctrl+Shift+E goes between them.
+
+**Tested.**
+
+- The app suite's `file view`, eight cases against the pretend machines
+  (844 in all, from 836): the panes open listed; two rows selected with
+  Space and copied with F5 and Enter land in the other pane's folder; a
+  name already there asks and K keeps both as `logo (2).png`; F6 moves;
+  Ctrl+Shift+Left from the host's side copies to the computer; Delete asks,
+  Esc deletes nothing, Enter deletes and the highlight stays at its place;
+  F2 refuses `a/b` and renames `css` to `styles`, highlighted after; Tab
+  goes to the other pane, and F5 with nothing highlighted asks nothing.
+- `harness/fileview.py`, on Xvfb at 1372×724: the pictures of each step
+  (opened, a selection, the copy box, the strip, the conflict question,
+  keep both, a drag onto `img/` and the copy in it, the rename box, the
+  delete box, the places' drop-down, the terminal and back) were looked
+  at. The folder picker's own pictures (`harness/pickerfield.py`) are as
+  before.
+- `geng checks` over the program: nothing new, nothing stale. The picker's
+  double click compared two clock readings by `-`, which the checker
+  could not hold within `Int` once the file view called it with a time it
+  did not bound; it is `Clock.since` now, which is also right across the
+  clock's wrap (`docs/rhel8-etx.md` RE11).
+
+**Not yet**, for the hook-up after Gilbert has used it: being a tab of its
+own beside its ssh tab, `[keys] files`, the panes over SFTP and this
+computer's files (`Ssh.Transfer` and `Sending`, the local side through
+`Os`, Windows' drive letters), completion in the copy box, what a deleted
+folder holds, and files dropped from the system on a pane.
