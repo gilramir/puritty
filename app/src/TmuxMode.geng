@@ -5128,8 +5128,13 @@ paint s0 =
                     if shown == "" then
                         []
 
-                    else
+                    else if s.said == "" then
                         [ { row = barRow, col = cols - String.count shown - 1, text = shown } ]
+
+                    else
+                        -- a cell of message-style each side, at the bar's
+                        -- right edge (TM168)
+                        [ { row = barRow, col = cols - String.count shown - 2, text = " " ++ shown ++ " " } ]
 
                 active =
                     s.active
@@ -5394,7 +5399,17 @@ paint s0 =
                                         |> drawText activeTabColor tabBar.active
                                         |> drawText alertTabColor tabBar.alerted
                                         |> drawText busyTabColor tabBar.busy
-                                        |> drawText barColor saidPiece
+                                        |> drawText
+                                            (if s.said == "" then
+                                                barColor
+
+                                             else
+                                                -- what tmux said stands out
+                                                -- as on tmux's status line,
+                                                -- in message-style (TM168)
+                                                messageInk
+                                            )
+                                            saidPiece
                            )
                         |> drawText "\u{001B}[0m" promptClear
                         |> drawText promptInk tmuxLine
@@ -7197,13 +7212,16 @@ sent commands s =
 {-| A binding's commands on one line (before 3.4, TM72): a reply waited
 for for each, on the line's one number, since tmux answers each and a
 failing one ends the line (TK10), and after one that runs commands of
-its own, a fence (TM116). -}
+its own, a fence (TM116). Each reply is read as a typed command's is
+(`ForRan`): an error at the bar's right, as tmux's status line would show
+it, and what it printed in a view, as 3.4's binding blocks are read
+(`notOurs`, TM168). -}
 sentBinding : String -> (taken s : State) -> { state : State, commands : Array String }
 sentBinding line s =
     let
         each =
             Syntax.commands (Syntax.tokens line)
-                |> Array.map (\words -> { command = String.join " " (Array.map .value words), expect = ForNothing })
+                |> Array.map (\words -> { command = String.join " " (Array.map .value words), expect = ForRan })
 
         fence =
             if runsCommands line then

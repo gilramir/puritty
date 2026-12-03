@@ -5733,3 +5733,43 @@ says `far-needle`: the key twice, the list's one row (the picture looked
 at), Enter, and the client is in that window with the match selected and
 the bar open. The app suite, 877: the lines of two panes in their order,
 and Enter's pane.
+
+## TM168 · What tmux says stands out, on every tmux (2026-12-03)
+
+*Gilbert, 2026-12-03*, on gmktec7 (tmux 3.4) with Claude Code zoomed in
+one pane of the only window: prefix-p and prefix-n did nothing he could
+see. The diagnostic log showed tmux answering both, `no previous window`
+and `no next window`, and puritty putting them at the tab bar's right
+(TM24.4). He did not see them.
+
+**Measured** on Xvfb (`harness/tmuxsaid.py`, a session of one window):
+
+- On 3.4 and later the message was there, but in the bar's own gray, the
+  look `status-right` has (TM29), at the far end of a 211-column bar from
+  where he was typing. tmux's own client shows a message in
+  `message-style`, black on yellow by default, over its status line.
+- Before 3.4 nothing was shown at all. There puritty sends a binding as
+  its command (TM72), and waited for each reply as one that says nothing
+  (`ForNothing`), so tmux's `%error` was read and dropped. A
+  `display-message` aimed at a control client, before 3.4, is sent to it
+  as nothing at all (an empty block, measured on 2.9, 3.2, 3.3a; 3.4
+  sends `%message`), so there is nothing to show there.
+
+**Now:**
+
+- In puritty's look, what tmux or puritty said is drawn in tmux's
+  `message-style` (`colors.message`, read as the prompt's is, TM47), with
+  a cell of it each side, at the bar's right. `status-right`, when nothing
+  is said, keeps the bar's color. tmux's look already drew both its own
+  way.
+- Before 3.4, a binding's replies are read as a typed command's
+  (`sentBinding`, `ForRan`): an error at the bar's right, as above, and
+  what a binding printed in a view, as 3.4's binding blocks already were
+  (`notOurs`, TM26).
+- It stays until the next key, as before (TM24.4).
+
+**Tested.** `harness/tmuxsaid.py`, on tmux 2.7, 2.9, 3.2, 3.3a, 3.4 and
+3.8: `status-right` not in `message-style`; prefix-n with one window shows
+`no next window` in it; the next key takes it away; from 3.4, a binding's
+`display-message` shows in it. On 3.4 before the change, the first
+picture showed the message in the bar's gray, and on 3.2 nothing.
