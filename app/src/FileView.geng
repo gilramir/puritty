@@ -12,6 +12,7 @@ module FileView exposing
     , draw
     , event
     , key
+    , measuring
     , open
     , pasted
     , pointer
@@ -75,6 +76,9 @@ type Out
     = ToPane { side : Side, request : Picker.Request }
     | Transfer { id : Int, verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, toFolder : Bytes }
     | Delete { id : Int, side : Side, folder : Bytes, names : Array Bytes }
+    -- what folders to be deleted hold, counted while the question is up
+    -- (docs/sftp.md FT61)
+    | Measure { id : Int, side : Side, folder : Bytes, names : Array Bytes }
     | Rename { id : Int, side : Side, folder : Bytes, from : Bytes, to : Bytes }
     | Resolve { id : Int, choice : Choice }
     | Cancel Int
@@ -89,6 +93,7 @@ type Event
     = Progress { id : Int, name : Bytes, file : Int, files : Int, done : Int64, total : Int64, ms : Int }
     | Conflicts { id : Int, names : Array Bytes, total : Int }
     | Finished { id : Int, ended : Ended }
+    | Measured { id : Int, files : Int, folders : Int, bytes : Int64 }
 
 
 {-| How a job ended: well, or with the host's or the system's words. -}
@@ -137,7 +142,7 @@ type alias Running =
 
 type Question
     = Confirm { verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, what : String, edit : TextEdit.Edit, problem : Maybe String }
-    | ConfirmDelete { side : Side, folder : Bytes, names : Array Bytes, what : String }
+    | ConfirmDelete { side : Side, folder : Bytes, names : Array Bytes, what : String, measure : Int, holds : Maybe { files : Int, folders : Int, bytes : Int64 } }
     | NameIt { side : Side, folder : Bytes, old : Bytes, edit : TextEdit.Edit, problem : Maybe String }
 
 
@@ -291,6 +296,19 @@ event e v =
         Conflicts c ->
             { view = { v | conflict = Just { id = c.id, names = c.names, total = c.total } }, outs = [] }
 
+        Measured c ->
+            when v.asking is
+                Just (ConfirmDelete d) ->
+                    if d.measure == c.id then
+                        { view = { v | asking = Just (ConfirmDelete { d | holds = Just { files = c.files, folders = c.folders, bytes = c.bytes } }) }, outs = [] }
+
+                    else
+                        { view = v, outs = [] }
+
+                _ ->
+                    -- the question gone, or another: the count dropped
+                    meant Reason.Gone { view = v, outs = [] }
+
         Finished f ->
             let
                 job =
@@ -412,7 +430,7 @@ viewKey withs k v =
         paneStep side (Picker.key (withOf withs side) { sym = 0x6E, unshifted = 0x6E, mods = 2, text = "" } p) v
 
     else if free && (k.sym == 0xFFC5 || k.sym == 0xFFFF) then
-        { view = confirmDelete withs v, outs = [] }
+        confirmDelete withs v
 
     else if k.sym == 0xFF1B && free && v.note /= Nothing && Picker.selectedCount p == 0 && p.filter == "" then
         -- Esc lets go of the filter first, then the strip's line
@@ -531,7 +549,9 @@ confirmTransfer withs verb v =
             v
 
 
-confirmDelete : Withs -> View -> View
+{-| The delete question, and when a folder is among what is chosen, what
+they hold counted (FT61). -}
+confirmDelete : Withs -> View -> Step
 confirmDelete withs v =
     let
         side =
@@ -546,13 +566,68 @@ confirmDelete withs v =
     when Picker.folderOf p is
         Just folder ->
             if Array.isEmpty entries then
-                { v | note = Just { text = say v "files.nothingChosen", failed = False } }
+                { view = { v | note = Just { text = say v "files.nothingChosen", failed = False } }, outs = [] }
 
             else
-                { v | asking = Just (ConfirmDelete { side = side, folder = folder, names = Array.map .name entries, what = whatText withs v side entries }) }
+                let
+                    names =
+                        Array.map .name entries
+
+                    folders =
+                        Array.any (\e -> e.kind == Picker.Folder && e.link == Nothing) entries
+
+                    id =
+                        if folders then
+                            v.nextId
+
+                        else
+                            -1
+                in
+                { view =
+                    { v
+                        | asking = Just (ConfirmDelete { side = side, folder = folder, names = names, what = whatText withs v side entries, measure = id, holds = Nothing })
+                        , nextId =
+                            if folders then
+                                v.nextId + 1
+
+                            else
+                                v.nextId
+                    }
+                , outs =
+                    if folders then
+                        [ Measure { id = id, side = side, folder = folder, names = names } ]
+
+                    else
+                        []
+                }
 
         Nothing ->
-            meant Reason.NotYet v
+            meant Reason.NotYet { view = v, outs = [] }
+
+
+{-| A count in words: the key for one, or the other's with the number. -}
+counted : View -> String -> String -> Int -> String
+counted v one many n =
+    if n == 1 then
+        say v one
+
+    else
+        sayWith v many [ { placeholder = "count", replacement = String.fromInt n } ]
+
+
+{-| The count the delete question waits for, if it waits for one. -}
+measuring : View -> Maybe Int
+measuring v =
+    when v.asking is
+        Just (ConfirmDelete d) ->
+            if d.measure >= 0 && d.holds == Nothing then
+                Just d.measure
+
+            else
+                Nothing
+
+        _ ->
+            meant Reason.NotOpen Nothing
 
 
 startRename : Withs -> View -> View
@@ -724,7 +799,7 @@ transfer withs t v =
     }
 
 
-goDelete : Withs -> { side : Side, folder : Bytes, names : Array Bytes, what : String } -> View -> Step
+goDelete : Withs -> { d | side : Side, folder : Bytes, names : Array Bytes, what : String } -> View -> Step
 goDelete withs d v =
     let
         id =
@@ -1045,8 +1120,16 @@ questionBox l v =
                             ]
                         }
 
-                Just (ConfirmDelete _) ->
-                    Just { lines = 2, buttons = [ { label = say v "files.delete", primary = True }, { label = Words.say v.lang (Words.message "picker.cancel"), primary = False } ] }
+                Just (ConfirmDelete d) ->
+                    Just
+                        { lines =
+                            if d.measure >= 0 then
+                                3
+
+                            else
+                                2
+                        , buttons = [ { label = say v "files.delete", primary = True }, { label = Words.say v.lang (Words.message "picker.cancel"), primary = False } ]
+                        }
 
                 Just (NameIt _) ->
                     Just { lines = 2, buttons = [ { label = say v "files.rename", primary = True }, { label = Words.say v.lang (Words.message "picker.cancel"), primary = False } ] }
@@ -1320,7 +1403,7 @@ footAct withs act v =
             paneStep v.active (Picker.key (withOf withs v.active) { sym = 0x6E, unshifted = 0x6E, mods = 2, text = "" } (paneOf v.active v)) v
 
         ActDelete ->
-            { view = confirmDelete withs v, outs = [] }
+            confirmDelete withs v
 
 
 answerButton : Withs -> Int -> View -> Step
@@ -1767,9 +1850,32 @@ questionRecords l withs v hover preedit =
 
                         Just (ConfirmDelete d) ->
                             { list =
-                                [ title (sayWith v "files.deleteWhat" [ { placeholder = "what", replacement = d.what }, { placeholder = "place", replacement = placeText withs v d.side d.folder } ])
-                                , text { x = q.x + px 16, y = mid (lineY 1) (px 30), size = body, color = look.text, text = say v "files.noUndo" }
-                                ]
+                                [ title (sayWith v "files.deleteWhat" [ { placeholder = "what", replacement = d.what }, { placeholder = "place", replacement = placeText withs v d.side d.folder } ]) ]
+                                    ++ (if d.measure >= 0 then
+                                            [ text
+                                                { x = q.x + px 16
+                                                , y = mid (lineY 1) (px 30)
+                                                , size = body
+                                                , color = look.text
+                                                , text =
+                                                    when d.holds is
+                                                        Just h ->
+                                                            sayWith v
+                                                                "files.holds"
+                                                                [ { placeholder = "files", replacement = counted v "files.oneFile" "files.files" h.files }
+                                                                , { placeholder = "folders", replacement = counted v "files.oneFolder" "files.folders" h.folders }
+                                                                , { placeholder = "size", replacement = Picker.sizeText h.bytes }
+                                                                ]
+
+                                                        Nothing ->
+                                                            meant Reason.NotYet (say v "files.counting")
+                                                }
+                                            , text { x = q.x + px 16, y = mid (lineY 2) (px 30), size = body, color = look.text, text = say v "files.noUndo" }
+                                            ]
+
+                                        else
+                                            [ text { x = q.x + px 16, y = mid (lineY 1) (px 30), size = body, color = look.text, text = say v "files.noUndo" } ]
+                                       )
                             , spot = Nothing
                             }
 

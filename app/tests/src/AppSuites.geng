@@ -2992,7 +2992,7 @@ menu =
           , test =
                 \_ ->
                     Expect.equal { on = [ "New tab", "New local window", "Customize tmux…", "Rename tab…" ], off = labels plain }
-                        { on = Array.slice 2 6 (labels (Menu.popup { tmux = True, files = False } plain)), off = labels (Menu.popup { tmux = False, files = False } plain) }
+                        { on = Array.slice 2 6 (labels (Menu.popup { tmux = True, files = False, hosted = False } plain)), off = labels (Menu.popup { tmux = False, files = False, hosted = False } plain) }
           }
         , { name = "over a file tab, Close this tab comes after the tab's color, under tmux -CC too (FT58)"
           , test =
@@ -3002,9 +3002,15 @@ menu =
                             Array.slice 5 7 (labels (Menu.popup over plain))
                     in
                     Expect.equal { files = [ "Tab color…", "Close this tab" ], both = [ "Rename tab…", "Tab color…", "Close this tab" ] }
-                        { files = closing { tmux = False, files = True }
-                        , both = Array.slice 5 8 (labels (Menu.popup { tmux = True, files = True } plain))
+                        { files = closing { tmux = False, files = True, hosted = False }
+                        , both = Array.slice 5 8 (labels (Menu.popup { tmux = True, files = True, hosted = False } plain))
                         }
+          }
+        , { name = "over an ssh tab that can show its files, Files of this host comes after the tab's color (FT61)"
+          , test =
+                \_ ->
+                    Expect.equal [ "Tab color…", "Files of this host", "Reopen closed tab" ]
+                        (Array.slice 5 8 (labels (Menu.popup { tmux = False, files = False, hosted = True } plain)))
           }
         , { name = "Up from the first marks the last, Down from the last the first, Enter chooses, any other key closes"
           , test =

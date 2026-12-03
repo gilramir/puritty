@@ -9,6 +9,7 @@ import Expect exposing (Expectation)
 import FileName
 import FileView exposing (Out(..), Side(..), Verb(..))
 import FileViewDemo
+import Int64
 import Picker
 import Task
 import Test.Runner.UnitNode as U
@@ -322,6 +323,43 @@ cases =
                     , jobs = jobs deleted
                     , highlighted = Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked deleted.view.remote)
                     }
+      }
+    , { name = "Delete on a folder asks what it holds to be counted, and the answer is kept for the question; a file's asks none (FT61)"
+      , test =
+            \_ ->
+                let
+                    -- `..`, assets/: a folder
+                    onFolder =
+                        opened |> press down 0 |> press down 0 |> press 0xFFFF 0
+
+                    measures w =
+                        Array.mapAndKeepJust
+                            (\o ->
+                                when o is
+                                    FileView.Measure m ->
+                                        Just m.id
+
+                                    _ ->
+                                        Nothing
+                            )
+                            w.outs
+
+                    id =
+                        Maybe.withDefault -1 (Array.first (measures onFolder))
+
+                    waiting =
+                        FileView.measuring onFolder.view
+
+                    counted =
+                        FileView.event (FileView.Measured { id = id, files = 3, folders = 2, bytes = Int64.fromInt 2048 }) onFolder.view
+
+                    -- logo.png, a file
+                    onFile =
+                        opened |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press 0xFFFF 0
+                in
+                Expect.equal
+                    { asked = 1, waiting = Just id, after = Nothing, file = 0 }
+                    { asked = Array.length (measures onFolder), waiting = waiting, after = FileView.measuring counted.view, file = Array.length (measures onFile) }
       }
     , { name = "F2 renames; a name with / in it is refused and nothing is asked of the host"
       , test =

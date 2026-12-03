@@ -285,8 +285,9 @@ SUITES = [
         # a line in the menu (SG34); 866: the keys after tmux's
         # prefix read (TM162); 872: a pane's Program
         # Status on each tmux (TM163); 873: the map's cards
-        # inside their rows (TM165)
-        873,
+        # inside their rows (TM165); 875: Files of this host in
+        # the menu, a folder's count before a delete (FT61)
+        875,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

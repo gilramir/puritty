@@ -31,7 +31,8 @@ type alias Item =
 {-| This program started again with these arguments, the shown tab
 renamed or colored (docs/tabs.md TB9), the closed tab opened again, the
 diagnostic log marked, a new tab opened, tmux's customize-mode, the
-shown file tab closed (docs/sftp.md FT58), or nothing: a line between two
+shown file tab closed (docs/sftp.md FT58), an ssh tab's file view shown
+(FT61), or nothing: a line between two
 kinds of item (SG34), whose `-` is what Windows' menus are told. -}
 type Does
     = Starts (Array String)
@@ -42,6 +43,7 @@ type Does
     | OpensTab
     | Customizes
     | ClosesFiles
+    | OpensFiles
     | Divides
 
 
@@ -95,13 +97,17 @@ tmux…" after the local window's, which opens tmux's customize-mode
 it is made. The place is found by what the item does: found by its words,
 it was lost when "New window" became "New local window", and the item
 went to the end, after every host. Over a file tab, "Close this tab" comes
-after the tab's color (docs/sftp.md FT58). -}
-popup : { tmux : Bool, files : Bool } -> Array Item -> Array Item
+after the tab's color (docs/sftp.md FT58); over an ssh tab that can show
+its host's files, "Files of this host" does (FT61). -}
+popup : { tmux : Bool, files : Bool, hosted : Bool } -> Array Item -> Array Item
 popup over menuItems =
     let
         withClose =
             if over.files then
                 after Colors { label = "Close this tab", does = ClosesFiles } menuItems
+
+            else if over.hosted then
+                after Colors { label = "Files of this host", does = OpensFiles } menuItems
 
             else
                 menuItems

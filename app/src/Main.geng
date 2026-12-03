@@ -2501,7 +2501,7 @@ isMenuPress p =
 under -CC (`Menu.popup`). -}
 popupItems : Model -> Array Menu.Item
 popupItems m =
-    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m } (Menu.items m.config m.recents)
+    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m, hosted = Maybe.isJust m.session.remote.side } (Menu.items m.config m.recents)
 
 
 {-| The recent connections read again, as another window may have made
@@ -2565,6 +2565,10 @@ menuDo item m =
 
         Menu.Divides ->
             Task.succeed m
+
+        Menu.OpensFiles ->
+            -- as Ctrl+Shift+E (docs/sftp.md FT61)
+            filesKeyed m
 
         Menu.Customizes ->
             if TmuxMode.isOn m.session.tmux then
@@ -9812,6 +9816,16 @@ viewOut fs withs ms o st =
                 FileView.Local ->
                     FileLocal.delete fs d.folder d.names |> Task.map (\r -> toldView (FileView.Finished { id = d.id, ended = endedOf r }) st)
 
+        FileView.Measure c ->
+            -- what folders to be deleted hold (docs/sftp.md FT61): the
+            -- host's walked as a download's are, this computer's counted
+            when c.side is
+                FileView.Remote ->
+                    Task.succeed (opsAsked (FileOps.Walk { id = c.id, roots = Array.map (\n -> { path = under c.folder n, as_ = n }) c.names }) st)
+
+                FileView.Local ->
+                    FileLocal.measure fs c.folder c.names |> Task.map (\held -> toldView (FileView.Measured { id = c.id, files = held.files, folders = held.folders, bytes = held.bytes }) st)
+
         FileView.Rename r ->
             when r.side is
                 FileView.Remote ->
@@ -10429,7 +10443,24 @@ opsDone done r =
                     { acc | view = s.view, hosted = { h | moved = Array.keepIf (\mv -> mv.id /= f.id) h.moved }, work = acc.work ++ Array.map ViewOut s.outs }
 
                 FileOps.WalkDone k ->
-                    { acc | work = acc.work ++ [ Walked k ] }
+                    if FileView.measuring acc.view == Just k.id then
+                        -- a count for the delete question (FT61)
+                        let
+                            counted =
+                                when k.ended is
+                                    Ok w ->
+                                        { files = Array.length w.files, folders = Array.length w.folders, bytes = Array.foldl (\f sum -> sum + f.size) (Int64.fromInt 0) w.files }
+
+                                    Err _ ->
+                                        meant Reason.FromOutside { files = 0, folders = 0, bytes = Int64.fromInt 0 }
+
+                            s =
+                                FileView.event (FileView.Measured { id = k.id, files = counted.files, folders = counted.folders, bytes = counted.bytes }) acc.view
+                        in
+                        { acc | view = s.view, work = acc.work ++ Array.map ViewOut s.outs }
+
+                    else
+                        { acc | work = acc.work ++ [ Walked k ] }
         )
         r
         done

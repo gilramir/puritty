@@ -12,7 +12,8 @@ work.
 
 ## Opening it
 
-On an ssh tab, press **Ctrl+Shift+E**. A tab named after the host
+On an ssh tab, press **Ctrl+Shift+E**, or choose **Files of this host** in
+the tab's menu (Ctrl and the right button). A tab named after the host
 (`web1 · files`) opens after it, over the same connection: no second login.
 With puritty's own ssh that is more channels on its connection; with
 OpenSSH's `ssh` it goes through the tab's master connection, as dropped
@@ -90,7 +91,9 @@ when you choose it, and the link stays.
 Windows a `:` or `\`) is not copied, and said. Nor is the second of two
 names that would be one file here.
 
-**Delete always asks**, and can't be undone: SFTP has no wastebasket, and
+**Delete always asks**, and when a folder is among what you chose, the
+question says what they hold, counted while you read it: how many files,
+in how many folders, and their size. It can't be undone: SFTP has no wastebasket, and
 for one rule on both sides this computer's side does not use it either.
 
 **While a copy runs** the strip above the buttons shows the file, how many
@@ -105,7 +108,6 @@ copy that stops leaves no half file under the real name. Times are kept.
 ## What it can't do yet
 
 - Complete a path with Tab in the copy box.
-- Say before a delete how much a folder holds.
 - Take files dropped on it from your file manager (a drop on the ssh tab
   sends them, as [file-transfer.md](file-transfer.md) says).
 - Copy within one side.

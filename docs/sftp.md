@@ -3268,3 +3268,28 @@ SFTP server (`filesafe/evil-sftp.py`) sends names that lead out. The app
 suite is 851, from 848, with Windows' name rules. **Not tested:** any of it
 run on Windows; names alike sent from this computer; OpenSSH's ssh for
 these cases, whose engine is the same.
+
+## FT61 · Files from the menu, and what a folder holds before a delete (2026-12-02)
+
+Gilbert, 2026-12-02: carry on with the file view's leftovers (FT57's,
+FT58's *Not yet*).
+
+- **The tab's menu** (Ctrl and the right button) has **Files of this host**
+  after the tab's color on an ssh tab of puritty's own ssh, as Ctrl+Shift+E
+  (`Menu.OpensFiles`); over the file tab it has Close this tab, as before.
+- **A delete of a folder says what it holds.** The question asks for a count
+  when a folder (not a link to one) is among what is chosen
+  (`FileView.Measure`), says "Counting what it holds…" until it comes, then
+  "It holds 2 files in 2 folders, 4 B in all." The host's is a walk on the
+  operations' channel, as a download's (`FileOps.Walk`); this computer's is
+  `FileLocal.measure`, links counted and not followed, 64 folders deep at
+  most, what cannot be read counted as nothing. The folders counted include
+  the chosen ones. A count that comes after the question has gone is
+  dropped; a delete confirmed before it waits behind the walk on the host's
+  channel.
+
+**Tested.** `harness/fileviewhost.py`: the host's and this computer's
+questions on a folder of folders, the counts against what the harness
+made (2 files in 2 folders; 1 in 2); pictures looked at. The app suite,
+875: the menu's item; a folder's question asks a count and keeps it, a
+file's asks none. **Not run** on Windows.

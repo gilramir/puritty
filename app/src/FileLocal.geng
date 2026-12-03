@@ -1,4 +1,4 @@
-module FileLocal exposing (delete, homeOf, isFolderLink, osPath, paneOf, prune, rename, request, windows)
+module FileLocal exposing (delete, homeOf, isFolderLink, measure, osPath, paneOf, prune, rename, request, windows)
 
 {-| The file view's left pane, this computer's files (`docs/sftp.md`
 FT57): a pane's requests (`Picker.Request`) and its delete and rename done
@@ -354,3 +354,41 @@ isFolderLink fs path =
         (File.linkMetadata fs (osPath path))
         (File.metadata fs (osPath path))
         |> Task.onError (\_ -> Task.succeed False)
+
+
+{-| What some names in a folder hold (docs/sftp.md FT61): the files under
+them, the folders, and their bytes; a link is counted, not followed, and no
+deeper than 64 folders. What can't be read counts as nothing. -}
+measure : File.Permission -> Bytes -> Array Bytes -> Task x { files : Int, folders : Int, bytes : Int64 }
+measure fs folder names =
+    Array.foldl
+        (\name acc -> acc |> Task.andThen (\sum -> measured fs 0 (osPath (under folder name)) sum))
+        (Task.succeed { files = 0, folders = 0, bytes = Int64.fromInt 0 })
+        names
+        |> Task.onError (\_ -> Task.succeed { files = 0, folders = 0, bytes = Int64.fromInt 0 })
+
+
+measured : File.Permission -> Int -> Path -> { files : Int, folders : Int, bytes : Int64 } -> Task Os.Error.Error { files : Int, folders : Int, bytes : Int64 }
+measured fs depth path sum =
+    File.linkMetadata fs path
+        |> Task.andThen
+            (\meta ->
+                when meta.kind is
+                    File.Directory ->
+                        if depth >= 64 then
+                            Task.succeed { sum | folders = sum.folders + 1 }
+
+                        else
+                            Directory.list fs path
+                                |> Task.andThen
+                                    (\items ->
+                                        Array.foldl
+                                            (\item acc -> acc |> Task.andThen (\s -> measured fs (depth + 1) item.path s))
+                                            (Task.succeed { sum | folders = sum.folders + 1 })
+                                            items
+                                    )
+
+                    _ ->
+                        Task.succeed { sum | files = sum.files + 1, bytes = sum.bytes + Maybe.withDefault (meant Reason.NotSet (Int64.fromInt 0)) (sizeOf meta) }
+            )
+        |> Task.onError (\_ -> Task.succeed sum)
