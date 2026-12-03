@@ -3730,9 +3730,9 @@ echo is not delayed: a frame is due at once when the last was more than
 `frameMs` ago. `harness/puppet.py --all` holds puritty to every tmux from
 2.7 to 3.8 after each step as before: 24 of 24.
 
-**Not done:** synchronized output (mode 2026) per pane under `-CC`. Without
-tmux, puritty holds frames while a program has it set (`syncHeld`); under
-`-CC` the panes' own modes are not looked at. Claude Code asks whether the
+**Not done** then, and done in TM169: synchronized output (mode 2026) per
+pane under `-CC`. Without tmux, puritty holds frames while a program has
+it set (`syncHeld`); under `-CC` the panes' own modes were not looked at. Claude Code asks whether the
 terminal has it and, under tmux, waits for the answer before using it.
 
 ## TM91 · A selection goes when its pane changes under it (2026-11-16)
@@ -5773,3 +5773,40 @@ and `no next window`, and puritty putting them at the tab bar's right
 `no next window` in it; the next key takes it away; from 3.4, a binding's
 `display-message` shows in it. On 3.4 before the change, the first
 picture showed the message in the bar's gray, and on 3.2 nothing.
+
+## TM169 · Synchronized output in tmux's panes (2026-12-03)
+
+TM90's "not done", which Gilbert chose to do next on 2026-12-03, since
+Claude Code, in a tmux pane every day, redraws with it.
+
+**Before:** without tmux, a program that sets mode 2026 holds the
+window's frame until it resets it, or `frames.sync_timeout_ms` (150 ms)
+after the first read it held back (`Main.syncHeld`, `Frame.due`). Under
+`-CC` the hold was read from the outer terminal, which sees only tmux's
+control stream, so a pane's own 2026 never held a frame: its half-drawn
+screen was shown whenever a frame fell due in the middle of it.
+
+**Measured first:** tmux passes the mode on in `%output` (`\033[?2026h`
+and `l`, as written, on 3.4 and 3.8), so each pane's terminal records
+it. What a program is told is tmux's: asked `CSI ? 2026 $ p` in a pane,
+3.4 and 3.6a do not answer at all, and 3.8 answers `CSI ? 2026 ; 2 $ y`
+(known, reset). A program that asks first, as Claude Code does (TM90),
+uses 2026 in a pane only on tmux 3.8.
+
+**Now:** the frame waits on synchronized output when the program has it
+set, or, under tmux control mode, when a pane on the screen has
+(`Main.heldBy`, `TmuxMode.syncHeld`): the window's tiled panes as they
+are shown, so a zoomed one alone, and its floating ones. A pane in
+another window, or hidden behind a zoom, holds nothing back. The hold is
+the window's, as a terminal's screen is one picture, and has the same
+timeout: a pane that sets 2026 and never resets it holds the frame
+`sync_timeout_ms` at most, then is drawn.
+
+**Tested.** `harness/tmuxsync.py`, on tmux 2.7, 3.2, 3.4 and 3.8, with
+`sync_timeout_ms = 3000`: a pane that sets 2026, prints a red block and
+waits 1.5 s is drawn without the block until it resets 2026, and with it
+after; a pane in another window holding 2026 does not hold this one's
+output; a pane that never resets it is held at 1.5 s and drawn at 5 s.
+Against the build before the change, the two held checks fail. The app
+suite, 884 (one test on each of the six tmuxes: a pane's 2026 set and
+reset through `%output`, `TmuxMode.syncHeld` before and after).

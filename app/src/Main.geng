@@ -867,6 +867,13 @@ syncHeld t =
     Dict.get 2026 t.modes == Just True
 
 
+{-| Whether the frame waits on synchronized output: the program's, or
+under tmux control mode a pane's on the screen (docs/tmux.md TM169). -}
+heldBy : Vt.Term -> TmuxMode.State -> Bool
+heldBy term tmux =
+    syncHeld term || (TmuxMode.isOn tmux && TmuxMode.syncHeld tmux)
+
+
 {-| Whether the cursor blinks (`Frame.blinks`). -}
 blinking : Model -> Bool
 blinking m =
@@ -887,7 +894,7 @@ frameAt m =
     Frame.due
         { pending = m.pending
         , urgent = m.urgent
-        , syncHeld = syncHeld m.session.term
+        , syncHeld = heldBy m.session.term m.session.tmux
         , syncSince = m.session.syncSince
         , last = m.last
         , frameMs = m.config.frameMs
@@ -2935,7 +2942,7 @@ fedTerm said decoder pushedBefore ms m =
             { term = h.term, replies = replied.replies, clips = admitted.kept, heard = h.heard, dropped = admitted.dropped }
 
         held =
-            syncHeld taken.term
+            heldBy taken.term m.session.tmux
 
         -- a selection's highlight goes when its rows are written over
         selection =

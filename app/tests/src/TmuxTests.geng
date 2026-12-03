@@ -528,6 +528,27 @@ onVersion version =
                         { scroll = 7, top = { text = "line 170", edge = timed version "[7/176]" } }
                         { scroll = (FakeTmux.copyState 0 seen.run.world).scroll, top = split 0 seen }
           }
+        , { name = "a pane on the screen holding synchronized output (mode 2026) holds the window's frame until it ends it (TM169)"
+          , test =
+                \_ ->
+                    let
+                        held =
+                            attached (start version)
+                                |> deliver (Bytes.fromString "%output %0 \\033[?2026hpart\u{000D}\n")
+                                |> settle
+
+                        whileHeld =
+                            TmuxMode.syncHeld held.tmux
+
+                        ended =
+                            held
+                                |> deliver (Bytes.fromString "%output %0 \\033[?2026l\u{000D}\n")
+                                |> settle
+                    in
+                    Expect.equal
+                        { held = True, ended = False }
+                        { held = whileHeld, ended = TmuxMode.syncHeld ended.tmux }
+          }
         , { name = "the wheel over a pane in copy mode scrolls copy mode, and sends its program nothing, mouse or not (review TB1, TM107)"
           , test =
                 \_ ->

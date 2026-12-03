@@ -66,6 +66,7 @@ module TmuxMode exposing
     , setLook
     , setStart
     , startsTmux
+    , syncHeld
     , tabKey
     , takeLeftWhy
     , tick
@@ -7246,6 +7247,23 @@ encodeKey k s =
 activeMode : Int -> State -> Maybe Bool
 activeMode mode s =
     withPane s.active s (\t -> Dict.get mode t.modes == Just True)
+
+
+{-| Whether a pane on the screen holds its output with synchronized
+output (mode 2026), so that the window's frame waits for it as it waits
+for a program's own without tmux (TM169): the window's tiled panes as
+they are shown (a zoomed one alone) and its floating ones. A pane of
+another window, or hidden by a zoom, holds nothing. -}
+syncHeld : State -> Bool
+syncHeld s =
+    when s.layout is
+        Just cell ->
+            Array.any
+                (\p -> withPane p.id s (\t -> Dict.get 2026 t.modes == Just True) == Just True)
+                (Layout.tiled cell ++ Layout.floating cell)
+
+        Nothing ->
+            meant Reason.NotYet False
 
 
 {-| What a pane's terminal answers, looked at in place. -}
