@@ -118,6 +118,7 @@ import Tabs
 import Task exposing (Task)
 import Text
 import Time
+import TmuxFind
 import TmuxHint
 import TmuxMap
 import TmuxMode
@@ -4807,6 +4808,24 @@ handleOne ms rest ev m =
                     )
                         |> Task.andThen (\next -> handle ms rest next)
 
+                FindUp finder ->
+                    -- search every pane takes the keys, but the tabs' (TM167)
+                    (if k.action == 0 then
+                        Task.succeed m
+
+                     else if tabAction k m /= Nothing then
+                        when tabAction k m is
+                            Just action ->
+                                tabDo action m
+
+                            Nothing ->
+                                meant Reason.NotSet (Task.succeed m)
+
+                     else
+                        Task.succeed (findStep (TmuxFind.key (overlaySize m) { sym = k.sym, mods = k.mods, text = Bytes.toStringLossy k.text } finder) m)
+                    )
+                        |> Task.andThen (\next -> handle ms rest next)
+
                 ChoosingUp c ->
                     -- the folder chooser takes the keys (docs/sftp.md FT24)
                     (if k.action /= 0 then
@@ -5089,6 +5108,9 @@ handleOne ms rest ev m =
                     filesStep ms (FileView.key (filesWith m) { sym = 0, unshifted = 0, mods = 0, text = Bytes.toStringLossy text } f.view) f m
                         |> Task.andThen (\next -> handle ms rest next)
 
+                FindUp finder ->
+                    handle ms rest (findStep { finder = TmuxFind.text (Bytes.toStringLossy text) finder, outs = [] } m)
+
                 MapUp map ->
                     -- into the map's find box
                     handle ms rest (mapStep { map = TmuxMap.text (Bytes.toStringLossy text) map, outs = [] } m)
@@ -5182,13 +5204,13 @@ handleOne ms rest ev m =
 
         Window.Pointer p ->
             if
-                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapIsUp m) && not
-                                                                                                                                                        (if TmuxMode.isOn m.session.tmux then
-                                                                                                                                                            TmuxMode.anyMotion m.session.tmux
+                p.action == 2 && m.held == 0 && not (Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapIsUp m || findIsUp m) && not
+                                                                                                                                                                        (if TmuxMode.isOn m.session.tmux then
+                                                                                                                                                                            TmuxMode.anyMotion m.session.tmux
 
-                                                                                                                                                         else
-                                                                                                                                                            (Vt.mouseModes m.session.term).tracking == Mouse.any
-                                                                                                                                                        )
+                                                                                                                                                                         else
+                                                                                                                                                                            (Vt.mouseModes m.session.term).tracking == Mouse.any
+                                                                                                                                                                        )
             then
                 -- a motion with no button held that nothing asked for,
                 -- sent for the pointer's shape alone (TM38); under tmux
@@ -5259,6 +5281,9 @@ handleOne ms rest ev m =
                                                 -- the file view takes the pointer, its motion too (FT55)
                                                 filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
                                                     |> Task.andThen (\next -> handle ms rest next)
+
+                                        FindUp finder ->
+                                            handle ms rest (findStep (TmuxFind.pointer (overlaySize m) { action = p.action, button = p.button, x = p.x, y = p.y, ms = ms } finder) m)
 
                                         MapUp map ->
                                             if p.action == 0 && barRows m > 0 && p.y >= m.session.term.rows * max 1 p.cellHeight then
@@ -6418,6 +6443,14 @@ searchKey k s0 m =
         -- closed, also when the pane is gone or in copy mode by now
         { m | session = { m.session | search = Nothing }, urgent = True }
 
+    else if k.action /= 0 && isSearchKey m.config k && TmuxMode.isOn m.session.tmux then
+        -- the key again under tmux -CC: every pane searched (TM167)
+        let
+            r =
+                TmuxMode.findOpened s.query m.session.tmux
+        in
+        sendCommands r.commands { m | session = { m.session | tmux = r.state, search = Nothing }, urgent = True }
+
     else if k.sym == 0xFF0D || k.sym == 0xFF8D then
         let
             older =
@@ -6631,6 +6664,8 @@ type Dialog
     | FilesUp Filing
     -- the map of tmux's sessions (docs/tmux.md TM161)
     | MapUp TmuxMap.Map
+    -- search every pane (docs/tmux.md TM167)
+    | FindUp TmuxFind.Finder
     | ChoosingUp Choosing
     | PasteAsking PicturePaste.Asking
     | ClosingUp { id : Int, why : String, window : Bool }
@@ -6742,12 +6777,15 @@ dialogFromFiles m =
 dialogFromMap : Model -> Dialog
 dialogFromMap m =
     if TmuxMode.isOn m.session.tmux && m.menu == Nothing && not (TmuxMode.isAsking m.session.tmux) then
-        when TmuxMode.mapShown m.session.tmux is
-            Just map ->
+        when { map = TmuxMode.mapShown m.session.tmux, finder = TmuxMode.findShown m.session.tmux } is
+            { map = Just map } ->
                 MapUp map
 
-            Nothing ->
-                meant Reason.NotOpen NoDialog
+            { finder = Just finder } ->
+                FindUp finder
+
+            _ ->
+                NoDialog
 
     else
         NoDialog
@@ -6909,6 +6947,10 @@ draw ms m =
                     -- tmux's map, drawn by `TmuxMap.draw` below
                     Nothing
 
+                FindUp _ ->
+                    -- drawn by `TmuxFind.draw` below
+                    Nothing
+
                 ChoosingUp _ ->
                     -- and the chooser
                     Nothing
@@ -6959,7 +7001,7 @@ draw ms m =
                 Nothing
 
         boxed =
-            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapUp /= Nothing
+            dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapUp /= Nothing || findUp /= Nothing
 
         own =
             if ownUp then
@@ -7019,6 +7061,13 @@ draw ms m =
             else
                 Nothing
 
+        findUp =
+            if TmuxMode.isOn m.session.tmux && mapUp == Nothing then
+                TmuxMode.findShown m.session.tmux
+
+            else
+                Nothing
+
         -- how the file view's names read, asked before the shadow is used
         filesWiths =
             filesWith m
@@ -7048,7 +7097,7 @@ draw ms m =
         -- over the file view, which covers the terminal (FT58): the note,
         -- and the menu, drawn where `Menu.press` looks for it
         filesOver =
-            if filesShown m || mapUp /= Nothing then
+            if filesShown m || mapUp /= Nothing || findUp /= Nothing then
                 [ noteDrawn
                 , when m.menu is
                     Just open ->
@@ -7094,12 +7143,15 @@ draw ms m =
 
         -- tmux's map, over its panes (TM161)
         mapOver =
-            when mapUp is
-                Just map ->
+            when { map = mapUp, finder = findUp } is
+                { map = Just map } ->
                     Just (TmuxMap.draw overlay map)
 
-                Nothing ->
-                    meant Reason.NotOpen pickerDrawnFirst
+                { finder = Just finder } ->
+                    Just (TmuxFind.draw overlay finder)
+
+                _ ->
+                    pickerDrawnFirst
 
         -- what is typed goes to the box over it, when one is up
         pickerSpot =
@@ -9581,6 +9633,45 @@ nextWaiting m =
 isMapKey : Config -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
 isMapKey config k =
     k.action == 1 && bound config.keyMap k
+
+
+findIsUp : Model -> Bool
+findIsUp m =
+    when dialogUp m is
+        FindUp _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A step of search every pane (TM167): closed, or gone to the pane, the
+search bar open there with the query, the match selected when the pane's
+rows have it. -}
+findStep : TmuxFind.Step -> (taken m : Model) -> Model
+findStep took m =
+    let
+        r =
+            TmuxMode.findStepped took m.session.tmux
+
+        bar =
+            Maybe.map (\b -> { Search.start | query = b.query, match = b.match, failed = b.match == Nothing, pane = b.pane }) r.bar
+    in
+    sendCommands r.commands
+        { m
+            | session =
+                { m.session
+                    | tmux = r.state
+                    , search =
+                        when bar is
+                            Just _ ->
+                                bar
+
+                            Nothing ->
+                                meant Reason.NotOpen m.session.search
+                }
+            , urgent = True
+        }
 
 
 mapIsUp : Model -> Bool

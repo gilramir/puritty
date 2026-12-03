@@ -38,7 +38,9 @@ def main():
     (home / "right.sh").write_text("i=1; while [ $i -le 300 ]; do case $i in 40) echo 'needle-old here';; 120) echo 'NEEDLE-new here';; *) echo line $i;; esac; i=$((i+1)); done; exec cat\n")
     (home / "left.sh").write_text("i=1; while [ $i -le 100 ]; do case $i in 20) echo 'left-needle here';; *) echo left $i;; esac; i=$((i+1)); done; exec cat\n")
     # -CC's session: the panes' own commands, so nothing typed is needed
-    (home / "run.sh").write_text(f"exec {tmux} -L {SOCK} -f /dev/null -CC new -s s 'sh {home}/left.sh' \\; split-window -h 'sh {home}/right.sh'\n")
+    (home / "other.sh").write_text("echo first; echo 'far-needle in another window'; echo last; exec cat\n")
+    (home / "run.sh").write_text(f"exec {tmux} -L {SOCK} -f /dev/null -CC new -s s 'sh {home}/left.sh' \\; split-window -h 'sh {home}/right.sh'"
+                                 f" \\; new-window -d -n other 'sh {home}/other.sh'\n")
     shot = OUT / "shot.ppm"
     hosts.XDO = hosts.xdotool()
     env = dict(os.environ, DISPLAY=DISPLAY, FONTCONFIG_FILE=str(pixels.write_fonts_conf()), PURITTY_NO_XIM="1", PURITTY_DPI="96", LANG="C.UTF-8",
@@ -121,6 +123,22 @@ def main():
         time.sleep(0.8)
         press("ctrl+shift+f")
         save("8-copy-mode")
+        press("Escape")
+        tm("send-keys", "-X", "-t", lid, "cancel")
+        time.sleep(0.8)
+        # every pane (TM167): the key again in the bar lists the lines of
+        # all the session's panes; Enter goes to the other window's
+        press("ctrl+shift+f")
+        typ("far-needle")
+        press("ctrl+shift+f")
+        time.sleep(1.5)
+        save("9-every-pane")
+        press("Return")
+        time.sleep(1.2)
+        save("10-gone-there")
+        shown = tm("list-clients", "-F", "#{window_name}").strip()
+        need(shown == "other", f"Enter on the line goes to its window ({shown})")
+        press("Escape")
     finally:
         p.terminate()
         p.wait()

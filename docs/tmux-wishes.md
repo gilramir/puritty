@@ -84,7 +84,7 @@ to choose from.
 
 **The active pane, done 2026-12-02 (TM160).** A pane's history here is
 1,000 rows, so that is as far as it finds. *Gilbert, 2026-12-02:* no deeper
-for now.
+for now. **Every pane, done 2026-12-03 (TM167)**, as deep.
 
 ## TW4 · Keys shown after the prefix
 

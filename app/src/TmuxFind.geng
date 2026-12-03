@@ -1,0 +1,457 @@
+module TmuxFind exposing
+    ( Finder
+    , Hit
+    , Out(..)
+    , Step
+    , captured
+    , draw
+    , hits
+    , key
+    , listed
+    , open
+    , panesFormat
+    , pointer
+    , text
+    )
+
+{-| Search every pane of the session (`docs/tmux.md` TM167,
+`docs/tmux-wishes.md` TW3): each pane's last 1,000 lines asked of tmux, as
+deep as puritty keeps a pane's, and every line with the query a row of a
+list, its window, its program and the line. Typing narrows the list,
+Enter goes to the pane and searches there for the query. Pure: told what
+tmux answered, it answers where to go.
+-}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Clock
+import Math
+import Reason
+import SettingsGui exposing (box, framed, look)
+import SettingsGui
+import Text
+
+
+type alias Pane =
+    { pane : Int, window : Int, index : Int, command : String, name : String, lines : Array String, read : Bool }
+
+
+type alias Finder =
+    { query : String
+    , panes : Array Pane
+    , listed : Bool
+    , pick : Int
+    , top : Int
+    , click : { at : Int, row : Int }
+    }
+
+
+type alias Hit =
+    { pane : Int, window : Int, index : Int, command : String, name : String, line : String, at : Int }
+
+
+type Out
+    = Go { window : Int, pane : Int, query : String }
+    | Shut
+
+
+type alias Step =
+    { finder : Finder, outs : Array Out }
+
+
+type alias Size =
+    { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int }
+
+
+open : String -> Finder
+open query =
+    { query = query, panes = [], listed = False, pick = 0, top = 0, click = { at = -1000, row = -1 } }
+
+
+{-| A line a pane: `list-panes -s -F`. The window's name last, as it may
+hold anything but a tab. -}
+panesFormat : String
+panesFormat =
+    "F\t#{pane_id}\t#{window_id}\t#{window_index}\t#{pane_current_command}\t#{window_name}"
+
+
+{-| The session's panes, from `panesFormat`'s lines, and those to ask for
+their text. -}
+listed : Array String -> Finder -> { finder : Finder, panes : Array Int }
+listed lines f =
+    let
+        idOf word =
+            String.toInt (String.dropFirst 1 word)
+
+        panes =
+            Array.mapAndKeepJust
+                (\line ->
+                    when String.split "\t" line is
+                        [ "F", pane, window, index, command, name ] ->
+                            when { p = idOf pane, w = idOf window, i = String.toInt index } is
+                                { p = Just p, w = Just w, i = Just i } ->
+                                    Just { pane = p, window = w, index = i, command = command, name = name, lines = [], read = False }
+
+                                _ ->
+                                    Nothing
+
+                        _ ->
+                            Nothing
+                )
+                lines
+    in
+    { finder = { f | panes = panes, listed = True }, panes = Array.map .pane panes }
+
+
+captured : Int -> Array String -> Finder -> Finder
+captured pane lines f =
+    { f
+        | panes =
+            Array.map
+                (\p ->
+                    if p.pane == pane then
+                        { p | lines = lines, read = True }
+
+                    else
+                        p
+                )
+                f.panes
+    }
+
+
+{-| Every line with the query, case aside: the windows in their order,
+each pane's newest lines first; at most 1,000. -}
+hits : Finder -> Array Hit
+hits f =
+    if f.query == "" then
+        []
+
+    else
+        let
+            q =
+                String.toLower f.query
+        in
+        f.panes
+            |> Array.sortBy (\p -> clamp 0 100000 p.index * 100000 + clamp 0 99999 p.pane)
+            |> Array.mapAndFlatten
+                (\p ->
+                    p.lines
+                        |> Array.indexedMap (\i l -> { i = i, l = l })
+                        |> Array.keepIf (\x -> String.contains q (String.toLower x.l))
+                        |> Array.reverse
+                        |> Array.map (\x -> { pane = p.pane, window = p.window, index = p.index, command = p.command, name = p.name, line = x.l, at = x.i })
+                )
+            |> Array.takeFirst 1000
+
+
+{-| How many panes have not answered yet. -}
+waiting : Finder -> Int
+waiting f =
+    Array.length (Array.keepIf (\p -> not p.read) f.panes)
+
+
+still : Finder -> Step
+still f =
+    { finder = f, outs = [] }
+
+
+goTo : Finder -> Step
+goTo f =
+    when Array.get f.pick (hits f) is
+        Just h ->
+            { finder = f, outs = [ Go { window = h.window, pane = h.pane, query = f.query } ] }
+
+        Nothing ->
+            meant Reason.NoMore (still f)
+
+
+key : Size -> { sym : Int, mods : Int, text : String } -> Finder -> Step
+key size k f =
+    let
+        n =
+            Array.length (hits f)
+
+        page =
+            max 1 ((laid size).rows - 1)
+
+        moved by =
+            still (shown size { f | pick = clamp 0 (max 0 (n - 1)) (f.pick + clamp -100000 100000 by) })
+
+        plain =
+            Bitwise.and k.mods 6 == 0
+    in
+    if k.sym == 0xFF1B then
+        { finder = f, outs = [ Shut ] }
+
+    else if k.sym == 0xFF0D || k.sym == 0xFF8D then
+        goTo f
+
+    else if k.sym == 0xFF54 then
+        moved 1
+
+    else if k.sym == 0xFF52 then
+        moved -1
+
+    else if k.sym == 0xFF56 then
+        moved page
+
+    else if k.sym == 0xFF55 then
+        moved (0 - page)
+
+    else if k.sym == 0xFF08 then
+        still { f | query = String.dropLast 1 f.query, pick = 0, top = 0 }
+
+    else if plain && k.text /= "" && String.all (\c -> Char.toCode c >= 0x20 && Char.toCode c /= 0x7F) k.text then
+        still { f | query = f.query ++ k.text, pick = 0, top = 0 }
+
+    else
+        still f
+
+
+{-| Text from the input method, or pasted, into the query. -}
+text : String -> Finder -> Finder
+text typed f =
+    { f | query = f.query ++ String.replace "\n" " " typed, pick = 0, top = 0 }
+
+
+{-| A click chooses a row, a second on it within 400 ms goes there; the
+wheel scrolls. -}
+pointer : Size -> { action : Int, button : Int, x : Int, y : Int, ms : Int } -> Finder -> Step
+pointer size p f =
+    let
+        l =
+            laid size
+
+        row =
+            if p.y >= l.listY then
+                (p.y - l.listY) // max 1 l.rowH
+
+            else
+                -1
+
+        i =
+            f.top + row
+
+        n =
+            Array.length (hits f)
+    in
+    if p.action == 0 && (p.button == 4 || p.button == 5) then
+        still
+            { f
+                | top =
+                    clamp 0
+                        (max 0 (n - l.rows))
+                        (f.top
+                            + (if p.button == 5 then
+                                3
+
+                               else
+                                -3
+                              )
+                        )
+            }
+
+    else if p.action == 0 && p.button == 1 && row >= 0 && row < l.rows && i < n then
+        if f.click.row == i && Clock.since f.click.at p.ms >= 0 && Clock.since f.click.at p.ms < 400 then
+            goTo { f | pick = i, click = { at = -1000, row = -1 } }
+
+        else
+            still { f | pick = i, click = { at = p.ms, row = i } }
+
+    else
+        still f
+
+
+{-| The list scrolled so that the row chosen is in it. -}
+shown : Size -> Finder -> Finder
+shown size f =
+    let
+        rows =
+            (laid size).rows
+    in
+    if f.pick < f.top then
+        { f | top = f.pick }
+
+    else if f.pick >= f.top + rows then
+        { f | top = f.pick - rows + 1 }
+
+    else
+        f
+
+
+type alias Laid =
+    { px : Int -> Int, w : Int, h : Int, listY : Int, rowH : Int, rows : Int }
+
+
+laid : Size -> Laid
+laid size =
+    let
+        k =
+            toFloat (clamp 1 400 size.cellHeight) / 17
+
+        px n =
+            max 1 (Math.round (toFloat n * k))
+
+        h =
+            clamp 1 20000 size.rows * clamp 1 400 size.cellHeight
+
+        listY =
+            px 104
+
+        rowH =
+            px 22
+    in
+    { px = px
+    , w = clamp 1 20000 size.cols * clamp 1 200 size.cellWidth
+    , h = h
+    , listY = listY
+    , rowH = rowH
+    , rows = max 1 ((h - listY - px 36) // max 1 rowH)
+    }
+
+
+{-| The list over the whole terminal, and the query's caret. -}
+draw : Size -> Finder -> { list : Bytes, spot : { x : Int, y : Int } }
+draw size f =
+    let
+        l =
+            laid size
+
+        px =
+            l.px
+
+        body =
+            px 13
+
+        small =
+            px 12
+
+        all =
+            hits f
+
+        n =
+            Array.length all
+
+        query =
+            SettingsGui.field
+                { box = { x = px 14, y = px 40, w = min (px 520) (l.w - px 28), h = px 30 }
+                , chars = String.toArray f.query
+                , caret = String.count f.query
+                , anchor = String.count f.query
+                , preedit = ""
+                , hidden = False
+                , frame = True
+                , focused = True
+                , placeholder = "what to find in every pane"
+                , border = look.accent
+                , size = body
+                , px = px
+                }
+
+        status =
+            if not f.listed then
+                "Asking tmux for the panes…"
+
+            else if waiting f > 0 then
+                "Reading the panes: " ++ String.fromInt (Array.length f.panes - waiting f) ++ " of " ++ String.fromInt (Array.length f.panes)
+
+            else if f.query == "" then
+                "Type what to find. " ++ String.fromInt (Array.length f.panes) ++ " panes, their last 1,000 lines each."
+
+            else if n == 0 then
+                "Found in no pane's last 1,000 lines."
+
+            else
+                String.fromInt n
+                    ++ (if n == 1 then
+                            " line"
+
+                        else
+                            " lines"
+                       )
+                    ++ (if n >= 1000 then
+                            ", the first 1,000"
+
+                        else
+                            ""
+                       )
+                    ++ ". Up and Down choose, Enter goes there, Esc closes."
+
+        where_ h =
+            String.fromInt h.index ++ ":" ++ h.name ++ "  " ++ h.command
+
+        whereW =
+            px 200
+
+        row i h =
+            let
+                y =
+                    l.listY + i * l.rowH
+
+                chosen =
+                    f.top + i == f.pick
+
+                lineText =
+                    fitted small (l.w - whereW - px 44) (String.trim h.line)
+
+                -- the query lit in the line, where it is within what is shown
+                lower =
+                    String.toLower lineText
+
+                mark =
+                    when String.indices (String.toLower f.query) lower |> Array.first is
+                        Just at ->
+                            let
+                                before =
+                                    Text.width small (String.takeFirst at lineText)
+
+                                wide =
+                                    Text.width small (String.slice at (at + String.count f.query) lineText)
+                            in
+                            box { x = px 22 + whereW + before, y = y + px 3, w = wide, h = l.rowH - px 6, r = px 2, color = 0x5C4A00 }
+
+                        Nothing ->
+                            meant Reason.OutOfRange Bytes.empty
+            in
+            Bytes.flatten
+                [ if chosen then
+                    box { x = px 10, y = y, w = l.w - px 20, h = l.rowH, r = px 3, color = look.selection }
+
+                  else
+                    Bytes.empty
+                , SettingsGui.text { x = px 18, y = y + l.rowH * 3 // 4 - px 2, size = small, color = look.dim, text = fitted small (whereW - px 8) (where_ h) }
+                , mark
+                , SettingsGui.text { x = px 22 + whereW, y = y + l.rowH * 3 // 4 - px 2, size = small, color = look.strong, text = lineText }
+                ]
+    in
+    { list =
+        Bytes.flatten
+            ([ SettingsGui.noClip
+             , box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }
+             , SettingsGui.text { x = px 14, y = px 26, size = px 16, color = look.strong, text = "Search every pane" }
+             , query.list
+             , SettingsGui.noClip
+             , SettingsGui.text { x = px 14, y = l.listY - px 10, size = small, color = look.dim, text = fitted small (l.w - px 28) status }
+             ]
+                ++ Array.indexedMap row (Array.slice f.top (f.top + l.rows) all)
+            )
+    , spot = { x = query.spot.x // max 1 size.cellWidth, y = query.spot.y // max 1 size.cellHeight }
+    }
+
+
+fitted : Int -> Int -> String -> String
+fitted size room words =
+    if Text.width size words <= room then
+        words
+
+    else
+        cut size room (String.takeFirst 400 words)
+
+
+cut : Int -> Int -> String -> String
+cut size room words =
+    if words == "" || Text.width size (words ++ "…") <= room then
+        words ++ "…"
+
+    else
+        cut size room (String.dropLast (max 1 (String.count words // 12)) words)

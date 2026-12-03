@@ -22,6 +22,10 @@ module TmuxMode exposing
     , encodeKey
     , entryAsked
     , expectEntry
+    , findClosed
+    , findOpened
+    , findShown
+    , findStepped
     , givingUp
     , hintGone
     , hintShown
@@ -110,6 +114,7 @@ import TmuxCustomize exposing (Customizing, customizeAt, customizeListHeight, cu
 import TmuxDiag exposing (describe, expectName, noticeLine)
 import TmuxDiag exposing (withoutSearch)
 import TmuxExpect exposing (Context, Expect(..))
+import TmuxFind
 import TmuxHint
 import TmuxKeys exposing (byName, keyName, lookupName, namedKey)
 import TmuxListing exposing (Listing, drawListing, idOf, listFilterQuery, listQuery, listRows, listSortNames, listedPanes, searchListing)
@@ -326,6 +331,8 @@ type alias State =
     , hint : Maybe { table : String, rows : Array TmuxHint.Row }
     , hintRows : Dict String (Array TmuxHint.Row)
     , map : Maybe TmuxMap.Map
+    -- search every pane (docs/tmux.md TM167)
+    , finder : Maybe TmuxFind.Finder
     , mapStale : Bool
     -- choose-buffer's or choose-client's list, drawn by puritty (TM55)
     , listing : Maybe Listing
@@ -671,6 +678,7 @@ idle _ =
     , hint = Nothing
     , hintRows = Dict.empty
     , map = Nothing
+    , finder = Nothing
     , mapStale = False
     , dropMark = Nothing
     }
@@ -3398,6 +3406,51 @@ replied expect ok lines acc =
 
         ForHint h ->
             { acc | state = hintAnswered h ok lines acc.state }
+
+        ForFindPanes ->
+            let
+                st =
+                    acc.state
+            in
+            when st.finder is
+                Just f ->
+                    let
+                        r =
+                            TmuxFind.listed
+                                (if ok then
+                                    Array.map Bytes.toStringLossy lines
+
+                                 else
+                                    []
+                                )
+                                f
+                    in
+                    ask (Array.map (\p -> { command = Command.captureText 999 ("%" ++ String.fromInt p), expect = ForFindCapture p }) r.panes) { acc | state = { st | finder = Just r.finder } }
+
+                Nothing ->
+                    meant Reason.NotOpen { acc | state = st }
+
+        ForFindCapture pane ->
+            let
+                st =
+                    acc.state
+            in
+            { acc
+                | state =
+                    { st
+                        | finder =
+                            Maybe.map
+                                (TmuxFind.captured pane
+                                    (if ok then
+                                        Array.map Bytes.toStringLossy lines
+
+                                     else
+                                        []
+                                    )
+                                )
+                                st.finder
+                    }
+            }
 
         ForAgentPanes ->
             if ok then
@@ -7259,6 +7312,58 @@ mapStepped step s =
         step.outs
 
 
+{-| Search every pane opened with a query (TM167): the session's panes
+asked, then each one's text. -}
+findOpened : String -> (taken s : State) -> { state : State, commands : Array String }
+findOpened query s =
+    sendAsking [ { command = Command.listPanesSession TmuxFind.panesFormat, expect = ForFindPanes } ] { s | finder = Just (TmuxFind.open query) }
+
+
+findClosed : (taken s : State) -> State
+findClosed s =
+    { s | finder = Nothing }
+
+
+findShown : State -> Maybe TmuxFind.Finder
+findShown s =
+    if s.on then
+        s.finder
+
+    else
+        Nothing
+
+
+{-| A step of the list: closed, or the pane gone to, and the query found
+there, the match answered for the search bar; else kept. -}
+findStepped : TmuxFind.Step -> (taken s : State) -> { state : State, commands : Array String, bar : Maybe { query : String, pane : Int, match : Maybe { start : Vt.Point, end : Vt.Point } } }
+findStepped step s =
+    when Array.first step.outs is
+        Just TmuxFind.Shut ->
+            { state = { s | finder = Nothing }, commands = [], bar = Nothing }
+
+        Just (TmuxFind.Go g) ->
+            let
+                found =
+                    withPane g.pane s (\t -> Search.find g.query True (Vt.rowsPushed t - backOf g.pane s + t.rows - 1) t)
+                        |> Maybe.andThen identity
+
+                gone =
+                    paneGone { window = g.window, pane = g.pane } { s | finder = Nothing }
+
+                shownThere =
+                    when found is
+                        Just m ->
+                            searchShownIn g.pane m gone.state
+
+                        Nothing ->
+                            meant Reason.NotYet gone.state
+            in
+            { state = shownThere, commands = gone.commands, bar = Just { query = g.query, pane = g.pane, match = found } }
+
+        Nothing ->
+            meant Reason.NotOpen { state = { s | finder = Just step.finder }, commands = [], bar = Nothing }
+
+
 {-| A window or a layout changed: where the reporting panes are asked
 again (TM163). -}
 agentsMoved : (taken acc : Acc) -> Acc
@@ -7379,10 +7484,13 @@ searchTyped query bottom missed s =
 selected, so it is highlighted and a copy takes it. -}
 searchShown : { start : Vt.Point, end : Vt.Point } -> (taken s : State) -> State
 searchShown match s =
-    let
-        pane =
-            s.active
+    searchShownIn s.active match s
 
+
+{-| A match shown in a pane: its view scrolled to it, and it selected. -}
+searchShownIn : Int -> { start : Vt.Point, end : Vt.Point } -> (taken s : State) -> State
+searchShownIn pane match s =
+    let
         shown =
             withPane pane
                 s

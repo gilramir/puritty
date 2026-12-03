@@ -1,0 +1,48 @@
+module FindTests exposing (find)
+
+{-| Search every pane (`docs/tmux.md` TM167): the session's panes read,
+their lines matched across windows, and Enter going to the line's pane. -}
+
+import Expect
+import Task
+import Test.Runner.UnitNode as U
+import TmuxFind exposing (Out(..))
+
+
+find : U.Suite
+find =
+    U.suite
+        { name = "tmux find"
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests =
+            [ U.test "the lines with the query, case aside, the windows in their order and each pane's newest first; Enter goes to the one chosen"
+                (\_ ->
+                    let
+                        size =
+                            { cols = 100, rows = 30, cellWidth = 9, cellHeight = 17 }
+
+                        r =
+                            TmuxFind.listed [ "F\t%3\t@2\t1\tvim\tnotes", "F\t%0\t@0\t0\tzsh\tmain", "broken" ] (TmuxFind.open "Needle")
+
+                        read =
+                            r.finder
+                                |> TmuxFind.captured 3 [ "a needle in notes" ]
+                                |> TmuxFind.captured 0 [ "old NEEDLE", "nothing", "new needle" ]
+
+                        down =
+                            TmuxFind.key size { sym = 0xFF54, mods = 0, text = "" } read
+
+                        entered =
+                            TmuxFind.key size { sym = 0xFF0D, mods = 0, text = "" } down.finder
+                    in
+                    Task.succeed
+                        (Expect.equal
+                            { asked = [ 3, 0 ], lines = [ "new needle", "old NEEDLE", "a needle in notes" ], outs = [ Go { window = 0, pane = 0, query = "Needle" } ] }
+                            { asked = r.panes, lines = Array.map .line (TmuxFind.hits read), outs = entered.outs }
+                        )
+                )
+            ]
+        }

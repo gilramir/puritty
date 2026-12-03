@@ -7,6 +7,7 @@ module Tmux.Command exposing
     , breakPane
     , capture
     , captureTarget
+    , captureText
     , catalog
     , clientFlags
     , continuePane
@@ -378,6 +379,18 @@ globalValueShape =
 captureShape : Shape
 captureShape =
     { name = "capture-pane", parts = [ Flag "p", Value "t" ], allowed = anyTmux }
+
+
+{-| A pane's lines as text, wrapped ones joined, the last `history` of its
+history and its screen (puritty `docs/tmux.md` TM167). -}
+captureTextShape : Shape
+captureTextShape =
+    { name = "capture-pane", parts = [ Flag "p", Flag "J", Value "S", Value "t" ], allowed = anyTmux }
+
+
+captureText : Int -> String -> String
+captureText history target =
+    render captureTextShape [ "-" ++ String.fromInt (max 0 history), quote target ]
 
 
 captureHistoryShape : Shape
@@ -1207,7 +1220,7 @@ catalog =
         ++ Array.map targeted [ "select-window", "select-pane", "kill-pane", "kill-window", "kill-session", "detach-client", "suspend-client" ]
         ++ [ setOptionShape, unsetOptionShape, setHookShape, showHooksShape, setEnvironmentShape, bindKeyShape, unbindKeyShape, templatePasteShape, targeted "switch-client" ]
         ++ [ markShape, unmarkShape, swapWindowShape, detachKillShape, deleteBufferShape, rootShape, resizeShape, moveShape, setPaneShape, setPaneFormatShape, setPaneUnexpandedShape, ifShellShape, popupShape ]
-        ++ [ joinPaneShape, swapPaneShape, breakPaneShape, breakBesideShape, moveWindowShape, moveBesideShape, selectLayoutShape ]
+        ++ [ captureTextShape, joinPaneShape, swapPaneShape, breakPaneShape, breakBesideShape, moveWindowShape, moveBesideShape, selectLayoutShape ]
 
 
 {-| `list-commands` with no format: each command's usage line, which

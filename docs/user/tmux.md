@@ -156,7 +156,10 @@ would take no more keys from puritty afterwards.
   tab: Enter for the next match up, Shift+Enter down, Esc to close, and
   Ctrl+Shift+C to copy the match. It looks through the last 1,000 lines of
   the pane, which is what puritty keeps of it; for more, use tmux's copy
-  mode and its `/`.
+  mode and its `/`. **Ctrl+Shift+F again** in the bar searches every pane
+  of the session, the last 1,000 lines of each: each line found is a row,
+  with its window and program; Up and Down choose, Enter (or a double
+  click) goes to its pane and finds it there.
 - **The map**: **Ctrl+Shift+M**, or the `⊞` at the end of the tab bar,
   shows every session, window and pane ([below](#the-map)).
 - **Pasting** (the middle button, Shift+Insert, Ctrl+Shift+V) hands the

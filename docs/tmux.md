@@ -5701,3 +5701,35 @@ not shown, Ctrl+Shift+J goes there; again, nothing else waiting, it stays
 and says so (the picture looked at); back to the first window, the
 attention asked is counted once for waiting and once for done, where it
 was three before the fix. **Not run**: between puritty's own tabs.
+
+## TM167 · Search every pane (2026-12-03)
+
+`tmux-wishes.md` TW3's second step, *Gilbert, 2026-12-02*: "the search
+across every pane". In the search bar under `-CC`, Ctrl+Shift+F again opens
+a list over the terminal with the bar's query (`TmuxFind`, pure): the
+session's panes are asked (`list-panes -s`), then each one's text,
+`capture-pane -p -J -S -999` (`Command.captureText`): its last 1,000 lines
+and screen, as deep as puritty keeps a pane's (TM160), and the same for
+each pane, whether puritty has its terminal or not. Every line with the
+query, case aside, is a row: the window's index and name, the program, and
+the line with the query lit, the windows in their order and each pane's
+newest lines first, at most 1,000.
+
+- Typing narrows the list, Up, Down and the pages choose, the wheel
+  scrolls, a click chooses and a second within 400 ms goes there.
+- **Enter goes there**: the pane's window and it selected, and the query
+  found in the pane's own rows from the bottom, selected and scrolled to,
+  with the search bar open on it (`TmuxMode.findStepped`,
+  `searchShownIn`). A line older than the pane's rows here has no match
+  there, and the bar says so.
+- The lines are read once, when the list opens; what comes after is not in
+  it.
+
+**Found on the way**: `SettingsGui.field` leaves its box's clip set, so
+nothing drawn after it showed; the list ends it (`noClip`).
+
+**Tested.** `harness/tmuxsearch.py`, tmux 3.8, a third window whose pane
+says `far-needle`: the key twice, the list's one row (the picture looked
+at), Enter, and the client is in that window with the match selected and
+the bar open. The app suite, 877: the lines of two panes in their order,
+and Enter's pane.
