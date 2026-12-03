@@ -323,6 +323,9 @@ type alias Tab =
     -- the tab's file view (docs/sftp.md FT55, FT57): Ctrl+Shift+E's,
     -- or the working model's with `--try-file-view`
     , files : Maybe Filing
+    -- a file view to open again once the session has started, a restored
+    -- tab's (docs/sftp.md FT64)
+    , filesWanted : Bool
     -- the checkbox of the question before control mode (docs/tmux.md
     -- TM159): ticked, and whether it has the keys
     , entryCheck : { always : Bool, focused : Bool }
@@ -649,6 +652,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
 
                             else
                                 Nothing
+                        , filesWanted = False
                         , entryCheck = entryUnticked
                         }
                      , look = { foreground = config.foreground, background = config.background, boldIsBright = config.boldIsBright }
@@ -1048,13 +1052,13 @@ restoreInto restoring m =
         Just c ->
             let
                 first =
-                    Array.first c.state.tabs |> Maybe.withDefault (meant Reason.FromOutside { name = "", color = HostsColor, directory = Nothing })
+                    Array.first c.state.tabs |> Maybe.withDefault (meant Reason.FromOutside { name = "", color = HostsColor, directory = Nothing, files = False })
 
                 info =
                     m.session.info
 
                 named =
-                    { m | session = { m.session | info = { info | name = first.name, color = first.color } }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
+                    { m | session = { m.session | info = { info | name = first.name, color = first.color }, filesWanted = first.files }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
 
                 firstId =
                     info.id
@@ -1076,6 +1080,7 @@ restoreInto restoring m =
                                         sofar.ids
                                 in
                                 openTabWith { directory = Just (Maybe.map Path.fromString t.directory), name = t.name, color = t.color, kept = Nothing } sofar.model
+                                    |> Task.map (\tabbed -> { tabbed | session = { tabbed.session | filesWanted = t.files } })
                                     |> Task.map
                                         (\opened ->
                                             { ids =
@@ -1225,21 +1230,21 @@ stateOf m =
                 Task.succeed Nothing
     in
     Array.foldl
-        (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d } soFar)))
+        (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d, files = t.files } soFar)))
         (Task.succeed [])
         (savedTabsOf m)
         |> Task.map (\tabs -> Saving.windowState { host = header.host, shown = header.shown, tabs = tabs } saving)
 
 
 {-| Each tab in the bar's order: its name, its color, its backend. -}
-savedTabsOf : Model -> Array { name : String, color : TabColor, remote : Backend }
+savedTabsOf : Model -> Array { name : String, color : TabColor, remote : Backend, files : Bool }
 savedTabsOf m =
     let
         hidden =
             savedHidden 0 m []
 
         shown =
-            { name = m.session.info.name, color = m.session.info.color, remote = m.session.remote }
+            { name = m.session.info.name, color = m.session.info.color, remote = m.session.remote, files = Maybe.isJust m.session.files || m.session.filesWanted }
 
         shownId =
             m.session.info.id
@@ -1250,13 +1255,13 @@ savedTabsOf m =
                 Just shown
 
             else
-                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote })
+                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote, files = f.value.files })
         )
         m.tabs.order
 
 
 {-| What saving needs of each tab not shown. -}
-savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend } -> Array { id : Int, name : String, color : TabColor, remote : Backend }
+savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool } -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool }
 savedHidden i m acc =
     if i >= Builder.length m.tabs.slots then
         acc
@@ -1266,7 +1271,7 @@ savedHidden i m acc =
             m
             (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote } acc
+                    Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote, files = Maybe.isJust t.files || t.filesWanted } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -3060,6 +3065,7 @@ sshTold told m =
             m.session.remote.resize (ptySize m.session.term.cols m.session.term.rows m.session.term)
                 |> Task.map (\_ -> sshNoticed told m)
                 |> Task.andThen rememberChanges
+                |> Task.andThen filesRestored
 
         Session.Asking (Session.HostKeyChanged k) ->
             -- asked by the platform's own dialog where there is one, which
@@ -7707,6 +7713,7 @@ freshTab id remote host name color cols rows m =
     , choosing = Nothing
     , shellHost = Nothing
     , files = Nothing
+    , filesWanted = False
     , entryCheck = entryUnticked
     }
 
@@ -7754,6 +7761,7 @@ reopened k id remote host m =
         , choosing = Nothing
         , shellHost = Nothing
         , files = Nothing
+        , filesWanted = False
         , entryCheck = entryUnticked
     }
 
@@ -9471,6 +9479,28 @@ filesKeyed m =
                     in
                     Task.succeed { m | note = Just { text = why, failed = False, until = Clock.after m.turnMs noteMs }, urgent = True }
                 )
+
+
+{-| A restored tab's file view opened again once its session has started
+(docs/sftp.md FT64), as Ctrl+Shift+E opens it, and its ssh tab kept
+shown. -}
+filesRestored : (taken m : Model) -> Task Error Model
+filesRestored m =
+    if m.session.filesWanted && not (Maybe.isJust m.session.files) && Maybe.isJust m.session.remote.side then
+        filesOpenHosted { m | session = { m.session | filesWanted = False } }
+            |> Task.andThen (\opened -> relayout opened.session.term.cols opened)
+            |> Task.map
+                (\opened ->
+                    when opened.session.files is
+                        Just f ->
+                            { opened | session = { opened.session | files = Just { f | shown = False } }, urgent = True }
+
+                        Nothing ->
+                            meant Reason.Refused opened
+                )
+
+    else
+        Task.succeed m
 
 
 {-| A file view's place in the tab bar, after its ssh tab's (FT57): its

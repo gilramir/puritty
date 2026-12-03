@@ -3320,3 +3320,28 @@ bookmarks are not kept: it has none to begin with.
 
 **Tested.** `harness/fileviewhost.py`: Ctrl+D on the host's folder, and
 `bookmarks = ["…/host"]` is in the host's table after.
+
+## FT64 · A file tab opened again with its ssh tab (2026-12-02)
+
+FT57's *Not yet*: with `[tabs] restore`, a file tab did not come back.
+The saved window's tab says `files = true` when it had its file view
+(`RestoreFile.SavedTab.files`, read as false when absent); a tab restored
+with it is marked (`Session.filesWanted`), and when its session says
+`Started` the view is opened as Ctrl+Shift+E opens it and its ssh tab is
+kept shown (`Main.filesRestored`). A channel asked for before the session
+has a connection is refused at once (`Ssh.Session.openSide`), which is why
+it waits for `Started`.
+
+- The host's side opens at the home: the shell has not said its folder
+  (OSC 7) yet when the session starts.
+- A tab restored behind another is opened when its own `Started` comes
+  while it is the shown tab; one connected while hidden opens when shown.
+  Not tried with more than one tab.
+- Only puritty's own ssh: OpenSSH's tabs have no `Started`.
+
+**Tested.** `harness/filerestore.py` (new): the file view opened, the
+window closed by its button and the question answered, the saved window
+held to `files = true`, a plain `puritty` started again, and the log's
+"the file view opened" counted once more; the bar's `test · files` and the
+view looked at. The app suite's save and read of the state file with
+`files`.

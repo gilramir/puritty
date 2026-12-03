@@ -35,6 +35,8 @@ type alias SavedTab =
     { name : String
     , color : TabColor
     , directory : Maybe String
+    -- whether it had its file view, a tab of its own (docs/sftp.md FT64)
+    , files : Bool
     }
 
 
@@ -64,6 +66,12 @@ encode s =
 
                         Nothing ->
                             meant Reason.NotYet []
+                   )
+                ++ (if t.files then
+                        [ Encode.field "files" (Encode.bool True) ]
+
+                    else
+                        []
                    )
     in
     Encode.toString
@@ -118,10 +126,11 @@ state =
 
 savedTab : Decoder SavedTab
 savedTab =
-    Decode.map3 (\name color directory -> { name = name, color = color, directory = directory })
-        (Decode.optionalField "name" Decode.string |> Decode.map (Maybe.withDefault ""))
-        (Decode.optionalField "color" Decode.string |> Decode.map (Maybe.map colorOf >> Maybe.withDefault HostsColor))
-        (Decode.optionalField "directory" Decode.string)
+    Decode.succeed (\name color directory files -> { name = name, color = color, directory = directory, files = files })
+        |> Decode.andMap (Decode.optionalField "name" Decode.string |> Decode.map (Maybe.withDefault ""))
+        |> Decode.andMap (Decode.optionalField "color" Decode.string |> Decode.map (Maybe.map colorOf >> Maybe.withDefault HostsColor))
+        |> Decode.andMap (Decode.optionalField "directory" Decode.string)
+        |> Decode.andMap (Decode.optionalField "files" Decode.bool |> Decode.map (Maybe.withDefault False))
 
 
 colorOf : String -> TabColor

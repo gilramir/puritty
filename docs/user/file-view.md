@@ -25,6 +25,9 @@ Ctrl+PageUp and Ctrl+PageDown go between them as between any tabs.
 **Ctrl+Shift+W** on the file tab closes it alone, as a middle click on it
 or **Close this tab** in its right-click menu does; the ssh tab stays.
 
+With **Restore tabs** on ([tabs.md](tabs.md)), a file tab comes back with
+its ssh tab once that has connected, its host's side at the home.
+
 The key is `[keys] files` in the settings ([tabs.md](tabs.md)). On a tab
 of this computer there is no file view, since its files are already this
 computer's; the key says so.

@@ -2463,9 +2463,9 @@ restoring =
                             , maximized = True
                             , shown = 1
                             , tabs =
-                                [ { name = "dm", color = Picked 0xC62828, directory = Just "/home/me/src \"a\"" }
-                                , { name = "", color = HostsColor, directory = Just "/tmp" }
-                                , { name = "\u{D55C}", color = NoColor, directory = Nothing }
+                                [ { name = "dm", color = Picked 0xC62828, directory = Just "/home/me/src \"a\"", files = True }
+                                , { name = "", color = HostsColor, directory = Just "/tmp", files = False }
+                                , { name = "\u{D55C}", color = NoColor, directory = Nothing, files = False }
                                 ]
                             }
                     in
@@ -2483,7 +2483,7 @@ restoring =
                 \_ ->
                     let
                         saved =
-                            RestoreFile.encode { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = [ { name = "a", color = NoColor, directory = Nothing } ] }
+                            RestoreFile.encode { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = [ { name = "a", color = NoColor, directory = Nothing, files = False } ] }
                     in
                     Expect.equal [ Ok True, Ok False ]
                         [ RestoreFile.decode saved |> Result.map .maximized, RestoreFile.decode (String.replace "maximized = true\n" "" saved) |> Result.map .maximized ]
@@ -2492,7 +2492,7 @@ restoring =
           , test =
                 \_ ->
                     Expect.equal "host = \"prod\"\ncolumns = 80\nrows = 24\nshown = 0\n\n[[tabs]]\nname = \"a\"\ncolor = \"#2e7d32\"\n\n[[tabs]]\nname = \"b\"\ncolor = \"none\"\n"
-                        (RestoreFile.encode { host = Just "prod", columns = 80, rows = 24, maximized = False, shown = 0, tabs = [ { name = "a", color = Picked 0x2E7D32, directory = Nothing }, { name = "b", color = NoColor, directory = Nothing } ] })
+                        (RestoreFile.encode { host = Just "prod", columns = 80, rows = 24, maximized = False, shown = 0, tabs = [ { name = "a", color = Picked 0x2E7D32, directory = Nothing, files = False }, { name = "b", color = NoColor, directory = Nothing, files = False } ] })
           }
         , { name = "a saved window with no tabs, or not TOML, is none"
           , test =
@@ -3225,7 +3225,7 @@ saving =
             Saving.saved 1000 (Just "text") owned
 
         tabs =
-            [ { name = "a", color = HostsColor, directory = Just "/tmp" } ]
+            [ { name = "a", color = HostsColor, directory = Just "/tmp", files = False } ]
 
         target =
             Just { dir = "state", window = "w1" }
