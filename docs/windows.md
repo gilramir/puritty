@@ -1392,3 +1392,126 @@ The code review's W6 (in part) and W7, in
 **Tested**: not by a case. beelink1 is an English Windows (its registry
 names Malgun Gothic in English), so W6's case is not there; W7 is a race.
 The exe cross-builds and the Windows suites pass.
+
+## WS39 · An MSI beside the zip, for one user or for all (2026-12-03)
+
+Gilbert, 2026-12-03: an MSI for Windows, released with the zip; the
+person installing chooses **per-user or per-machine**; and it works with
+the code signing (WS28). He liked how the Go toolchain's MSI installs.
+
+**Go's MSI** (`golang.org/x/build/internal/installer/windowsmsi`, read
+2026-12-03) is WiX 3.11 on a Windows builder, signed after by Google's
+signing service. Its screens: Welcome; Go's own "a previous version is
+installed, it will be uninstalled, continue?" when one is (found by a
+value it writes in HKCU); the licence, accepted already; the folder
+(`Program Files\Go`, changeable); Ready. It is per-machine only. It puts
+`Go\bin` on the system's PATH and `%USERPROFILE%\go\bin` on the user's,
+and broadcasts the change (Go's issue 18680); its Start menu holds only
+"Uninstall Go"; Apps in Settings shows its icon and links, with Repair and
+Remove but no Modify; any version replaces the one there, an older one too
+(`AllowDowngrades`); it needs Windows 10.
+
+**puritty's** (`app/windows/msi/puritty.wxs`) is Go's with one screen
+added, the scope:
+
+    Welcome -> License -> Scope -> Folder -> Ready            (a first install)
+    Welcome -> Already installed -> License -> Ready          (an upgrade)
+
+- **Scope**: "Just for you", in `%LOCALAPPDATA%\Programs\puritty`, with no
+  administrator's prompt (the default); or "For all users of this
+  computer", in `Program Files\puritty`, with one. The same screen has
+  "Add puritty to PATH", off by default: the user's PATH, or the system's,
+  by scope. The folder screen after it can change the folder. It is a
+  dual-purpose package (`Scope="perUserOrMachine"`: `ALLUSERS=2`,
+  `MSIINSTALLPERUSER=1`); the screen sets `ALLUSERS` empty or 1 as WiX's
+  own scope screen does. WiX's own (`WixUI_Advanced`) was not used: it
+  shows the choice only to someone already elevated, and its per-user
+  folder is `%LOCALAPPDATA%\Apps`, older than Windows' `Programs`.
+- **Upgrades within a scope**: Windows finds an older version only in the
+  scope being installed, so a per-user puritty and a per-machine one would
+  both stay. Each install writes `InstallDir` (and `AddToPath`) under
+  `Software\puritty`, in HKCU or HKLM by its scope (HKMU); the next MSI
+  reads both. With one there, its screens say "puritty is already
+  installed, in FOLDER; going on replaces it with this version, there"
+  (Go's screen), skip the scope and folder, and keep PATH as it was. A
+  command-line install of the other scope than the one there is refused,
+  saying which and how (`ALLUSERS=1`, or without it).
+- **Start menu**: a `puritty` entry (Go has none, only "Uninstall Go"),
+  in the user's or everyone's menu by scope. No desktop icon.
+- **Apps in Settings**: puritty's icon, the guide and the repository as
+  its links, the folder; Repair and Uninstall, no Modify. Uninstalling
+  removes the files, the entry, the registry values and the PATH entry;
+  the settings in `%APPDATA%\puritty` stay, as with the zip.
+- **Any version replaces the one there**, an older one too (Go's
+  `AllowDowngrades`), so that a preview and a release can follow each
+  other. A release's MSI version is its tag; a preview's is the program's
+  (`purittyVersion`).
+- **What it installs**: what the zip holds but `README.txt`: `puritty.exe`,
+  `LICENSE`, `THIRD-PARTY-NOTICES.md` and `LICENSES\`. The licence screen
+  shows `LICENSE`, made RTF when built.
+- **Pictures**: `banner.jpg` and `dialog.jpg` from the icon
+  (`app/windows/msi/images.py`).
+
+**Built** by `scripts/msi-windows.sh STAGE VERSION OUT.msi` on beelink1
+with **WiX v7.0.1** (`C:\Program Files\WiX Toolset v7.0`, installed
+2026-12-03 from the release's `wix-cli-x64.msi`, its hash checked against
+the release's metadata; the UI and Util extensions added globally). WiX's
+binaries since v6 come under an "Open Source Maintenance Fee" agreement,
+whose fee is owed only for use in revenue-earning work above US$10,000 a
+year; Gilbert agreed to it (`wix eula accept wix7`), 2026-12-03. Then
+`wix msi validate` runs Windows Installer's checks (ICE), an error failing
+the build. ICE57 is skipped: it takes the Start menu entry's component for
+per-user data, which in a dual-purpose package it is not (it follows the
+scope, as HKMU does), and every placement of the shortcut raised it or
+ICE43. Two warnings are meant: ICE61 (`AllowDowngrades`) and ICE69 (the
+shortcut names the exe of another component).
+
+**Signed** in this order, by `scripts/prerelease.sh --sign`: the exe, then
+the MSI built around it, then the MSI (`scripts/sign-windows.sh`, which
+now keeps the file's extension on beelink1). The administrator's prompt
+of an all-users install shows the MSI's signer. `scripts/sign-check.py`
+checks a signed MSI as it does an exe, with its first check in the MSI's
+own terms: an MSI is a Compound File, which signing writes anew with the
+signature as streams of their own (`\x05DigitalSignature`, and
+`\x05MsiDigitalSignatureEx` when added), so every stream and storage of
+the file sent must be in the signed one unchanged, and nothing else may
+be (a reader of the format in the script, [MS-CFB]).
+
+**In a release**, `prerelease.sh` makes `puritty-TAG-windows-x64.msi` beside
+the zip, from the same files, and lists it in `SHA256SUMS`, the notes and
+the `gh` command.
+
+**Tested** on beelink1 (Windows 11, from an elevated ssh session, with
+the exe of 2026-12-03), each install read back (files, Start menu, HKCU
+and HKLM, Apps, both PATHs):
+
+- installed with no options: per-user, into `%LOCALAPPDATA%\Programs\puritty`
+  (the log: `ALLUSERS` deleted, the per-user context), the user's Start
+  menu, HKCU;
+- per-user with `ADDTOPATH=1`: on the user's PATH; 0.3.1 over it with no
+  options: replaced (one entry, 0.3.1), PATH kept; uninstalled: nothing
+  left, the folder gone;
+- 0.3.1 with `ALLUSERS=1` over a per-user 0.3.0: refused, exit 1603, with
+  its message;
+- `ALLUSERS=1 ADDTOPATH=1`: `Program Files\puritty`, everyone's Start menu,
+  HKLM, the system's PATH; 0.3.1 with no options over it: refused, with its
+  message; 0.3.1 with `ALLUSERS=1`: replaced; uninstalled: nothing left;
+- `sign-check.py` on the MSI signed here by a throwaway certificate (with
+  and without `\x05MsiDigitalSignatureEx`): accepted; another MSI signed
+  so, and the right one with another thumbprint: refused, saying why. An
+  exe signed so: still accepted.
+
+**Not tested yet**:
+
+- **The screens.** beelink1's screen was locked, so the run that takes a
+  picture of each screen and presses Enter found no window. Still to see:
+  each screen's look, that "Just for you" brings no administrator's prompt
+  from an unelevated user, that "For all users" brings one, the upgrade's
+  screen, and Browse on the folder screen.
+- **A signature by Certum.** SimplySign was not logged in ("No certificates
+  were found that met all the given criteria"), so neither signtool on an
+  MSI nor Certum's chain through the MSI check has run.
+- **`prerelease.sh`'s MSI step end to end**: run by hand, the same
+  commands, but not inside a release build.
+- Where the Start menu's puritty starts: its shortcut names no starting
+  folder, as the zip's exe opened from Explorer has none.

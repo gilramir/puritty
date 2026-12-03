@@ -330,3 +330,12 @@ status 0. Gilbert, once the commits were pushed: "go ahead and push
 the release". It was made with `gh release create` without `--draft`
 and is GitHub's latest, with nine files: the zip, five tarballs, two
 `.deb`s and `SHA256SUMS`, each checked against `SHA256SUMS` first.
+
+## RL16 · An MSI beside the zip (2026-12-03)
+
+`prerelease.sh` builds `puritty-TAG-windows-x64.msi` from the zip's files
+(`windows.md` WS39: WiX v7 on beelink1, `scripts/msi-windows.sh`), and
+with `--sign` signs the exe before both and the MSI after. Its version is
+the tag's for a release, the program's for a preview. It is listed in
+`SHA256SUMS`, the notes and the `gh` command. A Windows build now needs
+beelink1 reachable even unsigned, since WiX runs there.

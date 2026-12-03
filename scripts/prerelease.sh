@@ -7,10 +7,10 @@
 #   scripts/prerelease.sh --sign 0.1.0
 #
 # --sign signs puritty.exe with Gilbert's certificate before it is zipped
-# (scripts/sign-windows.sh: SimplySign Desktop logged in on beelink1,
-# docs/windows.md WS28). Without it the exe is not signed, for a quick
-# build to try; a release (a version tag) built so is warned about at the
-# end.
+# and put in the MSI, and the MSI after (scripts/sign-windows.sh:
+# SimplySign Desktop logged in on beelink1, docs/windows.md WS28, WS39).
+# Without it neither is signed, for a quick build to try; a release (a
+# version tag) built so is warned about at the end.
 #
 # A tag that is a version (0.1.0) makes a release: the .deb's version is the
 # tag, and the notes and the gh command say release, not preview (RL9). Any
@@ -27,6 +27,10 @@
 #
 #   puritty-TAG-windows-x64.zip       puritty.exe, LICENSE, README.txt,
 #                                     THIRD-PARTY-NOTICES.md, LICENSES/
+#   puritty-TAG-windows-x64.msi       the same but README.txt, installed
+#                                     (scripts/msi-windows.sh: WiX on
+#                                     beelink1); its version the tag's, or
+#                                     for a preview the program's
 #   puritty-TAG-SHIP-x64.tar.gz       puritty-TAG-SHIP-x64/ with puritty and
 #                                     the same files
 #   puritty-TAG-linux-rhel8-x64.tar.gz  the RHEL8 build, as above
@@ -66,8 +70,8 @@ esac
 
 # a release's tag is the version the program says (RL10): 0.1.1 went out
 # saying 0.1.0
+said=$(sed -n 's/^    "\([0-9][0-9.]*\)"$/\1/p' app/src/Start.geng | head -1)
 if [ -n "$release" ]; then
-    said=$(sed -n 's/^    "\([0-9][0-9.]*\)"$/\1/p' app/src/Start.geng | head -1)
     if [ "$said" != "$tag" ]; then
         echo "the tag is $tag but app/src/Start.geng's purittyVersion is $said: make them the same and commit" >&2
         exit 1
@@ -137,6 +141,12 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
     for f in sys.argv[2:]:
         z.write(f)' "$out/$name.zip" puritty.exe LICENSE README.txt THIRD-PARTY-NOTICES.md LICENSES/*.txt)
+        # the MSI: a release's version is its tag; a preview's the
+        # program's, which any other version's MSI replaces (WS39)
+        scripts/msi-windows.sh "$stage" "$(if [ -n "$release" ]; then echo "$tag"; else echo "$said"; fi)" "$out/$name.msi"
+        if [ -n "$sign" ]; then
+            scripts/sign-windows.sh "$out/$name.msi"
+        fi
         ;;
     *-x64)
         distro=${t%-x64}
@@ -183,7 +193,7 @@ any that are missing." >"$stage/README.txt"
 done
 rm -rf "$out/stage"
 
-(cd "$out" && sha256sum ./*.zip ./*.tar.gz ./*.deb 2>/dev/null | sed 's| \./| |' >SHA256SUMS)
+(cd "$out" && sha256sum ./*.zip ./*.msi ./*.tar.gz ./*.deb 2>/dev/null | sed 's| \./| |' >SHA256SUMS)
 {
     if [ -n "$release" ]; then
         echo "puritty $tag, built from commit \`$commit\`."
@@ -195,9 +205,9 @@ rm -rf "$out/stage"
         case $t in
         windows-x64)
             if [ -n "$sign" ]; then
-                echo "- **Windows**: \`puritty-$tag-$t.zip\`. Unzip it and run \`puritty.exe\`, signed by Open Source Developer Gilbert Ramirez. If SmartScreen still warns, choose *More info*, then *Run anyway*."
+                echo "- **Windows**: \`puritty-$tag-$t.msi\` installs it, for you alone or for every user, with a Start menu entry; or \`puritty-$tag-$t.zip\`: unzip it and run \`puritty.exe\`. Both signed by Open Source Developer Gilbert Ramirez. If SmartScreen still warns, choose *More info*, then *Run anyway*."
             else
-                echo "- **Windows**: \`puritty-$tag-$t.zip\`. Unzip it and run \`puritty.exe\`. Not signed: if Windows says \"Windows protected your PC\", choose *More info*, then *Run anyway*."
+                echo "- **Windows**: \`puritty-$tag-$t.msi\` installs it, for you alone or for every user, with a Start menu entry; or \`puritty-$tag-$t.zip\`: unzip it and run \`puritty.exe\`. Not signed: if Windows says \"Windows protected your PC\", choose *More info*, then *Run anyway*."
             fi
             ;;
         rhel8-x64) echo "- **Linux, any x86-64** (built on RHEL 8): \`puritty-$tag-linux-rhel8-x64.tar.gz\`. Unpack it and run \`./puritty\`." ;;
@@ -224,12 +234,12 @@ ls -l "$out"
 echo
 echo "Write what is new into $out/notes.md, then, when the upload is wanted:"
 echo "  gh release create $tag --draft $(if [ -z "$release" ]; then echo "--prerelease "; fi)--target $full \\"
-echo "    --title \"puritty $tag\" --notes-file $out/notes.md $out/*.zip $out/*.tar.gz $out/*.deb $out/SHA256SUMS"
+echo "    --title \"puritty $tag\" --notes-file $out/notes.md $out/*.zip $out/*.msi $out/*.tar.gz $out/*.deb $out/SHA256SUMS"
 case " $targets " in
 *" windows-x64 "*)
     if [ -n "$release" ] && [ -z "$sign" ]; then
         echo
-        echo "WARNING: $tag is a release and its puritty.exe is not signed. Build it again with --sign"
+        echo "WARNING: $tag is a release and its puritty.exe and MSI are not signed. Build it again with --sign"
         echo "(SimplySign Desktop logged in on beelink1) before it is published."
     fi
     ;;

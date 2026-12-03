@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+The puritty MSI (docs/windows.md WS39), built by scripts/msi-windows.sh with
+WiX v7 on the signing machine:
+
+  wix build -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
+            -d Version=0.3.0 -bindpath stage=STAGE -o puritty.msi puritty.wxs
+
+STAGE holds what the zip holds but README.txt: puritty.exe (signed
+already, for a signed MSI), LICENSE, THIRD-PARTY-NOTICES.md, LICENSES\, and
+License.rtf, the license screen's text.
+
+Its screens follow the Go toolchain's MSI, with one added, the scope:
+
+  Welcome -> License -> Scope (just for you, or for all users; PATH or not)
+          -> Folder -> Ready
+  Welcome -> Already installed -> License -> Ready     (an upgrade: its
+                                                        scope and folder kept)
+
+Installed for one user it goes to %LOCALAPPDATA%\Programs\puritty, with no
+administrator's prompt; for all users, to Program Files\puritty, with one.
+Each install says where it is under Software\puritty, in HKCU or in HKLM,
+which is how the next one finds it. An install of the other scope than the
+one there is refused (Launch below): Windows upgrades only within a scope,
+and two copies would be left.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="puritty"
+           Manufacturer="Gilbert Ramirez"
+           Version="$(var.Version)"
+           UpgradeCode="1adf6e7e-e784-4156-9d9b-94ff47eeccaa"
+           Scope="perUserOrMachine"
+           Language="1033"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="puritty $(var.Version)" />
+
+    <!-- any other version replaces the one there, an older one too, as Go's
+         does: a preview, or going back to try a release -->
+    <MajorUpgrade AllowDowngrades="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Launch Condition="Installed OR VersionNT64"
+            Message="puritty is a 64-bit program: it needs 64-bit Windows." />
+    <Launch Condition="Installed OR VersionNT &gt;= 603"
+            Message="puritty needs Windows 10 or later." />
+    <Launch Condition="Installed OR NOT ((NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)) AND MACHINE_INSTALL AND NOT USER_INSTALL)"
+            Message="puritty is installed for all users of this computer, in [MACHINE_INSTALL]. Install this version there too (ALLUSERS=1, as an administrator), or remove that one first in Settings, Apps." />
+    <Launch Condition="Installed OR NOT (NOT (NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)) AND USER_INSTALL AND NOT MACHINE_INSTALL)"
+            Message="puritty is installed for you alone, in [USER_INSTALL]. Install this version that way too (without ALLUSERS=1), or remove that one first in Settings, Apps." />
+
+    <!-- Apps in Settings: the icon, the links, the folder; Repair and
+         Uninstall but no Modify, there being nothing to change -->
+    <Icon Id="puritty.ico" SourceFile="puritty.ico" />
+    <Property Id="ARPPRODUCTICON" Value="puritty.ico" />
+    <Property Id="ARPHELPLINK" Value="https://gilramir.github.io/puritty/" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/gilramir/puritty" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
+
+    <!-- where an install already is, by scope -->
+    <Property Id="MACHINE_INSTALL" Secure="yes">
+      <RegistrySearch Root="HKLM" Key="Software\puritty" Name="InstallDir" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="USER_INSTALL" Secure="yes">
+      <RegistrySearch Root="HKCU" Key="Software\puritty" Name="InstallDir" Type="raw" />
+    </Property>
+    <!-- PATH as the install there had it -->
+    <Property Id="MACHINE_PATH">
+      <RegistrySearch Root="HKLM" Key="Software\puritty" Name="AddToPath" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="USER_PATH">
+      <RegistrySearch Root="HKCU" Key="Software\puritty" Name="AddToPath" Type="raw" />
+    </Property>
+    <Property Id="ADDTOPATH" Secure="yes" />
+    <SetProperty Id="ADDTOPATH" Value="1" After="AppSearch" Sequence="both"
+                 Condition="NOT ADDTOPATH AND ((MACHINE_INSTALL AND MACHINE_PATH = &quot;1&quot;) OR (USER_INSTALL AND USER_PATH = &quot;1&quot;))" />
+
+    <!-- the screens' choices and what an upgrade keeps -->
+    <Property Id="SCOPE" Value="user" />
+    <Property Id="LicenseAccepted" Value="1" />
+    <SetProperty Id="PERUSERDIR" Value="[LocalAppDataFolder]Programs\puritty\" After="AppSearch" Sequence="ui" />
+    <SetProperty Id="PERMACHINEDIR" Value="[%ProgramW6432]\puritty\" After="AppSearch" Sequence="ui" />
+    <SetProperty Id="EXISTING" Action="SetExistingMachine" Value="[MACHINE_INSTALL]" After="AppSearch" Sequence="ui"
+                 Condition="MACHINE_INSTALL AND NOT USER_INSTALL" />
+    <SetProperty Id="EXISTING" Action="SetExistingUser" Value="[USER_INSTALL]" After="AppSearch" Sequence="ui"
+                 Condition="USER_INSTALL" />
+    <!-- an upgrade's scope is the install's, before LaunchConditions looks -->
+    <SetProperty Id="ALLUSERS" Value="1" Before="LaunchConditions" Sequence="ui"
+                 Condition="MACHINE_INSTALL AND NOT USER_INSTALL AND NOT Installed" />
+    <SetProperty Id="MSIINSTALLPERUSER" Value="{}" Before="LaunchConditions" Sequence="ui"
+                 Condition="MACHINE_INSTALL AND NOT USER_INSTALL AND NOT Installed" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="puritty" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="puritty" Level="1">
+      <Component Id="Program" Directory="INSTALLDIR">
+        <File Id="PurittyExe" Name="puritty.exe" Source="!(bindpath.stage)puritty.exe" KeyPath="yes" />
+      </Component>
+      <Files Directory="INSTALLDIR" Include="!(bindpath.stage)**">
+        <Exclude Files="!(bindpath.stage)puritty.exe" />
+        <Exclude Files="!(bindpath.stage)License.rtf" />
+      </Files>
+
+      <!-- the Start menu's puritty, and where this install is, in HKCU or
+           HKLM by its scope (HKMU). ICE57 calls this per-user data with a
+           key path of either scope: it does not know that a dual-purpose
+           package's Start menu follows its scope as HKMU does, and
+           msi-windows.sh skips it alone -->
+      <Component Id="StartMenu" Directory="ProgramMenuFolder">
+        <Shortcut Id="StartMenuShortcut" Name="puritty" Description="A terminal"
+                  Target="[#PurittyExe]" />
+        <RegistryValue Root="HKMU" Key="Software\puritty" Name="InstallDir" Type="string"
+                       Value="[INSTALLDIR]" KeyPath="yes" />
+      </Component>
+
+      <!-- PATH, when chosen: the user's or the system's, by scope -->
+      <Component Id="PathUser" Guid="ef26129b-ca6b-4220-949b-914bbaa298be" Directory="INSTALLDIR"
+                 Condition="ADDTOPATH AND (NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1))">
+        <Environment Id="PathUser" Name="PATH" Value="[INSTALLDIR]" Part="last" Action="set"
+                     System="no" Permanent="no" />
+        <RegistryValue Root="HKMU" Key="Software\puritty" Name="AddToPath" Type="string"
+                       Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="PathMachine" Guid="95ab3ae3-3b94-4a95-8de8-61a817f26011" Directory="INSTALLDIR"
+                 Condition="ADDTOPATH AND NOT (NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1))">
+        <Environment Id="PathMachine" Name="PATH" Value="[INSTALLDIR]" Part="last" Action="set"
+                     System="yes" Permanent="no" />
+        <RegistryValue Root="HKMU" Key="Software\puritty" Name="AddToPath" Type="string"
+                       Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+
+    <!-- programs started after a PATH change see it (Go's issue 18680) -->
+    <util:BroadcastEnvironmentChange />
+
+    <WixVariable Id="WixUILicenseRtf" Value="!(bindpath.stage)License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="banner.jpg" />
+    <WixVariable Id="WixUIDialogBmp" Value="dialog.jpg" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <UIRef Id="PurittyUI" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Package>
+
+  <Fragment>
+    <UI Id="PurittyUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WixUI_Mode" Value="InstallDir" />
+
+      <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <!-- Go's: an install there already, replaced if you go on -->
+      <Dialog Id="OldVersionDlg" Width="260" Height="100" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="20" Y="15" Width="220" Height="50" NoPrefix="yes"
+                 Text="puritty is already installed, in [EXISTING]. Going on replaces it with this version, there; your settings are kept." />
+        <Control Id="Exit" Type="PushButton" X="138" Y="72" Width="62" Height="17"
+                 Cancel="yes" Text="No, Exit">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="70" Y="72" Width="62" Height="17"
+                 Default="yes" Text="Yes, Replace" />
+      </Dialog>
+
+      <!-- the scope, and PATH -->
+      <Dialog Id="ScopeDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="373" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="373" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Who is it for?" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Install puritty for you alone, or for everyone who uses this computer." />
+        <Control Id="Scope" Type="RadioButtonGroup" X="20" Y="55" Width="330" Height="110" Property="SCOPE">
+          <RadioButtonGroup Property="SCOPE">
+            <RadioButton Value="user" X="0" Y="0" Width="320" Height="16" Text="Just for &amp;you" />
+            <RadioButton Value="machine" X="0" Y="52" Width="320" Height="16" Text="For &amp;all users of this computer" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="UserText" Type="Text" X="38" Y="72" Width="310" Height="28" NoPrefix="yes"
+                 Text="In [PERUSERDIR]. No administrator's rights are needed." />
+        <Control Id="MachineText" Type="Text" X="38" Y="124" Width="310" Height="28" NoPrefix="yes"
+                 Text="In [PERMACHINEDIR]. Windows will ask for an administrator's rights." />
+        <Control Id="Path" Type="CheckBox" X="20" Y="182" Width="330" Height="18" Property="ADDTOPATH" CheckBoxValue="1"
+                 Text="Add puritty to &amp;PATH, so that a command line can start it" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="OldVersionDlg" Condition="NOT Installed AND EXISTING" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Condition="NOT Installed AND NOT EXISTING" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
+
+      <!-- an upgrade stays where the install is -->
+      <Publish Dialog="OldVersionDlg" Control="Next" Property="INSTALLDIR" Value="[EXISTING]" Order="1" />
+      <Publish Dialog="OldVersionDlg" Control="Next" Event="SetTargetPath" Value="INSTALLDIR" Order="2" />
+      <Publish Dialog="OldVersionDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Order="3" />
+
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="ScopeDlg" Condition="LicenseAccepted = &quot;1&quot; AND NOT EXISTING" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="LicenseAccepted = &quot;1&quot; AND EXISTING" />
+
+      <!-- ALLUSERS as WiX's own scope screen sets it: empty for one user, 1 for all -->
+      <Publish Dialog="ScopeDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" />
+      <Publish Dialog="ScopeDlg" Control="Next" Property="ALLUSERS" Value="{}" Order="1" Condition="SCOPE = &quot;user&quot;" />
+      <Publish Dialog="ScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="1" Order="2" Condition="SCOPE = &quot;user&quot;" />
+      <Publish Dialog="ScopeDlg" Control="Next" Property="INSTALLDIR" Value="[PERUSERDIR]" Order="3" Condition="SCOPE = &quot;user&quot;" />
+      <Publish Dialog="ScopeDlg" Control="Next" Property="ALLUSERS" Value="1" Order="4" Condition="SCOPE = &quot;machine&quot;" />
+      <Publish Dialog="ScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="{}" Order="5" Condition="SCOPE = &quot;machine&quot;" />
+      <Publish Dialog="ScopeDlg" Control="Next" Property="INSTALLDIR" Value="[PERMACHINEDIR]" Order="6" Condition="SCOPE = &quot;machine&quot;" />
+      <Publish Dialog="ScopeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="7" />
+
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="ScopeDlg" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="CheckTargetPath" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="3" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="4" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Event="SpawnDialog" Value="BrowseDlg" Order="2" />
+
+      <Publish Dialog="BrowseDlg" Control="OK" Event="CheckTargetPath" Value="[_BrowseProperty]" Order="1" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SetTargetPath" Value="[_BrowseProperty]" Order="3" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="EndDialog" Value="Return" Order="4" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="1" Condition="NOT Installed AND NOT EXISTING" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="1" Condition="NOT Installed AND EXISTING" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+    </UI>
+
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>
