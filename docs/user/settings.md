@@ -37,7 +37,7 @@ in the window's title and the setting's default used.
 columns = 120
 rows = 36
 title = "puritty"           # while the program has set none
-padding = 8                 # points between the text and the window's
+padding = 4                 # points between the text and the window's
                             # left and right edges, 0 to 72; 0 for none
 padding_vertical = 4        # the same above and below
 language = "en"             # puritty's own words: "en" or "ko"; your

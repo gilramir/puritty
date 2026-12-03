@@ -1361,3 +1361,37 @@ from 11-21; built again, the core passes all 359 replay cases, and
 `apc-utf8-text`, which VC73 added and whose `divergence.txt` left
 Ghostty's dump to be pinned where the oracle builds, has its
 `ghostty.txt`. The gate passes 380 of 380.
+
+## R36. Less at the sides: 4 points by default (2026-12-03, Dnene91)
+
+Gilbert, 2026-12-03, using puritty on his hosts: the top and bottom
+gaps are right, but the left and right ones a bit too large; there is
+room for at least one more column without the text coming too close to
+the edge.
+
+**Measured** with `probes/border/`: `border.py` draws the outer ring of
+cells solid, so the gap between the cells and the window's edges can be
+read to the pixel; `sweep.py` runs puritty on Xvfb with it for each
+padding and measures the capture. Fira Code 11 at 96 dpi, a cell 9 by 18
+px:
+
+| padding | own size: sides, top/bottom | 1920×1080, sides, columns | 2560×1440, sides, columns |
+|---|---|---|---|
+| 8 pt | 11, 5 px | 15/15 px, 210 | 11/11 px, 282 |
+| 6 pt, 5 pt | | 10/11 px, 211 | 11/11 px, 282 |
+| 4 pt, 3 pt, 2 pt | 5, 5 px | 6/6 px, 212 | 6/7 px, 283 |
+
+A window at its own size is whole cells and the two gaps (R20), so there
+the padding changes only how far the text sits from the edge, 11 px at
+8 points against the 5 above and below. A column is won only where the
+window's size is given it, maximized, tiled or on Windows, and what the
+gap gives up goes to the cells or into the shared spare (R21). 4 points
+won a column at both widths; less won none more.
+
+**Gilbert's choice:** `[window] padding` is 4 points by default, the
+same as `padding_vertical`: 5 px at 96 dpi, 8 at 144. The range, 0 to
+72, is as it was; a configuration that sets 8 keeps 8.
+
+**Not measured:** a HiDPI screen. Xvfb's `-dpi` did not reach puritty,
+whose cells came out the same at 192; Windows at 150% is the case to
+look at.
