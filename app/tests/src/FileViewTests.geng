@@ -361,6 +361,31 @@ cases =
                     { asked = 1, waiting = Just id, after = Nothing, file = 0 }
                     { asked = Array.length (measures onFolder), waiting = waiting, after = FileView.measuring counted.view, file = Array.length (measures onFile) }
       }
+    , { name = "Tab in the copy box completes the destination's path from its folders there (FT62)"
+      , test =
+            \_ ->
+                let
+                    boxText w =
+                        FileView.boxText w.view
+
+                    -- logo.png on the host, F5: the box says this computer's folder
+                    asked =
+                        opened |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press 0xFFC2 0
+
+                    -- the path typed again, to the start of a folder's name
+                    typedIn =
+                        asked |> press 0x61 2 |> typed "/home/me/Doc"
+
+                    once =
+                        press 0xFF09 0 typedIn
+
+                    deeper =
+                        once |> typed "le" |> press 0xFF09 0
+                in
+                Expect.equal
+                    { typed = "/home/me/Doc", once = "/home/me/Documents/", deeper = "/home/me/Documents/letters/" }
+                    { typed = boxText typedIn, once = boxText once, deeper = boxText deeper }
+      }
     , { name = "F2 renames; a name with / in it is refused and nothing is asked of the host"
       , test =
             \_ ->

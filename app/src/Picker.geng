@@ -17,6 +17,7 @@ module Picker exposing
     , bookmarks
     , browse
     , cleared
+    , completeTyped
     , countText
     , dragLeft
     , dragOver
@@ -36,6 +37,7 @@ module Picker exposing
     , middle
     , open
     , pasted
+    , peekPath
     , picked
     , placedIn
     , pointer
@@ -1852,6 +1854,47 @@ pasted with text p =
                     Nothing ->
                         meant Reason.NotOpen s
                 )
+
+
+{-| A path typed in another box completed as Tab completes the path box's
+(docs/sftp.md FT62): as far as the folders it could be agree, a slash
+after the only one, whose folder is then listed ahead. -}
+completeTyped : With -> String -> Picker -> { text : String, step : Step }
+completeTyped with typed p =
+    let
+        c =
+            completions with p typed
+
+        dirText =
+            String.dropLast (String.count c.prefix) typed
+
+        still =
+            { picker = p, requests = [], outcome = Stay, clip = NoClip }
+    in
+    if Array.length c.all == 1 then
+        let
+            text =
+                dirText ++ with.decode (Array.getProven 0 c.all) ++ "/"
+        in
+        { text = text, step = peekTyped with text still }
+
+    else
+        let
+            common =
+                commonPrefix (Array.map with.decode c.all)
+        in
+        if String.count common > String.count c.prefix then
+            { text = dirText ++ common, step = still }
+
+        else
+            { text = typed, step = still }
+
+
+{-| The folder a path typed in another box ends in, listed ahead for its
+completion (FT62). -}
+peekPath : With -> String -> Picker -> Step
+peekPath with typed p =
+    peekTyped with typed { picker = p, requests = [], outcome = Stay, clip = NoClip }
 
 
 {-| The folder a typed path's last slash ends, listed for completion when

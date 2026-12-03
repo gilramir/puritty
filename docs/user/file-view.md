@@ -74,7 +74,8 @@ when none is selected.
 
 **A copy goes to the folder the other side shows**, never to a row
 highlighted there. F5 and F6 ask first, naming what goes where, with the
-destination's path, which you can change; **dragging** rows onto the other
+destination's path, which you can change (Tab completes a folder's name
+there, as in the path at the top); **dragging** rows onto the other
 side, or onto a folder row in it, asks nothing (Shift while dragging
 moves). Folders are copied with all they hold.
 
@@ -107,7 +108,6 @@ copy that stops leaves no half file under the real name. Times are kept.
 
 ## What it can't do yet
 
-- Complete a path with Tab in the copy box.
 - Take files dropped on it from your file manager (a drop on the ssh tab
   sends them, as [file-transfer.md](file-transfer.md) says).
 - Copy within one side.

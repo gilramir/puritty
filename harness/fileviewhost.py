@@ -175,6 +175,13 @@ def main():
         typ("keep")
         press("F5")
         save("09-copy-box")
+        # Tab completes the host's path from its folders (FT62), and the box
+        # is asked again as it was
+        press("ctrl+a")
+        typ(f"{there}/dow")
+        press("Tab")
+        save("09a-completed", 1.0)
+        press("Escape", "F5")
         press("Return")
         save("10-copied", 1.5)
         press("Escape")

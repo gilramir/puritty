@@ -9,6 +9,7 @@ module FileView exposing
     , View
     , Withs
     , answer
+    , boxText
     , draw
     , event
     , key
@@ -615,6 +616,21 @@ counted v one many n =
         sayWith v many [ { placeholder = "count", replacement = String.fromInt n } ]
 
 
+{-| What a question's box holds: the copy's destination, or the new name;
+empty with no box. -}
+boxText : View -> String
+boxText v =
+    when v.asking is
+        Just (Confirm c) ->
+            String.fromArray c.edit.chars
+
+        Just (NameIt r) ->
+            String.fromArray r.edit.chars
+
+        _ ->
+            meant Reason.NotOpen ""
+
+
 {-| The count the delete question waits for, if it waits for one. -}
 measuring : View -> Maybe Int
 measuring v =
@@ -676,11 +692,44 @@ questionKey withs k q v =
     else
         when q is
             Confirm c ->
+                let
+                    -- where it goes: the other side's paths (FT62)
+                    dest =
+                        other c.from
+
+                    typed e =
+                        String.fromArray e.chars
+                in
                 if enter then
                     goTransfer withs c v
 
+                else if k.sym == 0xFF09 && Bitwise.and k.mods 7 == 0 then
+                    -- Tab completes the path from the folders there
+                    let
+                        r =
+                            Picker.completeTyped (withOf withs dest) (typed c.edit) (paneOf dest v)
+
+                        n =
+                            String.count r.text
+                    in
+                    paneStep dest r.step { v | asking = Just (Confirm { c | edit = { chars = String.toArray r.text, caret = n, anchor = n }, problem = Nothing }) }
+
                 else
-                    editKey k c.edit (\e -> Confirm { c | edit = e, problem = Nothing }) v
+                    let
+                        s =
+                            editKey k c.edit (\e -> Confirm { c | edit = e, problem = Nothing }) v
+                    in
+                    when s.view.asking is
+                        Just (Confirm now) ->
+                            -- the folder typed in, listed ahead for Tab
+                            let
+                                peeked =
+                                    paneStep dest (Picker.peekPath (withOf withs dest) (typed now.edit) (paneOf dest s.view)) s.view
+                            in
+                            { view = peeked.view, outs = s.outs ++ peeked.outs }
+
+                        _ ->
+                            meant Reason.NotOpen s
 
             ConfirmDelete d ->
                 if enter || k.sym == 0x79 || k.sym == 0x59 then

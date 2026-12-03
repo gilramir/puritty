@@ -3293,3 +3293,17 @@ questions on a folder of folders, the counts against what the harness
 made (2 files in 2 folders; 1 in 2); pictures looked at. The app suite,
 875: the menu's item; a folder's question asks a count and keeps it, a
 file's asks none. **Not run** on Windows.
+
+## FT62 · Tab completes the copy box's path (2026-12-02)
+
+F5's and F6's box holds the destination's path, which could be typed and
+not completed. Tab completes it now as the path box at a pane's top does
+(PS18): as far as the folders it could be agree, and a slash after the
+only one. The destination side's picker does it (`Picker.completeTyped`),
+from its listings; each key typed lists the folder the path has reached
+ahead (`Picker.peekPath`), so that Tab has it.
+
+**Tested.** The app suite, 876: `/home/me/Doc` and Tab is
+`/home/me/Documents/`, then `le` and Tab `.../letters/`.
+`harness/fileviewhost.py`: on the real host the box's path typed to
+`.../host/dow`, Tab, `.../host/downdir/`; the picture looked at.
