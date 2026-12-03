@@ -20,6 +20,7 @@ import Tmux.Caps as Caps
 import Tmux.Command as Command
 import Tmux.Control as Control exposing (Event(..), Notice(..))
 import Tmux.Customize as Customize
+import Tmux.KeyNames as KeyNames
 import Tmux.Layout as Layout
 import Tmux.Passthrough as Passthrough
 import Tmux.Style as Style
@@ -857,7 +858,26 @@ typedIn presses =
 bindings : U.Suite
 bindings =
     run "Bindings"
-        [ { name = "list-keys lines: an escaped key without its backslash, and -r"
+        [ { name = "a key's name as each tmux knows it, measured (TM170): S-BSpace dropped before 3.2, typed out by 3.2 to 3.4, known from 3.5; C-BSpace by none; C-S-a from 3.5; an unknown version (0) read as the newest"
+          , test =
+                \_ ->
+                    let
+                        across name =
+                            Array.map (\v -> KeyNames.known v name) [ 27, 32, 34, 35, 38, 0 ]
+                    in
+                    Expect.equal
+                        { shiftBack = [ False, False, False, True, True, True ]
+                        , ctrlBack = [ False, False, False, False, False, False ]
+                        , ctrlShiftA = [ False, False, False, True, True, True ]
+                        , back = [ True, True, True, True, True, True ]
+                        }
+                        { shiftBack = across "S-BSpace"
+                        , ctrlBack = across "C-BSpace"
+                        , ctrlShiftA = across "C-S-a"
+                        , back = across "BSpace"
+                        }
+          }
+        , { name = "list-keys lines: an escaped key without its backslash, and -r"
           , test =
                 \_ ->
                     Expect.equal [ Just "split-window", Just "select-pane -U", Nothing ]

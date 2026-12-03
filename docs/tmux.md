@@ -5810,3 +5810,51 @@ output; a pane that never resets it is held at 1.5 s and drawn at 5 s.
 Against the build before the change, the two held checks fail. The app
 suite, 884 (one test on each of the six tmuxes: a pane's 2026 set and
 reset through `%output`, `TmuxMode.syncHeld` before and after).
+
+## TM170 · A key whose name tmux does not know goes as its bytes (2026-12-03)
+
+*Gilbert, 2026-12-03*, on gmktec7 (tmux 3.4): after `prefix |` he
+pressed Backspace with Shift held, and the new pane's shell showed
+`S-BSpace`. The diagnostic log: puritty sent `send-keys -t '%5'
+'S-BSpace'`, as it sends a key no binding takes from 3.4 on (TM50).
+
+**Measured** on every release from 2.7 to 3.8
+(`packages/tmux/tests/record-keynames.py`): each name `TmuxKeys.keyName`
+can make, 650 of them, given to `send-keys` in a pane whose program
+records what it reads. A name a release does not know is typed out as
+its letters (3.2 on) or sends nothing (2.7 to 3.1):
+
+| releases | names not known | among them |
+|---|---|---|
+| 2.7 to 3.1c | 91 | `S-BSpace`, `C-BSpace`, `C-S-a` to `C-S-z`, `C-Escape`, `S-Space`, `C-{` |
+| 3.2 to 3.3a | 149 to 150 | those, `S-Tab`, `S-Enter`, `C-Tab`, `C-Enter`, `C-0` to `C-9` but `C-2` and `C-6`, `C-!` and the like |
+| 3.4 | 145 | as 3.3, less `C-Tab` and `C-S-Tab` and their `C-M-` forms |
+| 3.5 to 3.6b | 11 | `C-BSpace`, `C-Escape`, `C-KPEnter`, `C-#` to `C-&`, `C-*`, and with `S-` |
+| 3.7 to 3.8 | 15 | those, and `S-KPEnter`, `M-S-KPEnter`, `C-M-KPEnter` and `C-M-S-KPEnter` |
+
+So on 3.4, the tmux of Ubuntu 24.04 and of gmktec7, Shift+Backspace,
+Ctrl+Shift+a letter, Ctrl+a digit, Shift+Tab's chords and the rest
+reached the pane as their names, or not at all; on every tmux,
+Ctrl+Backspace and Ctrl+Escape did not reach it.
+
+**Now:** each release's names are `corpus/tmux/<release>/unknown-keys.txt`,
+and `packages/tmux/tests/gen-keynames.py` writes `Tmux.KeyNames` from
+them, by version in tenths (a tenth's releases joined, a version not yet
+known read as the newest; the unit gate's `tmux-keynames` holds it to the
+corpus). A key whose name the attached tmux does not know is sent as
+puritty sends it without tmux (`Keys.encode`, the pane's modes), straight
+to the pane (`send-keys -H`): Shift+Backspace `\x7f`, Ctrl+Backspace
+`\x08`, Ctrl+Escape `CSI 27;5;27~`. After the prefix such a key is
+dropped and the client sent back to the root table, as tmux drops a key
+after the prefix that no binding takes; in a mode, the mode drops it. No
+binding can name it, so none is lost. Before 3.4 keys already went as
+their bytes (TM72), and nothing changes there.
+
+**Tested.** `harness/tmuxkeynames.py`, on tmux 2.7, 3.2, 3.4, 3.6a and
+3.8: Shift+Backspace, Ctrl+Backspace, Ctrl+Shift+A, Ctrl+1 and
+Ctrl+Escape each reach the pane's program as bytes and never as a name;
+after the prefix, Shift+Backspace is dropped and the `c` typed next is the
+program's, with one window still. Against the build before the change, on
+3.4: `S-BSpace` and `C-S-a` arrived as letters, and Ctrl+Backspace,
+Ctrl+1 and Ctrl+Escape as nothing. The tmux suite, 166: `S-BSpace`,
+`C-BSpace`, `C-S-a` and `BSpace` across six versions.

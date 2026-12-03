@@ -144,7 +144,8 @@ SUITES = [
     # 161 since TP13: an entry's start held to the next output; 163 since
     # the security review's P8: an expectation that lapses, two; 164 since
     # P6: a guard for a closed reply is a forgery
-    Suite("tmux", 165, runs_of("packages/tmux/tests")),
+    # 166 since TM170: the key names each tmux knows
+    Suite("tmux", 166, runs_of("packages/tmux/tests")),
     Suite(
         "app",
         # 162 since TM70: a tmux -CC that never attaches, two. 170 since
@@ -500,6 +501,7 @@ def main() -> int:
     for name, cmd in [("tmux-commands", [sys.executable, str(ROOT / "scripts" / "tmux-commands.py")]),
                       ("tmux-formats", [sys.executable, str(ROOT / "scripts" / "tmux-formats.py")]),
                       ("tmux-versions", [sys.executable, str(ROOT / "packages" / "tmux" / "tests" / "gen-versions.py"), "--check"]),
+                      ("tmux-keynames", [sys.executable, str(ROOT / "packages" / "tmux" / "tests" / "gen-keynames.py"), "--check"]),
                       ("tmux-lines", [sys.executable, str(ROOT / "app" / "tests" / "gen-lines.py"), "--check"]),
                       ("tmux-notices", [sys.executable, str(ROOT / "scripts" / "tmux-notices.py")]),
                       ("notices", [sys.executable, str(ROOT / "scripts" / "notices.py")]),

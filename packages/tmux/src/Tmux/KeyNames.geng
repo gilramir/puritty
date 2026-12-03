@@ -1,0 +1,995 @@
+module Tmux.KeyNames exposing (known, listedAs)
+
+{-| The key names a tmux does not know: given to `send-keys`, it types
+such a name out as letters, or sends nothing (corpus/tmux/*/unknown-keys.txt);
+and the names `list-keys` prints otherwise (listed-keys.txt). Recorded by
+tests/record-keynames.py (puritty docs/tmux.md TM170, TM171); written by
+tests/gen-keynames.py; do not edit. -}
+
+import Tmux.Reason as Reason
+
+
+{-| Whether the tmux of this version in tenths (`#{version}`, 38 for 3.8;
+0 when not yet known, read as the newest) knows a key's name. -}
+known : Int -> String -> Bool
+known version name =
+    not (Array.member name (unknownIn version))
+
+
+{-| A key's name as the tmux of this version prints it in `list-keys`,
+where a binding of it is found: `C-M-a` is `M-C-a` before 3.5; most
+names are printed as they are given. -}
+listedAs : Int -> String -> String
+listedAs version name =
+    Array.findFirst (\p -> p.key == name) (listedIn version)
+        |> Maybe.map (\found -> found.value.value)
+        |> Maybe.withDefault (meant Reason.NotKnown name)
+
+
+unknownIn : Int -> Array String
+unknownIn version =
+    if version == 0 || version >= 37 then
+        [ "C-#"
+        , "C-$"
+        , "C-%"
+        , "C-&"
+        , "C-*"
+        , "C-BSpace"
+        , "C-Escape"
+        , "C-KPEnter"
+        , "C-M-KPEnter"
+        , "C-M-S-KPEnter"
+        , "C-S-BSpace"
+        , "C-S-Escape"
+        , "C-S-KPEnter"
+        , "M-S-KPEnter"
+        , "S-KPEnter"
+        ]
+
+    else if version >= 35 then
+        [ "C-#"
+        , "C-$"
+        , "C-%"
+        , "C-&"
+        , "C-*"
+        , "C-BSpace"
+        , "C-Escape"
+        , "C-KPEnter"
+        , "C-S-BSpace"
+        , "C-S-Escape"
+        , "C-S-KPEnter"
+        ]
+
+    else if version >= 34 then
+        [ "C-!"
+        , "C-\""
+        , "C-#"
+        , "C-$"
+        , "C-%"
+        , "C-&"
+        , "C-'"
+        , "C-("
+        , "C-)"
+        , "C-*"
+        , "C-+"
+        , "C-,"
+        , "C-."
+        , "C-0"
+        , "C-1"
+        , "C-3"
+        , "C-4"
+        , "C-5"
+        , "C-7"
+        , "C-8"
+        , "C-9"
+        , "C-:"
+        , "C-<"
+        , "C-="
+        , "C->"
+        , "C-BSpace"
+        , "C-BTab"
+        , "C-Enter"
+        , "C-Escape"
+        , "C-KPEnter"
+        , "C-M-!"
+        , "C-M-\""
+        , "C-M-#"
+        , "C-M-$"
+        , "C-M-%"
+        , "C-M-&"
+        , "C-M-'"
+        , "C-M-("
+        , "C-M-)"
+        , "C-M-*"
+        , "C-M-+"
+        , "C-M-,"
+        , "C-M--"
+        , "C-M-."
+        , "C-M-/"
+        , "C-M-0"
+        , "C-M-1"
+        , "C-M-2"
+        , "C-M-3"
+        , "C-M-4"
+        , "C-M-5"
+        , "C-M-6"
+        , "C-M-7"
+        , "C-M-8"
+        , "C-M-9"
+        , "C-M-:"
+        , "C-M-<"
+        , "C-M-="
+        , "C-M->"
+        , "C-M-BSpace"
+        , "C-M-BTab"
+        , "C-M-Enter"
+        , "C-M-Escape"
+        , "C-M-KPEnter"
+        , "C-M-S-BSpace"
+        , "C-M-S-Enter"
+        , "C-M-S-Escape"
+        , "C-M-S-KPEnter"
+        , "C-M-S-a"
+        , "C-M-S-b"
+        , "C-M-S-c"
+        , "C-M-S-d"
+        , "C-M-S-e"
+        , "C-M-S-f"
+        , "C-M-S-g"
+        , "C-M-S-h"
+        , "C-M-S-i"
+        , "C-M-S-j"
+        , "C-M-S-k"
+        , "C-M-S-l"
+        , "C-M-S-m"
+        , "C-M-S-n"
+        , "C-M-S-o"
+        , "C-M-S-p"
+        , "C-M-S-q"
+        , "C-M-S-r"
+        , "C-M-S-s"
+        , "C-M-S-t"
+        , "C-M-S-u"
+        , "C-M-S-v"
+        , "C-M-S-w"
+        , "C-M-S-x"
+        , "C-M-S-y"
+        , "C-M-S-z"
+        , "C-M-`"
+        , "C-M-{"
+        , "C-M-|"
+        , "C-M-}"
+        , "C-M-~"
+        , "C-S-BSpace"
+        , "C-S-Enter"
+        , "C-S-Escape"
+        , "C-S-KPEnter"
+        , "C-S-a"
+        , "C-S-b"
+        , "C-S-c"
+        , "C-S-d"
+        , "C-S-e"
+        , "C-S-f"
+        , "C-S-g"
+        , "C-S-h"
+        , "C-S-i"
+        , "C-S-j"
+        , "C-S-k"
+        , "C-S-l"
+        , "C-S-m"
+        , "C-S-n"
+        , "C-S-o"
+        , "C-S-p"
+        , "C-S-q"
+        , "C-S-r"
+        , "C-S-s"
+        , "C-S-t"
+        , "C-S-u"
+        , "C-S-v"
+        , "C-S-w"
+        , "C-S-x"
+        , "C-S-y"
+        , "C-S-z"
+        , "C-`"
+        , "C-{"
+        , "C-|"
+        , "C-}"
+        , "C-~"
+        , "M-S-BSpace"
+        , "M-S-Enter"
+        , "M-S-Escape"
+        , "M-S-KPEnter"
+        , "M-S-Tab"
+        , "S-BSpace"
+        , "S-Enter"
+        , "S-Escape"
+        , "S-KPEnter"
+        , "S-Space"
+        , "S-Tab"
+        ]
+
+    else if version >= 33 then
+        [ "C-!"
+        , "C-\""
+        , "C-#"
+        , "C-$"
+        , "C-%"
+        , "C-&"
+        , "C-'"
+        , "C-("
+        , "C-)"
+        , "C-*"
+        , "C-+"
+        , "C-,"
+        , "C-."
+        , "C-0"
+        , "C-1"
+        , "C-3"
+        , "C-4"
+        , "C-5"
+        , "C-7"
+        , "C-8"
+        , "C-9"
+        , "C-:"
+        , "C-<"
+        , "C-="
+        , "C->"
+        , "C-BSpace"
+        , "C-BTab"
+        , "C-Enter"
+        , "C-Escape"
+        , "C-KPEnter"
+        , "C-M-!"
+        , "C-M-\""
+        , "C-M-#"
+        , "C-M-$"
+        , "C-M-%"
+        , "C-M-&"
+        , "C-M-'"
+        , "C-M-("
+        , "C-M-)"
+        , "C-M-*"
+        , "C-M-+"
+        , "C-M-,"
+        , "C-M--"
+        , "C-M-."
+        , "C-M-/"
+        , "C-M-0"
+        , "C-M-1"
+        , "C-M-2"
+        , "C-M-3"
+        , "C-M-4"
+        , "C-M-5"
+        , "C-M-6"
+        , "C-M-7"
+        , "C-M-8"
+        , "C-M-9"
+        , "C-M-:"
+        , "C-M-<"
+        , "C-M-="
+        , "C-M->"
+        , "C-M-BSpace"
+        , "C-M-BTab"
+        , "C-M-Enter"
+        , "C-M-Escape"
+        , "C-M-KPEnter"
+        , "C-M-S-BSpace"
+        , "C-M-S-Enter"
+        , "C-M-S-Escape"
+        , "C-M-S-KPEnter"
+        , "C-M-S-Tab"
+        , "C-M-S-a"
+        , "C-M-S-b"
+        , "C-M-S-c"
+        , "C-M-S-d"
+        , "C-M-S-e"
+        , "C-M-S-f"
+        , "C-M-S-g"
+        , "C-M-S-h"
+        , "C-M-S-i"
+        , "C-M-S-j"
+        , "C-M-S-k"
+        , "C-M-S-l"
+        , "C-M-S-m"
+        , "C-M-S-n"
+        , "C-M-S-o"
+        , "C-M-S-p"
+        , "C-M-S-q"
+        , "C-M-S-r"
+        , "C-M-S-s"
+        , "C-M-S-t"
+        , "C-M-S-u"
+        , "C-M-S-v"
+        , "C-M-S-w"
+        , "C-M-S-x"
+        , "C-M-S-y"
+        , "C-M-S-z"
+        , "C-M-Tab"
+        , "C-M-`"
+        , "C-M-{"
+        , "C-M-|"
+        , "C-M-}"
+        , "C-M-~"
+        , "C-S-BSpace"
+        , "C-S-Enter"
+        , "C-S-Escape"
+        , "C-S-KPEnter"
+        , "C-S-Tab"
+        , "C-S-a"
+        , "C-S-b"
+        , "C-S-c"
+        , "C-S-d"
+        , "C-S-e"
+        , "C-S-f"
+        , "C-S-g"
+        , "C-S-h"
+        , "C-S-i"
+        , "C-S-j"
+        , "C-S-k"
+        , "C-S-l"
+        , "C-S-m"
+        , "C-S-n"
+        , "C-S-o"
+        , "C-S-p"
+        , "C-S-q"
+        , "C-S-r"
+        , "C-S-s"
+        , "C-S-t"
+        , "C-S-u"
+        , "C-S-v"
+        , "C-S-w"
+        , "C-S-x"
+        , "C-S-y"
+        , "C-S-z"
+        , "C-Tab"
+        , "C-`"
+        , "C-{"
+        , "C-|"
+        , "C-}"
+        , "C-~"
+        , "M-S-BSpace"
+        , "M-S-Enter"
+        , "M-S-Escape"
+        , "M-S-KPEnter"
+        , "M-S-Tab"
+        , "S-BSpace"
+        , "S-Enter"
+        , "S-Escape"
+        , "S-KPEnter"
+        , "S-Space"
+        , "S-Tab"
+        ]
+
+    else if version >= 32 then
+        [ "C-!"
+        , "C-\""
+        , "C-#"
+        , "C-$"
+        , "C-%"
+        , "C-&"
+        , "C-'"
+        , "C-("
+        , "C-)"
+        , "C-*"
+        , "C-+"
+        , "C-,"
+        , "C-."
+        , "C-/"
+        , "C-0"
+        , "C-1"
+        , "C-3"
+        , "C-4"
+        , "C-5"
+        , "C-7"
+        , "C-8"
+        , "C-9"
+        , "C-:"
+        , "C-<"
+        , "C-="
+        , "C->"
+        , "C-BSpace"
+        , "C-BTab"
+        , "C-Enter"
+        , "C-Escape"
+        , "C-KPEnter"
+        , "C-M-!"
+        , "C-M-\""
+        , "C-M-#"
+        , "C-M-$"
+        , "C-M-%"
+        , "C-M-&"
+        , "C-M-'"
+        , "C-M-("
+        , "C-M-)"
+        , "C-M-*"
+        , "C-M-+"
+        , "C-M-,"
+        , "C-M--"
+        , "C-M-."
+        , "C-M-/"
+        , "C-M-0"
+        , "C-M-1"
+        , "C-M-2"
+        , "C-M-3"
+        , "C-M-4"
+        , "C-M-5"
+        , "C-M-6"
+        , "C-M-7"
+        , "C-M-8"
+        , "C-M-9"
+        , "C-M-:"
+        , "C-M-<"
+        , "C-M-="
+        , "C-M->"
+        , "C-M-BSpace"
+        , "C-M-BTab"
+        , "C-M-Enter"
+        , "C-M-Escape"
+        , "C-M-KPEnter"
+        , "C-M-S-BSpace"
+        , "C-M-S-Enter"
+        , "C-M-S-Escape"
+        , "C-M-S-KPEnter"
+        , "C-M-S-Tab"
+        , "C-M-S-a"
+        , "C-M-S-b"
+        , "C-M-S-c"
+        , "C-M-S-d"
+        , "C-M-S-e"
+        , "C-M-S-f"
+        , "C-M-S-g"
+        , "C-M-S-h"
+        , "C-M-S-i"
+        , "C-M-S-j"
+        , "C-M-S-k"
+        , "C-M-S-l"
+        , "C-M-S-m"
+        , "C-M-S-n"
+        , "C-M-S-o"
+        , "C-M-S-p"
+        , "C-M-S-q"
+        , "C-M-S-r"
+        , "C-M-S-s"
+        , "C-M-S-t"
+        , "C-M-S-u"
+        , "C-M-S-v"
+        , "C-M-S-w"
+        , "C-M-S-x"
+        , "C-M-S-y"
+        , "C-M-S-z"
+        , "C-M-Tab"
+        , "C-M-`"
+        , "C-M-{"
+        , "C-M-|"
+        , "C-M-}"
+        , "C-M-~"
+        , "C-S-BSpace"
+        , "C-S-Enter"
+        , "C-S-Escape"
+        , "C-S-KPEnter"
+        , "C-S-Tab"
+        , "C-S-a"
+        , "C-S-b"
+        , "C-S-c"
+        , "C-S-d"
+        , "C-S-e"
+        , "C-S-f"
+        , "C-S-g"
+        , "C-S-h"
+        , "C-S-i"
+        , "C-S-j"
+        , "C-S-k"
+        , "C-S-l"
+        , "C-S-m"
+        , "C-S-n"
+        , "C-S-o"
+        , "C-S-p"
+        , "C-S-q"
+        , "C-S-r"
+        , "C-S-s"
+        , "C-S-t"
+        , "C-S-u"
+        , "C-S-v"
+        , "C-S-w"
+        , "C-S-x"
+        , "C-S-y"
+        , "C-S-z"
+        , "C-Tab"
+        , "C-`"
+        , "C-{"
+        , "C-|"
+        , "C-}"
+        , "C-~"
+        , "M-S-BSpace"
+        , "M-S-Enter"
+        , "M-S-Escape"
+        , "M-S-KPEnter"
+        , "M-S-Tab"
+        , "S-BSpace"
+        , "S-Enter"
+        , "S-Escape"
+        , "S-KPEnter"
+        , "S-Space"
+        , "S-Tab"
+        ]
+
+    else
+        [ "C-\""
+        , "C-$"
+        , "C-%"
+        , "C-&"
+        , "C-*"
+        , "C-/"
+        , "C-BSpace"
+        , "C-BTab"
+        , "C-Escape"
+        , "C-KPEnter"
+        , "C-M-\""
+        , "C-M-$"
+        , "C-M-%"
+        , "C-M-&"
+        , "C-M-*"
+        , "C-M-/"
+        , "C-M-BSpace"
+        , "C-M-BTab"
+        , "C-M-Escape"
+        , "C-M-KPEnter"
+        , "C-M-S-BSpace"
+        , "C-M-S-Escape"
+        , "C-M-S-KPEnter"
+        , "C-M-S-a"
+        , "C-M-S-b"
+        , "C-M-S-c"
+        , "C-M-S-d"
+        , "C-M-S-e"
+        , "C-M-S-f"
+        , "C-M-S-g"
+        , "C-M-S-h"
+        , "C-M-S-j"
+        , "C-M-S-k"
+        , "C-M-S-l"
+        , "C-M-S-n"
+        , "C-M-S-o"
+        , "C-M-S-p"
+        , "C-M-S-q"
+        , "C-M-S-r"
+        , "C-M-S-s"
+        , "C-M-S-t"
+        , "C-M-S-u"
+        , "C-M-S-v"
+        , "C-M-S-w"
+        , "C-M-S-x"
+        , "C-M-S-y"
+        , "C-M-S-z"
+        , "C-M-`"
+        , "C-M-{"
+        , "C-M-|"
+        , "C-M-}"
+        , "C-M-~"
+        , "C-S-BSpace"
+        , "C-S-Escape"
+        , "C-S-KPEnter"
+        , "C-S-a"
+        , "C-S-b"
+        , "C-S-c"
+        , "C-S-d"
+        , "C-S-e"
+        , "C-S-f"
+        , "C-S-g"
+        , "C-S-h"
+        , "C-S-j"
+        , "C-S-k"
+        , "C-S-l"
+        , "C-S-n"
+        , "C-S-o"
+        , "C-S-p"
+        , "C-S-q"
+        , "C-S-r"
+        , "C-S-s"
+        , "C-S-t"
+        , "C-S-u"
+        , "C-S-v"
+        , "C-S-w"
+        , "C-S-x"
+        , "C-S-y"
+        , "C-S-z"
+        , "C-`"
+        , "C-{"
+        , "C-|"
+        , "C-}"
+        , "C-~"
+        , "M-S-BSpace"
+        , "M-S-Escape"
+        , "M-S-KPEnter"
+        , "S-BSpace"
+        , "S-Escape"
+        , "S-KPEnter"
+        , "S-Space"
+        ]
+
+
+listedIn : Int -> Array { key : String, value : String }
+listedIn version =
+    if version == 0 || version >= 35 then
+        []
+
+    else if version >= 32 then
+        [ { key = "C-@", value = "C-Space" }
+        , { key = "C-A", value = "C-a" }
+        , { key = "C-B", value = "C-b" }
+        , { key = "C-C", value = "C-c" }
+        , { key = "C-D", value = "C-d" }
+        , { key = "C-E", value = "C-e" }
+        , { key = "C-F", value = "C-f" }
+        , { key = "C-G", value = "C-g" }
+        , { key = "C-H", value = "C-h" }
+        , { key = "C-I", value = "Tab" }
+        , { key = "C-J", value = "C-j" }
+        , { key = "C-K", value = "C-k" }
+        , { key = "C-L", value = "C-l" }
+        , { key = "C-M", value = "Enter" }
+        , { key = "C-M-?", value = "M-C-?" }
+        , { key = "C-M-@", value = "M-C-@" }
+        , { key = "C-M-A", value = "M-C-a" }
+        , { key = "C-M-B", value = "M-C-b" }
+        , { key = "C-M-C", value = "M-C-c" }
+        , { key = "C-M-D", value = "M-C-d" }
+        , { key = "C-M-E", value = "M-C-e" }
+        , { key = "C-M-F", value = "M-C-f" }
+        , { key = "C-M-G", value = "M-C-g" }
+        , { key = "C-M-H", value = "M-C-h" }
+        , { key = "C-M-I", value = "M-Tab" }
+        , { key = "C-M-J", value = "M-C-j" }
+        , { key = "C-M-K", value = "M-C-k" }
+        , { key = "C-M-L", value = "M-C-l" }
+        , { key = "C-M-M", value = "M-Enter" }
+        , { key = "C-M-N", value = "M-C-n" }
+        , { key = "C-M-O", value = "M-C-o" }
+        , { key = "C-M-P", value = "M-C-p" }
+        , { key = "C-M-Q", value = "M-C-q" }
+        , { key = "C-M-R", value = "M-C-r" }
+        , { key = "C-M-S", value = "M-C-s" }
+        , { key = "C-M-Space", value = "M-C-@" }
+        , { key = "C-M-T", value = "M-C-t" }
+        , { key = "C-M-U", value = "M-C-u" }
+        , { key = "C-M-V", value = "M-C-v" }
+        , { key = "C-M-W", value = "M-C-w" }
+        , { key = "C-M-X", value = "M-C-x" }
+        , { key = "C-M-Y", value = "M-C-y" }
+        , { key = "C-M-Z", value = "M-C-z" }
+        , { key = "C-M-[", value = "M-Escape" }
+        , { key = "C-M-\\", value = "M-C-\\" }
+        , { key = "C-M-]", value = "M-C-]" }
+        , { key = "C-M-^", value = "M-C-^" }
+        , { key = "C-M-_", value = "M-C-_" }
+        , { key = "C-M-a", value = "M-C-a" }
+        , { key = "C-M-b", value = "M-C-b" }
+        , { key = "C-M-c", value = "M-C-c" }
+        , { key = "C-M-d", value = "M-C-d" }
+        , { key = "C-M-e", value = "M-C-e" }
+        , { key = "C-M-f", value = "M-C-f" }
+        , { key = "C-M-g", value = "M-C-g" }
+        , { key = "C-M-h", value = "M-C-h" }
+        , { key = "C-M-i", value = "M-Tab" }
+        , { key = "C-M-j", value = "M-C-j" }
+        , { key = "C-M-k", value = "M-C-k" }
+        , { key = "C-M-l", value = "M-C-l" }
+        , { key = "C-M-m", value = "M-Enter" }
+        , { key = "C-M-n", value = "M-C-n" }
+        , { key = "C-M-o", value = "M-C-o" }
+        , { key = "C-M-p", value = "M-C-p" }
+        , { key = "C-M-q", value = "M-C-q" }
+        , { key = "C-M-r", value = "M-C-r" }
+        , { key = "C-M-s", value = "M-C-s" }
+        , { key = "C-M-t", value = "M-C-t" }
+        , { key = "C-M-u", value = "M-C-u" }
+        , { key = "C-M-v", value = "M-C-v" }
+        , { key = "C-M-w", value = "M-C-w" }
+        , { key = "C-M-x", value = "M-C-x" }
+        , { key = "C-M-y", value = "M-C-y" }
+        , { key = "C-M-z", value = "M-C-z" }
+        , { key = "C-N", value = "C-n" }
+        , { key = "C-O", value = "C-o" }
+        , { key = "C-P", value = "C-p" }
+        , { key = "C-Q", value = "C-q" }
+        , { key = "C-R", value = "C-r" }
+        , { key = "C-S", value = "C-s" }
+        , { key = "C-T", value = "C-t" }
+        , { key = "C-U", value = "C-u" }
+        , { key = "C-V", value = "C-v" }
+        , { key = "C-W", value = "C-w" }
+        , { key = "C-X", value = "C-x" }
+        , { key = "C-Y", value = "C-y" }
+        , { key = "C-Z", value = "C-z" }
+        , { key = "C-[", value = "Escape" }
+        , { key = "C-i", value = "Tab" }
+        , { key = "C-m", value = "Enter" }
+        ]
+
+    else if version >= 31 then
+        [ { key = "C-@", value = "C-Space" }
+        , { key = "C-A", value = "C-a" }
+        , { key = "C-B", value = "C-b" }
+        , { key = "C-C", value = "C-c" }
+        , { key = "C-D", value = "C-d" }
+        , { key = "C-E", value = "C-e" }
+        , { key = "C-F", value = "C-f" }
+        , { key = "C-G", value = "C-g" }
+        , { key = "C-H", value = "C-h" }
+        , { key = "C-I", value = "Tab" }
+        , { key = "C-J", value = "C-j" }
+        , { key = "C-K", value = "C-k" }
+        , { key = "C-L", value = "C-l" }
+        , { key = "C-M", value = "Enter" }
+        , { key = "C-M-?", value = "M-C-?" }
+        , { key = "C-M-@", value = "C-M-Space" }
+        , { key = "C-M-A", value = "M-C-a" }
+        , { key = "C-M-B", value = "M-C-b" }
+        , { key = "C-M-C", value = "M-C-c" }
+        , { key = "C-M-D", value = "M-C-d" }
+        , { key = "C-M-E", value = "M-C-e" }
+        , { key = "C-M-F", value = "M-C-f" }
+        , { key = "C-M-G", value = "M-C-g" }
+        , { key = "C-M-H", value = "M-C-h" }
+        , { key = "C-M-I", value = "M-Tab" }
+        , { key = "C-M-J", value = "M-C-j" }
+        , { key = "C-M-K", value = "M-C-k" }
+        , { key = "C-M-L", value = "M-C-l" }
+        , { key = "C-M-M", value = "M-Enter" }
+        , { key = "C-M-N", value = "M-C-n" }
+        , { key = "C-M-O", value = "M-C-o" }
+        , { key = "C-M-P", value = "M-C-p" }
+        , { key = "C-M-Q", value = "M-C-q" }
+        , { key = "C-M-R", value = "M-C-r" }
+        , { key = "C-M-S", value = "M-C-s" }
+        , { key = "C-M-S-i", value = "M-S-Tab" }
+        , { key = "C-M-S-m", value = "M-S-Enter" }
+        , { key = "C-M-T", value = "M-C-t" }
+        , { key = "C-M-U", value = "M-C-u" }
+        , { key = "C-M-V", value = "M-C-v" }
+        , { key = "C-M-W", value = "M-C-w" }
+        , { key = "C-M-X", value = "M-C-x" }
+        , { key = "C-M-Y", value = "M-C-y" }
+        , { key = "C-M-Z", value = "M-C-z" }
+        , { key = "C-M-[", value = "M-Escape" }
+        , { key = "C-M-\\", value = "M-C-\\" }
+        , { key = "C-M-]", value = "M-C-]" }
+        , { key = "C-M-^", value = "M-C-^" }
+        , { key = "C-M-_", value = "M-C-_" }
+        , { key = "C-M-a", value = "M-C-a" }
+        , { key = "C-M-b", value = "M-C-b" }
+        , { key = "C-M-c", value = "M-C-c" }
+        , { key = "C-M-d", value = "M-C-d" }
+        , { key = "C-M-e", value = "M-C-e" }
+        , { key = "C-M-f", value = "M-C-f" }
+        , { key = "C-M-g", value = "M-C-g" }
+        , { key = "C-M-h", value = "M-C-h" }
+        , { key = "C-M-i", value = "M-Tab" }
+        , { key = "C-M-j", value = "M-C-j" }
+        , { key = "C-M-k", value = "M-C-k" }
+        , { key = "C-M-l", value = "M-C-l" }
+        , { key = "C-M-m", value = "M-Enter" }
+        , { key = "C-M-n", value = "M-C-n" }
+        , { key = "C-M-o", value = "M-C-o" }
+        , { key = "C-M-p", value = "M-C-p" }
+        , { key = "C-M-q", value = "M-C-q" }
+        , { key = "C-M-r", value = "M-C-r" }
+        , { key = "C-M-s", value = "M-C-s" }
+        , { key = "C-M-t", value = "M-C-t" }
+        , { key = "C-M-u", value = "M-C-u" }
+        , { key = "C-M-v", value = "M-C-v" }
+        , { key = "C-M-w", value = "M-C-w" }
+        , { key = "C-M-x", value = "M-C-x" }
+        , { key = "C-M-y", value = "M-C-y" }
+        , { key = "C-M-z", value = "M-C-z" }
+        , { key = "C-N", value = "C-n" }
+        , { key = "C-O", value = "C-o" }
+        , { key = "C-P", value = "C-p" }
+        , { key = "C-Q", value = "C-q" }
+        , { key = "C-R", value = "C-r" }
+        , { key = "C-S", value = "C-s" }
+        , { key = "C-S-i", value = "S-Tab" }
+        , { key = "C-S-m", value = "S-Enter" }
+        , { key = "C-T", value = "C-t" }
+        , { key = "C-U", value = "C-u" }
+        , { key = "C-V", value = "C-v" }
+        , { key = "C-W", value = "C-w" }
+        , { key = "C-X", value = "C-x" }
+        , { key = "C-Y", value = "C-y" }
+        , { key = "C-Z", value = "C-z" }
+        , { key = "C-[", value = "Escape" }
+        , { key = "C-i", value = "Tab" }
+        , { key = "C-m", value = "Enter" }
+        ]
+
+    else if version >= 30 then
+        [ { key = "C-@", value = "C-Space" }
+        , { key = "C-A", value = "C-a" }
+        , { key = "C-B", value = "C-b" }
+        , { key = "C-C", value = "C-c" }
+        , { key = "C-D", value = "C-d" }
+        , { key = "C-E", value = "C-e" }
+        , { key = "C-F", value = "C-f" }
+        , { key = "C-G", value = "C-g" }
+        , { key = "C-H", value = "C-h" }
+        , { key = "C-I", value = "Tab" }
+        , { key = "C-J", value = "C-j" }
+        , { key = "C-K", value = "C-k" }
+        , { key = "C-L", value = "C-l" }
+        , { key = "C-M", value = "Enter" }
+        , { key = "C-M-@", value = "C-M-Space" }
+        , { key = "C-M-A", value = "M-C-a" }
+        , { key = "C-M-B", value = "M-C-b" }
+        , { key = "C-M-C", value = "M-C-c" }
+        , { key = "C-M-D", value = "M-C-d" }
+        , { key = "C-M-E", value = "M-C-e" }
+        , { key = "C-M-F", value = "M-C-f" }
+        , { key = "C-M-G", value = "M-C-g" }
+        , { key = "C-M-H", value = "M-C-h" }
+        , { key = "C-M-I", value = "M-Tab" }
+        , { key = "C-M-J", value = "M-C-j" }
+        , { key = "C-M-K", value = "M-C-k" }
+        , { key = "C-M-L", value = "M-C-l" }
+        , { key = "C-M-M", value = "M-Enter" }
+        , { key = "C-M-N", value = "M-C-n" }
+        , { key = "C-M-O", value = "M-C-o" }
+        , { key = "C-M-P", value = "M-C-p" }
+        , { key = "C-M-Q", value = "M-C-q" }
+        , { key = "C-M-R", value = "M-C-r" }
+        , { key = "C-M-S", value = "M-C-s" }
+        , { key = "C-M-S-i", value = "M-S-Tab" }
+        , { key = "C-M-S-m", value = "M-S-Enter" }
+        , { key = "C-M-T", value = "M-C-t" }
+        , { key = "C-M-U", value = "M-C-u" }
+        , { key = "C-M-V", value = "M-C-v" }
+        , { key = "C-M-W", value = "M-C-w" }
+        , { key = "C-M-X", value = "M-C-x" }
+        , { key = "C-M-Y", value = "M-C-y" }
+        , { key = "C-M-Z", value = "M-C-z" }
+        , { key = "C-M-[", value = "M-Escape" }
+        , { key = "C-M-\\", value = "M-C-\\" }
+        , { key = "C-M-]", value = "M-C-]" }
+        , { key = "C-M-^", value = "M-C-^" }
+        , { key = "C-M-_", value = "M-C-_" }
+        , { key = "C-M-a", value = "M-C-a" }
+        , { key = "C-M-b", value = "M-C-b" }
+        , { key = "C-M-c", value = "M-C-c" }
+        , { key = "C-M-d", value = "M-C-d" }
+        , { key = "C-M-e", value = "M-C-e" }
+        , { key = "C-M-f", value = "M-C-f" }
+        , { key = "C-M-g", value = "M-C-g" }
+        , { key = "C-M-h", value = "M-C-h" }
+        , { key = "C-M-i", value = "M-Tab" }
+        , { key = "C-M-j", value = "M-C-j" }
+        , { key = "C-M-k", value = "M-C-k" }
+        , { key = "C-M-l", value = "M-C-l" }
+        , { key = "C-M-m", value = "M-Enter" }
+        , { key = "C-M-n", value = "M-C-n" }
+        , { key = "C-M-o", value = "M-C-o" }
+        , { key = "C-M-p", value = "M-C-p" }
+        , { key = "C-M-q", value = "M-C-q" }
+        , { key = "C-M-r", value = "M-C-r" }
+        , { key = "C-M-s", value = "M-C-s" }
+        , { key = "C-M-t", value = "M-C-t" }
+        , { key = "C-M-u", value = "M-C-u" }
+        , { key = "C-M-v", value = "M-C-v" }
+        , { key = "C-M-w", value = "M-C-w" }
+        , { key = "C-M-x", value = "M-C-x" }
+        , { key = "C-M-y", value = "M-C-y" }
+        , { key = "C-M-z", value = "M-C-z" }
+        , { key = "C-N", value = "C-n" }
+        , { key = "C-O", value = "C-o" }
+        , { key = "C-P", value = "C-p" }
+        , { key = "C-Q", value = "C-q" }
+        , { key = "C-R", value = "C-r" }
+        , { key = "C-S", value = "C-s" }
+        , { key = "C-S-i", value = "S-Tab" }
+        , { key = "C-S-m", value = "S-Enter" }
+        , { key = "C-T", value = "C-t" }
+        , { key = "C-U", value = "C-u" }
+        , { key = "C-V", value = "C-v" }
+        , { key = "C-W", value = "C-w" }
+        , { key = "C-X", value = "C-x" }
+        , { key = "C-Y", value = "C-y" }
+        , { key = "C-Z", value = "C-z" }
+        , { key = "C-[", value = "Escape" }
+        , { key = "C-i", value = "Tab" }
+        , { key = "C-m", value = "Enter" }
+        ]
+
+    else
+        [ { key = "C-@", value = "C-Space" }
+        , { key = "C-A", value = "C-a" }
+        , { key = "C-B", value = "C-b" }
+        , { key = "C-C", value = "C-c" }
+        , { key = "C-D", value = "C-d" }
+        , { key = "C-E", value = "C-e" }
+        , { key = "C-F", value = "C-f" }
+        , { key = "C-G", value = "C-g" }
+        , { key = "C-H", value = "C-h" }
+        , { key = "C-I", value = "Tab" }
+        , { key = "C-J", value = "C-j" }
+        , { key = "C-K", value = "C-k" }
+        , { key = "C-L", value = "C-l" }
+        , { key = "C-M", value = "Enter" }
+        , { key = "C-M-@", value = "C-M-Space" }
+        , { key = "C-M-A", value = "M-C-a" }
+        , { key = "C-M-B", value = "M-C-b" }
+        , { key = "C-M-C", value = "M-C-c" }
+        , { key = "C-M-D", value = "M-C-d" }
+        , { key = "C-M-E", value = "M-C-e" }
+        , { key = "C-M-F", value = "M-C-f" }
+        , { key = "C-M-G", value = "M-C-g" }
+        , { key = "C-M-H", value = "M-C-h" }
+        , { key = "C-M-I", value = "M-Tab" }
+        , { key = "C-M-J", value = "M-C-j" }
+        , { key = "C-M-K", value = "M-C-k" }
+        , { key = "C-M-L", value = "M-C-l" }
+        , { key = "C-M-M", value = "M-Enter" }
+        , { key = "C-M-N", value = "M-C-n" }
+        , { key = "C-M-O", value = "M-C-o" }
+        , { key = "C-M-P", value = "M-C-p" }
+        , { key = "C-M-Q", value = "M-C-q" }
+        , { key = "C-M-R", value = "M-C-r" }
+        , { key = "C-M-S", value = "M-C-s" }
+        , { key = "C-M-S-i", value = "M-S-Tab" }
+        , { key = "C-M-S-m", value = "M-S-Enter" }
+        , { key = "C-M-T", value = "M-C-t" }
+        , { key = "C-M-U", value = "M-C-u" }
+        , { key = "C-M-V", value = "M-C-v" }
+        , { key = "C-M-W", value = "M-C-w" }
+        , { key = "C-M-X", value = "M-C-x" }
+        , { key = "C-M-Y", value = "M-C-y" }
+        , { key = "C-M-Z", value = "M-C-z" }
+        , { key = "C-M-[", value = "M-Escape" }
+        , { key = "C-M-\\", value = "M-C- " }
+        , { key = "C-M-]", value = "M-C-]" }
+        , { key = "C-M-^", value = "M-C-^" }
+        , { key = "C-M-_", value = "M-C-_" }
+        , { key = "C-M-a", value = "M-C-a" }
+        , { key = "C-M-b", value = "M-C-b" }
+        , { key = "C-M-c", value = "M-C-c" }
+        , { key = "C-M-d", value = "M-C-d" }
+        , { key = "C-M-e", value = "M-C-e" }
+        , { key = "C-M-f", value = "M-C-f" }
+        , { key = "C-M-g", value = "M-C-g" }
+        , { key = "C-M-h", value = "M-C-h" }
+        , { key = "C-M-i", value = "M-Tab" }
+        , { key = "C-M-j", value = "M-C-j" }
+        , { key = "C-M-k", value = "M-C-k" }
+        , { key = "C-M-l", value = "M-C-l" }
+        , { key = "C-M-m", value = "M-Enter" }
+        , { key = "C-M-n", value = "M-C-n" }
+        , { key = "C-M-o", value = "M-C-o" }
+        , { key = "C-M-p", value = "M-C-p" }
+        , { key = "C-M-q", value = "M-C-q" }
+        , { key = "C-M-r", value = "M-C-r" }
+        , { key = "C-M-s", value = "M-C-s" }
+        , { key = "C-M-t", value = "M-C-t" }
+        , { key = "C-M-u", value = "M-C-u" }
+        , { key = "C-M-v", value = "M-C-v" }
+        , { key = "C-M-w", value = "M-C-w" }
+        , { key = "C-M-x", value = "M-C-x" }
+        , { key = "C-M-y", value = "M-C-y" }
+        , { key = "C-M-z", value = "M-C-z" }
+        , { key = "C-N", value = "C-n" }
+        , { key = "C-O", value = "C-o" }
+        , { key = "C-P", value = "C-p" }
+        , { key = "C-Q", value = "C-q" }
+        , { key = "C-R", value = "C-r" }
+        , { key = "C-S", value = "C-s" }
+        , { key = "C-S-i", value = "S-Tab" }
+        , { key = "C-S-m", value = "S-Enter" }
+        , { key = "C-T", value = "C-t" }
+        , { key = "C-U", value = "C-u" }
+        , { key = "C-V", value = "C-v" }
+        , { key = "C-W", value = "C-w" }
+        , { key = "C-X", value = "C-x" }
+        , { key = "C-Y", value = "C-y" }
+        , { key = "C-Z", value = "C-z" }
+        , { key = "C-[", value = "Escape" }
+        , { key = "C-\\", value = "C- " }
+        , { key = "C-i", value = "Tab" }
+        , { key = "C-m", value = "Enter" }
+        , { key = "M-\\", value = "M- " }
+        ]

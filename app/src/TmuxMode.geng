@@ -106,6 +106,7 @@ import Tmux.Caps as Caps exposing (Caps)
 import Tmux.Command as Command
 import Tmux.Control as Control exposing (Event(..), Notice(..))
 import Tmux.Customize as Customize
+import Tmux.KeyNames as KeyNames
 import Tmux.Layout as Layout
 import Tmux.Passthrough as Passthrough
 import Tmux.Style as Style
@@ -5955,6 +5956,18 @@ ask opening it (TM25). -}
 keyRouted : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bytes -> Int -> (taken s : State) -> { state : State, commands : Array String }
 keyRouted k bytes ms s =
     let
+        -- a key whose name this tmux does not know goes as the bytes
+        -- puritty would send it without tmux: by its name tmux would type
+        -- the name out as letters (`S-BSpace` on 3.2 to 3.4), or send
+        -- nothing (TM170)
+        unnamed =
+            when keyName k is
+                Just name ->
+                    s.keys.byTable && not (KeyNames.known s.version name)
+
+                Nothing ->
+                    meant Reason.NotKnown False
+
         -- a key no binding can take goes straight to the pane: through
         -- the client (`-K`) tmux loses escape-sequence keys, and Enter
         -- under extended keys (TM50)
@@ -5970,7 +5983,21 @@ keyRouted k bytes ms s =
                     meant Reason.NotKnown False
 
         commands =
-            if s.keys.byTable && nobodyBinds then
+            if unnamed then
+                -- no binding can name it: after the prefix tmux would find
+                -- none, go back to the root table and drop the key, so the
+                -- client goes back to root; in a mode, the mode drops it;
+                -- else it is the pane's program's
+                if Bindings.tableAt ms s.keys /= "root" then
+                    [ Command.rootTable ]
+
+                else if modeTable /= "" then
+                    []
+
+                else
+                    Command.sendBytes s.active bytes
+
+            else if s.keys.byTable && nobodyBinds then
                 when keyName k is
                     Just name ->
                         -- keypad Enter as Enter: through a client attached
@@ -6010,7 +6037,16 @@ keyRouted k bytes ms s =
             Maybe.withDefault (meant Reason.NotYet "") (Dict.get s.active s.modes)
 
         way =
-            Bindings.route (lookupName k) ms modeTable s.keys
+            Bindings.route
+                (if unnamed then
+                    Nothing
+
+                 else
+                    lookupName k
+                )
+                ms
+                modeTable
+                s.keys
 
         tables =
             s.keys
