@@ -1061,3 +1061,24 @@ connections there is no line.
 
 **Tested.** The app suite, and pictures of the drawn menu on Linux.
 Windows' menus are built by code that had the separator, and not looked at.
+
+## SG35 · An unset choice named for what it means (2026-12-03)
+
+Gilbert, 2026-12-03: on the Advanced page, **Diagnostic log keeps only**
+offered "The system's", which makes no sense there. Every optional choice
+showed its unset entry so, a name right for `[window] language`, `[font]
+language` and `[terminal] charset`, whose unset value is the system's
+language or its locale's character set, and wrong for `[debug] only`,
+whose unset value keeps everything.
+
+`Schema.unsetLabel` names an optional choice's unset entry where it is not
+the system's, `Nothing` for the rest; the field and the open list show it
+(`SettingsGui.unsetText`), and the Korean comes from `unset.KEY`, as a
+choice's does from `choice.KEY.VALUE`. `[debug] only` reads
+**Everything** unset, and its two values by what they keep, where they
+were shown as the file's words: `probes` **Questions and answers**, `app`
+**Questions, answers and ignored** (Korean 전부, 질문과 응답, 질문, 응답,
+무시한 시퀀스). The file keeps `probes` and `app`.
+
+Tested: an app test holds the three English names, the three Korean, and
+the languages' and character set's unset entry staying the system's.

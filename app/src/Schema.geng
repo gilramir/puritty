@@ -23,6 +23,7 @@ module Schema exposing
     , settings
     , tableKey
     , toText
+    , unsetLabel
     , write
     , writeHost
     )
@@ -964,7 +965,7 @@ settings =
       , kind = OneOf [ "probes", "app" ]
       , optional = True
       , label = "Diagnostic log keeps only"
-      , description = "For an application's developer: the log keeps only what programs ask the terminal and its answers (probes), or those and the sequences the terminal ignores (app). The default keeps everything."
+      , description = "For an application's developer: the log keeps only what programs ask the terminal and its answers (probes), or those and the sequences the terminal ignores (app). Everything when unset."
       , words = [ "debug", "log", "probe", "query", "answer", "ignored", "sequence", "developer", "application" ]
       , page = Advanced
       , applies = AtOnce
@@ -1411,8 +1412,32 @@ choiceLabel s value =
             _ ->
                 value
 
+    else if s.key == [ "debug", "only" ] then
+        when value is
+            "probes" ->
+                "Questions and answers"
+
+            "app" ->
+                "Questions, answers and ignored"
+
+            _ ->
+                value
+
     else
         value
+
+
+{-| What an optional choice left unset is called in the settings window,
+where it is not the system's: `[debug] only` unset keeps everything.
+Nothing for the rest, which are the system's (its language, its locale's
+character set). -}
+unsetLabel : Setting -> Maybe String
+unsetLabel s =
+    if s.key == [ "debug", "only" ] then
+        Just "Everything"
+
+    else
+        Nothing
 
 
 hostName : String -> String

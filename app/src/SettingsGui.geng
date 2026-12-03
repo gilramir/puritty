@@ -505,6 +505,18 @@ choiceText lang s value =
     Words.lookup lang ("choice." ++ Schema.tableKey s ++ "." ++ value) (Schema.choiceLabel s value)
 
 
+{-| An optional choice's unset entry in the window's language
+(`unset.KEY`): its own name (`Schema.unsetLabel`), or the system's. -}
+unsetText : Lang -> Setting -> String -> String
+unsetText lang s systems =
+    when Schema.unsetLabel s is
+        Just label ->
+            Words.lookup lang ("unset." ++ Schema.tableKey s) label
+
+        Nothing ->
+            systems
+
+
 settingDescription : Lang -> Setting -> String
 settingDescription lang s =
     Words.lookup lang ("setting." ++ Schema.tableKey s ++ ".description") s.description
@@ -1105,7 +1117,7 @@ valueOf lang m s b typing preedit px body d =
                     Unset ->
                         d
                             |> draw
-                                (fieldWith said.systemDefault
+                                (fieldWith (unsetText lang s said.systemDefault)
                                     look.dim
                                     (when s.kind is
                                         OneOf _ ->
@@ -1421,7 +1433,7 @@ choiceList lang m vx valueW fieldH rowAt area px body d =
                             choiceText lang s t
 
                         _ ->
-                            said.systemDefault
+                            unsetText lang s said.systemDefault
             in
             (d
                 |> draw noClip

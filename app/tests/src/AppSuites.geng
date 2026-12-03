@@ -701,6 +701,32 @@ schema =
                         , kept = (decoded "[font]\nlanguage = \"zh-hk\"\n").language
                         }
           }
+        , { name = "the diagnostic log's \"keeps only\" calls its unset entry Everything, not the system's, and its choices by what they keep; the languages' unset entry stays the system's"
+          , test =
+                \_ ->
+                    let
+                        labels key =
+                            when Schema.find key is
+                                Just s ->
+                                    { unset = Schema.unsetLabel s, choices = Array.map (Schema.choiceLabel s) [ "probes", "app" ] }
+
+                                Nothing ->
+                                    { unset = Just "missing", choices = [] }
+                    in
+                    Expect.equal
+                        { only = { unset = Just "Everything", choices = [ "Questions and answers", "Questions, answers and ignored" ] }
+                        , language = Nothing
+                        , charset = Nothing
+                        , korean = [ "전부", "질문과 응답", "질문, 응답, 무시한 시퀀스" ]
+                        }
+                        { only = labels [ "debug", "only" ]
+                        , language = (labels [ "window", "language" ]).unset
+                        , charset = (labels [ "terminal", "charset" ]).unset
+                        , korean =
+                            Array.map (\key -> Words.lookup Words.Korean key key)
+                                [ "unset.debug.only", "choice.debug.only.probes", "choice.debug.only.app" ]
+                        }
+          }
         , { name = "[window] language chooses puritty's own words over the system's, Han characters keep the system's, and a language it has no words for is reported (FT56)"
           , test =
                 \_ ->

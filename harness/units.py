@@ -287,8 +287,9 @@ SUITES = [
         # Status on each tmux (TM163); 873: the map's cards
         # inside their rows (TM165); 875: Files of this host in
         # the menu, a folder's count before a delete (FT61); 876: Tab in
-        # the copy box (FT62); 877: search every pane (TM167)
-        877,
+        # the copy box (FT62); 877: search every pane (TM167); 878:
+        # an unset choice named for what it means (SG35)
+        878,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),
