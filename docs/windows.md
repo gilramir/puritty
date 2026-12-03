@@ -1539,8 +1539,9 @@ and HKLM, Apps, both PATHs):
   first: PowerShell passes `$null` to `FindWindow` as an empty class name;
   `[NullString]::Value` is the null it needs.
 
-**Not tested**: the administrator's prompt itself, and so an all-users
-install from the screens (Install was not pressed, the prompt being on
-Gilbert's screen); the silent all-users installs above went through.
-Where the Start menu's puritty starts: its shortcut names no starting
+**An all-users install from the screens**, Gilbert, 2026-12-03, on
+beelink1 at his own screen, through the administrator's prompt: it looks
+good.
+
+**Not tested**: where the Start menu's puritty starts: its shortcut names no starting
 folder, as the zip's exe opened from Explorer has none.
