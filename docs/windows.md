@@ -1506,15 +1506,36 @@ and HKLM, Apps, both PATHs):
   so, and the right one with another thumbprint: refused, saying why. An
   exe signed so: still accepted.
 
-**Not tested yet**:
+**Then, with beelink1 unlocked and SimplySign logged in** (the same day):
 
-- **The screens.** beelink1's screen was locked, so the run that takes a
-  picture of each screen and presses Enter found no window. Still to see:
-  each screen's look, that "Just for you" brings no administrator's prompt
-  from an unelevated user, that "For all users" brings one, the upgrade's
-  screen, and Browse on the folder screen.
-- **A signature by Certum.** SimplySign was not logged in ("No certificates
-  were found that met all the given criteria"), so neither signtool on an
-  MSI nor Certum's chain through the MSI check has run.
-- Where the Start menu's puritty starts: its shortcut names no starting
-  folder, as the zip's exe opened from Explorer has none.
+- **Signed by Certum**: the exe, the MSI built around it, then the MSI,
+  each by `sign-windows.sh`: `signtool verify /pa` there, and
+  `sign-check.py` here, Certum's chain verifying against this machine's
+  CA certificates (the first time that was tried, WS37).
+- **The screens**, run in the desktop session as the logged-on user,
+  unelevated, a picture of each, keys typed:
+  - the signed MSI, Enter on each: Welcome, License, Who is it for (Just
+    for you chosen, both folders shown), Destination Folder
+    (`%LOCALAPPDATA%\Programs\puritty\`), Ready (Install without the
+    shield), Completed; installed per-user with no administrator's prompt;
+  - 0.3.1 over it: Welcome, "puritty is already installed, in FOLDER",
+    License, Ready, Completed; replaced, one entry, 0.3.1;
+  - For all users chosen (Alt+A): the folder becomes
+    `C:\Program Files\puritty\`; Change… opens the folder browser there;
+    Ready's Install carries the administrator's shield; Cancel asks, then
+    "was interrupted", and nothing was installed.
+- **Fixed from what the screens showed**: Enter on "already installed"
+  chose "No, Exit", which Windows focuses as the first control though
+  "Yes, Replace" was marked the default: now Replace comes first, and
+  Enter replaces (Go's has No as its default; someone who ran an
+  installer means to install). And the Welcome and Completed screens'
+  text touched the dark panel: the panel is now 164 wide, as WiX's own.
+  The driving script (kept out of the repository) found no window at
+  first: PowerShell passes `$null` to `FindWindow` as an empty class name;
+  `[NullString]::Value` is the null it needs.
+
+**Not tested**: the administrator's prompt itself, and so an all-users
+install from the screens (Install was not pressed, the prompt being on
+Gilbert's screen); the silent all-users installs above went through.
+Where the Start menu's puritty starts: its shortcut names no starting
+folder, as the zip's exe opened from Explorer has none.

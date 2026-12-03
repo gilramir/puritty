@@ -2,8 +2,9 @@
 """The MSI's two pictures (docs/windows.md WS39), made from the icon:
 
   dialog.jpg  493x312, the Welcome and Finished screens' background: the
-              icon on a panel at the left, white where the text goes (from
-              x 180, the text's left edge, 135 of the dialog's 370 units)
+              icon on a panel 164 wide at the left, as WiX's own picture
+              has it, white where the text goes (from x 180, 135 of the
+              dialog's 370 units: a panel that wide touches the text)
   banner.jpg  493x58, the top of every other screen: white, the icon at
               the right, where no text is
 
@@ -31,7 +32,7 @@ def on(bg, size, im, at):
 
 def main():
     dialog = Image.new("RGB", (493, 312), WHITE)
-    panel = on(PANEL, (180, 312), icon(128), (26, 92))
+    panel = on(PANEL, (164, 312), icon(128), (18, 92))
     dialog.paste(panel, (0, 0))
     dialog.save(HERE / "dialog.jpg", quality=92)
     banner = on(WHITE, (493, 58), icon(48), (493 - 48 - 8, 5))
