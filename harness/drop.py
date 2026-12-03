@@ -115,7 +115,7 @@ def host_listing(there, files):
 
 
 def run_tmux_case(env0, name, at, keys, after=(), tmux=True, items=("plain",), sftp=True, shell=False, before=None, big=False, size=4 << 30,
-                  noise=False, wait=3, drop=None, osc7=None, client="built-in"):
+                  noise=False, wait=3, drop=None, osc7=None, client="built-in", ready=()):
     home = WORK / name
     shutil.rmtree(home, ignore_errors=True)
     files = home / "files"
@@ -197,6 +197,13 @@ def run_tmux_case(env0, name, at, keys, after=(), tmux=True, items=("plain",), s
             xdo(env, "key", "Return")
             time.sleep(3)
         time.sleep(1.5)
+        # keys before the drag: the file view opened (FT65)
+        if ready:
+            for wid in xdo(env, "search", "--class", "puritty").split():
+                xdo(env, "windowfocus", "--sync", wid)
+            for k in ready:
+                xdo(env, "key", k)
+                time.sleep(2)
         shot = [sys.executable, str(ROOT / "probes" / "xdnd" / "shot.py")]
         subprocess.run(shot + [str(home / "before.png")], env=env)
         x, y = NEMO["folder"] if big else NEMO[items[0]]
@@ -460,6 +467,13 @@ def main():
          # a tab of OpenSSH's ssh (FT31): the chooser and the sending through
          # its connection by ControlMaster, on a tab with no tmux and on a
          # tmux -CC pane
+         # the file view (FT65): two files dropped on the host's pane, which
+         # its shell's OSC 7 opened at `beta dir`, are copied there; on this
+         # computer's pane, nothing, and said
+         ("files-view-host", lambda: run_tmux_case(env, "files-view-host", (1250, 250), keys, tmux=False, osc7="beta",
+                                                   items=("plain", "korean"), ready=["ctrl+shift+e"])),
+         ("files-view-local", lambda: run_tmux_case(env, "files-view-local", (850, 250), keys, tmux=False, osc7="beta",
+                                                    ready=["ctrl+shift+e"])),
          ("openssh-chooser", lambda: run_tmux_case(env, "openssh-chooser", (950, 300), keys, after=TO_HOST, tmux=False, client="openssh")),
          ("openssh-tmux", lambda: run_tmux_case(env, "openssh-tmux", (760, 250), keys, drop="allow", client="openssh")),
          # another tab shown while one sends (FT26; 2 GiB, which a shown tab

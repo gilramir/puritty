@@ -3345,3 +3345,30 @@ held to `files = true`, a plain `puritty` started again, and the log's
 "the file view opened" counted once more; the bar's `test · files` and the
 view looked at. The app suite's save and read of the state file with
 `files`.
+
+## FT65 · Files from the file manager dropped on the file view (2026-12-03)
+
+FT57's *Not yet*: with the file view shown, files dragged from the
+system's file manager went to the ssh tab's drop (FT21's chooser or tmux
+pane), not to the view. Now, with the view of a host shown
+(`Main.filesHostedShown`):
+
+- **While dragging**, the pane under the pointer is lit, and its row,
+  with where they would go, as a drag between the panes shows it
+  (`FileView.outsideOver`, `outsideLeft`).
+- **Dropped on the host's pane**, each folder's files are one copy from
+  this computer's side to the folder under the pointer, its row's or the
+  pane's (`FileView.outsideDropped`, `Picker.dropTarget`), with the
+  copy's conflict question and progress. The paths are this computer's as
+  its pane writes them (`FileLocal.paneOf`).
+- **Dropped on this computer's pane**, nothing is copied, and the strip
+  says the files are this computer's already.
+- `[files] drop_uploads`, which asks before a drop on a tab sends, is not
+  asked here: a drop on the host's pane is a copy asked for, as a drag
+  between the panes is.
+
+**Tested.** `harness/drop.py`, two new cases, Nemo dragging onto the
+view: `files-view-host`, two files (one named in Korean) copied to `beta
+dir`, the host's folder the shell's OSC 7 opened, with their bytes; and
+`files-view-local`, nothing on the host. The lit pane and the strip's
+words looked at. The other 28 cases pass as before.

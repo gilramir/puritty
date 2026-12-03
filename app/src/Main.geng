@@ -3402,6 +3402,63 @@ filesDropped list m =
         |> Task.map (\checked -> droppedChecked dropped.others checked m)
 
 
+{-| Whether the file view of the host is shown, files dropped on it its
+own (FT65). -}
+filesHostedShown : Model -> Bool
+filesHostedShown m =
+    when m.session.files is
+        Just { shown = True, backing = Hosted _ } ->
+            True
+
+        _ ->
+            meant Reason.NotOpen False
+
+
+{-| Files from the system dropped on the file view: each one's folder and
+name, this computer's paths as its pane writes them, given to the view. -}
+filesDroppedOnView : Bytes -> (taken m : Model) -> Task Error Model
+filesDroppedOnView list m =
+    let
+        paths =
+            (Drop.paths list).paths
+
+        split p =
+            let
+                path =
+                    Path.fromBytes p
+            in
+            when Path.parent path is
+                Just parent ->
+                    Just { folder = FileLocal.paneOf (Path.toBytes parent), name = Path.filenameAsBytes path }
+
+                Nothing ->
+                    meant Reason.FromOutside Nothing
+
+        groups =
+            Array.foldl
+                (\one acc ->
+                    when Array.findFirst (\g -> g.folder == one.folder) acc is
+                        Just same ->
+                            Array.set same.index { folder = one.folder, names = Array.pushLast one.name same.value.names } acc
+
+                        Nothing ->
+                            meant Reason.NotYet (Array.pushLast { folder = one.folder, names = [ one.name ] } acc)
+                )
+                []
+                (Array.mapAndKeepJust split paths)
+    in
+    when m.session.files is
+        Just f ->
+            if Array.isEmpty groups then
+                Task.succeed (noteUp { text = "What was dropped is not a file on this computer", failed = True, kept = False } m)
+
+            else
+                filesStep m.turnMs (FileView.outsideDropped (overlaySize m) (filesWith m) groups f.view) f m
+
+        Nothing ->
+            meant Reason.NotOpen (Task.succeed m)
+
+
 {-| Files dropped on an ssh tab (`Dropping.onHost`): on a tmux pane whose
 folder is known, that folder, sent at once or asked about first; else the
 folder chooser, over an SFTP channel of its own (FT24), from the host's
@@ -5353,6 +5410,15 @@ handleOne ms rest ev m =
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
                 handle ms rest (pickerDragOver { x = d.x, y = d.y } m)
 
+            else if filesHostedShown m then
+                -- the file view's panes lit under the files (FT65)
+                when m.session.files is
+                    Just f ->
+                        handle ms rest { m | session = { m.session | files = Just { f | view = FileView.outsideOver (overlaySize m) { x = d.x, y = d.y } f.view } }, urgent = True }
+
+                    Nothing ->
+                        meant Reason.NotOpen (handle ms rest m)
+
             else if TmuxMode.isOn m.session.tmux && isRemoteTab m then
                 -- in an ssh tab under tmux -CC, the pane under the pointer is
                 -- marked with the folder the files would go to (docs/sftp.md
@@ -5373,6 +5439,14 @@ handleOne ms rest ev m =
         Window.DragLeft ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
                 handle ms rest (pickerDragLeft m)
+
+            else if filesHostedShown m then
+                when m.session.files is
+                    Just f ->
+                        handle ms rest { m | session = { m.session | files = Just { f | view = FileView.outsideLeft f.view } }, urgent = True }
+
+                    Nothing ->
+                        meant Reason.NotOpen (handle ms rest m)
 
             else if TmuxMode.dropTarget m.session.tmux /= Nothing then
                 handle ms rest { m | session = { m.session | tmux = TmuxMode.dragLeft m.session.tmux }, urgent = True }
@@ -5397,7 +5471,13 @@ handleOne ms rest ev m =
                                 meant Reason.NotYet handle ms rest gathering
 
                             Just list ->
-                                if gathering.settings.given.tryPicker then
+                                if filesHostedShown gathering then
+                                    -- on the file view: copied to the host's
+                                    -- pane, as a drag between its panes (FT65)
+                                    filesDroppedOnView list { gathering | turnMs = ms }
+                                        |> Task.andThen (handle ms rest)
+
+                                else if gathering.settings.given.tryPicker then
                                     -- the working model's: the picker, opened
                                     -- or answered (docs/sftp.md FT32)
                                     Task.succeed (pickerDropped list { gathering | turnMs = ms })

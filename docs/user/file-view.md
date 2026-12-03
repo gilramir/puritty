@@ -82,6 +82,10 @@ there, as in the path at the top); **dragging** rows onto the other
 side, or onto a folder row in it, asks nothing (Shift while dragging
 moves). Folders are copied with all they hold.
 
+**Files dragged from your file manager** onto the host's side are copied
+there, to the folder under the pointer, as a drag between the sides
+copies; dropped on this computer's side they stay as they are.
+
 **A name already there** brings one question for the copy: Replace, Keep
 both (the copy is named `name (2).ext`), Skip, or Replace if newer.
 
@@ -111,8 +115,6 @@ copy that stops leaves no half file under the real name. Times are kept.
 
 ## What it can't do yet
 
-- Take files dropped on it from your file manager (a drop on the ssh tab
-  sends them, as [file-transfer.md](file-transfer.md) says).
 - Copy within one side.
 - Keep a bookmark made on this computer's side: the host's are kept (☆,
   Ctrl+D), as the folder picker keeps them, in the host's table of the

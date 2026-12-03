@@ -15,6 +15,9 @@ module FileView exposing
     , key
     , measuring
     , open
+    , outsideDropped
+    , outsideLeft
+    , outsideOver
     , pasted
     , pointer
     )
@@ -1434,6 +1437,80 @@ holding size withs side e v =
 
     else
         moved
+
+
+-- FILES FROM THE SYSTEM (docs/sftp.md FT65)
+
+
+{-| Files from the system's file manager dragged over the view: the pane
+under the pointer lit, and its row, as a drag between the panes lights
+them. -}
+outsideOver : Picker.Size -> { x : Int, y : Int } -> View -> View
+outsideOver size at v =
+    when sideAt (layout size) at is
+        Just side ->
+            withPane side (Picker.dragOver at (paneOf side v)) (withPane (other side) (Picker.dragLeft (paneOf (other side) v)) { v | dropOn = Just side })
+
+        Nothing ->
+            meant Reason.OutOfRange (outsideLeft v)
+
+
+outsideLeft : View -> View
+outsideLeft v =
+    withPane Local (Picker.dragLeft (paneOf Local v)) (withPane Remote (Picker.dragLeft (paneOf Remote v)) { v | dropOn = Nothing })
+
+
+{-| Files from the system dropped, each folder's names together: on the
+host's pane, copied to the folder under the pointer, as a drag from this
+computer's pane copies; on this computer's, nothing, and said, since they
+are this computer's already. -}
+outsideDropped : Picker.Size -> Withs -> Array { folder : Bytes, names : Array Bytes } -> View -> Step
+outsideDropped size withs groups v =
+    let
+        target =
+            v.dropOn
+
+        pane =
+            paneOf Remote v
+
+        to =
+            Picker.dropTarget size (withOf withs Remote) (Picker.dragPoint pane) pane
+
+        left =
+            outsideLeft v
+    in
+    when { target = target, to = to } is
+        { target = Just Remote, to = Just folder } ->
+            Array.foldl
+                (\g acc ->
+                    let
+                        s =
+                            transfer withs
+                                { verb = Copying
+                                , from = Local
+                                , fromFolder = g.folder
+                                , names = g.names
+                                , what =
+                                    when g.names is
+                                        [ one ] ->
+                                            (withOf withs Local).decode one
+
+                                        _ ->
+                                            Picker.countText v.lang (Array.length g.names)
+                                , to = folder
+                                }
+                                acc.view
+                    in
+                    { view = s.view, outs = acc.outs ++ s.outs }
+                )
+                { view = left, outs = [] }
+                groups
+
+        { target = Just Local } ->
+            { view = { left | note = Just { text = say v "files.droppedHere", failed = False } }, outs = [] }
+
+        _ ->
+            { view = left, outs = [] }
 
 
 footAct : Withs -> Act -> View -> Step
