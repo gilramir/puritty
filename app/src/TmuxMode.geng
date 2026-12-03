@@ -4237,6 +4237,34 @@ agentSeen id s =
         }
 
 
+{-| A pane's state's mark, for its border's title (TM164). -}
+agentMark : Dict Int String -> Int -> String
+agentMark table pane =
+    Notices.statusMark (Maybe.withDefault (meant Reason.NotSet "") (Dict.get pane table))
+
+
+{-| A badge's color: amber waiting, red failed, green done, grey working. -}
+agentColor : String -> String
+agentColor state =
+    Style.sgr
+        (Style.apply
+            (when state is
+                "blocked" ->
+                    "fg=color214,bold"
+
+                "error" ->
+                    "fg=color203,bold"
+
+                "done" ->
+                    "fg=color114,bold"
+
+                _ ->
+                    "fg=color250"
+            )
+            Style.plain
+        )
+
+
 {-| The most pressing of some states: waiting on the user, failed,
 working, done, idle. -}
 pressing : Array String -> String
@@ -5044,7 +5072,7 @@ paint s0 =
                 borders =
                     let
                         drawn =
-                            paneBorders s.lookTmux cols rows active (Array.map (withScrollbar s) tiled) tiled floating s.status
+                            paneBorders s.lookTmux cols rows active (Array.map (withScrollbar s) tiled) tiled floating (agentMark agentTable) s.status
                     in
                     when panesBorder is
                         Just ink ->
@@ -5055,6 +5083,31 @@ paint s0 =
 
                         Nothing ->
                             meant Reason.NotSet drawn
+
+                agentTable =
+                    s.agentPanes
+
+                -- a reporting pane's mark in its top right cell, where the
+                -- window has more than one pane and no titles on the
+                -- borders, which carry it themselves (TM164)
+                agentBadges =
+                    if Array.length tiled + Array.length floating < 2 || Array.member (tiledBorderStatus s.status (Array.map .id tiled)) [ "top", "bottom" ] then
+                        []
+
+                    else
+                        Array.mapAndKeepJust
+                            (\p ->
+                                let
+                                    state =
+                                        Maybe.withDefault (meant Reason.NotSet "") (Dict.get p.id agentTable)
+                                in
+                                if state == "" || state == "idle" || p.w < 4 || p.h < 1 then
+                                    Nothing
+
+                                else
+                                    Just { row = p.y, col = p.x + p.w - 2, color = agentColor state, text = String.trim (Notices.statusMark state) }
+                            )
+                            (tiled ++ floating)
 
                 cursor =
                     when { copying = Dict.get s.active s.copy, place = Array.findFirst (\p -> p.id == s.active) (tiled ++ floating) } is
@@ -5207,6 +5260,7 @@ paint s0 =
                             )
                         |> drawPieces borders.tiled
                         |> drawPieces tiledMarks
+                        |> drawPieces agentBadges
                         |> (\c -> Array.foldl (\p acc -> acc |> drawText (Maybe.withDefault (meant Reason.NotSet boxColor) (Dict.get p.id frameColors)) (boxAround cols rows p) |> Vt.composeStyled s.panes (placesIn p.id floatPlaces) |> Vt.invert (spansIn p.id floatSpans)) c floating)
                         |> drawPieces floatMarks
                         |> drawPieces borders.floating

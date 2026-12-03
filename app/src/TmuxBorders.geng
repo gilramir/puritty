@@ -18,10 +18,11 @@ its `pane-active-border-style`, the marked pane's frame, and each pane's
 `pane-border-format` where `pane-border-status` puts it (`top`: the row
 above the pane, which tmux leaves for it; `bottom`: the row below), from
 two cells in, as tmux draws it (`screen_redraw_make_pane_status`), the
-part after `#[align=right]` at the right; the floating panes' titles, over
+part after `#[align=right]` at the right, a program's state's mark
+(`markOf`, TM164) first; the floating panes' titles, over
 their boxes, apart. -}
-paneBorders : Bool -> Int -> Int -> Int -> Array Layout.Pane -> Array Layout.Pane -> Array Layout.Pane -> StatusLine -> { lineColor : String, tiled : Array { row : Int, col : Int, color : String, text : String }, floating : Array { row : Int, col : Int, color : String, text : String } }
-paneBorders tmuxLook cols rows active cells tiled floating status =
+paneBorders : Bool -> Int -> Int -> Int -> Array Layout.Pane -> Array Layout.Pane -> Array Layout.Pane -> (Int -> String) -> StatusLine -> { lineColor : String, tiled : Array { row : Int, col : Int, color : String, text : String }, floating : Array { row : Int, col : Int, color : String, text : String } }
+paneBorders tmuxLook cols rows active cells tiled floating markOf status =
     let
         base =
             Style.apply status.borderStyle Style.plain
@@ -103,7 +104,7 @@ paneBorders tmuxLook cols rows active cells tiled floating status =
                         max 0 (p.w - 2)
 
                     leftRuns =
-                        takeRuns room (Style.runs style (Array.getProven 0 parts))
+                        takeRuns room (Style.runs style (markOf p.id ++ Array.getProven 0 parts))
 
                     rightRuns =
                         Style.runs style (String.join "" (Array.dropFirst 1 parts))

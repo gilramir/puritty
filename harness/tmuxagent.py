@@ -98,6 +98,17 @@ def main():
         subprocess.run([hosts.XDO, "key", "ctrl+b", "1"], env=env)
         time.sleep(1)
         save("05-shown")
+        # two panes: the reporting one's mark in its top right cell
+        tm("split-window", "-h", "-d", "-t", "work:1")
+        time.sleep(1)
+        hook("PermissionRequest")
+        save("05b-badge")
+        # titles on the borders carry the mark instead
+        tm("set", "-w", "-t", "work:1", "pane-border-status", "top")
+        time.sleep(1.5)
+        save("05c-title")
+        tm("set", "-w", "-t", "work:1", "pane-border-status", "off")
+        time.sleep(1)
         hook("SessionEnd")
         save("06-cleared")
         # a new tmux window shown: the mark stays on the one reporting

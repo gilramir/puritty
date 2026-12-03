@@ -5643,3 +5643,17 @@ pane's report in a window not shown, then cleared, on each tmux.
 **Not run**: a real Claude Code with the hooks (its events were measured
 firing, TW2, but not this script); puritty's own bar with another of its
 tabs shown; Windows.
+
+## TM164 · A pane's own mark (2026-12-02)
+
+*Gilbert, 2026-12-02:* a badge in the pane, and the mark in its title too.
+In a window of two panes or more, a pane reporting a state (TM163) has its
+mark in its top right cell, over its text, colored: amber waiting, red
+failed, green done, grey working. Where the panes' titles are on the
+borders (`pane-border-status` top or bottom) the mark begins the title
+instead (`TmuxBorders.paneBorders`' `markOf`), in either look, and no
+badge is drawn. One pane alone has none: the tab says it.
+
+**Tested.** `harness/tmuxagent.py`, tmux 3.8: a window split, one pane
+waiting, the badge in its corner; titles turned on, the mark before the
+title and no badge. Pictures looked at.

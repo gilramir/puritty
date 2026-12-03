@@ -104,7 +104,9 @@ answers Claude Code's questions itself.
 
 Under `tmux -CC` puritty marks each of tmux's tabs with the state of the
 Claude Code in it (◔ working, ◉ waiting on you, ✓ done), and puritty's own
-tab with the most pressing of them. A window you aren't looking at that
+tab with the most pressing of them. In a window of several panes, the
+pane's own mark is in its top right corner, or before its title when tmux
+shows titles on the borders (`pane-border-status`). A window you aren't looking at that
 comes to wait on you, or finishes, asks for your attention as a tab does.
 
 Claude Code doesn't tell it by itself inside tmux, so a hook tells it. On
