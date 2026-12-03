@@ -283,8 +283,9 @@ SUITES = [
         # (FT60); 857: a search in a pane, on each tmux (TM160);
         # 863: the map's moves, keys and pointer (TM161); 864:
         # a line in the menu (SG34); 866: the keys after tmux's
-        # prefix read (TM162)
-        866,
+        # prefix read (TM162); 872: a pane's Program
+        # Status on each tmux (TM163)
+        872,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

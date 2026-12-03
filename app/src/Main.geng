@@ -1369,6 +1369,24 @@ bellRung m =
                 meant Reason.NotSet Task.succeed (logLine "bell" "rang: none chosen" rung)
 
 
+{-| A tab's Program Status state: its terminal's, or under tmux -CC its
+panes' most pressing (TM163). -}
+programState : TmuxMode.State -> Vt.Term -> String
+programState tmux term =
+    if TmuxMode.isOn tmux then
+        (TmuxMode.agents tmux).all
+
+    else
+        Vt.programStatus term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")
+
+
+{-| The number a tmux window is noticed by, as a tab of its own: none of
+puritty's tabs' ids, which count up from 0, nor a file tab's (`-id - 1`). -}
+tmuxWindowTab : Int -> Int
+tmuxWindowTab window =
+    -1000000000 - clamp 0 100000000 window
+
+
 {-| Each tab's Program Status Protocol state (OSC 7501), the shown tab's
 and the others': what the most pressing of its records says, empty for
 none (docs/claude-code.md CL7). -}
@@ -1383,12 +1401,24 @@ tabStates m =
             (\i acc ->
                 when Builder.get i m.tabs.slots is
                     Just (Just t) ->
-                        Array.pushLast { id = t.info.id, state = statusOf t.term } acc
+                        Array.pushLast { id = t.info.id, state = programState t.tmux t.term } acc
 
                     _ ->
                         meant Reason.Gone acc
             )
-            [ { id = m.session.info.id, state = statusOf m.session.term } ]
+            (if TmuxMode.isOn m.session.tmux then
+                -- under tmux -CC, the window shown counts as the tab, and
+                -- each other window of tmux as a tab of its own, one not
+                -- looked at (docs/tmux.md TM163)
+                let
+                    a =
+                        TmuxMode.agents m.session.tmux
+                in
+                Array.pushFirst { id = m.session.info.id, state = a.current } (Array.map (\o -> { id = tmuxWindowTab o.window, state = o.state }) a.others)
+
+             else
+                [ { id = m.session.info.id, state = statusOf m.session.term } ]
+            )
 
 
 {-| A tab that has come to wait on the user, or finished or failed
@@ -7300,7 +7330,7 @@ labelsOf i m acc =
                 Just t ->
                     Array.pushLast
                         { id = t.info.id
-                        , label = Notices.statusMark (Vt.programStatus t.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title
+                        , label = Notices.statusMark (programState t.tmux t.term) ++ sendingMark t.sending ++ TabBar.label t.info t.term.title
                         , bell = t.info.bell
                         , activity = t.info.activity
                         , lost = sessionLost t.ssh
@@ -8021,7 +8051,7 @@ barTabs m =
         -- the shown tab's Program Status mark, read here: the closure
         -- below may only read the model's fields (CL7)
         shownMark =
-            Notices.statusMark (Vt.programStatus m.session.term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet ""))
+            Notices.statusMark (programState m.session.tmux m.session.term)
 
         filesUp =
             filesShown m

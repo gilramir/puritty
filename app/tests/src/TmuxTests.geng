@@ -2078,6 +2078,46 @@ onVersion version =
                     in
                     Expect.equal { shown = Just "100x30", hidden = Just "100x30" } { shown = sizeOf 0, hidden = sizeOf 1 }
           }
+        , { name = "a pane's Program Status in a window not shown marks that window, and the window shown counts for the tab (TM163)"
+          , test =
+                \_ ->
+                    let
+                        first =
+                            attached (start version)
+
+                        added =
+                            let
+                                a =
+                                    FakeTmux.addWindow 1 1 first.world
+                            in
+                            settle (deliver (Bytes.fromString (String.join "" (Array.map (\n -> n ++ "\u{000D}\n") a.notices))) { first | world = a.world })
+
+                        -- what the hook writes to the pane, as tmux sends it on
+                        reported state run =
+                            let
+                                fed =
+                                    deliver (Bytes.fromString ("%output %1 \\033]7501;state=" ++ state ++ ":app=claude-code\\033\\134\u{000D}\n")) run
+
+                                r =
+                                    TmuxMode.tick 5000 fed.tmux
+                            in
+                            settle { fed | tmux = r.state, held = fed.held ++ r.commands }
+
+                        blocked =
+                            reported "blocked" added
+
+                        seen =
+                            TmuxMode.agents blocked.tmux
+
+                        cleared =
+                            reported "clear" blocked
+                    in
+                    Expect.equal
+                        { blocked = { current = "", others = [ { window = 1, state = "blocked" } ], all = "blocked" }
+                        , cleared = { current = "", others = [], all = "" }
+                        }
+                        { blocked = seen, cleared = TmuxMode.agents cleared.tmux }
+          }
         , { name = "a binding of two commands sent by puritty (before 3.4) waits for both replies, so the window asked after it gets its own (review TA6, TM116)"
           , test =
                 \_ ->

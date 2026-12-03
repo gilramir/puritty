@@ -210,7 +210,8 @@ the log said "tab 0 is blocked: attention asked"; given the focus back,
 the bit was cleared.
 
 **Not covered**: Claude Code inside tmux asks tmux, which does not
-answer, so a tmux pane reports nothing (#103022); Windows, where ConPTY
+answer, so a tmux pane reports nothing (#103022); under `tmux -CC` a hook
+reports for it since `tmux.md` TM163; Windows, where ConPTY
 stands between (CL4), not yet tried.
 
 **CL6's ConPTY passthrough, tried (CL4)**: `CreatePseudoConsole` with

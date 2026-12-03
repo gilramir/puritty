@@ -100,11 +100,44 @@ Claude Code would then believe it's in that terminal, and use the ways
 that terminal does things, some of which puritty doesn't share. puritty
 answers Claude Code's questions itself.
 
+## Status under tmux -CC
+
+Under `tmux -CC` puritty marks each of tmux's tabs with the state of the
+Claude Code in it (◔ working, ◉ waiting on you, ✓ done), and puritty's own
+tab with the most pressing of them. A window you aren't looking at that
+comes to wait on you, or finishes, asks for your attention as a tab does.
+
+Claude Code doesn't tell it by itself inside tmux, so a hook tells it. On
+the machine where Claude Code runs, save
+[`puritty-status.sh`](https://github.com/gilramir/puritty/blob/main/assets/claude-code/puritty-status.sh)
+as `~/.claude/puritty-status.sh`, make it runnable
+(`chmod +x ~/.claude/puritty-status.sh`), and add this to
+`~/.claude/settings.json` (merge it with a `"hooks"` you already have):
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "command": "~/.claude/puritty-status.sh UserPromptSubmit" }] }],
+    "PreToolUse":        [{ "hooks": [{ "type": "command", "command": "~/.claude/puritty-status.sh PreToolUse" }] }],
+    "PostToolUse":       [{ "hooks": [{ "type": "command", "command": "~/.claude/puritty-status.sh PostToolUse" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "~/.claude/puritty-status.sh PermissionRequest" }] }],
+    "Stop":              [{ "hooks": [{ "type": "command", "command": "~/.claude/puritty-status.sh Stop" }] }],
+    "SessionEnd":        [{ "hooks": [{ "type": "command", "command": "~/.claude/puritty-status.sh SessionEnd" }] }]
+  }
+}
+```
+
+The script does nothing outside tmux, where Claude Code tells puritty
+itself. Inside tmux it asks tmux for its pane's terminal and writes the
+state there, which tmux passes on to puritty. In plain tmux, in another
+terminal, tmux drops it.
+
 ## Under tmux and on Windows
 
 - **Inside tmux**, `tmux -CC` too, Claude Code asks tmux what the
-  terminal can do, not puritty. tmux doesn't pass the status on, so the
-  tabs show no state, and tmux decides the rest.
+  terminal can do, not puritty, and tmux decides the rest. tmux doesn't
+  answer its status question, so Claude Code reports no state there by
+  itself. Under `tmux -CC` a hook can report it for it: see below.
 - **Claude Code run on Windows itself** goes through Windows' console,
   which drops synchronized output, pictures and the mouse in pixels on the
   way. Claude Code run on another machine, through puritty's own ssh

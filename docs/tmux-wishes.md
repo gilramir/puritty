@@ -67,6 +67,8 @@ glyph there), which would need no setup; and 2.7 to 3.3.
 So working is `UserPromptSubmit`, waiting is `PermissionRequest`, done is
 `Stop`, and the report is the hook's `printf` to the pane's tty.
 
+**Built 2026-12-02**: TM163.
+
 *Leaning:* a mark on tmux's window tabs and on each pane, as ordinary tabs
 have; a key for the next pane that waits; the report taken from any
 program, and Claude Code's hooks given in the guide.

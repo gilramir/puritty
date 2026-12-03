@@ -4,6 +4,7 @@ module TmuxMode exposing
     , State
     , activeMode
     , afterSent
+    , agents
     , answerEntry
     , anyMotion
     , bells
@@ -89,6 +90,7 @@ import Clock
 import Dict exposing (Dict)
 import Drop
 import Keys
+import Notices
 import Reason
 import Search
 import Tmux.Bindings as Bindings
@@ -311,6 +313,12 @@ type alias State =
     -- the keys shown after the prefix (docs/tmux.md TM162): whether they
     -- are, when they are due (-1 not), the table they were due for, and
     -- what each table asked about has
+    -- each pane's Program Status (OSC 7501, docs/tmux.md TM163), the most
+    -- pressing of its records; each pane's window, asked when one changes;
+    -- and whether that is to be asked
+    , agentPanes : Dict Int String
+    , paneWindows : Dict Int Int
+    , agentsStale : Bool
     , hints : Bool
     , hintAt : Int
     , hint : Maybe { table : String, rows : Array TmuxHint.Row }
@@ -653,6 +661,9 @@ idle _ =
     , capsKnown = False
     , timeFormats = True
     , customizing = Nothing
+    , agentPanes = Dict.empty
+    , paneWindows = Dict.empty
+    , agentsStale = False
     , hints = True
     , hintAt = -1
     , hint = Nothing
@@ -3386,6 +3397,13 @@ replied expect ok lines acc =
         ForHint h ->
             { acc | state = hintAnswered h ok lines acc.state }
 
+        ForAgentPanes ->
+            if ok then
+                { acc | state = agentsAnswered lines acc.state }
+
+            else
+                acc
+
         ForMap ->
             mapLoaded ok lines acc
 
@@ -3837,7 +3855,7 @@ noticeMapped n acc =
                     False
     in
     if changes then
-        mapAgain (notice n acc)
+        mapAgain (agentsMoved (notice n acc))
 
     else
         notice n acc
@@ -4188,6 +4206,123 @@ selKept sel t =
 has not yet said where it goes; its replies dropped. -}
 feedPane : Int -> Bytes -> (taken s : State) -> State
 feedPane id bytes s =
+    agentSeen id (feedTerm id bytes s)
+
+
+{-| A pane's Program Status after its output: when it changed, kept, and
+which window each pane is in asked again (TM163). -}
+agentSeen : Int -> (taken s : State) -> State
+agentSeen id s =
+    let
+        now =
+            withPane id s (\t -> Vt.programStatus t |> Maybe.map .state)
+                |> Maybe.andThen identity
+                |> Maybe.withDefault (meant Reason.NotSet "")
+
+        was =
+            Maybe.withDefault (meant Reason.NotSet "") (Dict.get id s.agentPanes)
+    in
+    if now == was then
+        s
+
+    else
+        { s
+            | agentPanes =
+                if now == "" then
+                    Dict.remove id s.agentPanes
+
+                else
+                    Dict.set id now s.agentPanes
+            , agentsStale = True
+        }
+
+
+{-| The most pressing of some states: waiting on the user, failed,
+working, done, idle. -}
+pressing : Array String -> String
+pressing states =
+    Array.findFirst (\x -> Array.member x states) [ "blocked", "error", "working", "done", "idle" ]
+        |> Maybe.map .value
+        |> Maybe.withDefault (meant Reason.NotSet "")
+
+
+{-| What the panes' programs report (TM163): the window shown's most
+pressing state, each other window's, and the whole session's. A pane whose
+window is not known yet counts for the session only. -}
+agents : State -> { current : String, others : Array { window : Int, state : String }, all : String }
+agents s =
+    let
+        ofWindow w =
+            pressing
+                (Dict.foldl
+                    (\pane state acc ->
+                        if Dict.get pane s.paneWindows == Just w then
+                            Array.pushLast state acc
+
+                        else
+                            acc
+                    )
+                    []
+                    s.agentPanes
+                )
+    in
+    if not s.on then
+        { current = "", others = [], all = "" }
+
+    else
+        { current = ofWindow s.window
+        , others = Array.keepIf (\t -> t.window /= s.window && t.state /= "") (Array.map (\t -> { window = t.id, state = ofWindow t.id }) s.tabs)
+        , all = pressing (Dict.values s.agentPanes)
+        }
+
+
+windowAgent : Int -> State -> String
+windowAgent w s =
+    pressing
+        (Dict.foldl
+            (\pane state acc ->
+                if Dict.get pane s.paneWindows == Just w then
+                    Array.pushLast state acc
+
+                else
+                    acc
+            )
+            []
+            s.agentPanes
+        )
+
+
+agentsQuery : String
+agentsQuery =
+    Command.listPanesSession "W #{pane_id} #{window_id}"
+
+
+{-| Each pane's window, from `agentsQuery`'s lines. -}
+agentsAnswered : Array Bytes -> (taken s : State) -> State
+agentsAnswered lines s =
+    { s
+        | paneWindows =
+            Array.foldl
+                (\line d ->
+                    when String.split " " (Bytes.toStringLossy line) is
+                        [ "W", pane, window ] ->
+                            when { p = String.toInt (String.dropFirst 1 pane), w = String.toInt (String.dropFirst 1 window) } is
+                                { p = Just p, w = Just w } ->
+                                    Dict.set p w d
+
+                                _ ->
+                                    d
+
+                        _ ->
+                            d
+                )
+                Dict.empty
+                lines
+    }
+
+
+feedTerm : Int -> Bytes -> (taken s : State) -> State
+feedTerm id bytes s =
     let
         -- the pane's place among `ids`, which is its terminal's in `panes`
         -- (`State`'s rule)
@@ -7010,6 +7145,21 @@ mapStepped step s =
         step.outs
 
 
+{-| A window or a layout changed: where the reporting panes are asked
+again (TM163). -}
+agentsMoved : (taken acc : Acc) -> Acc
+agentsMoved acc =
+    let
+        st =
+            acc.state
+    in
+    if Dict.isEmpty st.agentPanes then
+        { acc | state = st }
+
+    else
+        { acc | state = { st | agentsStale = True } }
+
+
 {-| What tmux has changed while the map is up: asked again, once what is
 asked already is in. -}
 mapAgain : (taken acc : Acc) -> Acc
@@ -8676,6 +8826,8 @@ puritySTabs cols row s =
                     , marks = marksOf t
                     , text =
                         " "
+                            -- a program's state in it (OSC 7501, TM163)
+                            ++ Notices.statusMark (windowAgent t.id s)
                             ++ String.fromInt t.index
                             ++ ":"
                             ++ t.name
@@ -9948,35 +10100,42 @@ dueAt s =
         clockDue =
             clockAt s
     in
-    Clock.soonest s.hintAt <|
-        Clock.soonest
-            (Clock.soonest
-                (if mouseOptionsDone s then
-                    -- at once: the mouse's options unset (TB15)
-                    s.clock
+    Clock.soonest
+        (if s.agentsStale && s.on then
+            s.clock
 
-                 else
-                    s.pollAt
+         else
+            -1
+        ) <|
+        Clock.soonest s.hintAt <|
+            Clock.soonest
+                (Clock.soonest
+                    (if mouseOptionsDone s then
+                        -- at once: the mouse's options unset (TB15)
+                        s.clock
+
+                     else
+                        s.pollAt
+                    )
+                    (if s.strayUntil == -2 then
+                        -- at once: the wait starts from the next tick's time
+                        s.clock
+
+                     else
+                        s.strayUntil
+                    )
                 )
-                (if s.strayUntil == -2 then
-                    -- at once: the wait starts from the next tick's time
-                    s.clock
+                (when s.numbers is
+                    Just n ->
+                        if clockDue >= 0 then
+                            Clock.earlier n.until clockDue
 
-                 else
-                    s.strayUntil
+                        else
+                            n.until
+
+                    Nothing ->
+                        meant Reason.NotOpen clockDue
                 )
-            )
-            (when s.numbers is
-                Just n ->
-                    if clockDue >= 0 then
-                        Clock.earlier n.until clockDue
-
-                    else
-                        n.until
-
-                Nothing ->
-                    meant Reason.NotOpen clockDue
-            )
 
 
 {-| The loop's time now, given before a read, a pointer's event or a
@@ -9992,7 +10151,12 @@ clockedAt ms s =
 their time, and the status line asked when it is due (TM72). -}
 tick : Int -> (taken s : State) -> { state : State, commands : Array String }
 tick ms s0 =
-    if s0.hintAt >= 0 && Clock.reached s0.hintAt ms then
+    if s0.on && s0.agentsStale && s0.starting == Nothing then
+        -- which window each pane is in, for the panes' Program Status
+        -- (TM163)
+        sendAsking [ { command = agentsQuery, expect = ForAgentPanes } ] { s0 | agentsStale = False, clock = ms }
+
+    else if s0.hintAt >= 0 && Clock.reached s0.hintAt ms then
         hintDue ms { s0 | clock = ms }
 
     else
@@ -12710,7 +12874,18 @@ forgetPanes gone s =
     in
     forgetPanesIn gone
         { s
-            | ids = stay.ids
+            | agentPanes =
+                Dict.foldl
+                    (\pane state d ->
+                        if gone pane then
+                            d
+
+                        else
+                            Dict.set pane state d
+                    )
+                    Dict.empty
+                    s.agentPanes
+            , ids = stay.ids
             , panes = stay.panes
             , info = Dict.keepIf kept s.info
             , nested = Dict.keepIf kept s.nested

@@ -5610,3 +5610,36 @@ nothing on 2.7 to 2.9a. A quote with a space after it is the key now.
 quick key, Esc, a click, a binding's table, and off; on 2.7, 2.9a, 3.0a,
 3.1, 3.7 and 3.8, the first failing on 2.7 before the quote keys. Pictures
 of 2.7, 3.1, 3.7 and 3.8 looked at. **Not run**: Windows.
+
+## TM163 · Claude Code's state in tmux's panes (2026-12-02)
+
+`tmux-wishes.md` TW2. Each pane's terminal keeps its Program Status
+records already (`Vt.Status`, `claude-code.md` CL7), and under `-CC` every
+pane of the session has one. What was missing was the report: Claude Code
+asks tmux, which does not answer, so it sends none. A hook sends it:
+`assets/claude-code/puritty-status.sh`, given in `docs/user/claude-code.md`,
+writes `OSC 7501` to the pane's tty, named by
+`tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}'`; a hook has no
+`/dev/tty` (TW2's measurement).
+
+- `TmuxMode.agentSeen`: a pane's most pressing state, compared after each
+  of its outputs; a change asks once which window each pane is in
+  (`list-panes -s`, `ForAgentPanes`), as does a layout or window change
+  while any pane reports.
+- tmux's tabs (puritty's look) begin with the mark of their window's
+  most pressing state. puritty's tab shows the session's.
+- `Notices` takes the window shown as the tab and each other tmux window as
+  a tab of its own (`Main.tmuxWindowTab`), never shown: a window not looked
+  at that comes to wait on the user, finish or fail asks for attention.
+- `working` stays until `Stop` or `SessionEnd`; a pane closed takes its
+  records with it.
+
+**Tested.** `harness/tmuxagent.py` (new), on tmux 2.7, 3.1c, 3.7 and 3.8
+(the pane's `tmux` the server's own: another version's is refused): the script run in a
+pane of a window not shown, as a hook is (`setsid`, its input a pipe):
+working, waiting, done on that window's tab, attention asked twice in the
+log, the window shown, the clear. Pictures looked at. The app suite: a
+pane's report in a window not shown, then cleared, on each tmux.
+**Not run**: a real Claude Code with the hooks (its events were measured
+firing, TW2, but not this script); puritty's own bar with another of its
+tabs shown; Windows.
