@@ -1385,6 +1385,17 @@ programState tmux term =
         Vt.programStatus term |> Maybe.map .state |> Maybe.withDefault (meant Reason.NotSet "")
 
 
+{-| What is looked at, for `Notices`: the shown tab, or under tmux -CC
+its window shown (TM166). -}
+lookedAt : Model -> Int
+lookedAt m =
+    if TmuxMode.isOn m.session.tmux then
+        tmuxWindowTab (TmuxMode.agents m.session.tmux).window
+
+    else
+        m.session.info.id
+
+
 {-| The number a tmux window is noticed by, as a tab of its own: none of
 puritty's tabs' ids, which count up from 0, nor a file tab's (`-id - 1`). -}
 tmuxWindowTab : Int -> Int
@@ -1412,14 +1423,15 @@ tabStates m =
                         meant Reason.Gone acc
             )
             (if TmuxMode.isOn m.session.tmux then
-                -- under tmux -CC, the window shown counts as the tab, and
-                -- each other window of tmux as a tab of its own, one not
-                -- looked at (docs/tmux.md TM163)
+                -- under tmux -CC, each window of tmux a tab of its own, the
+                -- one shown looked at (`lookedAt`; docs/tmux.md TM163): kept
+                -- by its own id, so that one looked at and left is not
+                -- news again (TM166)
                 let
                     a =
                         TmuxMode.agents m.session.tmux
                 in
-                Array.pushFirst { id = m.session.info.id, state = a.current } (Array.map (\o -> { id = tmuxWindowTab o.window, state = o.state }) a.others)
+                Array.pushFirst { id = tmuxWindowTab a.window, state = a.current } (Array.map (\o -> { id = tmuxWindowTab o.window, state = o.state }) a.others)
 
              else
                 [ { id = m.session.info.id, state = statusOf m.session.term } ]
@@ -1435,7 +1447,7 @@ statusNoticed : (taken m : Model) -> Task Error Model
 statusNoticed m =
     let
         looked =
-            Notices.noticed { focused = m.focus.focused, shown = m.session.info.id } (tabStates m) m.notices
+            Notices.noticed { focused = m.focus.focused, shown = lookedAt m } (tabStates m) m.notices
 
         noted =
             { m | notices = looked.state }
@@ -4885,7 +4897,11 @@ handleOne ms rest ev m =
                                 handle ms rest (searchKey k s m)
 
                             _ ->
-                                if isMapKey m.config k && TmuxMode.isOn m.session.tmux && not (TmuxMode.isAsking m.session.tmux) then
+                                if isNextWaitingKey m.config k then
+                                    -- the next pane or tab waiting on the user (TM166)
+                                    nextWaiting m |> Task.andThen (handle ms rest)
+
+                                else if isMapKey m.config k && TmuxMode.isOn m.session.tmux && not (TmuxMode.isAsking m.session.tmux) then
                                     -- the map of tmux's sessions (TM161)
                                     let
                                         r =
@@ -9499,6 +9515,66 @@ filesOpenHosted m =
                     { view = opened.view, shown = True, backing = Hosted hosted }
                     (logLine "files" "the file view opened" { m | uploads = m.uploads + filesRefs })
             )
+
+
+{-| The key for the next one waiting, pressed (`[keys] next_waiting`). -}
+isNextWaitingKey : Config -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bool
+isNextWaitingKey config k =
+    k.action == 1 && bound config.keyNextWaiting k
+
+
+{-| The next one waiting on the user (TM166): under tmux -CC another of
+its panes; else, or when none waits there, the next tab after the shown
+one whose program waits; else said. -}
+nextWaiting : (taken m : Model) -> Task Error Model
+nextWaiting m =
+    let
+        inTmux =
+            if TmuxMode.isOn m.session.tmux && not (TmuxMode.isAsking m.session.tmux) then
+                TmuxMode.nextWaiting m.session.tmux
+
+            else
+                Nothing
+
+        states =
+            tabStates m |> Array.keepIf (\t -> t.id >= 0)
+
+        shown =
+            m.session.info.id
+
+        ordered =
+            Array.mapAndKeepJust (\id -> Array.findFirst (\t -> t.id == id) states |> Maybe.map .value) m.tabs.order
+
+        after =
+            Array.findFirst (\t -> t.id == shown) ordered |> Maybe.map .index |> Maybe.withDefault (meant Reason.NotKnown -1)
+
+        -- those after the shown one, then those up to it
+        placed =
+            Array.indexedMap (\i t -> { i = i, t = t }) ordered
+
+        rotated =
+            Array.map .t (Array.keepIf (\x -> x.i > after) placed) ++ Array.map .t (Array.keepIf (\x -> x.i <= after) placed)
+
+        tab =
+            Array.findFirst (\t -> t.state == "blocked" && t.id /= shown) rotated |> Maybe.map .value
+    in
+    when inTmux is
+        Just target ->
+            let
+                r =
+                    TmuxMode.paneGone target m.session.tmux
+            in
+            Task.succeed (sendCommands r.commands { m | session = { m.session | tmux = r.state }, urgent = True })
+
+        Nothing ->
+            meant Reason.NoMore
+                (when tab is
+                    Just t ->
+                        Task.succeed (showTab t.id m)
+
+                    Nothing ->
+                        meant Reason.NoMore (Task.succeed (noteUp { text = "Nothing else is waiting on you", failed = False, kept = False } m))
+                )
 
 
 {-| The map's key, pressed (`[keys] map`). -}

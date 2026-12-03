@@ -36,8 +36,10 @@ module TmuxMode exposing
     , mapShown
     , mapStepped
     , newWindow
+    , nextWaiting
     , paint
     , paneCount
+    , paneGone
     , paste
     , pointer
     , pointerShape
@@ -4277,7 +4279,7 @@ pressing states =
 {-| What the panes' programs report (TM163): the window shown's most
 pressing state, each other window's, and the whole session's. A pane whose
 window is not known yet counts for the session only. -}
-agents : State -> { current : String, others : Array { window : Int, state : String }, all : String }
+agents : State -> { window : Int, current : String, others : Array { window : Int, state : String }, all : String }
 agents s =
     let
         ofWindow w =
@@ -4295,10 +4297,11 @@ agents s =
                 )
     in
     if not s.on then
-        { current = "", others = [], all = "" }
+        { window = -1, current = "", others = [], all = "" }
 
     else
-        { current = ofWindow s.window
+        { window = s.window
+        , current = ofWindow s.window
         , others = Array.keepIf (\t -> t.window /= s.window && t.state /= "") (Array.map (\t -> { window = t.id, state = ofWindow t.id }) s.tabs)
         , all = pressing (Dict.values s.agentPanes)
         }
@@ -4318,6 +4321,63 @@ windowAgent w s =
             []
             s.agentPanes
         )
+
+
+{-| The next pane whose program waits on the user (`blocked`, TM166):
+after the active one, in the order of tmux's windows and then of the
+panes' ids, round to the first; its window and pane selected. Nothing when
+no other pane waits. -}
+nextWaiting : State -> Maybe { window : Int, pane : Int }
+nextWaiting s =
+    let
+        order w =
+            Array.findFirst (\t -> t.id == w) s.tabs |> Maybe.map .index |> Maybe.withDefault (meant Reason.NotKnown 1000000)
+
+        waiting =
+            Dict.foldl
+                (\pane state acc ->
+                    if state == "blocked" then
+                        when Dict.get pane s.paneWindows is
+                            Just w ->
+                                Array.pushLast { pane = pane, window = w, at = order w * 1000000 + pane } acc
+
+                            Nothing ->
+                                meant Reason.NotYet acc
+
+                    else
+                        acc
+                )
+                []
+                s.agentPanes
+                |> Array.sortBy .at
+
+        here =
+            order s.window * 1000000 + s.active
+
+        next =
+            when Array.findFirst (\p -> p.at > here) waiting is
+                Just found ->
+                    Just found.value
+
+                Nothing ->
+                    meant Reason.NoMore (Array.first waiting)
+    in
+    when next is
+        Just p ->
+            if p.pane == s.active && p.window == s.window then
+                Nothing
+
+            else
+                Just { window = p.window, pane = p.pane }
+
+        Nothing ->
+            meant Reason.NoMore Nothing
+
+
+{-| A pane of the session gone to: its window and it selected. -}
+paneGone : { window : Int, pane : Int } -> (taken s : State) -> { state : State, commands : Array String }
+paneGone p s =
+    sent [ Command.selectWindow ("@" ++ String.fromInt p.window), Command.selectPane ("%" ++ String.fromInt p.pane) ] s
 
 
 agentsQuery : String

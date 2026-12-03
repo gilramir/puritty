@@ -199,6 +199,7 @@ punctuation character. The entries:
 | `reopen_tab` | Ctrl+Alt+Shift+T |
 | `files` | Ctrl+Shift+E (an ssh tab's file view, and back) |
 | `map` | Ctrl+Shift+M (under `tmux -CC`, the map of its sessions) |
+| `next_waiting` | Ctrl+Shift+J (the next pane or tab whose program waits on you) |
 | `next_tab`, `previous_tab` | Ctrl+PageDown, Ctrl+PageUp |
 | `next_tab_always`, `previous_tab_always` | Ctrl+Alt+PageDown, Ctrl+Alt+PageUp (also from a tmux tab) |
 | `move_tab_right`, `move_tab_left` | Ctrl+Shift+PageDown, Ctrl+Shift+PageUp |

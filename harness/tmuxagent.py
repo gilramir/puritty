@@ -90,6 +90,18 @@ def main():
         hook("PermissionRequest")
         save("03-waiting")
         need(asked() == before + 1, f"waiting in another tmux window asks for attention ({asked() - before})")
+        # Ctrl+Shift+J goes to it (TM166), and from there, nothing else
+        # waiting, it says so and stays
+        subprocess.run([hosts.XDO, "key", "ctrl+shift+j"], env=env)
+        time.sleep(1)
+        shown = tm("list-clients", "-F", "#{window_name}")
+        need(shown == "agent", f"Ctrl+Shift+J goes to the pane waiting ({shown})")
+        subprocess.run([hosts.XDO, "key", "ctrl+shift+j"], env=env)
+        time.sleep(1)
+        save("03b-nothing-else")
+        need(tm("list-clients", "-F", "#{window_name}") == "agent", "and stays there when nothing else waits")
+        subprocess.run([hosts.XDO, "key", "ctrl+b", "0"], env=env)
+        time.sleep(1)
         hook("PostToolUse")
         hook("Stop")
         save("04-done")

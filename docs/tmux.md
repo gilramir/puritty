@@ -5677,3 +5677,27 @@ negative place at 0 (`SettingsGui.box` sends `max 0 y`) and clips only
 text, so a clip did not cut the boxes. The map cuts its boxes to the rows'
 part itself (`cutBox`, `cutFramed`). A test holds every card inside its
 session's row at four scrolls.
+
+## TM166 · A key to the next one waiting, and a window looked at stays seen (2026-12-03)
+
+*Gilbert, 2026-12-02:* from the survey's ideas, a key that goes to the
+next pane waiting on you. **Ctrl+Shift+J** (`[keys] next_waiting`): under
+`-CC`, the next pane whose program reports `blocked` (TM163), after the
+active one in the order of tmux's windows and then the panes' ids, round
+to the first, its window and pane selected (`TmuxMode.nextWaiting`,
+`paneGone`); when no other pane waits, or not under `-CC`, the next of
+puritty's tabs after the shown one whose state is `blocked`; else the
+note "Nothing else is waiting on you".
+
+**Found on the way**: TM163 counted the tmux window shown as puritty's
+tab and each other as a tab of its own. A window looked at dropped out of
+`Notices`' record while it was shown, so leaving it made its state news
+again, and the window asked for attention a second time. Each tmux window
+is now noticed by its own id, the shown one too, and that id is what is
+looked at (`Main.lookedAt`).
+
+**Tested.** `harness/tmuxagent.py`, tmux 3.8: a pane waiting in a window
+not shown, Ctrl+Shift+J goes there; again, nothing else waiting, it stays
+and says so (the picture looked at); back to the first window, the
+attention asked is counted once for waiting and once for done, where it
+was three before the fix. **Not run**: between puritty's own tabs.

@@ -108,6 +108,9 @@ tab with the most pressing of them. In a window of several panes, the
 pane's own mark is in its top right corner, or before its title when tmux
 shows titles on the borders (`pane-border-status`). A window you aren't looking at that
 comes to wait on you, or finishes, asks for your attention as a tab does.
+**Ctrl+Shift+J** (`[keys] next_waiting`) goes to the next pane waiting on
+you, round the session's windows, or without one to the next tab that
+waits.
 
 Claude Code doesn't tell it by itself inside tmux, so a hook tells it. On
 the machine where Claude Code runs, save
