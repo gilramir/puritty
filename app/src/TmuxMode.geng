@@ -4601,7 +4601,7 @@ feedAnswering id bytes s =
                 { state = { s | panes = Builder.set at r.term out.builder }, replies = r.replies }
 
             Nothing ->
-                meant Reason.NotYet { state = { s | panes = out.builder }, replies = [] }
+                { state = { s | panes = out.builder }, replies = [] }
 
 
 {-| A layout: its panes' terminals made or sized to their boxes. -}
@@ -6451,7 +6451,7 @@ emacsKey k bytes ms a0 s =
             Bytes.toStringLossy k.text
 
         plainText =
-            Bitwise.and k.mods 6 == 0 && text /= "" && Maybe.withDefault (meant Reason.NoMore False) (Maybe.map (\c -> Char.toCode c.first >= 0x20 && Char.toCode c.first /= 0x7F) (String.popFirst text))
+            Bitwise.and k.mods 6 == 0 && text /= "" && Maybe.withDefault False (Maybe.map (\c -> Char.toCode c.first >= 0x20 && Char.toCode c.first /= 0x7F) (String.popFirst text))
 
         enter =
             name == "Enter" || name == "KPEnter" || name == "C-m" || name == "C-j"
@@ -13134,7 +13134,7 @@ keepPanes listed ids i old acc =
                         keepPanes listed ids (i + 1) out.builder { ids = Array.pushLast id acc.ids, panes = Builder.pushLast term acc.panes }
 
                     Nothing ->
-                        meant Reason.OutOfRange keepPanes listed ids (i + 1) out.builder acc
+                        keepPanes listed ids (i + 1) out.builder acc
 
             else
                 keepPanes listed ids (i + 1) old acc

@@ -1071,8 +1071,10 @@ language` and `[terminal] charset`, whose unset value is the system's
 language or its locale's character set, and wrong for `[debug] only`,
 whose unset value keeps everything.
 
-`Schema.unsetLabel` names an optional choice's unset entry where it is not
-the system's, `Nothing` for the rest; the field and the open list show it
+`Schema.unsetLabel` names an optional choice's unset entry: `Named` where
+it is not the system's, `TheSystems` for the rest (a type of its own, not
+a `Maybe`, since the system's is a case and not a fallback, which `geng
+checks` would list as one that runs: VC85); the field and the open list show it
 (`SettingsGui.unsetText`), and the Korean comes from `unset.KEY`, as a
 choice's does from `choice.KEY.VALUE`. `[debug] only` reads
 **Everything** unset, and its two values by what they keep, where they

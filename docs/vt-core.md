@@ -5511,3 +5511,25 @@ across trainings to within 0.05%, except
 260.2 M in two after it. The default scrollback's resizes move between
 runs on the plain build too (`resize/default/long-100000` 274.8 M and
 277.5 M), which their 3% tolerance allows.
+
+## VC85 · Four stale `meant`s after geng-lang §SR11 and §SR12 (2026-12-03)
+
+geng-lang's checker now knows that `String.popFirst`, `popLast` and
+`Builder.swap` answer `Just` when they can (its `§SR11`), and reads
+`String.count` as the string's length (`§SR12`). `scripts/checks.sh`
+then failed on four `meant` markers whose branch it proves never runs:
+
+- `TmuxKeys.keyName`'s `printable` and `TmuxMode.emacsKey`'s
+  `plainText`: `popFirst` of a string of one character, or of one not
+  empty, is `Just`, so the `withDefault` is never used.
+- `TmuxMode.feedAnswering` and `keepPanes`: `Builder.swap` at an index the
+  builder holds answers the old terminal.
+
+Each is a plain default now, as VC80's two were; nothing was recorded as
+the checker's limit. The report: 3,321 checks hold, 17 fallbacks never
+run (13 before), 2,013 meant, none stale (the four were counted as stale, not meant); the baseline stays empty.
+
+Found on the way: SG35's first form answered `Maybe String` for an unset
+choice's name, and the checks listed its `Nothing`, the languages' own
+case, as a fallback that runs. It is a type of its own,
+`Schema.UnsetName`.
