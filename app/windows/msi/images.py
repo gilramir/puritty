@@ -32,7 +32,7 @@ SCALE = 2
 PANEL = (12, 37, 24)  # the icon's screen
 WHITE = (255, 255, 255)
 CODE_ROWS = (0, 960)  # the screenshot's lines 81 to 126, above Vim's status line
-CODE_DIM = 0.55  # how far the code is blended toward PANEL
+CODE_DIM = 0.3  # how far the code is blended toward PANEL
 
 
 def px(n):
@@ -62,14 +62,14 @@ def shaded(panel, center, radius):
     """PANEL laid over the code around the icon, fading out at its edge."""
     mask = Image.new("L", panel.size, 0)
     x, y = center
-    ImageDraw.Draw(mask).ellipse((x - radius, y - radius, x + radius, y + radius), fill=210)
+    ImageDraw.Draw(mask).ellipse((x - radius, y - radius, x + radius, y + radius), fill=170)
     mask = mask.filter(ImageFilter.GaussianBlur(px(24)))
     return Image.composite(Image.new("RGB", panel.size, PANEL), panel, mask)
 
 
 def main():
     width, height, panel_width = px(493), px(312), px(164)
-    panel = shaded(code_panel(panel_width, height), (px(82), px(156)), px(80))
+    panel = shaded(code_panel(panel_width, height), (px(82), px(156)), px(72))
     mark = icon(128)
     panel.paste(mark, (px(18), px(92)), mark)
     dialog = Image.new("RGB", (width, height), WHITE)

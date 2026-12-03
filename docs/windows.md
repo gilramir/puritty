@@ -1451,7 +1451,7 @@ added, the scope:
   shows `LICENSE`, made RTF when built.
 - **Pictures**: `banner.jpg` and `dialog.jpg` from the icon
   (`app/windows/msi/images.py`). The Welcome and Finished screens' panel
-  is the website's Geng screenshot (`geng-code.png`), dimmed, with the
+  is the website's Geng screenshot (`geng-code.png`), a little dimmed, with the
   icon over it (Gilbert, 2026-12-03). Both are made at twice WiX's
   493x312 and 493x58, since Windows Installer stretches a picture to its
   control and so draws it larger at 150% or 200% display scaling; not yet
