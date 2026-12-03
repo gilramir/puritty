@@ -1496,6 +1496,11 @@ and HKLM, Apps, both PATHs):
 - `ALLUSERS=1 ADDTOPATH=1`: `Program Files\puritty`, everyone's Start menu,
   HKLM, the system's PATH; 0.3.1 with no options over it: refused, with its
   message; 0.3.1 with `ALLUSERS=1`: replaced; uninstalled: nothing left;
+- `prerelease.sh msitest-2026-12-03 windows-x64`, unsigned: the MSI beside
+  the zip (version 0.3.0, the program's), in `SHA256SUMS`, the notes and
+  the `gh` command; installed per-user and removed. It came back readable
+  by its owner alone, from the copy back; `msi-windows.sh` now makes it
+  644, as the zip is;
 - `sign-check.py` on the MSI signed here by a throwaway certificate (with
   and without `\x05MsiDigitalSignatureEx`): accepted; another MSI signed
   so, and the right one with another thumbprint: refused, saying why. An
@@ -1511,7 +1516,5 @@ and HKLM, Apps, both PATHs):
 - **A signature by Certum.** SimplySign was not logged in ("No certificates
   were found that met all the given criteria"), so neither signtool on an
   MSI nor Certum's chain through the MSI check has run.
-- **`prerelease.sh`'s MSI step end to end**: run by hand, the same
-  commands, but not inside a release build.
 - Where the Start menu's puritty starts: its shortcut names no starting
   folder, as the zip's exe opened from Explorer has none.

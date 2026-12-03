@@ -74,4 +74,5 @@ ssh "$host" "Set-Location $dir; & '$wix' msi validate -nologo -sice ICE57 puritt
     exit 1
 }
 scp -q "$host:$dir/puritty.msi" "$out"
+chmod 644 "$out"
 echo "== built: $out"
