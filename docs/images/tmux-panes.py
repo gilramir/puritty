@@ -145,6 +145,7 @@ def right():
 
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / "home").mkdir(exist_ok=True)
     (WORK / "left.ans").write_text(left())
     (WORK / "right.ans").write_text(right())
     shot = WORK / "shot.ppm"
@@ -156,7 +157,10 @@ def main():
     conf.write_text('set -g default-shell /bin/sh\nset -g status-right " tmux 3.8 "\n'
                     'set -g pane-border-status off\n')
     env = dict(os.environ, DISPLAY=DISPLAY, FONTCONFIG_FILE=str(pixels.write_fonts_conf()), PURITTY_NO_XIM="1",
-               PURITTY_DPI="120", LANG="C.UTF-8", PURITTY_SHOT=str(shot))
+               PURITTY_DPI="120", LANG="C.UTF-8", PURITTY_SHOT=str(shot),
+               # a home of its own: puritty restores the last window's size
+               # from its state, which must not be the user's
+               HOME=str(WORK / "home"), XDG_STATE_HOME=str(WORK / "home" / "state"), XDG_CONFIG_HOME=str(WORK / "home" / "config"))
     for k in ("LC_ALL", "TMUX", "TMUX_PANE", "ENV"):
         env.pop(k, None)
     t = [TMUX, "-L", SOCK, "-f", str(conf)]
