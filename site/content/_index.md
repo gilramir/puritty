@@ -20,14 +20,28 @@ Your prefix and key bindings work
 as in tmux, and tmux's own screens (its prompts, menus, session tree,
 copy mode, even its options editor) are drawn by puritty too.
 
+**The map** (Ctrl+Shift+M) shows every session, window and pane at once.
+Drag a pane onto another's edge to put it beside it, onto its middle to
+swap them, or between windows to give it a window of its own; drag a
+window by its name. Before you let go, the map shows where it lands and
+the tmux command it will run, and `u` puts it back.
+
 The session lives on the server. Close the window or lose the connection,
 run `tmux -CC attach` again, and the same panes come back. Until now only
 iTerm2 on macOS did this well.
 """
 link = "@/guide/tmux.md"
 link_text = "tmux in puritty"
+
+[[extra.features.images]]
 image = "tmux-panes.png"
 alt = "puritty attached to tmux 3.8 with tmux -CC, in Ghostty's colors: two panes side by side, English in bold, italic, curly, dotted and dashed underlines and 24-bit color on the left, a Korean poem and table on the right, a floating pane of git history over both, and tmux's windows as tabs"
+caption = "tmux's panes, a floating one over them, and tmux's windows as tabs."
+
+[[extra.features.images]]
+image = "tmux-map.png"
+alt = "The map of tmux's sessions: three rows, database, release and work, each with its windows and their panes in their own shapes, the program's name and a few lines of each. In work's editor window, Claude Code's pane is picked up and held at the left edge of the logs window's pane, which is lit blue, and the line at the bottom reads: claude to window logs, join-pane -d -h -b -s '%0' -t '%3'"
+caption = "The map: Claude Code's pane on its way to the logs window."
 
 [[extra.features]]
 kicker = "Pictures"

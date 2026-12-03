@@ -5657,3 +5657,23 @@ badge is drawn. One pane alone has none: the tab says it.
 **Tested.** `harness/tmuxagent.py`, tmux 3.8: a window split, one pane
 waiting, the badge in its corner; titles turned on, the mark before the
 title and no badge. Pictures looked at.
+
+## TM165 · The map's picture, and boxes half scrolled out (2026-12-02)
+
+*Gilbert, 2026-12-02:* a picture like the mock-up for the home page's tmux
+section. `docs/images/tmux-map.py` makes it: tmux 3.8 with the mock-up's
+sessions, each pane a script run by `exec -a NAME` (tmux names a pane's
+command by its command line's first word), the map opened and Claude's pane
+held over the next window's. It runs with a home of its own:
+puritty restores the last window's size from its state, so with the user's
+it took that size, and an `open/` marker of its run was left there (taken
+out). `docs/images/tmux-panes.py` passes `--config PATH`, which the
+arguments do not take (`--config=PATH`), so it is drawn with no settings;
+not changed here.
+
+**Found by it**: with the map scrolled, a session's cards scrolled
+partly out stood over the next session's row. The X11 side draws a box's
+negative place at 0 (`SettingsGui.box` sends `max 0 y`) and clips only
+text, so a clip did not cut the boxes. The map cuts its boxes to the rows'
+part itself (`cutBox`, `cutFramed`). A test holds every card inside its
+session's row at four scrolls.

@@ -182,6 +182,8 @@ key_hints = false
 **Ctrl+Shift+M** (`[keys] map`) or the **⊞** button shows every session as a
 row, with its windows and their panes. Again, or Esc, closes it.
 
+![The map of tmux's sessions: three rows, database, release and work, each with its windows and their panes, the program's name and a few lines of each; Claude Code's pane held at the left edge of the logs window's pane, which is lit blue, and the tmux command at the bottom](../images/tmux-map.png)
+
 | to | mouse | keys |
 |---|---|---|
 | choose | click | arrows |

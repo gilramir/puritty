@@ -13,6 +13,7 @@ module TmuxMap exposing
     , draw
     , format
     , key
+    , laidOut
     , landed
     , loaded
     , open
@@ -1312,6 +1313,16 @@ sideAt x y r =
 -- THE LAYOUT
 
 
+{-| Where the rows and the cards are, scrolled to `top`, for the tests. -}
+laidOut : Size -> Int -> Map -> { lanes : Array { rect : Rect, session : Int }, cards : Array { rect : Rect, session : Int, at : Int, window : Int } }
+laidOut size top m =
+    let
+        l =
+            placed size { m | top = top }
+    in
+    { lanes = l.lanes, cards = l.cards }
+
+
 type alias Rect =
     { x : Int, y : Int, w : Int, h : Int }
 
@@ -1542,6 +1553,37 @@ draw size m =
         px =
             l.px
 
+        -- the rows' part of the window: the X11 side draws a box's
+        -- negative place at 0 and clips only text, so a box half
+        -- scrolled out is cut here, or it covered the row above
+        cutRect r =
+            let
+                top =
+                    max r.y (l.lanesY - px 4)
+
+                bottom =
+                    min (r.y + r.h) l.lanesEnd
+            in
+            { x = r.x, y = top, w = r.w, h = max 0 (bottom - top) }
+
+        cutBox b =
+            let
+                c =
+                    cutRect { x = b.x, y = b.y, w = b.w, h = b.h }
+            in
+            box { x = c.x, y = c.y, w = c.w, h = c.h, r = b.r, color = b.color }
+
+        cutFramed b =
+            let
+                c =
+                    cutRect { x = b.x, y = b.y, w = b.w, h = b.h }
+            in
+            if c.h <= 0 then
+                Bytes.empty
+
+            else
+                framed { x = c.x, y = c.y, w = c.w, h = c.h, r = b.r, color = b.color, border = b.border }
+
         body =
             px 14
 
@@ -1567,7 +1609,7 @@ draw size m =
             when sessionOf lane.session m is
                 Just s ->
                     Bytes.flatten
-                        [ framed { x = lane.rect.x, y = lane.rect.y, w = lane.rect.w, h = lane.rect.h, r = px 7, color = 0x1F1F1F, border = look.line }
+                        [ cutFramed { x = lane.rect.x, y = lane.rect.y, w = lane.rect.w, h = lane.rect.h, r = px 7, color = 0x1F1F1F, border = look.line }
                         , write (lane.rect.x + px 10) (lane.rect.y + px 20) body look.strong (fitted body (px 300) s.name)
                         , write (lane.rect.x + px 20 + Text.width body (fitted body (px 300) s.name))
                             (lane.rect.y + px 20)
@@ -1624,9 +1666,9 @@ draw size m =
                             { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = px 24 }
                     in
                     Bytes.flatten
-                        [ framed { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = c.rect.h, r = px 5, color = 0x262626, border = edge }
+                        [ cutFramed { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = c.rect.h, r = px 5, color = 0x262626, border = edge }
                         , if mine then
-                            box { x = c.rect.x + 1, y = c.rect.y + 1, w = c.rect.w - 2, h = px 22, r = px 4, color = amber }
+                            cutBox { x = c.rect.x + 1, y = c.rect.y + 1, w = c.rect.w - 2, h = px 22, r = px 4, color = amber }
 
                           else
                             Bytes.empty
@@ -1659,7 +1701,7 @@ draw size m =
                             Array.takeFirst rows q.lines
                     in
                     Bytes.flatten
-                        ([ framed
+                        ([ cutFramed
                             { x = r.x
                             , y = r.y
                             , w = r.w
@@ -1682,7 +1724,7 @@ draw size m =
                                     look.fieldLine
                             }
                          , if m.pick == p.spot then
-                            framed
+                            cutFramed
                                 { x = r.x + 1
                                 , y = r.y + 1
                                 , w = r.w - 2
@@ -1737,7 +1779,7 @@ draw size m =
         endDrawn g =
             if g.end then
                 Bytes.flatten
-                    [ framed { x = g.rect.x, y = g.rect.y, w = g.rect.w, h = g.rect.h, r = px 5, color = 0x1F1F1F, border = look.line }
+                    [ cutFramed { x = g.rect.x, y = g.rect.y, w = g.rect.w, h = g.rect.h, r = px 5, color = 0x1F1F1F, border = look.line }
                     , write (g.rect.x + max 0 ((g.rect.w - Text.width small "new window") // 2)) (middled g.rect small) small look.dim "new window"
                     ]
 
@@ -1750,7 +1792,7 @@ draw size m =
                 { plan = Just (Ok _), land = Just land } ->
                     when landRect land l is
                         Just r ->
-                            marked (markRect land r)
+                            marked (cutRect (markRect land r))
 
                         Nothing ->
                             meant Reason.Gone Bytes.empty
@@ -1843,7 +1885,9 @@ draw size m =
     in
     { list =
         Bytes.flatten
-            ([ box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }, laneClip ]
+            -- no clip of what was drawn before: under one, the background
+            -- left the last frame's cards showing when the map scrolled
+            ([ noClip, box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }, laneClip ]
                 ++ Array.map laneDrawn l.lanes
                 ++ Array.map endDrawn l.gaps
                 ++ Array.map cardDrawn l.cards
@@ -1903,10 +1947,14 @@ markRect land r =
 
 marked : Rect -> Bytes
 marked r =
-    Bytes.flatten
-        [ framed { x = r.x, y = r.y, w = r.w, h = r.h, r = 3, color = 0x14507F, border = look.accentText }
-        , framed { x = r.x + 1, y = r.y + 1, w = r.w - 2, h = r.h - 2, r = 2, color = 0x14507F, border = look.accentText }
-        ]
+    if r.h <= 2 then
+        Bytes.empty
+
+    else
+        Bytes.flatten
+            [ framed { x = r.x, y = r.y, w = r.w, h = r.h, r = 3, color = 0x14507F, border = look.accentText }
+            , framed { x = r.x + 1, y = r.y + 1, w = r.w - 2, h = r.h - 2, r = 2, color = 0x14507F, border = look.accentText }
+            ]
 
 
 nameOfSpot : Spot -> Map -> String

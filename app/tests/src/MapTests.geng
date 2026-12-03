@@ -184,4 +184,30 @@ cases =
                     , dragged = not (Array.isEmpty dragged.outs)
                     }
       }
+    , { name = "every card is inside its session's row, scrolled or not"
+      , test =
+            \_ ->
+                let
+                    m =
+                        mapOf new 38
+
+                    outside top =
+                        let
+                            l =
+                                TmuxMap.laidOut { cols = 100, rows = 30, cellWidth = 12, cellHeight = 21 } top m
+                        in
+                        Array.keepIf
+                            (\c ->
+                                when Array.findFirst (\lane -> lane.session == c.session) l.lanes is
+                                    Just lane ->
+                                        c.rect.y < lane.value.rect.y || c.rect.y + c.rect.h > lane.value.rect.y + lane.value.rect.h
+
+                                    Nothing ->
+                                        True
+                            )
+                            l.cards
+                            |> Array.map (\c -> { top = top, window = c.window, y = c.rect.y, h = c.rect.h })
+                in
+                Expect.equal [] (Array.mapAndFlatten outside [ 0, 100, 212, 400 ])
+      }
     ]
