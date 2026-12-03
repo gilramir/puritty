@@ -3307,3 +3307,16 @@ ahead (`Picker.peekPath`), so that Tab has it.
 `/home/me/Documents/`, then `le` and Tab `.../letters/`.
 `harness/fileviewhost.py`: on the real host the box's path typed to
 `.../host/dow`, Tab, `.../host/downdir/`; the picture looked at.
+
+## FT63 · The file view keeps the host's bookmarks (2026-12-02)
+
+A bookmark made in the host's pane (☆, Ctrl+D) lasted until the tab
+closed. Each step of the view now compares the host pane's bookmarks with
+the step before's, and a change is kept as the folder picker's are
+(`Main.keepMarks`, what `marksKept` did, made to serve both): a saved
+host's in `[hosts.NAME] bookmarks` of the settings, another host's in the
+state folder. The pane opens with them, as before. This computer's pane's
+bookmarks are not kept: it has none to begin with.
+
+**Tested.** `harness/fileviewhost.py`: Ctrl+D on the host's folder, and
+`bookmarks = ["…/host"]` is in the host's table after.

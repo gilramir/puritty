@@ -111,5 +111,7 @@ copy that stops leaves no half file under the real name. Times are kept.
 - Take files dropped on it from your file manager (a drop on the ssh tab
   sends them, as [file-transfer.md](file-transfer.md) says).
 - Copy within one side.
-- Keep a bookmark made here (☆, Ctrl+D): it lasts until the tab closes.
+- Keep a bookmark made on this computer's side: the host's are kept (☆,
+  Ctrl+D), as the folder picker keeps them, in the host's table of the
+  settings for a saved host.
 - Open a file: Enter on one says that comes with editing remote files.

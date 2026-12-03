@@ -3836,15 +3836,20 @@ saved host's in its table of the settings (`SettingsFile.change`, an edit
 in place), another's in the state folder. -}
 marksKept : Choosing -> Picker.Picker -> (taken m : Model) -> Task Error Model
 marksKept c picker m =
-    let
-        now =
-            Picker.bookmarks picker
-    in
-    if now == c.marks then
+    keepMarks c.host c.marks (Picker.bookmarks picker) m
+
+
+{-| A host's bookmarks kept, when they are not what they were: a saved
+host's in its table of the settings, another's in the state folder; the
+folder picker's (FT32) and the file view's host pane's (docs/sftp.md
+FT63). -}
+keepMarks : FolderHost -> Array Bytes -> Array Bytes -> (taken m : Model) -> Task Error Model
+keepMarks host before now m =
+    if now == before then
         Task.succeed m
 
     else
-        when c.host.saved is
+        when host.saved is
             Just name ->
                 when m.settings.given.file is
                     Just f ->
@@ -3880,7 +3885,7 @@ marksKept c picker m =
                 meant Reason.NotKnown
                     (when stateFolder m.stateDir is
                         Just dir ->
-                            FolderFile.marked m.settings.given.fs dir c.host.key now |> Task.map (\folders -> { m | drops = Dropping.withFolders folders m.drops })
+                            FolderFile.marked m.settings.given.fs dir host.key now |> Task.map (\folders -> { m | drops = Dropping.withFolders folders m.drops })
 
                         Nothing ->
                             meant Reason.NotSet (Task.succeed m)
@@ -9649,7 +9654,34 @@ filesShown m =
 {-| A key's or the pointer's step: the view kept and its outs done. -}
 filesStep : Int -> FileView.Step -> Filing -> (taken m : Model) -> Task Error Model
 filesStep ms s f m =
+    let
+        -- the host pane's bookmarks, kept as the folder picker's are (FT63)
+        before =
+            Picker.bookmarks f.view.remote
+
+        after =
+            Picker.bookmarks s.view.remote
+
+        hosted =
+            when f.backing is
+                Hosted _ ->
+                    True
+
+                _ ->
+                    False
+
+        host =
+            folderHost m
+    in
     filesRun ms s.outs { f | view = s.view } m
+        |> Task.andThen
+            (\next ->
+                if hosted && before /= after then
+                    keepMarks host before after next
+
+                else
+                    Task.succeed next
+            )
 
 
 {-| What the view asked: the clipboard's part done here; the rest queued

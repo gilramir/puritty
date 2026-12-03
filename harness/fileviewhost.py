@@ -132,6 +132,9 @@ def main():
         save("00-terminal")
         press("ctrl+shift+e")
         save("01-opened", 1.5)
+        # the host's folder bookmarked, kept in the host's table (FT63)
+        press("ctrl+d")
+        save("01a-bookmarked", 1.0)
         # the host's side: a rename
         typ("old")
         press("F2")
@@ -338,6 +341,9 @@ def main():
     if (there / "big.bin").exists() and (home / "big.bin").exists() and int((there / "big.bin").stat().st_mtime) != int((home / "big.bin").stat().st_mtime):
         # to the second, as SFTP carries it
         bad.append("big.bin's time was not kept")
+    conf = (home / "config" / "puritty" / "config.toml").read_text()
+    if f"bookmarks = [{toml_text(str(there))}]" not in conf:
+        bad.append(f"the host's table should keep the bookmark: {conf}")
     err = (OUT / "err.txt").read_text()
     if err.strip():
         print("stderr:", err[:2000])
