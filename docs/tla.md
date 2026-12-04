@@ -187,7 +187,10 @@ Against TK10's explorer, which runs the real code:
   against the spec by TLC) would close it from the code's side. Not built.
 - **Liveness under fairness** (`EventuallyAllRestored`). The explorer checks
   invariants on what it reaches. TLC checked that the chain *eventually*
-  restores every window, and that taking the chain out breaks it.
+  restores every window, and that taking the chain out breaks it. In this
+  model every behavior ends, so "eventually" came to a check of the end
+  states, which the explorer makes too; it adds something only where a
+  behavior can loop (geng-lang `m4-model-check.md` §MK5).
 - **Kills at any step and pauses of any length** cost one action each.
   In a test they need a harness that kills between system calls.
 - **Before code.** Each of TL4's changes was checked before it was written,
