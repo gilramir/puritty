@@ -66,6 +66,7 @@ import Task exposing (Task)
 import Test.Runner.UnitNode as U
 import Test.Runner.UnitNode.Program as Program
 import TransferDrive
+import TransferExplorer
 import UInt8
 
 
@@ -1208,7 +1209,16 @@ sftpSuite =
                 step.local
     in
     suiteOf "Sftp"
-        [ caseTest "the shell's upload reads ahead only so far, and more as its queue empties"
+        [ caseTest "the transfer engine, against a host and a disk, in every order, with a fault and a cancel (FT66)"
+            (\_ ->
+                when (TransferExplorer.violations {}).broken is
+                    [] ->
+                        Nothing
+
+                    found ->
+                        Just (String.join "\n" found)
+            )
+        , caseTest "the shell's upload reads ahead only so far, and more as its queue empties"
             (\_ ->
                 let
                     started =

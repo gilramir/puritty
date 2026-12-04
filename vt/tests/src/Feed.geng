@@ -18,7 +18,38 @@ import Vt
 suite : U.Suite
 suite =
     Support.run "Feed"
-        [ { name = "text moves the cursor"
+        [ { name = "a copy is written apart: its screens and scrollback are its own (Vt.copy; geng-lang m4-model-check.md §MK9)"
+          , test =
+                \_ ->
+                    let
+                        seen v =
+                            { screen = lines v
+                            , back = (Vt.rowTexts (Vt.rowsPushed v - Vt.scrollbackRows v) (Vt.scrollbackRows v + 4) v).texts
+                            }
+
+                        -- pages of eight rows filled, the other screen shown and
+                        -- written, and an OSC left half read
+                        t =
+                            feed "\u{001B}[?1049hother\u{001B}[?1049l\u{001B}]2;half"
+                                (feed (String.join "\r\n" (Array.map (\k -> "row " ++ String.fromInt k) (Array.range 1 40)))
+                                    (Vt.new { cols = 12, rows = 4, scrollbackBytes = Vt.scrollbackBytesFor { cols = 12, rows = 200 }, pageRows = 8, checksums = False, cellWidth = 0, cellHeight = 0 })
+                                )
+
+                        before =
+                            seen t
+
+                        -- the copy's string finished, its other screen written
+                        -- and left, and its scrollback written and then erased
+                        written =
+                            feed "\u{001B}[3J" (feed (String.repeat 30 "more\r\n") (feed " title\u{0007}\u{001B}[?1049hx\u{001B}[?1049l" (Vt.copy t)))
+                    in
+                    Expect.equal { kept = True, apart = True, rows = 40 }
+                        { kept = seen t == before
+                        , apart = seen written /= before
+                        , rows = Array.length before.back
+                        }
+          }
+        , { name = "text moves the cursor"
           , test =
                 \_ ->
                     Expect.equal

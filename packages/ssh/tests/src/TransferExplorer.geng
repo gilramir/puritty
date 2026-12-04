@@ -1,0 +1,1148 @@
+module TransferExplorer exposing (violations)
+
+{-| `Ssh.Transfer` in every order (puritty `docs/sftp.md` FT66; geng-lang
+`m4-model-check.md` §MK10): the engine against a host and a disk made here,
+explored breadth first with `Geng.Explore`.
+
+At each step one of these happens: the host answers the oldest request it
+has (OpenSSH's `sftp-server` answers in order), and its answer is read;
+this computer does the oldest local action the engine asked for, as
+`TransferDrive` does them; the user answers a conflict, each answer tried;
+the user cancels, once. A fault may happen once in a scenario: the host
+answers a request with a failure and does nothing, or a local action fails.
+Once the engine says `Finished`, the host hears nothing more, and the local
+actions already asked for are still done, as the app does them all before
+it handles the end.
+
+After each step these must hold: no event after `Finished` (a `Broken`
+comes just before it); no job told twice; an engine with nothing left to
+do has said `Finished`, and its counts are the jobs it told, every job not
+run counted skipped when cancelled and failed after a `Broken`
+(`docs/sftp.md` ST18); a job done has its whole file at the name it says,
+and with no fault its time; and with no fault, a job not done leaves its
+target as it was (but a file replaced in place, cancelled) and no part
+behind.
+-}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Geng.Explore as Explore
+import Int64
+import Os.Path as Path exposing (Path)
+import Ssh.Sftp as Sftp
+import Ssh.Transfer as Transfer exposing (Choice(..), Event(..), Job(..), Local(..))
+import Ssh.Wire as Wire
+import UInt8
+
+
+-- THE HOST
+
+
+type alias File =
+    { data : Bytes, mtime : Int }
+
+
+{-| What the host requests are: a file opened with its flags, read and
+written at an offset, a time set, made, removed, renamed. -}
+type Req
+    = QInit
+    | QOpen { path : String, flags : Int }
+    | QClose String
+    | QRead { handle : String, offset : Int, length : Int }
+    | QWrite { handle : String, offset : Int, data : Bytes }
+    | QStat String
+    | QSetTime { handle : String, mtime : Maybe Int }
+    | QRemove String
+    | QMakeDir String
+    | QRename { from : String, to : String, posix : Bool }
+    | QUnknown Int
+
+
+type alias Host =
+    { files : Dict String File
+    , dirs : Array String
+    , handles : Dict String String
+    , nextHandle : Int
+    , inbox : Bytes
+    , queue : Array { id : Int, req : Req }
+    }
+
+
+name : Bytes -> String
+name =
+    Bytes.toStringLossy
+
+
+packet : Int -> Array Bytes -> Bytes
+packet kind body =
+    let
+        all =
+            Bytes.flatten (Array.pushFirst (Wire.writeByte kind) body)
+    in
+    Bytes.flatten [ Wire.writeUint32 (Bytes.length all), all ]
+
+
+{-| Whole packets taken from what the client sent, each as a request. -}
+heard : Bytes -> Host -> Host
+heard bytes h =
+    let
+        all =
+            Bytes.flatten [ h.inbox, bytes ]
+    in
+    when Wire.uint32 (Wire.reader all) is
+        Ok size ->
+            if Bytes.length all >= 4 + size.value then
+                heard Bytes.empty { h | inbox = Bytes.slice (4 + size.value) (Bytes.length all) all, queue = Array.pushLast (request (Bytes.slice 4 (4 + size.value) all)) h.queue }
+
+            else
+                { h | inbox = all }
+
+        Err _ ->
+            { h | inbox = all }
+
+
+request : Bytes -> { id : Int, req : Req }
+request p =
+    let
+        r =
+            Wire.reader p
+
+        kind =
+            Wire.byte r |> Result.map .value |> Result.withDefault 0
+
+        rest =
+            Wire.byte r |> Result.map .next |> Result.withDefault r
+
+        idRead =
+            Wire.uint32 rest
+
+        id =
+            idRead |> Result.map .value |> Result.withDefault 0
+
+        body =
+            idRead |> Result.map .next |> Result.withDefault rest
+
+        str rd =
+            Wire.string rd |> Result.map (\v -> { value = name v.value, next = v.next }) |> Result.withDefault { value = "", next = rd }
+
+        int rd =
+            Wire.uint32 rd |> Result.withDefault { value = 0, next = rd }
+
+        int64 rd =
+            Wire.uint64 rd |> Result.map (\v -> { value = Int64.toIntWrap v.value, next = v.next }) |> Result.withDefault { value = 0, next = rd }
+
+        -- a time from attributes written with only `mtime` and `atime`
+        -- (flag 8), as the engine writes them
+        mtimeOf rd =
+            let
+                flags =
+                    int rd
+            in
+            if flags.value == 8 then
+                Just (int (int flags.next).next).value
+
+            else
+                Nothing
+    in
+    if kind == 1 then
+        { id = 0, req = QInit }
+
+    else
+        { id = id
+        , req =
+            when kind is
+                3 ->
+                    let
+                        path =
+                            str body
+                    in
+                    QOpen { path = path.value, flags = (int path.next).value }
+
+                4 ->
+                    QClose (str body).value
+
+                5 ->
+                    let
+                        handle =
+                            str body
+
+                        offset =
+                            int64 handle.next
+                    in
+                    QRead { handle = handle.value, offset = offset.value, length = (int offset.next).value }
+
+                6 ->
+                    let
+                        handle =
+                            str body
+
+                        offset =
+                            int64 handle.next
+                    in
+                    QWrite { handle = handle.value, offset = offset.value, data = Wire.string offset.next |> Result.map .value |> Result.withDefault Bytes.empty }
+
+                17 ->
+                    QStat (str body).value
+
+                7 ->
+                    QStat (str body).value
+
+                10 ->
+                    let
+                        handle =
+                            str body
+                    in
+                    QSetTime { handle = handle.value, mtime = mtimeOf handle.next }
+
+                13 ->
+                    QRemove (str body).value
+
+                14 ->
+                    QMakeDir (str body).value
+
+                18 ->
+                    let
+                        from =
+                            str body
+                    in
+                    QRename { from = from.value, to = (str from.next).value, posix = False }
+
+                200 ->
+                    let
+                        ext =
+                            str body
+
+                        from =
+                            str ext.next
+                    in
+                    QRename { from = from.value, to = (str from.next).value, posix = True }
+
+                _ ->
+                    QUnknown kind
+        }
+
+
+status : Int -> Int -> String -> Bytes
+status id code message =
+    packet 101 [ Wire.writeUint32 id, Wire.writeUint32 code, Wire.writeText message, Wire.writeText "" ]
+
+
+ok : Int -> Bytes
+ok id =
+    status id 0 ""
+
+
+parentOf : String -> String
+parentOf path =
+    String.split "/" path |> Array.dropLast 1 |> String.join "/"
+
+
+writeAt : Int -> Bytes -> Bytes -> Bytes
+writeAt offset data was =
+    let
+        before =
+            if Bytes.length was >= offset then
+                Bytes.slice 0 offset was
+
+            else
+                Bytes.flatten [ was, Bytes.fromUInt8s (Array.repeat (offset - Bytes.length was) (UInt8.fromInt 0)) ]
+
+        after =
+            if Bytes.length was > offset + Bytes.length data then
+                Bytes.slice (offset + Bytes.length data) (Bytes.length was) was
+
+            else
+                Bytes.empty
+    in
+    Bytes.flatten [ before, data, after ]
+
+
+{-| The host's answer to a request, and the host after it. -}
+answerTo : { id : Int, req : Req } -> Host -> { host : Host, bytes : Bytes }
+answerTo q h =
+    let
+        id =
+            q.id
+
+        fail code =
+            { host = h, bytes = status id code "" }
+    in
+    when q.req is
+        QInit ->
+            { host = h, bytes = packet 2 [ Wire.writeUint32 3, Wire.writeText "posix-rename@openssh.com", Wire.writeText "1" ] }
+
+        QOpen o ->
+            let
+                exists =
+                    Dict.member o.path h.files
+
+                creat =
+                    Bitwise.and o.flags 8 /= 0
+
+                excl =
+                    Bitwise.and o.flags 32 /= 0
+
+                trunc =
+                    Bitwise.and o.flags 16 /= 0
+
+                handle =
+                    "h" ++ String.fromInt h.nextHandle
+
+                opened files =
+                    { host = { h | files = files, handles = Dict.set handle o.path h.handles, nextHandle = h.nextHandle + 1 }
+                    , bytes = packet 102 [ Wire.writeUint32 id, Wire.writeText handle ]
+                    }
+            in
+            if exists && excl then
+                fail 4
+
+            else if not exists && not creat then
+                fail 2
+
+            else if not exists && not (Array.member (parentOf o.path) h.dirs) then
+                fail 2
+
+            else if not exists || trunc then
+                opened (Dict.set o.path { data = Bytes.empty, mtime = 0 } h.files)
+
+            else
+                opened h.files
+
+        QClose handle ->
+            if Dict.member handle h.handles then
+                { host = { h | handles = Dict.remove handle h.handles }, bytes = ok id }
+
+            else
+                fail 4
+
+        QRead rd ->
+            when Dict.get rd.handle h.handles |> Maybe.andThen (\p -> Dict.get p h.files) is
+                Just f ->
+                    if rd.offset >= Bytes.length f.data then
+                        fail 1
+
+                    else
+                        { host = h, bytes = packet 103 [ Wire.writeUint32 id, Wire.writeString (Bytes.slice rd.offset (min (Bytes.length f.data) (rd.offset + rd.length)) f.data) ] }
+
+                Nothing ->
+                    fail 4
+
+        QWrite w ->
+            when Dict.get w.handle h.handles is
+                Just p ->
+                    when Dict.get p h.files is
+                        Just f ->
+                            { host = { h | files = Dict.set p { f | data = writeAt w.offset w.data f.data } h.files }, bytes = ok id }
+
+                        Nothing ->
+                            -- removed while open: the write goes nowhere
+                            { host = h, bytes = ok id }
+
+                Nothing ->
+                    fail 4
+
+        QStat path ->
+            when Dict.get path h.files is
+                Just f ->
+                    { host = h, bytes = packet 105 [ Wire.writeUint32 id, attrs (Just (Bytes.length f.data)) 0x81A4 f.mtime ] }
+
+                Nothing ->
+                    if Array.member path h.dirs then
+                        { host = h, bytes = packet 105 [ Wire.writeUint32 id, attrs Nothing 0x41ED 0 ] }
+
+                    else
+                        fail 2
+
+        QSetTime s ->
+            when Dict.get s.handle h.handles is
+                Just p ->
+                    when { file = Dict.get p h.files, mtime = s.mtime } is
+                        { file = Just f, mtime = Just t } ->
+                            { host = { h | files = Dict.set p { f | mtime = t } h.files }, bytes = ok id }
+
+                        _ ->
+                            { host = h, bytes = ok id }
+
+                Nothing ->
+                    fail 4
+
+        QRemove path ->
+            if Dict.member path h.files then
+                { host = { h | files = Dict.remove path h.files }, bytes = ok id }
+
+            else
+                fail 2
+
+        QMakeDir path ->
+            if Array.member path h.dirs || Dict.member path h.files then
+                fail 4
+
+            else if not (Array.member (parentOf path) h.dirs) then
+                fail 2
+
+            else
+                { host = { h | dirs = Array.pushLast path h.dirs }, bytes = ok id }
+
+        QRename r ->
+            when Dict.get r.from h.files is
+                Just f ->
+                    if not r.posix && Dict.member r.to h.files then
+                        fail 4
+
+                    else
+                        { host = { h | files = Dict.set r.to f (Dict.remove r.from h.files) }, bytes = ok id }
+
+                Nothing ->
+                    fail 2
+
+        QUnknown _ ->
+            fail 8
+
+
+attrs : Maybe Int -> Int -> Int -> Bytes
+attrs size permissions mtime =
+    when size is
+        Just n ->
+            Bytes.flatten [ Wire.writeUint32 13, Wire.writeUint64 (Int64.fromInt n), Wire.writeUint32 permissions, Wire.writeUint32 mtime, Wire.writeUint32 mtime ]
+
+        Nothing ->
+            Bytes.flatten [ Wire.writeUint32 12, Wire.writeUint32 permissions, Wire.writeUint32 mtime, Wire.writeUint32 mtime ]
+
+
+-- THE NODE
+
+
+type alias Node =
+    { transfer : Transfer.Transfer
+    , jobs : Array Job
+    , host : Host
+    , hostBefore : Dict String File
+    , local : Dict String File
+    , localBefore : Dict String File
+    , localQ : Array Local
+    , events : Array Event
+    , asked : Bool
+    , cancelled : Bool
+    , faults : Int
+    , faulted : Bool
+    , finished : Bool
+    , steps : Array String
+    }
+
+
+type Pick
+    = Serve
+    | ServeFails
+    | DoLocal
+    | LocalFails
+    | Answer Transfer.Choice
+    | Cancel
+
+
+{-| A step of the engine's taken: its bytes heard by the host, its local
+actions queued, its events kept. Once finished, nothing more is heard or
+done. -}
+took : Transfer.Step -> Node -> Node
+took s n =
+    let
+        finished =
+            n.finished || Array.any isEnd s.events
+    in
+    { n
+        | transfer = s.transfer
+        , host = heard s.send n.host
+        , localQ = n.localQ ++ s.local
+        , events = n.events ++ s.events
+        , asked = Array.any isConflicts s.events || n.asked && Array.isEmpty s.events
+        , finished = finished
+    }
+
+
+{-| `Finished`, which ends a batch; a `Broken` comes just before it. -}
+isEnd : Event -> Bool
+isEnd e =
+    when e is
+        Finished _ ->
+            True
+
+        _ ->
+            False
+
+
+isConflicts : Event -> Bool
+isConflicts e =
+    when e is
+        Conflicts _ ->
+            True
+
+        _ ->
+            False
+
+
+open : Node -> Array Pick
+open n =
+    if n.finished then
+        -- what was asked of this computer is still done, as the app does
+        -- every local action before it handles the end
+        if Array.isEmpty n.localQ then
+            []
+
+        else
+            [ DoLocal ]
+
+    else
+        (if Array.isEmpty n.host.queue then
+            []
+
+         else if n.faults > 0 then
+            [ Serve, ServeFails ]
+
+         else
+            [ Serve ]
+        )
+            ++ (if Array.isEmpty n.localQ then
+                    []
+
+                else if n.faults > 0 then
+                    [ DoLocal, LocalFails ]
+
+                else
+                    [ DoLocal ]
+               )
+            ++ (if n.asked then
+                    [ Answer Replace, Answer KeepBoth, Answer Skip, Answer ReplaceIfNewer ]
+
+                else
+                    []
+               )
+            ++ (if n.cancelled then
+                    []
+
+                else
+                    [ Cancel ]
+               )
+
+
+step : Pick -> Node -> Explore.Stepped Node
+step c n =
+    let
+        done =
+            act c n
+    in
+    { node = done, broken = check done }
+
+
+act : Pick -> Node -> Node
+act c n =
+    when c is
+        Serve ->
+            when Array.popFirst n.host.queue is
+                Just q ->
+                    let
+                        h =
+                            n.host
+
+                        a =
+                            answerTo q.first { h | queue = q.rest }
+                    in
+                    took (Transfer.received a.bytes n.transfer) { n | host = a.host, steps = Array.pushLast ("the host answers " ++ reqName q.first.req) n.steps }
+
+                Nothing ->
+                    n
+
+        ServeFails ->
+            when Array.popFirst n.host.queue is
+                Just q ->
+                    let
+                        h =
+                            n.host
+                    in
+                    took (Transfer.received (status q.first.id 4 "Failure") n.transfer)
+                        { n | host = { h | queue = q.rest }, faults = n.faults - 1, faulted = True, steps = Array.pushLast ("the host fails " ++ reqName q.first.req) n.steps }
+
+                Nothing ->
+                    n
+
+        DoLocal ->
+            when Array.popFirst n.localQ is
+                Just l ->
+                    doLocal l.first { n | localQ = l.rest, steps = Array.pushLast ("this computer does " ++ localName l.first) n.steps }
+
+                Nothing ->
+                    n
+
+        LocalFails ->
+            when Array.popFirst n.localQ is
+                Just l ->
+                    let
+                        failed =
+                            { n | localQ = l.rest, faults = n.faults - 1, faulted = True, steps = Array.pushLast ("this computer fails " ++ localName l.first) n.steps }
+                    in
+                    when jobOfLocal l.first is
+                        Just job ->
+                            took (Transfer.localFailed { job = job, why = "failed" } n.transfer) failed
+
+                        Nothing ->
+                            failed
+
+                Nothing ->
+                    n
+
+        Answer choice ->
+            took (Transfer.answer choice n.transfer) { n | asked = False, steps = Array.pushLast ("the user answers " ++ choiceName choice) n.steps }
+
+        Cancel ->
+            took (Transfer.cancel n.transfer) { n | cancelled = True, asked = False, steps = Array.pushLast "the user cancels" n.steps }
+
+
+jobOfLocal : Local -> Maybe Int
+jobOfLocal l =
+    when l is
+        ReadPiece p ->
+            Just p.job
+
+        CreateFile c ->
+            Just c.job
+
+        WritePiece w ->
+            Just w.job
+
+        Move m ->
+            Just m.job
+
+        RemoveFile _ ->
+            -- a removal that fails is let be, as TransferDrive does
+            Nothing
+
+
+pathKey : Path -> String
+pathKey p =
+    name (Path.toBytes p)
+
+
+doLocal : Local -> Node -> Node
+doLocal l n =
+    let
+        failed job =
+            took (Transfer.localFailed { job = job, why = "not there" } n.transfer) n
+    in
+    when l is
+        ReadPiece p ->
+            when Dict.get (pathKey p.path) n.local is
+                Just f ->
+                    let
+                        offset =
+                            Int64.toIntWrap p.offset
+                    in
+                    took (Transfer.localRead { job = p.job, offset = p.offset, bytes = Bytes.slice offset (min (Bytes.length f.data) (offset + p.length)) f.data } n.transfer) n
+
+                Nothing ->
+                    failed p.job
+
+        CreateFile c ->
+            { n | local = Dict.set (pathKey c.path) { data = Bytes.empty, mtime = 0 } n.local }
+
+        WritePiece w ->
+            when Dict.get (pathKey w.path) n.local is
+                Just f ->
+                    { n | local = Dict.set (pathKey w.path) { f | data = writeAt (Int64.toIntWrap w.offset) w.bytes f.data } n.local }
+
+                Nothing ->
+                    failed w.job
+
+        Move m ->
+            when Dict.get (pathKey m.from) n.local is
+                Just f ->
+                    let
+                        timed =
+                            when m.mtime is
+                                Just t ->
+                                    { f | mtime = Int64.toIntWrap t }
+
+                                Nothing ->
+                                    f
+                    in
+                    took (Transfer.localDone m.job n.transfer) { n | local = Dict.set (pathKey m.to) timed (Dict.remove (pathKey m.from) n.local) }
+
+                Nothing ->
+                    failed m.job
+
+        RemoveFile x ->
+            { n | local = Dict.remove (pathKey x.path) n.local }
+
+
+-- THE RULES
+
+
+{-| What broke, if anything, after a step. -}
+check : Node -> Maybe String
+check n =
+    let
+        ends =
+            Array.findFirst isEnd n.events |> Maybe.map .index
+
+        told =
+            Array.mapAndKeepJust jobTold n.events
+
+        twice =
+            Array.findFirst (\j -> Array.length (Array.keepIf (\x -> x == j) told) > 1) told
+    in
+    when { ends = ends, twice = twice } is
+        { ends = Just at } ->
+            if at < Array.length n.events - 1 then
+                Just "an event after Finished"
+
+            else
+                when twice is
+                    Just j ->
+                        Just ("job " ++ String.fromInt j.value ++ " told twice")
+
+                    Nothing ->
+                        if Array.isEmpty n.localQ then
+                            atEnd n
+
+                        else
+                            Nothing
+
+        { twice = Just j } ->
+            Just ("job " ++ String.fromInt j.value ++ " told twice")
+
+        _ ->
+            if Array.isEmpty (open n) then
+                Just "the engine waits with nothing to wait for, and has not said Finished"
+
+            else
+                Nothing
+
+
+jobTold : Event -> Maybe Int
+jobTold e =
+    when e is
+        Done d ->
+            Just d.job
+
+        Skipped s ->
+            Just s.job
+
+        Failed f ->
+            Just f.job
+
+        _ ->
+            Nothing
+
+
+{-| The rules at `Finished`: its counts, each job done whole, and with no
+fault, nothing else touched. -}
+atEnd : Node -> Maybe String
+atEnd n =
+    let
+        count f =
+            Array.length (Array.keepIf f n.events)
+
+        counted =
+            { done = count isDone, skipped = count isSkipped, failed = count isFailed }
+
+        finished =
+            Array.findLast isEnd n.events |> Maybe.map .value
+
+        broke =
+            Array.any
+                (\e ->
+                    when e is
+                        Broken _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                n.events
+    in
+    when finished is
+        Just (Finished f) ->
+            let
+                untold =
+                    Array.length n.jobs - (counted.done + counted.skipped + counted.failed)
+
+                -- every job is counted: one not run is skipped when the
+                -- user cancelled, failed when the stream broke (sftp.md
+                -- ST18), and otherwise there is none
+                expected =
+                    if f.cancelled then
+                        { done = counted.done, skipped = counted.skipped + untold, failed = counted.failed }
+
+                    else if broke then
+                        { done = counted.done, skipped = counted.skipped, failed = counted.failed + untold }
+
+                    else
+                        counted
+            in
+            if { done = f.done, skipped = f.skipped, failed = f.failed } /= expected then
+                Just ("Finished says " ++ String.fromInt f.done ++ " done, " ++ String.fromInt f.skipped ++ " skipped, " ++ String.fromInt f.failed ++ " failed, where its jobs say " ++ String.fromInt expected.done ++ ", " ++ String.fromInt expected.skipped ++ ", " ++ String.fromInt expected.failed)
+
+            else
+                Array.indexedMap (\i j -> jobHolds i j n) n.jobs
+                    |> Array.mapAndKeepJust identity
+                    |> Array.first
+
+        _ ->
+            Nothing
+
+
+isDone : Event -> Bool
+isDone e =
+    when e is
+        Done _ ->
+            True
+
+        _ ->
+            False
+
+
+isSkipped : Event -> Bool
+isSkipped e =
+    when e is
+        Skipped _ ->
+            True
+
+        _ ->
+            False
+
+
+isFailed : Event -> Bool
+isFailed e =
+    when e is
+        Failed _ ->
+            True
+
+        _ ->
+            False
+
+
+lastOf : String -> String
+lastOf path =
+    String.split "/" path |> Array.last |> Maybe.withDefault path
+
+
+doneAs : Int -> Node -> Maybe Bytes
+doneAs i n =
+    Array.mapAndKeepJust
+        (\e ->
+            when e is
+                Done d ->
+                    if d.job == i then
+                        Just d.as_
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+        )
+        n.events
+        |> Array.first
+
+
+jobHolds : Int -> Job -> Node -> Maybe String
+jobHolds i job n =
+    let
+        unfaulted what =
+            if n.faulted then
+                Nothing
+
+            else
+                Just what
+    in
+    when job is
+        Upload u ->
+            let
+                source =
+                    Dict.get (pathKey u.local) n.local
+            in
+            when doneAs i n is
+                Just as_ ->
+                    let
+                        target =
+                            name u.dir ++ "/" ++ name as_
+                    in
+                    when { got = Dict.get target n.host.files, source = source } is
+                        { got = Just got, source = Just src } ->
+                            if got.data /= src.data then
+                                Just ("upload " ++ String.fromInt i ++ " done as " ++ target ++ ", which holds " ++ String.fromInt (Bytes.length got.data) ++ " bytes, not its " ++ String.fromInt (Bytes.length src.data))
+
+                            else if not n.faulted && Maybe.map Int64.toIntWrap u.mtime /= Nothing && Just got.mtime /= Maybe.map Int64.toIntWrap u.mtime then
+                                -- a time the host would not set leaves the
+                                -- file done without it (FT66)
+                                Just ("upload " ++ String.fromInt i ++ " done as " ++ target ++ " without its time")
+
+                            else
+                                Nothing
+
+                        _ ->
+                            Just ("upload " ++ String.fromInt i ++ " done as " ++ target ++ ", which is not there")
+
+                Nothing ->
+                    let
+                        target =
+                            name u.dir ++ "/" ++ name u.name
+
+                        part =
+                            name u.dir ++ "/." ++ name u.name ++ ".puritty-part"
+                    in
+                    if Dict.get target n.host.files /= Dict.get target n.hostBefore && not (Dict.member target n.hostBefore && n.cancelled) then
+                        -- a file there is replaced in place, so a cancel
+                        -- once its OPEN has gone may leave it changed
+                        -- (sftp.md FT17)
+                        unfaulted ("upload " ++ String.fromInt i ++ " not done, and " ++ target ++ " changed")
+
+                    else if Dict.member part n.host.files then
+                        unfaulted ("upload " ++ String.fromInt i ++ " not done, and its part left on the host")
+
+                    else
+                        Nothing
+
+        Download d ->
+            let
+                source =
+                    Dict.get (name d.remote) n.host.files
+            in
+            when doneAs i n is
+                Just doneName ->
+                    let
+                        -- the name it was done as: its own, or the keep-both
+                        as_ =
+                            if name doneName == lastOf (pathKey d.to) then
+                                pathKey d.to
+
+                            else
+                                pathKey d.keepBoth
+                    in
+                    when { got = Dict.get as_ n.local, source = source } is
+                        { got = Just got, source = Just src } ->
+                            if got.data /= src.data then
+                                Just ("download " ++ String.fromInt i ++ " done as " ++ as_ ++ ", which holds " ++ String.fromInt (Bytes.length got.data) ++ " bytes, not its " ++ String.fromInt (Bytes.length src.data))
+
+                            else if not n.faulted && got.mtime /= src.mtime then
+                                Just ("download " ++ String.fromInt i ++ " done as " ++ as_ ++ " without its time")
+
+                            else
+                                Nothing
+
+                        _ ->
+                            Just ("download " ++ String.fromInt i ++ " done as " ++ as_ ++ ", which is not there")
+
+                Nothing ->
+                    if Dict.get (pathKey d.to) n.local /= Dict.get (pathKey d.to) n.localBefore then
+                        unfaulted ("download " ++ String.fromInt i ++ " not done, and " ++ pathKey d.to ++ " changed")
+
+                    else if Dict.member (pathKey d.part) n.local then
+                        unfaulted ("download " ++ String.fromInt i ++ " not done, and its part left here")
+
+                    else
+                        Nothing
+
+        MakeDir m ->
+            when doneAs i n is
+                Just _ ->
+                    if Array.member (name m.path) n.host.dirs then
+                        Nothing
+
+                    else
+                        Just ("folder " ++ name m.path ++ " done, and not there")
+
+                Nothing ->
+                    Nothing
+
+
+-- NAMES FOR THE STEPS
+
+
+reqName : Req -> String
+reqName r =
+    when r is
+        QInit ->
+            "INIT"
+
+        QOpen o ->
+            "OPEN " ++ o.path
+
+        QClose h ->
+            "CLOSE " ++ h
+
+        QRead rd ->
+            "READ " ++ rd.handle ++ " at " ++ String.fromInt rd.offset
+
+        QWrite w ->
+            "WRITE " ++ w.handle ++ " at " ++ String.fromInt w.offset
+
+        QStat p ->
+            "STAT " ++ p
+
+        QSetTime s ->
+            "FSETSTAT " ++ s.handle
+
+        QRemove p ->
+            "REMOVE " ++ p
+
+        QMakeDir p ->
+            "MKDIR " ++ p
+
+        QRename r2 ->
+            "RENAME " ++ r2.from ++ " to " ++ r2.to
+
+        QUnknown k ->
+            "packet " ++ String.fromInt k
+
+
+localName : Local -> String
+localName l =
+    when l is
+        ReadPiece p ->
+            "a read of " ++ pathKey p.path ++ " at " ++ String.fromInt (Int64.toIntWrap p.offset)
+
+        CreateFile c ->
+            "a create of " ++ pathKey c.path
+
+        WritePiece w ->
+            "a write of " ++ pathKey w.path ++ " at " ++ String.fromInt (Int64.toIntWrap w.offset)
+
+        Move m ->
+            "a move of " ++ pathKey m.from ++ " to " ++ pathKey m.to
+
+        RemoveFile x ->
+            "a removal of " ++ pathKey x.path
+
+
+choiceName : Transfer.Choice -> String
+choiceName c =
+    when c is
+        Replace ->
+            "replace"
+
+        KeepBoth ->
+            "keep both"
+
+        Skip ->
+            "skip"
+
+        ReplaceIfNewer ->
+            "replace if newer"
+
+
+-- THE SCENARIOS
+
+
+type alias Scenario =
+    { name : String
+    , jobs : Array Job
+    , host : Dict String File
+    , dirs : Array String
+    , local : Dict String File
+    }
+
+
+six : Bytes
+six =
+    Bytes.fromString "abcdef"
+
+
+old : Bytes
+old =
+    Bytes.fromString "old"
+
+
+scenarios : Array Scenario
+scenarios =
+    [ { name = "an upload to a new name"
+      , jobs = [ Upload { local = Path.fromString "l/a.txt", size = Int64.fromInt 6, mtime = Just (Int64.fromInt 100), dir = Bytes.fromString "h", name = Bytes.fromString "a.txt" } ]
+      , host = Dict.empty
+      , dirs = [ "", "h" ]
+      , local = Dict.singleton "l/a.txt" { data = six, mtime = 100 }
+      }
+    , { name = "an upload over a name there"
+      , jobs = [ Upload { local = Path.fromString "l/a.txt", size = Int64.fromInt 6, mtime = Just (Int64.fromInt 100), dir = Bytes.fromString "h", name = Bytes.fromString "a.txt" } ]
+      , host = Dict.singleton "h/a.txt" { data = old, mtime = 50 }
+      , dirs = [ "", "h" ]
+      , local = Dict.singleton "l/a.txt" { data = six, mtime = 100 }
+      }
+    , { name = "a download to a new name"
+      , jobs = [ Download { remote = Bytes.fromString "h/a.txt", to = Path.fromString "l/a.txt", part = Path.fromString "l/.a.txt.part", keepBoth = Path.fromString "l/a (2).txt", existing = Nothing } ]
+      , host = Dict.singleton "h/a.txt" { data = six, mtime = 100 }
+      , dirs = [ "", "h" ]
+      , local = Dict.empty
+      }
+    , { name = "a download over a name there"
+      , jobs = [ Download { remote = Bytes.fromString "h/a.txt", to = Path.fromString "l/a.txt", part = Path.fromString "l/.a.txt.part", keepBoth = Path.fromString "l/a (2).txt", existing = Just { size = Int64.fromInt 3, mtime = Just (Int64.fromInt 50) } } ]
+      , host = Dict.singleton "h/a.txt" { data = six, mtime = 100 }
+      , dirs = [ "", "h" ]
+      , local = Dict.singleton "l/a.txt" { data = old, mtime = 50 }
+      }
+    , { name = "a folder made, then an upload into it"
+      , jobs =
+            [ MakeDir { path = Bytes.fromString "h/d" }
+            , Upload { local = Path.fromString "l/a.txt", size = Int64.fromInt 6, mtime = Just (Int64.fromInt 100), dir = Bytes.fromString "h/d", name = Bytes.fromString "a.txt" }
+            ]
+      , host = Dict.empty
+      , dirs = [ "", "h" ]
+      , local = Dict.singleton "l/a.txt" { data = six, mtime = 100 }
+      }
+    ]
+
+
+begin : Scenario -> Explore.Stepped Node
+begin s =
+    let
+        started =
+            Transfer.start { piece = 4, most = 2 } s.jobs
+
+        node =
+            took started
+                { transfer = started.transfer
+                , jobs = s.jobs
+                , host = { files = s.host, dirs = s.dirs, handles = Dict.empty, nextHandle = 0, inbox = Bytes.empty, queue = [] }
+                , hostBefore = s.host
+                , local = s.local
+                , localBefore = s.local
+                , localQ = []
+                , events = []
+                , asked = False
+                , cancelled = False
+                , faults = 1
+                , faulted = False
+                , finished = False
+                , steps = []
+                }
+    in
+    { node = node, broken = check node }
+
+
+{-| Each scenario that broke a rule: what, and the steps to it; and how
+many states each had. -}
+violations : {} -> { broken : Array String, states : Array Int }
+violations {} =
+    let
+        found =
+            Array.map
+                (\s ->
+                    { s = s
+                    , found =
+                        Explore.breadthFirst
+                            { limit = 200000
+                            , split = \n -> { kept = n, copy = n }
+                            , open = open
+                            , step = step
+                            , key = \n -> Transfer.describe n.transfer ++ " " ++ inspect { host = n.host, local = n.local, localQ = n.localQ, events = n.events, asked = n.asked, cancelled = n.cancelled, faults = n.faults, faulted = n.faulted, finished = n.finished }
+                            , ended = \n -> n.finished && Array.isEmpty n.localQ
+                            , steps = .steps
+                            }
+                            (begin s)
+                    }
+                )
+                scenarios
+    in
+    { broken =
+        Array.mapAndKeepJust
+            (\f -> f.found.broken |> Maybe.map (\b -> f.s.name ++ ": " ++ b.what ++ ", after:\n    " ++ String.join "\n    " b.steps))
+            found
+    , states = Array.map (\f -> f.found.states) found
+    }

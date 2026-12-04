@@ -8,6 +8,7 @@ module Ssh.Transfer exposing
     , Transfer
     , answer
     , cancel
+    , describe
     , keepBothName
     , localDone
     , localFailed
@@ -151,6 +152,35 @@ type Transfer
     = Transfer State
 
 
+{-| A transfer as text, everything it holds: for a test that tells states
+apart (its explorer, puritty `docs/sftp.md` FT66). -}
+describe : Transfer -> String
+describe (Transfer st) =
+    Sftp.describe st.client
+        ++ " "
+        ++ inspect
+            { piece = st.piece
+            , most = st.most
+            , jobs = st.jobs
+            , phase = st.phase
+            , waiting = st.waiting
+            , run = st.run
+            , next = st.next
+            , theirs = st.theirs
+            , checking = st.checking
+            , choice = st.choice
+            , moved = st.moved
+            , total = st.total
+            , done = st.done
+            , skipped = st.skipped
+            , failed = st.failed
+            , sendQ = st.sendQ
+            , localQ = st.localQ
+            , eventQ = st.eventQ
+            , moving = st.moving
+            }
+
+
 type alias State =
     { client : Sftp.Client
     , piece : Int
@@ -171,6 +201,7 @@ type alias State =
     , sendQ : Array Bytes
     , localQ : Array Local
     , eventQ : Array Event
+    , moving : Maybe { job : Int, as_ : Bytes }
     }
 
 
@@ -194,7 +225,7 @@ type Pending
     | ReadAt { job : Int, at : Int64, n : Int }
     | TimeSet Int
     | Closed Int
-    | Renamed Int
+    | Renamed { job : Int, as_ : Bytes }
     | PartRemoved { job : Int, retry : Retry }
     | Ignored
 
@@ -261,6 +292,7 @@ start options jobs =
         , sendQ = [ s.send ]
         , localQ = []
         , eventQ = []
+        , moving = Nothing
         }
 
 
@@ -311,7 +343,24 @@ onEvent e st =
         -- only answers to what was in flight are waited for now
         when e is
             Sftp.Answer a ->
-                ended { st | waiting = Dict.remove a.id st.waiting }
+                let
+                    rest =
+                        { st | waiting = Dict.remove a.id st.waiting }
+                in
+                when Dict.get a.id st.waiting is
+                    Just (Renamed r) ->
+                        if isOk a.response then
+                            -- cancelled with its rename gone: the file is
+                            -- there, whole, so it is done, not skipped
+                            -- (docs/sftp.md FT66)
+                            ended (emit (Done { job = r.job, as_ = r.as_ }) { rest | done = rest.done + 1, skipped = rest.skipped - 1 })
+
+                        else
+                            ended rest
+
+                    _ ->
+                        -- the answer to another request in flight
+                        meant Reason.NotKnown ended rest
 
             Sftp.Broken why ->
                 emit (Broken why) { st | waiting = Dict.empty } |> ended
@@ -384,7 +433,7 @@ over cancelled st =
 
 ended : State -> State
 ended st =
-    if Dict.isEmpty st.waiting then
+    if Dict.isEmpty st.waiting && st.moving == Nothing then
         emit
             (Finished
                 { done = st.done
@@ -402,16 +451,11 @@ ended st =
 {-| Jobs not yet over: those from `next` on, and the one moving. -}
 remaining : State -> Int
 remaining st =
-    -- `next` is past the moving one, which is counted too (the code
-    -- review's ST18)
-    Array.length st.jobs
-        - st.next
-        + (if st.run /= Nothing then
-            1
-
-           else
-            0
-          )
+    -- every job not yet told: from `next` on, the one moving, and one whose
+    -- first request is in flight before anything moves (a keep-both name
+    -- looked for, a folder being made), which `next` is already past
+    -- (the code review's ST18; docs/sftp.md FT66)
+    Array.length st.jobs - (st.done + st.skipped + st.failed)
 
 
 {-| Every upload's target looked at, and every download's source, before
@@ -542,7 +586,14 @@ cancel (Transfer st) =
             cleaned =
                 when st.run is
                     Just run ->
-                        dropRun run st
+                        if st.moving /= Nothing then
+                            -- its move asked of this computer, which does it
+                            -- anyway: waited for, and counted by how it ends
+                            -- (docs/sftp.md FT66)
+                            st
+
+                        else
+                            dropRun run st
 
                     Nothing ->
                         meant Reason.NotOpen st
@@ -946,11 +997,11 @@ onAnswer p response st =
                     else
                         when Array.get i st.jobs is
                             Just (Download d) ->
-                                doLocal (Move { job = i, from = d.part, to = run.localTo, mtime = Dict.get i st.theirs |> Maybe.andThen .mtime }) { st | run = Just { run | handle = Nothing } }
+                                doLocal (Move { job = i, from = d.part, to = run.localTo, mtime = Dict.get i st.theirs |> Maybe.andThen .mtime }) { st | run = Just { run | handle = Nothing }, moving = Just { job = i, as_ = lastName (Path.toBytes run.localTo) } }
 
                             Just (Upload _) ->
                                 if run.mode == ByPart then
-                                    ask (Rename { from = run.part, to = run.target }) (Renamed i) { st | run = Just { run | handle = Nothing } }
+                                    ask (Rename { from = run.part, to = run.target }) (Renamed { job = i, as_ = lastName run.target }) { st | run = Just { run | handle = Nothing } }
 
                                 else
                                     doneRun run st
@@ -962,7 +1013,7 @@ onAnswer p response st =
                                 meant Reason.NotKnown doneRun run st
                 )
 
-        Renamed i ->
+        Renamed { job = i } ->
             withRun i
                 st
                 (\run ->
@@ -1172,14 +1223,35 @@ localRead r (Transfer st) =
 
 {-| A local [`Move`](#Local) done: the download is finished. -}
 localDone : Int -> Transfer -> Step
-localDone i (Transfer st) =
-    finish (withRun i st (\run -> doneRun { run | target = Path.toBytes run.localTo } st))
+localDone i (Transfer st0) =
+    let
+        st =
+            { st0 | moving = Nothing }
+    in
+    when { moving = st0.moving, draining = isDraining st0 } is
+        { moving = Just m, draining = True } ->
+            -- cancelled once its move was asked: the file is here, whole, so
+            -- it is done, not skipped (docs/sftp.md FT66)
+            finish (ended (emit (Done { job = m.job, as_ = m.as_ }) { st | done = st.done + 1, skipped = st.skipped - 1 }))
+
+        _ ->
+            finish (withRun i st (\run -> doneRun { run | target = Path.toBytes run.localTo } st))
 
 
 {-| A local action failed: the file is given up, with the system's words. -}
 localFailed : { job : Int, why : String } -> Transfer -> Step
-localFailed f (Transfer st) =
-    finish (withRun f.job st (\run -> giveUp run f.why st))
+localFailed f (Transfer st0) =
+    let
+        st =
+            { st0 | moving = Nothing }
+    in
+    when { moving = st0.moving, draining = isDraining st0 } is
+        { moving = Just m, draining = True } ->
+            -- cancelled once its move was asked, and the move failed
+            finish (ended (emit (Failed { job = m.job, why = f.why }) { st | failed = st.failed + 1, skipped = st.skipped - 1 }))
+
+        _ ->
+            finish (withRun f.job st (\run -> giveUp run f.why st))
 
 
 isOk : Response -> Bool

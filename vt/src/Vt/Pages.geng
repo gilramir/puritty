@@ -3,6 +3,7 @@ module Vt.Pages exposing
     , Row
     , addRows
     , backOf
+    , copyBack
     , copyPage
     , copyPages
     , decodeAt
@@ -358,6 +359,33 @@ leaves. -}
 emptyPage : {} -> Page
 emptyPage {} =
     { text = Owned.fromBuilder (Builder.empty 0), heads = Owned.fromBuilder (Builder.empty 0), runs = Owned.fromBuilder (Builder.empty 0), cols = 0, plain = NotPlain }
+
+
+{-| The scrollback with pages of its own, the term's left as it was: for a
+term copied whole (`Vt.copy`). Every slot, the dropped ones before `head`
+too, so that the copy's slots are the original's. -}
+copyBack : Back -> Back
+copyBack back =
+    { pages = copyEvery back.pages 0 (Builder.empty (Builder.length back.pages))
+    , head = back.head
+    , pageRows = back.pageRows
+    , limit = back.limit
+    , bytes = back.bytes
+    , rows = back.rows
+    , peak = back.peak
+    , dropped = back.dropped
+    , gone = back.gone
+    }
+
+
+copyEvery : Builder Page -> Int -> (taken acc : Builder Page) -> Builder Page
+copyEvery pages i acc =
+    when Builder.get i pages is
+        Just page ->
+            copyEvery pages (i + 1) (Builder.pushLast (copyPage page) acc)
+
+        Nothing ->
+            meant Reason.NoMore acc
 
 
 copyPage : Page -> Page

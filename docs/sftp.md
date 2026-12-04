@@ -3372,3 +3372,57 @@ view: `files-view-host`, two files (one named in Korean) copied to `beta
 dir`, the host's folder the shell's OSC 7 opened, with their bytes; and
 `files-view-local`, nothing on the host. The lit pane and the strip's
 words looked at. The other 28 cases pass as before.
+
+## FT66 · `Ssh.Transfer` explored in every order (2026-12-04)
+
+geng-lang's `m4-model-check.md` §MK4 named `Ssh.Transfer` as the second
+machine worth exploring, and §MK10 made the search a package
+(`Geng.Explore`). `packages/ssh/tests/src/TransferExplorer.geng` runs the
+engine against a host and a disk of its own: the host answers the
+requests in order as OpenSSH's `sftp-server` does (v3, with
+`posix-rename@openssh.com`; `OPEN`'s `CREAT`, `TRUNC` and `EXCL`, a v3
+`RENAME` refused onto a name there), and the disk does the `Local` actions
+as the app does, each one asked for done even after `Finished`.
+
+At each step one of these: the host answers its oldest request; this
+computer does its oldest local action; the user answers a conflict (each
+answer tried); the user cancels (once). Once a scenario, a fault: the host
+answers a request with a failure, or a local action fails. Five scenarios,
+4-byte pieces and 2 in flight, so that a 6-byte file is two writes or two
+reads: an upload to a new name, an upload over a name there, the same two
+downloads, and a folder made with an upload into it.
+
+The rules, after every step: no event after `Finished`; no job told twice;
+nothing left to do means `Finished` was said; `Finished`'s counts are the
+jobs told, with every job not run skipped when cancelled and failed after
+`Broken` (ST18); a job done has its whole file at the name it says, and
+with no fault its time; with no fault, a job not done leaves its target as
+it was, but for a file replaced in place and cancelled (FT17), and no part
+behind. The keys are the engine's whole state (`Transfer.describe`,
+`Sftp.describe`: a package may not declare an `Inspect` instance), the
+host's, the disk's and what is queued.
+
+**What it found**, each also broken by the engine before (every scenario
+fails against it):
+
+- **A job whose first request was in flight was not counted on a cancel.**
+  `remaining` counted the jobs from `next` and the one moving, but a
+  keep-both name looked for, or a folder being made, has `next` past it
+  and nothing moving: `Finished` said 0 skipped of 1 job (upload over a
+  name there, keep both, cancel while the second name's `STAT` is out),
+  1 of 2 (a folder, cancel while its `MKDIR` is out). `remaining` is now
+  every job not yet told: `jobs - (done + skipped + failed)`.
+- **An upload cancelled while its `RENAME` was out was told skipped, and
+  the rename landed.** The file was there, whole, under its name; over a
+  name there, the user's file was replaced while the window said skipped.
+  An answer drained after a cancel that is a rename's `OK` is now `Done`,
+  counted done, not skipped.
+- **A download cancelled once its `Move` was asked was told skipped, and
+  the app moved it.** The app does every local action asked for; the
+  cancel's `RemoveFile` of the part came after the move and found nothing.
+  The engine now remembers the asked move (`moving`), a cancel does not
+  drop it, and the batch finishes when the move ends: done, or failed with
+  the system's words.
+
+3,022 states over the five (260, 463, 529, 1,495, 275), in 0.2 s;
+`ssh-tests sftp` is 12 tests. The engine's other suites are as they were.

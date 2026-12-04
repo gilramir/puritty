@@ -117,8 +117,9 @@ SUITES = [
     # since VI19: a JPEG's second frame; 249 since the stored blocks of
     # Inflate.stored (a8e7276); 250 since the notifications kept past
     # core's takeLast (Dnene77 in geng-lang); 252 since the security
-    # review's P4: placements and images counted
-    Suite("vt", 252, runs_of("vt/tests")),
+    # review's P4: placements and images counted; 253 since sftp.md FT66
+    # and geng-lang m4-model-check.md §MK9: Vt.copy written apart
+    Suite("vt", 253, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys
@@ -373,8 +374,9 @@ SUITES = [
         # FT19: an EUC-KR name in its command as its own bytes (in its
         # script since 76c7e9f)
         "ssh-sftp",
-        # 11 since ST5: a NAME of 300,000 entries, and a count too long
-        11,
+        # 11 since ST5: a NAME of 300,000 entries, and a count too long;
+        # 12 since FT66: Ssh.Transfer explored in every order
+        12,
         [
             Run("linux", ["packages/ssh/tests/build.sh"], ["./ssh-tests", "sftp"], cwd="packages/ssh/tests"),
             Run(

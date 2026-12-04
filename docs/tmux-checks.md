@@ -412,6 +412,11 @@ in turn), so it is run to the end in the same replay; states already seen
 the same events and actions left) are skipped. A step that breaks an
 invariant is reported with the steps to it, the shortest such path.
 
+*Since 2026-12-04* each node is kept, and stepped each way on a copy
+(`TmuxMode.copy`, `Vt.copy`), by geng-lang's `Geng.Explore` (its
+`m4-model-check.md` §MK9, §MK10): the same 13,314 states over the 72
+scenarios, its search 25.7 s where replaying took 236 s.
+
 **Scenarios**: attaching to two panes while one's program exits (532 states
 on each era's rules); `source-file` at the prompt; `if-shell` with a shell
 condition at the prompt; and on 3.8, a floating pane dragged by its left

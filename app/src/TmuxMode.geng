@@ -10,6 +10,7 @@ module TmuxMode exposing
     , bells
     , clockAt
     , clockedAt
+    , copy
     , copyKept
     , customize
     , diagnose
@@ -361,6 +362,28 @@ type alias State =
     -- go to on the host (docs/sftp.md FT6, FT23)
     , dropMark : Maybe DropMark
     }
+
+
+{-| A second state, the same as `s` and written apart from it: every pane's
+terminal and the canvas copied (`Vt.copy`), so that stepping one is not
+seen in the other. `s` is left as it was. For the explorer, which steps a
+state each way it can go (`docs/tmux-checks.md` TK10; geng-lang
+`m4-model-check.md` §MK3). -}
+copy : State -> State
+copy s =
+    { s
+        | panes = copyPanes s.panes 0 (Builder.empty (Builder.length s.panes))
+        , canvas = Vt.copy s.canvas
+    }
+
+
+copyPanes : (panes : Builder Vt.Term) -> (i : Int where 0 <= i && i <= Builder.length panes) -> (taken acc : Builder Vt.Term) -> (r : Builder Vt.Term where Builder.length r == Builder.length acc + (Builder.length panes - i))
+copyPanes panes i acc =
+    if i < Builder.length panes then
+        copyPanes panes (i + 1) (Builder.pushLast (Vt.copy (Builder.getProven i panes)) acc)
+
+    else
+        acc
 
 
 {-| The pane a drag is over: its folder as last read, the parts of tmux's

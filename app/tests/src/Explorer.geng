@@ -35,6 +35,7 @@ import Bytes
 import Dict exposing (Dict)
 import Expect
 import FakeTmux exposing (World)
+import Geng.Explore as Explore
 import LinesRecorded
 import Task
 import Test.Runner.UnitNode as U
@@ -738,34 +739,55 @@ begin s =
         begun
 
 
-{-| The choices made from the start: the node they lead to, or what broke
-on the way, and when none is left to choose, the rest run to the end. -}
-replay : Scenario -> Array Choice -> { node : Node, broken : Maybe String }
-replay s choices =
+{-| A choice taken at a node: the node it leads to, or what broke on the
+way, and when none is left to choose, the rest run to the end. -}
+takeChoice : Choice -> (taken node : Node) -> { node : Node, broken : Maybe String }
+takeChoice c node =
     let
         went =
-            Array.foldl
-                (\c acc ->
-                    when acc.broken is
-                        Just _ ->
-                            acc
-
-                        Nothing ->
-                            apply c acc.node
-                )
-                { node = begin s, broken = Nothing }
-                choices
+            apply c node
     in
     when went.broken is
         Just _ ->
             went
 
         Nothing ->
-            if Array.isEmpty went.node.events && Array.isEmpty went.node.actions then
+            if chosenAll went.node then
                 finish 1000 went.node
 
             else
                 went
+
+
+{-| The node at the start: begun, and run to the end when the scenario has
+nothing to choose. -}
+startOf : Scenario -> { node : Node, broken : Maybe String }
+startOf s =
+    let
+        begun =
+            begin s
+    in
+    if chosenAll begun then
+        finish 1000 begun
+
+    else
+        { node = begun, broken = Nothing }
+
+
+chosenAll : Node -> Bool
+chosenAll node =
+    Array.isEmpty node.events && Array.isEmpty node.actions
+
+
+{-| The node, and a second written apart from it: puritty's state copied
+(its terminals are written in place), the rest values. -}
+splitNode : (taken node : Node) -> { kept : Node, copy : Node }
+splitNode node =
+    let
+        copied =
+            { node | tmux = TmuxMode.copy node.tmux }
+    in
+    { kept = node, copy = copied }
 
 
 {-| The choices open at a node, but for orders that cannot differ: with
@@ -819,80 +841,23 @@ key node =
         ++ String.join "," (Array.map .name node.actions)
 
 
-{-| The scenario explored breadth first, each node rebuilt by replaying
-its choices (puritty's state is written in place, so it is not copied):
-the first step that broke something, with the steps to it, and how many
-states there were. -}
-explore : Int -> Scenario -> { broken : Maybe { steps : Array String, what : String }, states : Int }
+{-| The scenario explored breadth first (`Geng.Explore`): each node kept,
+and stepped each way open from it on a copy of it (`TmuxMode.copy`;
+geng-lang `m4-model-check.md` §MK9: replaying each node's choices from the
+start, as the explorer did, was 95% of its steps). The first step that
+broke something, with the steps to it, and how many states there were. -}
+explore : Int -> Scenario -> Explore.Found
 explore limit s =
-    let
-        level frontier seen count =
-            if count > limit then
-                -- not explored to the end: said, not passed
-                { broken = Just { steps = [], what = "more than " ++ String.fromInt limit ++ " states; not explored to the end" }, states = count }
-
-            else if Array.isEmpty frontier then
-                { broken = Nothing, states = count }
-
-            else
-                let
-                    stepped =
-                        Array.foldl
-                            (\entry acc ->
-                                Array.foldl
-                                    (\c a ->
-                                        when a.broken is
-                                            Just _ ->
-                                                a
-
-                                            Nothing ->
-                                                let
-                                                    choices =
-                                                        Array.pushLast c entry.choices
-
-                                                    r =
-                                                        replay s choices
-                                                in
-                                                when r.broken is
-                                                    Just what ->
-                                                        { a | broken = Just { steps = r.node.steps, what = what } }
-
-                                                    Nothing ->
-                                                        let
-                                                            k =
-                                                                key r.node
-
-                                                            choosable =
-                                                                open r.node
-                                                        in
-                                                        if Dict.member k a.seen || Array.isEmpty r.node.events && Array.isEmpty r.node.actions then
-                                                            { a | seen = Dict.set k {} a.seen }
-
-                                                        else
-                                                            { a | seen = Dict.set k {} a.seen, frontier = Array.pushLast { choices = choices, open = choosable } a.frontier }
-                                    )
-                                    acc
-                                    entry.open
-                            )
-                            { broken = Nothing, seen = seen, frontier = [] }
-                            frontier
-                in
-                when stepped.broken is
-                    Just b ->
-                        { broken = Just b, states = count }
-
-                    Nothing ->
-                        level stepped.frontier stepped.seen (count + Array.length stepped.frontier)
-
-        first =
-            replay s []
-    in
-    when first.broken is
-        Just what ->
-            { broken = Just { steps = first.node.steps, what = what }, states = 1 }
-
-        Nothing ->
-            level [ { choices = [], open = open first.node } ] Dict.empty 1
+    Explore.breadthFirst
+        { limit = limit
+        , split = splitNode
+        , open = open
+        , step = takeChoice
+        , key = key
+        , ended = chosenAll
+        , steps = .steps
+        }
+        (startOf s)
 
 
 -- THE SCENARIOS

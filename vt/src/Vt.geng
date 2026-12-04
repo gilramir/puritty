@@ -8,6 +8,7 @@ module Vt exposing
     , compose
     , composeStyled
     , composedPlaces
+    , copy
     , cursorOf
     , defaultPageRows
     , defaultWordBoundaries
@@ -1619,6 +1620,36 @@ viewPages b i skip want clusters acc =
                             Array.slice skip (skip + min want (count - skip)) read.rows
                     in
                     viewPages b (i + 1) 0 (want - Array.length taken) read.clusters (acc ++ taken)
+
+
+{-| A second term, the same as `t` and written apart from it: every builder
+copied (its screens' cells, the style cache, the tab stops, the string being
+read) and every page of the scrollback, so that writing one is not seen in
+the other. `t` is left as it was. O(its cells and its scrollback's bytes).
+For a search that steps one state several ways (puritty `docs/tla.md`;
+geng-lang `m4-model-check.md` §MK3). -}
+copy : Term -> Term
+copy t =
+    { t
+        | screen = copyScreen t.screen
+        , other =
+            when t.other is
+                Just o ->
+                    Just (copyScreen o)
+
+                Nothing ->
+                    -- the other screen not made yet
+                    meant Reason.NotYet Nothing
+        , styleCache = Builder.copy t.styleCache
+        , back = copyBack t.back
+        , tabs = Builder.copy t.tabs
+        , str = Builder.copy t.str
+    }
+
+
+copyScreen : (s : Screen) -> (r : Screen where r.cols == s.cols && r.rows == s.rows)
+copyScreen s =
+    { s | cells = Builder.copy s.cells }
 
 
 {-| Whether the scrollback may have been pruned, by the core or by a
