@@ -4026,8 +4026,12 @@ notice n acc =
         Pause pane ->
             -- puritty fell behind on the pane and tmux dropped what was
             -- queued (TM19): continue it, and on the same line make it
-            -- again from one moment, so nothing between is lost
-            askLine ([ { command = Command.continuePane pane, expect = ForNothing } ] ++ recapture pane) { acc | state = st }
+            -- again from one moment, so nothing between is lost. What
+            -- was held from the pane's output, inside an envelope or the
+            -- start of one, is dropped with it: tmux goes on from where the
+            -- pane is at the continue (docs/tmux-checks.md TK19.1)
+            askLine ([ { command = Command.continuePane pane, expect = ForNothing } ] ++ recapture pane)
+                { acc | state = { st | scans = Dict.remove pane st.scans, entryHeld = Dict.remove pane st.entryHeld } }
 
         Exit reason ->
             -- control mode ends here, however it was ended: nothing asked

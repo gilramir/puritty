@@ -598,6 +598,31 @@ onVersion version =
                         { held = True, ended = False }
                         { held = whileHeld, ended = TmuxMode.syncHeld ended.tmux }
           }
+        , { name = "a pane paused inside a passthrough envelope reads what follows its continue afresh (TK19.1)"
+          , test =
+                \_ ->
+                    let
+                        -- what the pane's last row shows after the continue
+                        after begun =
+                            attached (start version)
+                                |> deliver (Bytes.fromString ("%output %0 " ++ begun ++ "\u{000D}\n"))
+                                |> settle
+                                |> deliver (Bytes.fromString "%pause %0\u{000D}\n")
+                                |> settle
+                                |> deliver (Bytes.fromString "%output %0 \\033[1mAFTER\\033[0m\u{000D}\n")
+                                |> settle
+                                |> look
+                                |> .rows
+                                |> Array.keepIf (\r -> String.contains "AFTER" r)
+                                |> Array.map String.trim
+                    in
+                    if FakeTmux.tenths version >= 32 then
+                        Expect.equal [ "line 200AFTER" ] (after "\\033Ptmux;\\033\\033]0;title")
+
+                    else
+                        -- before 3.2 tmux never pauses
+                        Expect.pass
+          }
         , { name = "the wheel over a pane in copy mode scrolls copy mode, and sends its program nothing, mouse or not (review TB1, TM107)"
           , test =
                 \_ ->

@@ -1042,8 +1042,11 @@ Not shown to be the frozen pane: it garbles a pane rather than stopping
 it. A full-screen program's cursor movement printed as text could look
 frozen or wrong.
 
-**The fix (not made; for Gilbert):** on `%pause`, drop the pane's scan and
-held entry, so what follows the continue is read from the start. What
+**The fix** (Gilbert, 2026-12-04): on `%pause`, `TmuxMode` drops the
+pane's scan and held entry, so what follows the continue is read from the
+start. The probe is a test now, on every tmux ("a pane paused inside a
+passthrough envelope…"): `AFTER` drawn, on the four that pause; without
+the fix those four fail as above. What
 remains is unavoidable from the client's side: the output after the
 continue may begin inside an envelope or a sequence, and its tail is then
 drawn as text once, over the rebuilt screen. A nested `tmux -CC` reader
