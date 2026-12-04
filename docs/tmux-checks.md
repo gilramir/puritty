@@ -1136,7 +1136,7 @@ but puritty, reading from the continue, takes `le` as text and draws it
 at the cursor, where it stays until the program writes that row again.
 That is what TK19.1 called unavoidable from the stream alone; the
 scenario's envelope is now cut where a pause leaves nothing to draw, and
-the cut inside it is RV8.
+the cut inside it is RV8, which Gilbert left as it is (2026-12-04).
 
 **Next** (TK19.3 step 3): the state key (geng-lang `m4-model-check.md`
 §MK17), repeatable writes and pauses, and what is owed with fairness.
