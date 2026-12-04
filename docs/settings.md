@@ -1323,3 +1323,19 @@ program titles it "puritty settings", then `puritty settings`: it stays,
 with a window of its own beside the terminal. Before, it ended, one
 window on the display. Windows is not tested: the same case there needs
 beelink1's desktop; the exe cross-builds.
+
+## ST43 · A write as a window starts is read (2026-12-03)
+
+A terminal read the file at its start and watched its directory only
+after, 18 ms later on a warm start and 409 ms on a cold one, with no read
+waiting. A write between the two, by the settings window or another
+terminal, woke nothing, and the window kept the old settings until the
+next write: written the moment puritty had read the file, missed in 10 of
+10 starts. The settings window started the same way. TLC found it first,
+on a TLA+ model of the file's writers and readers (`tla.md` TL8, TL9).
+
+Now the file is read once more when the watch has begun: a terminal's
+first turn reads it (`Main.readOnce`), and the settings window reads it
+before its first turn. A reload says on standard error only problems not
+said already, so the start's are said once. Seen in 10 of 10;
+`harness/reload.py` 20 of 20, `harness/settings.py` 21 of 21.

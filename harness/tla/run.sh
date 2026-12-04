@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Model-check Restore.tla (docs/tla.md) in each scenario, as built and with
-# TL4's changes, and hold each answer to expect.tsv. TLC comes from the
+# Model-check the specs here (docs/tla.md) in each scenario, as built and with
+# their Fixed changes (TL4, TL9), and hold each answer to expect.tsv. TLC comes from the
 # nixpkgs devbox.json pins its other tools from.
 # Usage: harness/tla/run.sh [scenario ...]   (all by default)
 # A run's whole output, its trace with it, is in $TMPDIR/puritty-tla/.
@@ -20,7 +20,7 @@ for s in "$@"; do
         # of its own, the modules copied in
         dir=$work/$s.$v
         rm -rf "$dir" && mkdir -p "$dir"
-        cp "$here/Restore.tla" "$here/MC_$s.tla" "$dir/"
+        cp $(ls "$here"/*.tla | grep -v /MC_) "$here/MC_$s.tla" "$dir/"
         if [ $v = fixed ]; then
             sed 's/^    Fixed = FALSE$/    Fixed = TRUE/' "$here/MC_$s.cfg" >"$dir/MC_$s.cfg"
         else

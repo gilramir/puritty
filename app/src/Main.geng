@@ -697,7 +697,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , wordBoundaries = Array.map Char.toCode (String.toArray config.wordBoundaries)
                      , toPaste = Nothing
                      , pasteTab = Nothing
-                     , settings = settings
+                     , settings = readOnce t0 settings
                      , shotPath = shotPath
                      , troubles = problems
                      , settingsWindow = opener
@@ -1926,14 +1926,31 @@ noticed ms change m =
             meant Reason.NoMore { m | settings = none }
 
 
+{-| The settings read once more at the first turn, when their directory is
+watched: the file was read at the start and watched only after, and a write
+between the two woke nothing (docs/tla.md TL8). -}
+readOnce : Int -> Settings -> Settings
+readOnce t0 s =
+    when s.events is
+        Just _ ->
+            { s | at = t0 }
+
+        Nothing ->
+            meant Reason.NotSet s
+
+
 {-| The settings read again once a change's delay is up (docs/settings.md
 ST3): applied when they decode, and when they do not, the settings in force
-kept and why written to standard error. -}
+kept and why written to standard error. A problem already said is not said
+again: a read that changes nothing says nothing. -}
 reloadIfDue : Int -> (taken m : Model) -> Task Error Model
 reloadIfDue ms m =
     let
         s =
             m.settings
+
+        before =
+            m.troubles
     in
     if s.at < 0 || not (Clock.reached s.at ms) then
         Task.succeed m
@@ -1949,7 +1966,7 @@ reloadIfDue ms m =
                     in
                     when read is
                         Gave r ->
-                            say r.problems
+                            say (Array.keepIf (\p -> not (Array.member p before)) r.problems)
                                 |> Task.andThen (\_ -> applySettings (forHost quiet r.config) { quiet | troubles = r.problems, urgent = True })
 
                         Unread why ->

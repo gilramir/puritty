@@ -6,7 +6,8 @@ that the tmux conversation already has an explicit-state explorer
 (`tmux-checks.md` TK10), and TLA+ pays most on a protocol between
 processes. This is a trial on one such protocol, chosen for that reason:
 how each window's process keeps its tabs to restore (`tabs.md` TB10,
-`app/src/Restore.geng`). Section numbers are TL*n*.
+`app/src/Restore.geng`). A second, `config.toml` between the processes
+that write and read it, follows at TL8. Section numbers are TL*n*.
 
 ---
 
@@ -208,6 +209,71 @@ plans, is that register's item.
 
 A run's whole output and its trace are in `$TMPDIR/puritty-tla/`. Traces
 print only what each step changed (`-difftrace`). The real program's
-trial:
+trials:
 
     devbox run -- python3 bench/tabs/closeall.py [N] [TRIALS]   (after app/build.sh)
+    devbox run -- python3 harness/startgap.py --at-read [TRIALS]
+
+## TL8 · The second model: `config.toml`
+
+`harness/tla/ConfigFile.tla`, 197 lines, three scenarios (`MC_cfg*`). The
+file is written by several of puritty's processes: the settings window,
+and any terminal keeping a host's bookmarks or `[tmux] start`
+(`SettingsFile.change`). Each takes `config.toml.lock` (never removed,
+waited for two seconds, then given up and said), reads the file, sets its
+key, and moves a copy over the file. The user's editor writes it too, with
+no lock, saving by a rename or in place (truncated, then written).
+Terminals and the settings window read it at start, watch its directory
+after, and read it again a while after each change (`settings.md` ST3).
+The file is the set of edits in it and a version each write moves on.
+
+What should hold: `OneWriter` (one puritty writer between reading and
+moving), `NoLostEdit` (an edit in the file stays in it), and
+`ReadersCatchUp` (once everything settles, every reader has the file as it
+is).
+
+## TL9 · What TLC found, and the change
+
+**A write between a reader's start and its watch is never seen.** A
+terminal reads `config.toml` at its start (`Start.geng`, `readSettings`)
+and watches the directory later (`watchSettings`), with no read waiting
+(`at = -1`). The settings window does the same. A write between the two
+wakes nothing, and the window keeps the old settings until the file is
+written again. TLC's shortest trace is 10 steps (`cfgwriters`).
+
+Measured with strace on the real program (Xvfb, 5 starts): the read and
+the watch are 18 ms apart on a warm start and 409 ms on the first, cold
+one. A write at fixed delays from 0 to 1.2 s after the start was seen in 30
+of 30 trials, never landing in the gap. `harness/startgap.py --at-read`
+writes the moment puritty has read the file (inotify's `IN_CLOSE_NOWRITE`
+on it), and the write was **missed in 10 of 10**.
+
+**The change**: once the directory is watched, the file is read once more.
+A terminal starts with that read due (`Main.readOnce`, `at` the start's
+time); the settings window reads it again before its first turn. A read
+that finds nothing changed says nothing: a reload now writes to standard
+error only problems the window has not already said. **Seen in 10 of 10**
+after; `harness/reload.py` 20 of 20, `harness/settings.py` 21 of 21, and a
+file with an unknown key said once at a start, as before.
+
+TLC, fixed: `ReadersCatchUp` holds in every scenario. Among puritty's
+own writers, with any of them giving up or killed at any step, no edit is
+lost and one writes at a time, as built (`cfgwriters`).
+
+## TL10 · What a lock cannot do: the user's editor
+
+`cfgrename` fails `NoLostEdit` as built and fixed, both ways round. A
+puritty writer that read the file before the editor saved moves its copy
+over the editor's save; and an editor saves the buffer it loaded over a
+key puritty wrote since. The editor takes no lock, so the lock cannot
+order them. The second is the editor's to see (Vim's "file has changed
+since reading it", Emacs's "changed on disk"). The first could be
+narrowed on puritty's side, not closed: the file compared again with what
+was read just before the move, and the change made again if it differs,
+leaving the time between that comparison and the move. `review.md` RV6
+asks whether it is worth doing.
+
+An in-place save (`cfginplace`) gives a reader a half-written file for a
+moment. That file does not decode, so the settings in force stay, and the
+editor's last write wakes a read of the whole file. TLC holds that every
+reader ends with the file as saved.

@@ -194,7 +194,14 @@ openWindow r given locale read lang =
                             -- terminal's I-beam (Gilbert, 2026-11-10)
                             |> Task.andThen (\w -> Window.setPointer Window.ArrowPointer |> Task.map (\_ -> w))
                             |> Task.andThen (\w -> Text.interfaceFont Platform.interfaceFont |> Task.map (\_ -> w))
-                            |> Task.andThen (\w -> loop (first r given read cell w (Dict.get "PURITTY_SHOT" r.vars) locale.language lang))
+                            -- the file read again now that it is watched: a write
+                            -- since the first read woke nothing (docs/tla.md TL8)
+                            |> Task.andThen
+                                (\w ->
+                                    SettingsSource.readSettings given
+                                        |> Task.onError (\why -> Task.succeed (Unread why))
+                                        |> Task.andThen (\again -> loop (first r given again cell w (Dict.get "PURITTY_SHOT" r.vars) locale.language lang))
+                                )
                             -- and the I-beam back for a session that takes this
                             -- window, whose loop begins with one
                             |> Task.andThen (\s -> Window.setPointer Window.TextPointer |> Task.map (\_ -> s))

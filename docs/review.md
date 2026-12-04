@@ -113,3 +113,18 @@ logout brings all of them back, as being lost at logout already does. That
 needs a window closing to wait and see whether others follow, or a record
 of when each closed that the last one reads. A day's work, with the TLA+
 model extended to hold it.
+
+## RV6 · An edit saved by hand as puritty writes the file (2026-12-03)
+
+Found with `tla.md` TL10. puritty's writers take `config.toml.lock`; the
+user's editor does not. A puritty write that read the file before the
+editor saved moves its copy over the save, and the user's edit is gone
+with no word. (The other way round is the editor's to warn of, as Vim and
+Emacs do.) The time open is puritty's read, edit and write of the file,
+not measured; it would take an edit saved within it.
+
+**To narrow it**: just before the move, read the file again and compare it
+with what was read; if it changed, make the change again on the new file.
+The time open becomes that comparison to the move. Closing it is not in
+puritty's hands. Half a day with a test that saves between the read and
+the move.
