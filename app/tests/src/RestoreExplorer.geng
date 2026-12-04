@@ -1,0 +1,967 @@
+module RestoreExplorer exposing (Found, explore, restoreExplorer, scenarios)
+
+{-| The restore files' protocol in every order (docs/tla.md TL11; geng-lang
+`m4-model-check.md` §MK12): `RestoreMachine`, the steps `Restore` runs,
+in several windows' processes at once against a file system kept here,
+any process killed at any step. `harness/tla/Restore.tla` is the design;
+its scenarios and what it holds are taken over, and checked against the
+code instead of against the spec.
+
+The file system is Linux's as far as the protocol can tell: a name is an
+inode, an open file is an inode as opened, and an `flock` belongs to the
+open file, so a lock held on an inode whose name was removed is held on a
+file no one can open again; a second open is refused the lock like
+another process's. A process killed lets go of what it held. A listing is
+in names' order.
+
+At each step one process does its next operation; a window of the
+scenario ends (by its button, lost, or its last tab); a running window
+saves its tabs; or, where kills are allowed, a process is killed. A window
+waiting for `ending.turn` waits as long as it takes, as the model does: the
+five seconds after which it gives up are left out.
+-}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Expect
+import Geng.Explore as Explore
+import Reason
+import RestoreFile exposing (TabColor(..))
+import RestoreMachine as M exposing (Answer(..), Creation(..), Op(..), Outcome(..), Step(..))
+import Task
+import Test.Runner.UnitNode as U
+
+
+-- THE FILE SYSTEM
+
+
+{-| Names, inodes' contents, open files and the locks on inodes. A new
+open file takes the lowest number free, as a descriptor does, and a new
+inode the lowest no file uses; an inode with no name and no open file is
+gone. So two file systems that hold the same are the same value, and the
+search knows a state it has seen. -}
+type alias Fs =
+    { names : Dict String Int
+    , data : Dict Int Bytes
+    , opens : Dict Int { ino : Int, proc : Int }
+    , locks : Dict Int Int
+    }
+
+
+type alias Failed =
+    String
+
+
+emptyFs : Fs
+emptyFs =
+    { names = Dict.empty, data = Dict.empty, opens = Dict.empty, locks = Dict.empty }
+
+
+lowestFree : (Int -> Bool) -> Int -> Int
+lowestFree used n =
+    if used n then
+        lowestFree used (n + 1)
+
+    else
+        n
+
+
+{-| Inodes with no name and no open file dropped, with their locks. -}
+collected : Fs -> Fs
+collected fs =
+    let
+        kept ino =
+            Dict.any (\_ i -> i == ino) fs.names || Dict.any (\_ o -> o.ino == ino) fs.opens
+    in
+    { fs | data = Dict.keepIf (\ino _ -> kept ino) fs.data, locks = Dict.keepIf (\ino _ -> kept ino) fs.locks }
+
+
+made : String -> Bytes -> Fs -> { fs : Fs, ino : Int }
+made name bytes fs =
+    let
+        ino =
+            lowestFree (\i -> Dict.member i fs.data) 1
+    in
+    { fs = { fs | names = Dict.set name ino fs.names, data = Dict.set ino bytes fs.data }, ino = ino }
+
+
+{-| An open file of process `proc`'s: its handles are `proc * 100 + n`,
+`n` the lowest that neither an open file nor a handle the process still
+holds has (a `File.Handle` closed is refused, not reused: `Main` closes
+its window's lock again after `forget` has). -}
+openedBy : Int -> Array Int -> Int -> Fs -> { fs : Fs, handle : Int }
+openedBy proc reserved ino fs =
+    let
+        handle =
+            lowestFree (\h -> Dict.member h fs.opens || Array.member h reserved) (proc * 100 + 1)
+    in
+    { fs = { fs | opens = Dict.set handle { ino = ino, proc = proc } fs.opens }, handle = handle }
+
+
+{-| Every file a process has open closed, and its locks let go. -}
+released : Int -> Fs -> Fs
+released proc fs =
+    let
+        mine =
+            Dict.keepIf (\_ o -> o.proc == proc) fs.opens
+    in
+    collected
+        { fs
+            | opens = Dict.keepIf (\_ o -> o.proc /= proc) fs.opens
+            , locks = Dict.keepIf (\_ h -> not (Dict.member h mine)) fs.locks
+        }
+
+
+{-| An operation done by process `proc`: the file system after it, and
+its answer. -}
+perform : Int -> Array Int -> String -> Op Int -> Fs -> { fs : Fs, answer : Answer Int Failed }
+perform proc reserved newId op fs =
+    let
+        inode name =
+            Dict.get name fs.names
+    in
+    when op is
+        List ->
+            { fs = fs, answer = Listed (Ok (Dict.keys fs.names)) }
+
+        Open o ->
+            when { ino = inode o.name, creation = o.creation } is
+                { ino = Just ino, creation = ExpectMissing } ->
+                    { fs = fs, answer = Opened (Err { notFound = False, error = "exists: " ++ o.name }) }
+
+                { ino = Just ino } ->
+                    let
+                        h =
+                            openedBy proc reserved ino fs
+                    in
+                    { fs = h.fs, answer = Opened (Ok h.handle) }
+
+                { creation = ExpectExisting } ->
+                    { fs = fs, answer = Opened (Err { notFound = True, error = "not found: " ++ o.name }) }
+
+                _ ->
+                    let
+                        m =
+                            made o.name Bytes.empty fs
+
+                        h =
+                            openedBy proc reserved m.ino m.fs
+                    in
+                    { fs = h.fs, answer = Opened (Ok h.handle) }
+
+        TryLock handle ->
+            when Dict.get handle fs.opens is
+                Just o ->
+                    when Dict.get o.ino fs.locks is
+                        Just holder ->
+                            { fs = fs, answer = Locked (Ok (holder == handle)) }
+
+                        Nothing ->
+                            { fs = { fs | locks = Dict.set o.ino handle fs.locks }, answer = Locked (Ok True) }
+
+                Nothing ->
+                    { fs = fs, answer = Locked (Err "a handle not open") }
+
+        Close handle ->
+            when Dict.get handle fs.opens is
+                Just o ->
+                    { fs =
+                        collected
+                            { fs
+                                | opens = Dict.remove handle fs.opens
+                                , locks =
+                                    if Dict.get o.ino fs.locks == Just handle then
+                                        Dict.remove o.ino fs.locks
+
+                                    else
+                                        fs.locks
+                            }
+                    , answer = Did (Ok {})
+                    }
+
+                Nothing ->
+                    { fs = fs, answer = Did (Err "a handle not open") }
+
+        Read name ->
+            when inode name |> Maybe.andThen (\ino -> Dict.get ino fs.data) is
+                Just bytes ->
+                    { fs = fs, answer = Got (Ok bytes) }
+
+                Nothing ->
+                    { fs = fs, answer = Got (Err ("not found: " ++ name)) }
+
+        Write w ->
+            when inode w.name is
+                Just ino ->
+                    { fs = { fs | data = Dict.set ino w.bytes fs.data }, answer = Did (Ok {}) }
+
+                Nothing ->
+                    { fs = (made w.name w.bytes fs).fs, answer = Did (Ok {}) }
+
+        Move m ->
+            when inode m.from is
+                Just ino ->
+                    { fs = collected { fs | names = Dict.set m.to ino (Dict.remove m.from fs.names) }, answer = Did (Ok {}) }
+
+                Nothing ->
+                    { fs = fs, answer = Did (Err ("not found: " ++ m.from)) }
+
+        Remove name ->
+            if Dict.member name fs.names then
+                { fs = collected { fs | names = Dict.remove name fs.names }, answer = Did (Ok {}) }
+
+            else
+                { fs = fs, answer = Did (Err ("not found: " ++ name)) }
+
+        Exists name ->
+            { fs = fs, answer = Is (Ok (Dict.member name fs.names)) }
+
+        MakeDirs ->
+            { fs = fs, answer = Did (Ok {}) }
+
+        DrawId ->
+            { fs = fs, answer = Drew (Ok newId) }
+
+        Sleep _ ->
+            { fs = fs, answer = Slept }
+
+
+-- THE PROCESSES
+
+
+type Role
+    = AWindow
+    | AStart
+    | ARestore
+    | Spare
+
+
+type End
+    = Button
+    | Lost
+    | LastTab
+
+
+{-| What a process's machine is doing for it (`Main`'s order: `Start`'s
+claim, a fresh window, `waiting`; `savedAtEnd`'s turn, decision and
+letting go). -}
+type Doing
+    = Claiming
+    | Making
+    | LookingForMore
+    | Saving
+    | TakingTurn
+    | AskingOthers
+    | Deciding
+    | LettingOwnGo
+    | LettingTurnGo
+
+
+type Phase
+    = Idle
+    | Live
+    | Busy { doing : Doing, op : Op Int, machine : M.Machine Int Failed }
+    | Exiting
+    | Over
+
+
+type alias Proc =
+    { role : Role
+    , phase : Phase
+    , window : Maybe (M.Window Int)
+    , owns : Bool
+    , ended : Maybe End
+    , killed : Bool
+    , turn : Maybe Int
+    , drawn : Int
+    }
+
+
+type alias Node =
+    { fs : Fs
+    , procs : Array Proc
+    , spawnLost : Bool
+    , steps : Array String
+    }
+
+
+type Choice
+    = Go Int
+    | Ends { proc : Int, how : End }
+    | Saves Int
+    | Kill Int
+
+
+-- SCENARIOS
+
+
+{-| A scenario, as `harness/tla/MC_*.tla` gives it: each process's role,
+the windows' ids, the ids saved by windows gone, how the windows may end,
+whether processes may be killed, and what is checked. -}
+type alias Scenario =
+    { name : String
+    , roles : Array Role
+    , windows : Array String
+    , dead : Array String
+    , ends : Array End
+    , kills : Bool
+    , saves : Bool
+    , check : Array Property
+    }
+
+
+type Property
+    = AllRestored
+    | LastCloseKeeps
+    | NoStrayLock
+    | NoSpawnLost
+
+
+scenarios : Array Scenario
+scenarios =
+    [ { name = "close2", roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ LastCloseKeeps ] }
+    , { name = "close3", roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, check = [ LastCloseKeeps ] }
+    , { name = "mixed", roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = False, saves = True, check = [ NoSpawnLost ] }
+    , { name = "mixedcrash", roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = True, saves = False, check = [] }
+    , { name = "crash", roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, LastTab ], kills = True, saves = False, check = [] }
+    , { name = "restore1", roles = [ AStart, Spare, Spare, Spare ], windows = [], dead = [ "a", "b", "c" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
+    , { name = "restore2", roles = [ AStart, AStart, Spare, Spare ], windows = [], dead = [ "a", "b" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
+    , { name = "stray", roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, Lost, LastTab ], kills = False, saves = False, check = [ NoStrayLock ] }
+    ]
+
+
+tabs : Bytes
+tabs =
+    Bytes.fromString
+        (RestoreFile.encode
+            { host = Nothing
+            , columns = 80
+            , rows = 24
+            , maximized = False
+            , shown = 0
+            , tabs = [ { name = "sh", color = NoColor, directory = Nothing, files = False } ]
+            }
+        )
+
+
+begin : Scenario -> Node
+begin s =
+    let
+        saved =
+            Array.foldl
+                (\id fs ->
+                    (made (id ++ ".lock") Bytes.empty (made (id ++ ".toml") tabs fs).fs).fs
+                )
+                emptyFs
+                (s.windows ++ s.dead)
+
+        start =
+            Array.indexedMap (\i role -> { i = i, role = role }) s.roles
+                |> Array.foldl
+                    (\p acc ->
+                        when p.role is
+                            AWindow ->
+                                let
+                                    id =
+                                        Array.get (Array.length (Array.keepIf (\q -> q.role == AWindow) acc.procs)) s.windows |> Maybe.withDefault "?"
+
+                                    h =
+                                        openedBy p.i [] (Dict.get (id ++ ".lock") acc.fs.names |> Maybe.withDefault 0) acc.fs
+
+                                    fs =
+                                        h.fs
+                                in
+                                { fs = { fs | locks = Dict.set (Dict.get (id ++ ".lock") fs.names |> Maybe.withDefault 0) h.handle fs.locks }
+                                , procs = Array.pushLast { role = AWindow, phase = Live, window = Just { id = id, lock = h.handle }, owns = True, ended = Nothing, killed = False, turn = Nothing, drawn = 0 } acc.procs
+                                }
+
+                            AStart ->
+                                { fs = acc.fs, procs = Array.pushLast (busy Claiming M.claim { role = AStart, phase = Idle, window = Nothing, owns = False, ended = Nothing, killed = False, turn = Nothing, drawn = 0 }) acc.procs }
+
+                            _ ->
+                                { fs = acc.fs, procs = Array.pushLast { role = p.role, phase = Idle, window = Nothing, owns = False, ended = Nothing, killed = False, turn = Nothing, drawn = 0 } acc.procs }
+                    )
+                    { fs = saved, procs = [] }
+    in
+    { fs = start.fs, procs = start.procs, spawnLost = False, steps = [] }
+
+
+busy : Doing -> Step Int Failed -> Proc -> Proc
+busy doing first p =
+    when first is
+        Do d ->
+            { p | phase = Busy { doing = doing, op = d.op, machine = d.machine } }
+
+        Done _ ->
+            -- every operation asks for something first
+            { p | phase = Exiting }
+
+
+-- THE STEPS
+
+
+open : Scenario -> Node -> Array Choice
+open s n =
+    Array.indexedMap
+        (\i p ->
+            when p.phase is
+                Busy b ->
+                    (if enabled i b n then
+                        [ Go i ]
+
+                     else
+                        []
+                    )
+                        ++ killable s i
+
+                Live ->
+                    (if p.role == AWindow && p.ended == Nothing then
+                        Array.map (\e -> Ends { proc = i, how = e }) s.ends
+
+                     else
+                        []
+                    )
+                        ++ (if s.saves && p.window /= Nothing && p.ended == Nothing then
+                                [ Saves i ]
+
+                            else
+                                []
+                           )
+                        ++ (if p.role == AWindow then
+                                killable s i
+
+                            else
+                                []
+                           )
+
+                Exiting ->
+                    [ Go i ] ++ killable s i
+
+                Idle ->
+                    []
+
+                Over ->
+                    []
+        )
+        n.procs
+        |> Array.flatten
+
+
+killable : Scenario -> Int -> Array Choice
+killable s i =
+    if s.kills then
+        [ Kill i ]
+
+    else
+        []
+
+
+{-| A window taking its turn waits for `ending.turn` while another holds
+it. -}
+enabled : Int -> { doing : Doing, op : Op Int, machine : M.Machine Int Failed } -> Node -> Bool
+enabled _ b n =
+    when { doing = b.doing, op = b.op } is
+        { doing = TakingTurn, op = TryLock h } ->
+            when Dict.get h n.fs.opens |> Maybe.andThen (\o -> Dict.get o.ino n.fs.locks) is
+                Just holder ->
+                    holder == h
+
+                Nothing ->
+                    True
+
+        _ ->
+            True
+
+
+step : Scenario -> Choice -> Node -> Explore.Stepped Node
+step s c n =
+    let
+        after =
+            act c n
+    in
+    { node = after.node, broken = after.broken |> orElse (\_ -> check s after.node) }
+
+
+orElse : ({} -> Maybe a) -> Maybe a -> Maybe a
+orElse f m =
+    when m is
+        Just _ ->
+            m
+
+        Nothing ->
+            f {}
+
+
+procAt : Int -> Node -> Proc
+procAt i n =
+    Array.get i n.procs |> Maybe.withDefault (meant Reason.NotKnown spare)
+
+
+spare : Proc
+spare =
+    { role = Spare, phase = Over, window = Nothing, owns = False, ended = Nothing, killed = False, turn = Nothing, drawn = 0 }
+
+
+setProc : Int -> Proc -> Node -> Node
+setProc i p n =
+    { n | procs = Array.set i p n.procs }
+
+
+said : String -> Node -> Node
+said what n =
+    { n | steps = Array.pushLast what n.steps }
+
+
+act : Choice -> Node -> { node : Node, broken : Maybe String }
+act c n =
+    when c is
+        Go i ->
+            let
+                p =
+                    procAt i n
+            in
+            when p.phase is
+                Busy b ->
+                    let
+                        done =
+                            perform i (Array.mapAndKeepJust identity [ Maybe.map .lock p.window, p.turn ]) ("n" ++ String.fromInt i ++ "-" ++ String.fromInt p.drawn) b.op n.fs
+
+                        drawn =
+                            if b.op == DrawId then
+                                p.drawn + 1
+
+                            else
+                                p.drawn
+
+                        broken =
+                            removedNotOwn i b.op n
+                    in
+                    { node = finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op) { n | fs = done.fs } |> setProc i { p | drawn = drawn })
+                    , broken = broken
+                    }
+
+                Exiting ->
+                    { node = said ("p" ++ String.fromInt i ++ " exits") (setProc i { p | phase = Over } { n | fs = released i n.fs }), broken = Nothing }
+
+                _ ->
+                    { node = n, broken = Nothing }
+
+        Ends e ->
+            let
+                i =
+                    e.proc
+
+                how =
+                    e.how
+
+                p =
+                    procAt i n
+            in
+            { node = said ("p" ++ String.fromInt i ++ " ends: " ++ endName how) (setProc i (busy TakingTurn (M.ending 250) { p | ended = Just how }) n), broken = Nothing }
+
+        Saves i ->
+            let
+                p =
+                    procAt i n
+            in
+            when p.window is
+                Just w ->
+                    { node = said ("p" ++ String.fromInt i ++ " saves") (setProc i (busy Saving (M.save w tabs) p) n), broken = Nothing }
+
+                Nothing ->
+                    { node = n, broken = Nothing }
+
+        Kill i ->
+            let
+                p =
+                    procAt i n
+            in
+            { node = said ("p" ++ String.fromInt i ++ " killed") (setProc i { p | phase = Over, killed = True, owns = False } { n | fs = released i n.fs }), broken = Nothing }
+
+
+{-| A step's machine moved on: its next operation, or what its end leads
+to, as `Main` and `Start` go on from each. -}
+finishStep : Int -> Doing -> Step Int Failed -> Node -> Node
+finishStep i doing st n =
+    let
+        p =
+            procAt i n
+    in
+    when st is
+        Do d ->
+            setProc i { p | phase = Busy { doing = doing, op = d.op, machine = d.machine } } n
+
+        Done outcome ->
+            when { doing = doing, outcome = outcome } is
+                { doing = Claiming, outcome = Claimed (Just c) } ->
+                    setProc i (busy LookingForMore M.waiting { p | window = Just c.window, owns = True }) n
+
+                { doing = Claiming } ->
+                    if p.role == AStart then
+                        setProc i (busy Making M.fresh p) n
+
+                    else
+                        setProc i { p | phase = Exiting } n
+
+                { doing = Making, outcome = Made (Ok w) } ->
+                    setProc i { p | phase = Live, window = Just w, owns = True } n
+
+                { doing = Making } ->
+                    setProc i { p | phase = Live } n
+
+                { doing = LookingForMore, outcome = Waiting True } ->
+                    let
+                        running =
+                            setProc i { p | phase = Live } n
+                    in
+                    when Array.findFirst (\q -> q.phase == Idle) running.procs is
+                        Just q ->
+                            setProc q.index (busy Claiming M.claim { spare | role = ARestore, phase = Idle }) running
+
+                        Nothing ->
+                            { running | spawnLost = True }
+
+                { doing = TakingTurn, outcome = Turn t } ->
+                    let
+                        turned =
+                            { p | turn = t }
+                    in
+                    when { window = p.window, ended = p.ended } is
+                        { window = Just w, ended = Just Lost } ->
+                            setProc i (busy Deciding (M.save w tabs) turned) n
+
+                        { window = Just w, ended = Just Button } ->
+                            setProc i (busy AskingOthers (M.others w) turned) n
+
+                        { window = Just w } ->
+                            setProc i (busy Deciding (M.forget w) turned) n
+
+                        _ ->
+                            letOwnGo i turned n
+
+                { doing = AskingOthers, outcome = Running True } ->
+                    withWindow i p (\w -> busy Deciding (M.forget w) p) n
+
+                { doing = AskingOthers } ->
+                    withWindow i p (\w -> busy Deciding (M.save w tabs) p) n
+
+                { doing = Deciding } ->
+                    letOwnGo i p n
+
+                { doing = LettingOwnGo } ->
+                    let
+                        gone =
+                            { p | owns = False }
+                    in
+                    when p.turn is
+                        Just t ->
+                            setProc i (busy LettingTurnGo (M.letGo t) gone) n
+
+                        Nothing ->
+                            setProc i { gone | phase = Exiting } n
+
+                { doing = LettingTurnGo } ->
+                    setProc i { p | phase = Exiting } n
+
+                _ ->
+                    -- a running window's save, a look for more that found none
+                    setProc i { p | phase = Live } n
+
+
+withWindow : Int -> Proc -> (Window -> Proc) -> Node -> Node
+withWindow i p f n =
+    when p.window is
+        Just w ->
+            setProc i (f w) n
+
+        Nothing ->
+            letOwnGo i p n
+
+
+type alias Window =
+    M.Window Int
+
+
+{-| Its own lock let go: forget closed it already, and closing again is
+quiet (`Main.savedAtEnd`). -}
+letOwnGo : Int -> Proc -> Node -> Node
+letOwnGo i p n =
+    when p.window is
+        Just w ->
+            setProc i (busy LettingOwnGo (M.letGo w.lock) p) n
+
+        Nothing ->
+            setProc i { p | phase = Exiting } n
+
+
+-- WHAT HOLDS
+
+
+{-| A saved state removed only by its own window (`OnlyOwnerForgets`): one
+whose window is gone, waiting to be restored, never. -}
+removedNotOwn : Int -> Op Int -> Node -> Maybe String
+removedNotOwn i op n =
+    when op is
+        Remove name ->
+            if String.endsWith ".toml" name && Dict.member name n.fs.names then
+                let
+                    id =
+                        String.dropLast 5 name
+
+                    owner =
+                        Array.any (\q -> active q && Maybe.map .id q.window == Just id) n.procs
+                in
+                if owner then
+                    Nothing
+
+                else
+                    Just ("p" ++ String.fromInt i ++ " removed " ++ name ++ ", whose window is gone")
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+active : Proc -> Bool
+active p =
+    when p.phase is
+        Idle ->
+            False
+
+        Over ->
+            False
+
+        _ ->
+            True
+
+
+live : Proc -> Bool
+live p =
+    p.phase == Live
+
+
+settled : Node -> Bool
+settled n =
+    Array.all (\p -> p.phase == Live || p.phase == Over || p.phase == Idle) n.procs
+
+
+check : Scenario -> Node -> Maybe String
+check s n =
+    let
+        owners =
+            Array.keepIf (\p -> active p && p.owns) n.procs |> Array.mapAndKeepJust (\p -> Maybe.map .id p.window)
+
+        twice =
+            Array.findFirst (\id -> Array.length (Array.keepIf (\x -> x == id) owners) > 1) owners
+
+        notHolding =
+            Array.findFirst
+                (\p ->
+                    when { live = live p, window = p.window } is
+                        { live = True, window = Just w } ->
+                            not (holds w n.fs)
+
+                        _ ->
+                            False
+                )
+                n.procs
+
+        tomls =
+            Dict.keys n.fs.names |> Array.keepIf (String.endsWith ".toml") |> Array.map (String.dropLast 5)
+
+        liveWindow id =
+            Array.any (\p -> live p && Maybe.map .id p.window == Just id) n.procs
+    in
+    when { twice = twice, notHolding = notHolding } is
+        { twice = Just id } ->
+            Just ("two windows of " ++ id.value ++ " (OneWindowEach)")
+
+        { notHolding = Just p } ->
+            Just ("p" ++ String.fromInt p.index ++ " runs without its lock (HoldsItsLock)")
+
+        _ ->
+            if not (settled n) then
+                if Array.isEmpty (open s n) then
+                    Just "nothing can move, and not every process is settled"
+
+                else
+                    Nothing
+
+            else
+                s.check
+                    |> Array.mapAndKeepJust
+                        (\property ->
+                            when property is
+                                AllRestored ->
+                                    Array.findFirst (\id -> not (liveWindow id)) tomls
+                                        |> Maybe.map (\id -> id.value ++ " is saved and not restored (AllRestored)")
+
+                                LastCloseKeeps ->
+                                    if Array.all (\p -> p.role /= AWindow || (p.ended == Just Button && not p.killed)) n.procs then
+                                        if Array.length tomls /= 1 then
+                                            Just ("every window closed by its button, and " ++ String.fromInt (Array.length tomls) ++ " kept (LastCloseKeeps, AtMostOneKept)")
+
+                                        else
+                                            Nothing
+
+                                    else
+                                        Nothing
+
+                                NoStrayLock ->
+                                    Dict.keys n.fs.names
+                                        |> Array.keepIf (String.endsWith ".lock")
+                                        |> Array.map (String.dropLast 5)
+                                        |> Array.findFirst (\id -> not (Dict.member (id ++ ".toml") n.fs.names) && not (liveWindow id))
+                                        |> Maybe.map (\id -> id.value ++ ".lock is left with no state and no window (NoStrayLock)")
+
+                                NoSpawnLost ->
+                                    if n.spawnLost then
+                                        Just "a `puritty restore` had no process to run in (NoSpawnLost)"
+
+                                    else
+                                        Nothing
+                        )
+                    |> Array.first
+
+
+holds : Window -> Fs -> Bool
+holds w fs =
+    when { at = Dict.get (w.id ++ ".lock") fs.names, opened = Dict.get w.lock fs.opens } is
+        { at = Just ino, opened = Just o } ->
+            o.ino == ino && Dict.get ino fs.locks == Just w.lock
+
+        _ ->
+            False
+
+
+-- NAMES
+
+
+opName : Op Int -> String
+opName op =
+    when op is
+        List ->
+            "lists"
+
+        Open o ->
+            "opens " ++ o.name ++ " " ++ creationName o.creation
+
+        TryLock h ->
+            "tries the lock of handle " ++ String.fromInt h
+
+        Close h ->
+            "closes handle " ++ String.fromInt h
+
+        Read name ->
+            "reads " ++ name
+
+        Write w ->
+            "writes " ++ w.name
+
+        Move m ->
+            "moves " ++ m.from ++ " to " ++ m.to
+
+        Remove name ->
+            "removes " ++ name
+
+        Exists name ->
+            "looks for " ++ name
+
+        MakeDirs ->
+            "makes the directory"
+
+        DrawId ->
+            "draws an id"
+
+        Sleep ms ->
+            "sleeps " ++ String.fromInt ms ++ " ms"
+
+
+creationName : Creation -> String
+creationName c =
+    when c is
+        ExpectExisting ->
+            "(existing)"
+
+        CreateIfMissing ->
+            "(made if missing)"
+
+        ExpectMissing ->
+            "(new)"
+
+
+endName : End -> String
+endName e =
+    when e is
+        Button ->
+            "by its button"
+
+        Lost ->
+            "lost"
+
+        LastTab ->
+            "its last tab"
+
+
+-- THE SEARCH
+
+
+type alias Found =
+    { name : String, found : Explore.Found }
+
+
+{-| A scenario explored, `limit` states at most. -}
+explore : Int -> Scenario -> Found
+explore limit s =
+    { name = s.name
+    , found =
+        Explore.breadthFirst
+            { limit = limit
+            , split = \node -> { kept = node, copy = node }
+            , open = open s
+            , step = step s
+            , key = \node -> inspect { fs = node.fs, procs = node.procs, spawnLost = node.spawnLost }
+            , ended = \node -> settled node && Array.isEmpty (open s node)
+            , steps = .steps
+            }
+            (let
+                first =
+                    begin s
+             in
+             { node = first, broken = check s first }
+            )
+    }
+
+
+{-| A test for each scenario: nothing it holds broken, in every order. -}
+restoreExplorer : U.Suite
+restoreExplorer =
+    U.suite
+        { name = "Restore explored"
+        , setUpSuite = U.noSuiteFixture
+        , tearDownSuite = U.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = U.noTearDown
+        , tests =
+            Array.map
+                (\s ->
+                    U.test ("the restore files in every order: " ++ s.name ++ " (docs/tla.md TL11)")
+                        (\_ ->
+                            let
+                                f =
+                                    (explore 400000 s).found
+                            in
+                            Task.succeed
+                                (when f.broken is
+                                    Just b ->
+                                        Expect.fail (b.what ++ ", after:\n    " ++ String.join "\n    " b.steps)
+
+                                    Nothing ->
+                                        Expect.pass
+                                )
+                        )
+                )
+                scenarios
+        }

@@ -277,3 +277,77 @@ An in-place save (`cfginplace`) gives a reader a half-written file for a
 moment. That file does not decode, so the settings in force stay, and the
 editor's last write wakes a read of the whole file. TLC holds that every
 reader ends with the file as saved.
+
+## TL11 · `Restore` as a step machine, explored with kills (2026-12-04)
+
+TL6 said the spec is a second program, and that the explorer of TK10 runs
+the real code where TLC runs a model of it. geng-lang's
+`m4-model-check.md` §MK8 step 4 asked for both: `Restore` written so the
+real steps can be explored, and `Restore.tla` kept as their design.
+
+- **`RestoreMachine`** is the protocol as a pure step machine. Each file
+  operation is an `Op` asked for (`List`, `Open`, `TryLock`, `Close`,
+  `Read`, `Write`, `Move`, `Remove`, `Exists`, `MakeDirs`, `DrawId`,
+  `Sleep`), and `next` takes its answer and asks for the next, or says how
+  it ended. Where it is at is data (a `Pc`, much as the model's `pc`), so
+  a search can know a state it has seen. Handles and failures are type
+  parameters, and files are named in the directory, so it has no `Os`
+  import and runs in the node tests.
+- **`Restore`** keeps its interface and runs the machine: one `Task` an
+  operation, each name joined to the directory as before. `Main` and
+  `Start` are unchanged.
+- **`RestoreExplorer`** (app tests, "Restore explored") runs the machine
+  in several processes at once, with `Geng.Explore`, against a file
+  system of its own: names to inodes, open files, an `flock` per open
+  file, a process's handles numbered by the process (a closed
+  `File.Handle` is refused, not reused). At each step a process does its
+  next operation, a window ends (button, lost, last tab), a running window
+  saves, or, where the scenario allows, a process is killed. `Main`'s
+  order around the machine (claim, else a fresh window; `waiting` and the
+  `puritty restore` chain; at an end the turn, the decision, the two locks
+  let go) is the explorer's, as `savedAtEnd` and `Start` have it.
+
+The eight scenarios and the properties are the model's (TL2):
+`OneWindowEach`, `HoldsItsLock` and `OnlyOwnerForgets` after every step;
+at the end `AllRestored`, `LastCloseKeeps` with `AtMostOneKept`,
+`NoStrayLock` and `NoSpawnLost` where the model checks them. A window
+waits for `ending.turn` as long as it takes, as in the model; the five
+seconds after which it gives up are left out.
+
+| scenario | states |
+|---|---|
+| close2 | 3,001 |
+| close3 | 4,008 |
+| mixed | 12,042 |
+| mixedcrash | 1,835 |
+| crash | 41,033 |
+| restore1 | 48 |
+| restore2 | 859 |
+| stray | 23,388 |
+
+86,214 states, every property held, in 6.4 s on node. **Checked that it
+can fail:** with the turn given up at once when held, and `waiting`'s
+look opening `CreateIfMissing`, `close2` and `close3` keep nothing and
+`stray` leaves a lock file: TL3's first and third faults, in the
+scenarios where TLC found them. And with the turn named `ending.lock`
+again, `close2` and `close3` keep nothing: TL5's fault, which the model
+could not see and the explorer, listing names as the file system does,
+does.
+
+**What it costs the program: nothing measured.** `bench/tabs/restoretime.py`
+starts puritty under strace with one saved window waiting, then closes it
+by its button, and lists the calls on the state directory at start and
+at close, 20 trials for each build:
+
+| | before | after |
+|---|---|---|
+| start: calls, median time first to last | 27, 15.34 ms (14.66–16.18) | 27, 15.42 ms (14.46–16.91) |
+| close: calls, median time | 10, 0.21 ms (0.13–0.28) | 10, 0.22 ms (0.14–0.27) |
+
+The two builds' calls are the same, in the same order, with the same
+arguments and answers. **What it costs the tests:** the app suite is 906
+tests, 6.4 s more on node.
+
+`Restore.tla` stays: a change to the protocol is made there first, as
+TL4's were, then in `RestoreMachine`, and the explorer holds the code to
+the same properties.

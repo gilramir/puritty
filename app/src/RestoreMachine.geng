@@ -1,0 +1,694 @@
+module RestoreMachine exposing
+    ( Answer(..)
+    , Creation(..)
+    , Failure(..)
+    , Machine
+    , Op(..)
+    , Outcome(..)
+    , Step(..)
+    , Window
+    , claim
+    , ending
+    , forget
+    , fresh
+    , letGo
+    , next
+    , others
+    , save
+    , waiting
+    )
+
+{-| The restore files' protocol (`Restore`, docs/tabs.md TB10) as a step
+machine: each file operation is an `Op` asked for, and its answer is
+handed back to `next`, which asks for the next or says how it ended. It
+does nothing itself. `Restore` runs it on the file system, one `Task` an
+operation, the same operations in the same order as when it was written
+as `Task` chains; the app's tests run it against a file system of their
+own, several windows' processes at once, killed at any step
+(`RestoreExplorer`, docs/tla.md TL11; geng-lang `m4-model-check.md` §MK12).
+
+Where it is at is data (`Pc`), not a function, so that two states can be
+told apart and an explorer can know a state it has seen. Its steps are
+`harness/tla/Restore.tla`'s, which stays its design: a change here is a
+change there.
+
+A handle is `h` and a failure `e`: the file system's (`Os.File.Handle`,
+`Os.Error.Error`) when run, a number and a string in the tests, which run
+on node, where there is no os package. A file is named by its name in the
+state directory, which `Restore` joins to the directory as it always has.
+-}
+
+import Bytes exposing (Bytes)
+import Reason
+import RestoreFile exposing (State)
+
+
+{-| A window's files: its id, and the handle whose lock it holds. -}
+type alias Window h =
+    { id : String
+    , lock : h
+    }
+
+
+{-| What is asked of the file system, each file by its name in the
+directory. `List` answers the names in it; `MakeDirs` makes it. -}
+type Op h
+    = List
+    | Open { name : String, creation : Creation }
+    | TryLock h
+    | Close h
+    | Read String
+    | Write { name : String, bytes : Bytes }
+    | Move { from : String, to : String }
+    | Remove String
+    | Exists String
+    | MakeDirs
+    | DrawId
+    | Sleep Int
+
+
+{-| How a file is opened for writing: `Os.File.Creation`'s three the
+protocol uses. -}
+type Creation
+    = ExpectExisting
+    | CreateIfMissing
+    | ExpectMissing
+
+
+{-| An operation's answer, as the file system gave it. An open that failed
+says whether the file was not there. -}
+type Answer h e
+    = Listed (Result e (Array String))
+    | Opened (Result { notFound : Bool, error : e } h)
+    | Locked (Result e Bool)
+    | Did (Result e {})
+    | Got (Result e Bytes)
+    | Is (Result e Bool)
+    | Drew (Result e String)
+    | Slept
+
+
+{-| How one of the protocol's operations ended. -}
+type Outcome h e
+    = Claimed (Maybe { window : Window h, state : State })
+    | Waiting Bool
+    | Made (Result (Failure e) (Window h))
+    | Saved (Result (Failure e) {})
+    | Forgotten
+    | Running Bool
+    | Turn (Maybe h)
+    | LetGo
+
+
+{-| Why no window was made, or a state not saved: the file system's
+failure; or five ids tried and none could be locked, the last one's lock
+file named. -}
+type Failure e
+    = Failed e
+    | NoLock { name : String, why : String }
+
+
+{-| An operation to do, and the machine waiting for its answer; or the
+end. -}
+type Step h e
+    = Do { op : Op h, machine : Machine h e }
+    | Done (Outcome h e)
+
+
+{-| The machine waiting: where it is. -}
+type alias Machine h e =
+    { pc : Pc h e }
+
+
+{-| Where the machine is: each waits for one operation's answer. -}
+type Pc h e
+    = ClaimListing
+    | ClaimReading { id : String, rest : Array String, handle : h }
+    | Probing { back : Back }
+    | ProbeLocking { handle : h, back : Back }
+    | ProbeClosing { handle : h, again : Bool, back : Back }
+    | WaitingListing
+    | WaitingClosing
+    | ForgetState { window : Window h, after : After }
+    | ForgetClosing { window : Window h, after : After }
+    | ForgetLock { after : After }
+    | FreshMaking
+    | FreshDrawing { tries : Int }
+    | FreshLooking { id : String, tries : Int }
+    | FreshOpening { id : String, tries : Int }
+    | FreshLocking { id : String, tries : Int, handle : h }
+    | FreshMoving { id : String, tries : Int, handle : h }
+    | FreshUnmaking { id : String, tries : Int, failed : Maybe (Failure e) }
+    | FreshRemoving { id : String, tries : Int, failed : Maybe (Failure e) }
+    | SaveWriting { id : String }
+    | SaveMoving
+    | OthersListing { mine : String }
+    | OthersLooking { id : String, rest : Array String, handle : h }
+    | OthersClosing { rest : Array String }
+    | EndingOpening { tries : Int }
+    | EndingTrying { handle : h, tries : Int }
+    | EndingSleeping { handle : h, tries : Int }
+    | EndingClosing
+    | LettingGo
+
+
+{-| Who tried a lock, and with what still to look at. -}
+type Back
+    = ForClaim { id : String, rest : Array String }
+    | ForWaiting { id : String, rest : Array String }
+    | ForOthers { id : String, rest : Array String }
+
+
+{-| What trying a window's lock found: taken, held by its window, or no
+lock file there (opened `ExpectExisting`), its window gone with its files. -}
+type Took h
+    = Taken h
+    | Held
+    | Gone
+
+
+{-| Where a window forgotten goes on. -}
+type After
+    = ClaimNext (Array String)
+    | OthersNext (Array String)
+    | Forgot
+
+
+-- THE FILES
+
+
+lockOf : String -> String
+lockOf id =
+    id ++ ".lock"
+
+
+stateOf : String -> String
+stateOf id =
+    id ++ ".toml"
+
+
+madeOf : String -> String
+madeOf id =
+    id ++ ".lock.new"
+
+
+ask : Op h -> Pc h e -> Step h e
+ask op pc =
+    Do { op = op, machine = { pc = pc } }
+
+
+-- THE OPERATIONS
+
+
+{-| The first saved window whose own is gone, claimed: its lock taken and
+its state read. One whose state cannot be read is forgotten. A claim makes
+the lock file if it is missing, and forgets it again when the state is
+gone too. -}
+claim : Step h e
+claim =
+    ask List ClaimListing
+
+
+{-| Whether another saved window waits whose own is gone: one more to
+restore. -}
+waiting : Step h e
+waiting =
+    ask List WaitingListing
+
+
+{-| A new window's files: a fresh id, and its lock taken. The lock file is
+made as `ID.lock.new`, locked, and only then moved to `ID.lock`, so no
+other window ever finds it there unlocked and takes it for a gone window's
+(docs/tla.md TL3). An id whose lock file is there already (met by chance),
+or whose `.new` cannot be made new, is not taken: another id is tried, five
+in all (the code review's MB11). -}
+fresh : Step h e
+fresh =
+    ask MakeDirs FreshMaking
+
+
+{-| The state written, whole or not at all: to a file beside it, then
+moved over it. -}
+save : Window h -> Bytes -> Step h e
+save w bytes =
+    ask (Write { name = w.id ++ ".toml.new", bytes = bytes }) (SaveWriting { id = w.id })
+
+
+{-| A window's files gone: it is not restored. -}
+forget : Window h -> Step h e
+forget w =
+    forgetting w Forgot
+
+
+forgetting : Window h -> After -> Step h e
+forgetting w after =
+    ask (Remove (stateOf w.id)) (ForgetState { window = w, after = after })
+
+
+{-| Whether another window is running whose files are here: a lock this one
+cannot take. A new window's lock file is locked before it is here
+(`fresh`), so one that can be taken is a gone window's: with no state, left
+by a window that ended between forgetting the two, it is removed on the
+way. A lock file gone since the listing is passed over. -}
+others : Window h -> Step h e
+others mine =
+    ask List (OthersListing { mine = mine.id })
+
+
+{-| The directory's `ending.turn` locked, tried every 20 ms `tries` times
+(250 is five seconds): a window decides what to keep as it ends while it
+holds it, so that windows ending at once take turns, and the last of them
+is the one kept (docs/tla.md TL3, TL4). One that cannot be had is waited
+for no longer: `Nothing`. -}
+ending : Int -> Step h e
+ending tries =
+    ask (Open { name = "ending.turn", creation = CreateIfMissing }) (EndingOpening { tries = tries })
+
+
+{-| A lock let go. -}
+letGo : h -> Step h e
+letGo handle =
+    ask (Close handle) LettingGo
+
+
+-- THE STEPS
+
+
+{-| The machine handed its operation's answer. -}
+next : Machine h e -> Answer h e -> Step h e
+next m answer =
+    when m.pc is
+        ClaimListing ->
+            claimFrom (named ".toml" Nothing (listed answer))
+
+        ClaimReading c ->
+            let
+                read =
+                    when got answer is
+                        Ok bytes ->
+                            RestoreFile.decode (Bytes.toString bytes |> Maybe.withDefault (meant Reason.FromOutside ""))
+
+                        Err _ ->
+                            meant Reason.FromOutside Err "not read"
+            in
+            when read is
+                Ok s ->
+                    Done (Claimed (Just { window = { id = c.id, lock = c.handle }, state = s }))
+
+                Err _ ->
+                    meant Reason.FromOutside forgetting { id = c.id, lock = c.handle } (ClaimNext c.rest)
+
+        Probing p ->
+            when opened answer is
+                Ok handle ->
+                    ask (TryLock handle) (ProbeLocking { handle = handle, back = p.back })
+
+                Err notFound ->
+                    -- not there: its window gone with its files; a lock
+                    -- file that cannot be opened for another reason counts
+                    -- as held, so that its window is not taken for gone
+                    meant Reason.Refused probed p.back (goneOrHeld notFound)
+
+        ProbeLocking p ->
+            when locked answer is
+                Ok True ->
+                    probed p.back (Taken p.handle)
+
+                Ok False ->
+                    ask (Close p.handle) (ProbeClosing { handle = p.handle, again = True, back = p.back })
+
+                Err _ ->
+                    -- a lock that cannot be tried counts as held
+                    meant Reason.Refused ask (Close p.handle) (ProbeClosing { handle = p.handle, again = False, back = p.back })
+
+        ProbeClosing p ->
+            when did answer is
+                Ok _ ->
+                    probed p.back Held
+
+                Err _ ->
+                    meant Reason.Refused closeFailed p
+
+        WaitingListing ->
+            anyGone (named ".toml" Nothing (listed answer))
+
+        WaitingClosing ->
+            Done (Waiting True)
+
+        ForgetState f ->
+            ask (Close f.window.lock) (ForgetClosing f)
+
+        ForgetClosing f ->
+            ask (Remove (lockOf f.window.id)) (ForgetLock { after = f.after })
+
+        ForgetLock f ->
+            when f.after is
+                ClaimNext rest ->
+                    claimFrom rest
+
+                OthersNext rest ->
+                    anyRunning rest
+
+                Forgot ->
+                    Done Forgotten
+
+        FreshMaking ->
+            when did answer is
+                Ok _ ->
+                    ask DrawId (FreshDrawing { tries = 5 })
+
+                Err e ->
+                    meant Reason.Refused Done (Made (Err e))
+
+        FreshDrawing f ->
+            when drew answer is
+                Ok id ->
+                    ask (Exists (lockOf id)) (FreshLooking { id = id, tries = f.tries })
+
+                Err e ->
+                    meant Reason.Refused Done (Made (Err e))
+
+        FreshLooking f ->
+            when there answer is
+                Ok True ->
+                    again f.id f.tries "no lock could be taken"
+
+                Ok False ->
+                    ask (Open { name = madeOf f.id, creation = ExpectMissing }) (FreshOpening f)
+
+                Err e ->
+                    meant Reason.Refused Done (Made (Err e))
+
+        FreshOpening f ->
+            when opened answer is
+                Ok handle ->
+                    ask (TryLock handle) (FreshLocking { id = f.id, tries = f.tries, handle = handle })
+
+                Err _ ->
+                    meant Reason.Refused again f.id f.tries "no lock file could be made"
+
+        FreshLocking f ->
+            when locked answer is
+                Ok True ->
+                    ask (Move { from = madeOf f.id, to = lockOf f.id }) (FreshMoving f)
+
+                Ok False ->
+                    ask (Close f.handle) (FreshUnmaking { id = f.id, tries = f.tries, failed = Nothing })
+
+                Err e ->
+                    meant Reason.Refused Done (Made (Err e))
+
+        FreshMoving f ->
+            when did answer is
+                Ok _ ->
+                    Done (Made (Ok { id = f.id, lock = f.handle }))
+
+                Err e ->
+                    meant Reason.Refused ask (Close f.handle) (FreshUnmaking { id = f.id, tries = f.tries, failed = Just e })
+
+        FreshUnmaking f ->
+            -- closed or not, the lock file made is removed
+            ask (Remove (madeOf f.id)) (FreshRemoving f)
+
+        FreshRemoving f ->
+            when f.failed is
+                Just e ->
+                    Done (Made (Err e))
+
+                Nothing ->
+                    meant Reason.Refused again f.id f.tries "no lock could be taken"
+
+        SaveWriting w ->
+            when did answer is
+                Ok _ ->
+                    ask (Move { from = w.id ++ ".toml.new", to = stateOf w.id }) SaveMoving
+
+                Err e ->
+                    meant Reason.Refused Done (Saved (Err e))
+
+        SaveMoving ->
+            Done (Saved (did answer))
+
+        OthersListing o ->
+            anyRunning (named ".lock" (Just (o.mine ++ ".lock")) (listed answer))
+
+        OthersLooking o ->
+            -- a state that cannot be looked at counts as kept
+            if there answer |> Result.withDefault (meant Reason.Refused True) then
+                ask (Close o.handle) (OthersClosing { rest = o.rest })
+
+            else
+                forgetting { id = o.id, lock = o.handle } (OthersNext o.rest)
+
+        OthersClosing o ->
+            anyRunning o.rest
+
+        EndingOpening o ->
+            when opened answer is
+                Ok handle ->
+                    ask (TryLock handle) (EndingTrying { handle = handle, tries = o.tries })
+
+                Err _ ->
+                    meant Reason.Refused Done (Turn Nothing)
+
+        EndingTrying t ->
+            when locked answer is
+                Ok True ->
+                    Done (Turn (Just t.handle))
+
+                Ok False ->
+                    if t.tries <= 1 then
+                        ask (Close t.handle) EndingClosing
+
+                    else
+                        ask (Sleep 20) (EndingSleeping { handle = t.handle, tries = t.tries - 1 })
+
+                Err _ ->
+                    meant Reason.Refused Done (Turn Nothing)
+
+        EndingSleeping t ->
+            ask (TryLock t.handle) (EndingTrying t)
+
+        EndingClosing ->
+            Done (Turn Nothing)
+
+        LettingGo ->
+            Done LetGo
+
+
+goneOrHeld : Bool -> Took h
+goneOrHeld notFound =
+    if notFound then
+        Gone
+
+    else
+        Held
+
+
+{-| A probe's close failed. The close after a lock refused is made once
+more, as the failure is handled with the lock's own; then the lock counts
+as held. -}
+closeFailed : { handle : h, again : Bool, back : Back } -> Step h e
+closeFailed p =
+    if p.again then
+        ask (Close p.handle) (ProbeClosing { handle = p.handle, again = False, back = p.back })
+
+    else
+        probed p.back Held
+
+
+{-| The names in a listing that end in `suffix`, but `but`, without it; a
+listing that failed has none. -}
+named : String -> Maybe String -> Result x (Array String) -> Array String
+named suffix but names =
+    Result.withDefault (meant Reason.Refused []) names
+        |> Array.mapAndKeepJust
+            (\name ->
+                if String.endsWith suffix name && Just name /= but then
+                    Just (String.dropLast (String.count suffix) name)
+
+                else
+                    Nothing
+            )
+
+
+claimFrom : Array String -> Step h e
+claimFrom ids =
+    when Array.popFirst ids is
+        Nothing ->
+            meant Reason.NoMore Done (Claimed Nothing)
+
+        Just { first, rest } ->
+            probe CreateIfMissing (ForClaim { id = first, rest = rest })
+
+
+anyGone : Array String -> Step h e
+anyGone ids =
+    when Array.popFirst ids is
+        Nothing ->
+            meant Reason.NoMore Done (Waiting False)
+
+        Just { first, rest } ->
+            -- not made when missing: a lock file made here after its window
+            -- forgot its files would be left with nothing beside it
+            -- (docs/tla.md TL3)
+            probe ExpectExisting (ForWaiting { id = first, rest = rest })
+
+
+anyRunning : Array String -> Step h e
+anyRunning ids =
+    when Array.popFirst ids is
+        Nothing ->
+            meant Reason.NoMore Done (Running False)
+
+        Just { first, rest } ->
+            probe ExpectExisting (ForOthers { id = first, rest = rest })
+
+
+{-| The lock of a window tried: opened as `creation` says. -}
+probe : Creation -> Back -> Step h e
+probe creation back =
+    ask (Open { name = lockOf (backId back), creation = creation }) (Probing { back = back })
+
+
+backId : Back -> String
+backId back =
+    when back is
+        ForClaim c ->
+            c.id
+
+        ForWaiting w ->
+            w.id
+
+        ForOthers o ->
+            o.id
+
+
+{-| What a lock tried found, handed to who tried it. -}
+probed : Back -> Took h -> Step h e
+probed back took =
+    when back is
+        ForClaim c ->
+            when took is
+                Taken handle ->
+                    ask (Read (stateOf c.id)) (ClaimReading { id = c.id, rest = c.rest, handle = handle })
+
+                Held ->
+                    claimFrom c.rest
+
+                Gone ->
+                    claimFrom c.rest
+
+        ForWaiting w ->
+            when took is
+                Taken handle ->
+                    ask (Close handle) WaitingClosing
+
+                Held ->
+                    anyGone w.rest
+
+                Gone ->
+                    anyGone w.rest
+
+        ForOthers o ->
+            when took is
+                Held ->
+                    Done (Running True)
+
+                Gone ->
+                    -- its window ended and forgot its files since the
+                    -- listing: not one that runs
+                    anyRunning o.rest
+
+                Taken handle ->
+                    ask (Exists (stateOf o.id)) (OthersLooking { id = o.id, rest = o.rest, handle = handle })
+
+
+again : String -> Int -> String -> Step h e
+again id tries why =
+    if tries > 1 then
+        ask DrawId (FreshDrawing { tries = tries - 1 })
+
+    else
+        Done (Made (Err (NoLock { name = lockOf id, why = why })))
+
+
+-- ANSWERS
+
+
+{-| An answer to another operation than the one asked, which `Restore`
+never gives: a failure with no words, `NoLock` where one is said. -}
+other : Failure e
+other =
+    NoLock { name = "", why = "an answer to another operation" }
+
+
+listed : Answer h e -> Result (Failure e) (Array String)
+listed answer =
+    when answer is
+        Listed r ->
+            Result.mapError Failed r
+
+        _ ->
+            Err other
+
+
+{-| An open's handle, or whether the file was not there. -}
+opened : Answer h e -> Result Bool h
+opened answer =
+    when answer is
+        Opened r ->
+            Result.mapError .notFound r
+
+        _ ->
+            Err False
+
+
+locked : Answer h e -> Result (Failure e) Bool
+locked answer =
+    when answer is
+        Locked r ->
+            Result.mapError Failed r
+
+        _ ->
+            Err other
+
+
+did : Answer h e -> Result (Failure e) {}
+did answer =
+    when answer is
+        Did r ->
+            Result.mapError Failed r
+
+        _ ->
+            Err other
+
+
+got : Answer h e -> Result (Failure e) Bytes
+got answer =
+    when answer is
+        Got r ->
+            Result.mapError Failed r
+
+        _ ->
+            Err other
+
+
+there : Answer h e -> Result (Failure e) Bool
+there answer =
+    when answer is
+        Is r ->
+            Result.mapError Failed r
+
+        _ ->
+            Err other
+
+
+drew : Answer h e -> Result (Failure e) String
+drew answer =
+    when answer is
+        Drew r ->
+            Result.mapError Failed r
+
+        _ ->
+            Err other

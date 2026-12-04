@@ -295,8 +295,10 @@ SUITES = [
         # every chord by no name tmux lacks, and a C-M- binding found, on
         # each (TM170, TM171); 898: TB26's test restated for a new
         # window's lock locked before it is in place, a gone window's left
-        # lock removed, ending.turn no window's (docs/tla.md TL4, TL5)
-        898,
+        # lock removed, ending.turn no window's (docs/tla.md TL4, TL5);
+        # 906: RestoreMachine explored in the TLA+ model's eight scenarios
+        # (docs/tla.md TL11)
+        906,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

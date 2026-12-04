@@ -16,342 +16,207 @@ interleaving of several windows' processes and kills at any step
 keep while it holds the directory's `ending.turn`; a new window's lock file
 is locked before it is in place; and a lock file looked at only to see
 whether its window runs is never made.
+
+The steps are `RestoreMachine`'s, which the app's tests also explore, the
+real steps in every order with kills (docs/tla.md TL11); here they are run
+on the file system, one `Task` a file operation.
 -}
 
 import Bytes
 import Os.Directory as Directory
 import Os.Error
-import Os.File as File exposing (Access(..), Creation(..))
+import Os.File as File exposing (Access(..))
 import Os.Path as Path exposing (Path)
 import Os.Random
 import Process
-import Reason
-import RestoreFile exposing (State, decode)
+import RestoreFile exposing (State)
+import RestoreMachine as M exposing (Answer(..), Failure(..), Op(..), Outcome(..), Step(..))
 import Task exposing (Task)
 
 
 {-| A window's files: its id, and the handle whose lock it holds. -}
 type alias Window =
-    { id : String
-    , lock : File.Handle
-    }
+    M.Window File.Handle
 
 
--- THE FILES
+in_ : Path -> String -> Path
+in_ dir name =
+    Path.append (Path.fromString name) dir
 
 
-lockOf : Path -> String -> Path
-lockOf dir id =
-    Path.append (Path.fromString (id ++ ".lock")) dir
+{-| The machine run to its end, each operation done as it asks. -}
+run : File.Permission -> Path -> Step File.Handle Os.Error.Error -> Task x (Outcome File.Handle Os.Error.Error)
+run fs dir step =
+    when step is
+        Done outcome ->
+            Task.succeed outcome
+
+        Do d ->
+            perform fs dir d.op |> Task.andThen (\answer -> run fs dir (M.next d.machine answer))
 
 
-stateOf : Path -> String -> Path
-stateOf dir id =
-    Path.append (Path.fromString (id ++ ".toml")) dir
+perform : File.Permission -> Path -> Op File.Handle -> Task x (Answer File.Handle Os.Error.Error)
+perform fs dir op =
+    let
+        answered wrap task =
+            task |> Task.map (\v -> wrap (Ok v)) |> Task.onError (\e -> Task.succeed (wrap (Err e)))
+
+        quietly task =
+            task |> Task.map (\_ -> {})
+    in
+    when op is
+        List ->
+            Directory.list fs dir |> Task.map (Array.map (\entry -> Path.filename entry.path)) |> answered Listed
+
+        Open o ->
+            File.open fs (ForWrite (creation o.creation)) (in_ dir o.name)
+                |> Task.map (\handle -> Opened (Ok handle))
+                |> Task.onError (\e -> Task.succeed (Opened (Err { notFound = e.kind == Os.Error.NotFound, error = e })))
+
+        TryLock handle ->
+            File.tryLock handle |> answered Locked
+
+        Close handle ->
+            File.close handle |> quietly |> answered Did
+
+        Read name ->
+            File.readFile fs (in_ dir name) |> answered Got
+
+        Write w ->
+            File.writeFile fs w.bytes (in_ dir w.name) |> quietly |> answered Did
+
+        Move m ->
+            File.move fs { from = in_ dir m.from, to = in_ dir m.to } |> quietly |> answered Did
+
+        Remove name ->
+            File.remove fs (in_ dir name) |> quietly |> answered Did
+
+        Exists name ->
+            File.exists fs (in_ dir name) |> answered Is
+
+        MakeDirs ->
+            Directory.createAll fs dir |> quietly |> answered Did
+
+        DrawId ->
+            Os.Random.bytes 8 |> Task.map (\bytes -> Bytes.toHexString { padding = False } bytes) |> answered Drew
+
+        Sleep ms ->
+            Process.sleep (toFloat ms) |> Task.map (\_ -> Slept)
 
 
-{-| The ids of the windows that have saved their tabs. -}
-saved : File.Permission -> Path -> Task x (Array String)
-saved fs dir =
-    Directory.list fs dir
-        |> Task.map
-            (Array.mapAndKeepJust
-                (\entry ->
-                    let
-                        name =
-                            Path.filename entry.path
-                    in
-                    if String.endsWith ".toml" name then
-                        Just (String.dropLast 5 name)
+creation : M.Creation -> File.Creation
+creation c =
+    when c is
+        M.ExpectExisting ->
+            File.ExpectExisting
 
-                    else
-                        Nothing
-                )
-            )
-        |> Task.onError (\_ -> Task.succeed [])
+        M.CreateIfMissing ->
+            File.CreateIfMissing
+
+        M.ExpectMissing ->
+            File.ExpectMissing
 
 
-{-| The lock of window `id` taken, if its window is gone: the handle, else
-`Nothing` with the file closed again. A claim makes the lock file if it is
-missing, and forgets it again when the state is gone too. -}
-take : File.Permission -> Path -> String -> Task x (Maybe File.Handle)
-take fs dir id =
-    probe CreateIfMissing fs dir id
-        |> Task.map
-            (\took ->
-                when took is
-                    Taken handle ->
-                        Just handle
+{-| The file system's failure, or `RestoreMachine`'s own as one. -}
+failure : Path -> Failure Os.Error.Error -> Os.Error.Error
+failure dir f =
+    when f is
+        Failed e ->
+            e
 
-                    Held ->
-                        Nothing
-
-                    Gone ->
-                        Nothing
-            )
-
-
-{-| What trying a window's lock found: taken, held by its window, or no
-lock file there (opened `ExpectExisting`), its window gone with its files. -}
-type Took
-    = Taken File.Handle
-    | Held
-    | Gone
-
-
-{-| The lock of window `id` tried. A lock file that cannot be opened for
-another reason counts as held, so that its window is not taken for gone. -}
-probe : Creation -> File.Permission -> Path -> String -> Task x Took
-probe creation fs dir id =
-    File.open fs (ForWrite creation) (lockOf dir id)
-        |> Task.andThen
-            (\handle ->
-                File.tryLock handle
-                    |> Task.andThen
-                        (\taken ->
-                            if taken then
-                                Task.succeed (Taken handle)
-
-                            else
-                                File.close handle |> Task.map (\_ -> Held)
-                        )
-                    |> Task.onError (\_ -> File.close handle |> Task.map (\_ -> Held) |> Task.onError (\_ -> Task.succeed Held))
-            )
-        |> Task.onError
-            (\e ->
-                if e.kind == Os.Error.NotFound then
-                    Task.succeed Gone
-
-                else
-                    Task.succeed Held
-            )
+        NoLock n ->
+            { kind = Os.Error.Other, operation = "lock", path = Just (in_ dir n.name), detail = n.why }
 
 
 {-| The first saved window whose own is gone, claimed: its lock taken and
 its state read. One whose state cannot be read is forgotten. -}
 claim : File.Permission -> Path -> Task x (Maybe { window : Window, state : State })
 claim fs dir =
-    saved fs dir |> Task.andThen (\ids -> claimFrom fs dir ids)
+    run fs dir M.claim
+        |> Task.map
+            (\outcome ->
+                when outcome is
+                    Claimed c ->
+                        c
 
-
-claimFrom : File.Permission -> Path -> Array String -> Task x (Maybe { window : Window, state : State })
-claimFrom fs dir ids =
-    when Array.popFirst ids is
-        Nothing ->
-            meant Reason.NoMore Task.succeed Nothing
-
-        Just { first, rest } ->
-            take fs dir first
-                |> Task.andThen
-                    (\got ->
-                        when got is
-                            Nothing ->
-                                meant Reason.Refused claimFrom fs dir rest
-
-                            Just handle ->
-                                File.readFile fs (stateOf dir first)
-                                    |> Task.map (\bytes -> Bytes.toString bytes |> Maybe.withDefault (meant Reason.FromOutside "") |> decode)
-                                    |> Task.onError (\e -> Task.succeed (Err (Os.Error.toString e)))
-                                    |> Task.andThen
-                                        (\read ->
-                                            when read is
-                                                Ok s ->
-                                                    Task.succeed (Just { window = { id = first, lock = handle }, state = s })
-
-                                                Err _ ->
-                                                    meant Reason.FromOutside forget fs dir { id = first, lock = handle } |> Task.andThen (\_ -> claimFrom fs dir rest)
-                                        )
-                    )
+                    _ ->
+                        Nothing
+            )
 
 
 {-| Whether another saved window waits whose own is gone: one more to
 restore. -}
 waiting : File.Permission -> Path -> Task x Bool
 waiting fs dir =
-    saved fs dir |> Task.andThen (\ids -> anyGone fs dir ids)
+    run fs dir M.waiting
+        |> Task.map
+            (\outcome ->
+                when outcome is
+                    Waiting more ->
+                        more
 
-
-anyGone : File.Permission -> Path -> Array String -> Task x Bool
-anyGone fs dir ids =
-    when Array.popFirst ids is
-        Nothing ->
-            meant Reason.NoMore Task.succeed False
-
-        Just { first, rest } ->
-            -- not made when missing: a lock file made here after its window
-            -- forgot its files would be left with nothing beside it
-            -- (docs/tla.md TL3)
-            probe ExpectExisting fs dir first
-                |> Task.andThen
-                    (\got ->
-                        when got is
-                            Taken handle ->
-                                File.close handle |> Task.onError (\_ -> Task.succeed {}) |> Task.map (\_ -> True)
-
-                            Held ->
-                                anyGone fs dir rest
-
-                            Gone ->
-                                anyGone fs dir rest
-                    )
-
-
-{-| A new window's files: a fresh id, and its lock taken. The lock file is
-made as `ID.lock.new`, locked, and only then moved to `ID.lock`, so no
-other window ever finds it there unlocked and takes it for a gone window's
-(docs/tla.md TL3). An id whose lock file is there already (met by chance),
-or whose `.new` cannot be made new, is not taken: another id is tried, five
-in all (the code review's MB11). -}
-fresh : File.Permission -> Path -> Task Os.Error.Error Window
-fresh fs dir =
-    Directory.createAll fs dir
-        |> Task.andThen (\_ -> freshFrom fs dir 5)
-
-
-freshFrom : File.Permission -> Path -> Int -> Task Os.Error.Error Window
-freshFrom fs dir tries =
-    Os.Random.bytes 8
-        |> Task.andThen
-            (\bytes ->
-                let
-                    id =
-                        Bytes.toHexString { padding = False } bytes
-
-                    made =
-                        Path.append (Path.fromString (id ++ ".lock.new")) dir
-
-                    again why =
-                        if tries > 1 then
-                            freshFrom fs dir (tries - 1)
-
-                        else
-                            Task.fail { kind = Os.Error.Other, operation = "lock", path = Just (lockOf dir id), detail = why }
-                in
-                File.exists fs (lockOf dir id)
-                    |> Task.andThen
-                        (\there ->
-                            if there then
-                                again "no lock could be taken"
-
-                            else
-                                File.open fs (ForWrite ExpectMissing) made
-                                    |> Task.map Just
-                                    |> Task.onError (\_ -> Task.succeed Nothing)
-                                    |> Task.andThen
-                                        (\opened ->
-                                            when opened is
-                                                Nothing ->
-                                                    meant Reason.Refused again "no lock file could be made"
-
-                                                Just handle ->
-                                                    File.tryLock handle
-                                                        |> Task.andThen
-                                                            (\taken ->
-                                                                if taken then
-                                                                    File.move fs { from = made, to = lockOf dir id }
-                                                                        |> Task.map (\_ -> { id = id, lock = handle })
-                                                                        |> Task.onError (\e -> unmade fs made handle |> Task.andThen (\_ -> Task.fail e))
-
-                                                                else
-                                                                    unmade fs made handle |> Task.andThen (\_ -> again "no lock could be taken")
-                                                            )
-                                        )
-                        )
+                    _ ->
+                        False
             )
 
 
-{-| A lock file made for a new window and not used: closed and removed. -}
-unmade : File.Permission -> Path -> File.Handle -> Task x {}
-unmade fs made handle =
-    File.close handle
-        |> Task.onError (\_ -> Task.succeed {})
-        |> Task.andThen (\_ -> File.remove fs made |> Task.onError (\_ -> Task.succeed {}))
+{-| A new window's files: a fresh id, and its lock taken (`RestoreMachine.fresh`). -}
+fresh : File.Permission -> Path -> Task Os.Error.Error Window
+fresh fs dir =
+    run fs dir M.fresh
+        |> Task.andThen
+            (\outcome ->
+                when outcome is
+                    Made (Ok w) ->
+                        Task.succeed w
+
+                    Made (Err f) ->
+                        Task.fail (failure dir f)
+
+                    _ ->
+                        Task.fail (failure dir (NoLock { name = "", why = "no window made" }))
+            )
 
 
 {-| The state written, whole or not at all: to a file beside it, then
 moved over it. -}
 save : File.Permission -> Path -> Window -> String -> Task Os.Error.Error {}
 save fs dir w text =
-    let
-        next =
-            Path.append (Path.fromString (w.id ++ ".toml.new")) dir
-    in
-    File.writeFile fs (Bytes.fromString text) next
-        |> Task.andThen (\_ -> File.move fs { from = next, to = stateOf dir w.id })
+    run fs dir (M.save w (Bytes.fromString text))
+        |> Task.andThen
+            (\outcome ->
+                when outcome is
+                    Saved (Ok _) ->
+                        Task.succeed {}
+
+                    Saved (Err f) ->
+                        Task.fail (failure dir f)
+
+                    _ ->
+                        Task.succeed {}
+            )
 
 
 {-| A window's files gone: it is not restored. -}
 forget : File.Permission -> Path -> Window -> Task x {}
 forget fs dir w =
-    let
-        quiet t =
-            t |> Task.map (\_ -> {}) |> Task.onError (\_ -> Task.succeed {})
-    in
-    quiet (File.remove fs (stateOf dir w.id))
-        |> Task.andThen (\_ -> quiet (File.close w.lock))
-        |> Task.andThen (\_ -> quiet (File.remove fs (lockOf dir w.id)))
+    run fs dir (M.forget w) |> Task.map (\_ -> {})
 
 
 {-| Whether another window is running whose files are here: a lock this one
-cannot take. A new window's lock file is locked before it is here
-(`fresh`), so one that can be taken is a gone window's: with no state, left
-by a window that ended between forgetting the two, it is removed on the
-way. A lock file gone since the listing is passed over. -}
+cannot take (`RestoreMachine.others`). -}
 others : File.Permission -> Path -> Window -> Task x Bool
 others fs dir mine =
-    Directory.list fs dir
+    run fs dir (M.others mine)
         |> Task.map
-            (Array.mapAndKeepJust
-                (\entry ->
-                    let
-                        name =
-                            Path.filename entry.path
-                    in
-                    if String.endsWith ".lock" name && name /= mine.id ++ ".lock" then
-                        Just (String.dropLast 5 name)
+            (\outcome ->
+                when outcome is
+                    Running r ->
+                        r
 
-                    else
-                        Nothing
-                )
+                    _ ->
+                        True
             )
-        |> Task.onError (\_ -> Task.succeed [])
-        |> Task.andThen (\ids -> anyRunning fs dir ids)
-
-
-anyRunning : File.Permission -> Path -> Array String -> Task x Bool
-anyRunning fs dir ids =
-    when Array.popFirst ids is
-        Nothing ->
-            meant Reason.NoMore Task.succeed False
-
-        Just { first, rest } ->
-            probe ExpectExisting fs dir first
-                |> Task.andThen
-                    (\got ->
-                        when got is
-                            Held ->
-                                Task.succeed True
-
-                            Gone ->
-                                -- its window ended and forgot its files since
-                                -- the listing: not one that runs
-                                anyRunning fs dir rest
-
-                            Taken handle ->
-                                File.exists fs (stateOf dir first)
-                                    |> Task.onError (\_ -> Task.succeed True)
-                                    |> Task.andThen
-                                        (\kept ->
-                                            if kept then
-                                                File.close handle
-                                                    |> Task.onError (\_ -> Task.succeed {})
-                                                    |> Task.andThen (\_ -> anyRunning fs dir rest)
-
-                                            else
-                                                forget fs dir { id = first, lock = handle }
-                                                    |> Task.andThen (\_ -> anyRunning fs dir rest)
-                                        )
-                    )
 
 
 -- ENDING
@@ -359,34 +224,24 @@ anyRunning fs dir ids =
 
 {-| The directory's `ending.turn` locked, waited for up to five seconds: a
 window decides what to keep as it ends while it holds it, so that windows
-ending at once (a taskbar's "Close all windows") take turns, and the last
-of them is the one kept (docs/tla.md TL3, TL4). A window holds it for
-milliseconds; one that does not let go in five seconds (a disk that does
-not answer) is waited for no longer, and the window ends without it, as
-before the lock: `Nothing`. Its name ends neither in `.lock` nor in
-`.toml`, so no listing of the windows' files takes it for a window's: named
-`ending.lock` it was, and every window ending found it held, by itself, and
-forgot its tabs (docs/tla.md TL5). -}
+ending at once take turns, and the last of them is the one kept (docs/tla.md
+TL3, TL4). A window holds it for milliseconds; one that does not let go in
+five seconds (a disk that does not answer) is waited for no longer, and the
+window ends without it, as before the lock: `Nothing`. Its name ends neither
+in `.lock` nor in `.toml`, so no listing of the windows' files takes it for
+a window's: named `ending.lock` it was, and every window ending found it
+held, by itself, and forgot its tabs (docs/tla.md TL5). -}
 ending : File.Permission -> Path -> Task x (Maybe File.Handle)
 ending fs dir =
-    File.open fs (ForWrite CreateIfMissing) (Path.append (Path.fromString "ending.turn") dir)
-        |> Task.andThen (\handle -> endingWithin 250 handle)
-        |> Task.onError (\_ -> Task.succeed Nothing)
+    run fs dir (M.ending 250)
+        |> Task.map
+            (\outcome ->
+                when outcome is
+                    Turn t ->
+                        t
 
-
-endingWithin : Int -> File.Handle -> Task Os.Error.Error (Maybe File.Handle)
-endingWithin tries handle =
-    File.tryLock handle
-        |> Task.andThen
-            (\taken ->
-                if taken then
-                    Task.succeed (Just handle)
-
-                else if tries <= 1 then
-                    File.close handle |> Task.map (\_ -> Nothing)
-
-                else
-                    Process.sleep 20 |> Task.andThen (\_ -> endingWithin (tries - 1) handle)
+                    _ ->
+                        Nothing
             )
 
 
@@ -395,4 +250,4 @@ its tabs can be claimed while the rest of its end goes on; then
 `ending.turn`, so that the next window ending finds this one gone. -}
 letGo : File.Handle -> Task x {}
 letGo handle =
-    File.close handle |> Task.onError (\_ -> Task.succeed {})
+    File.close handle |> Task.map (\_ -> {}) |> Task.onError (\_ -> Task.succeed {})
