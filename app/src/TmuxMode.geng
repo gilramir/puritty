@@ -45,6 +45,7 @@ module TmuxMode exposing
     , paint
     , paneCount
     , paneGone
+    , paneScreen
     , paste
     , pointer
     , pointerShape
@@ -727,6 +728,24 @@ blank cols rows =
         , cellWidth = 0
         , cellHeight = 0
         }
+
+
+{-| The rows of a pane's screen as text, blanks at their ends dropped,
+for a test to hold to what tmux has (docs/tmux-checks.md TK19.3). -}
+paneScreen : Int -> State -> Maybe (Array String)
+paneScreen pane s =
+    when Array.findFirst (\x -> x == pane) s.ids is
+        Just found ->
+            when Builder.get found.index s.panes is
+                Just t ->
+                    Just (Vt.rowTexts (Vt.rowsPushed t) t.rows t).texts
+
+                Nothing ->
+                    Nothing
+
+        Nothing ->
+            -- a pane puritty keeps no terminal of: gone, or not shown
+            meant Reason.Gone Nothing
 
 
 isOn : State -> Bool

@@ -133,3 +133,20 @@ the move.
 
 Decided 2026-12-04: a window that gives up its turn keeps its tabs. Built,
 `docs/tla.md` TL12.
+
+## RV8 · What follows a continue may begin inside a sequence (2026-12-04)
+
+`docs/tmux-checks.md` TK19.4. After a `%pause`, tmux sends a pane's output
+again from wherever the pane is at the continue, and puritty rebuilds the
+pane from a capture taken at that moment. If the program was partway
+through an escape sequence or a passthrough envelope, the rest of it
+reaches puritty with no start, and is drawn as text over the rebuilt
+screen (the explorer found `le` left from `ESC ] 0;title BEL`), until the
+program writes that row again. tmux's own screen is right, since tmux
+read every byte.
+
+Options: leave it (a pause is rare, and the program's next redraw mends
+it); or capture the pane once more when its output after a continue goes
+quiet, which mends it at the cost of a second capture after each pause;
+or drop what follows a continue up to the first line end, which loses
+real text when there is no sequence to drop.

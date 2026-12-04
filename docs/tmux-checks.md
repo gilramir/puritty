@@ -1038,9 +1038,7 @@ behind. Not checked against a real tmux: `bench/tmux/show.py` could pause
 a pane from another client (`refresh-client -A '%0:pause'`, as TM19's
 check does) after a program writes half an envelope.
 
-Not shown to be the frozen pane: it garbles a pane rather than stopping
-it. A full-screen program's cursor movement printed as text could look
-frozen or wrong.
+Not the frozen pane: Gilbert's freeze (2026-12-04) had no pictures in it.
 
 **The fix** (Gilbert, 2026-12-04): on `%pause`, `TmuxMode` drops the
 pane's scan and held entry, so what follows the continue is read from the
@@ -1091,3 +1089,54 @@ In this order, each a checkpoint:
    on today's key. About MK16's size of work.
 3. **The state key and the loop** (items 3 to 5), sized by what 2's
    scenarios count; a day's work or more, with a core change first (§MK17).
+
+### TK19.4 · Built: panes write in the explorer (2026-12-04)
+
+Gilbert took TK19.3's first two steps on 2026-12-04. TK19.1's fix is
+`8cb8ee5`; this is step 2.
+
+- **A program's writes:** a scenario has a `program`, pieces in order,
+  each a pane's bytes and the row of its screen they leave showing.
+  Writing one is a step: tmux's screen changes, and unless the pane is
+  paused the bytes are queued as `%output` (escaped as
+  `control_write_output` escapes them). The pieces write as a full-screen
+  program does (`ESC [r;1H ESC [2K` then the text), since the fake's
+  screen is not a terminal's (its cursor is on the bottom row, its lines
+  at the top).
+- **tmux's queue apart from the socket** (`World.queued`): a step of
+  tmux's writes the oldest to the client. `FakeTmux.fallsBehind` pauses a
+  pane only with output of it queued, as `control_check_age` does, and a
+  pause drops the pane's queue, as `control_pause_pane` does; a closed
+  pane's queue is still written. A continue is told, `%continue %N`,
+  after the block.
+- **The end check** holds each pane's screen, row by row to the last
+  character, to tmux's (`TmuxMode.paneScreen`), in the scenarios where a
+  program writes: elsewhere the fake's screen does not follow a resize.
+  Held everywhere, it broke the five resize scenarios on the fake's
+  screen, not puritty's.
+- **The reductions** (TK10.7) still hold: tmux runs its next line at once
+  only with no program writes and no output queued as well, since a write
+  changes what `capture-pane` answers.
+
+Eleven scenarios more, 846 states (4 to 204 each), on 2.7's (one) and
+3.2's and 3.8's rules: a pane writes two rows; writes three and falls
+behind; falls behind inside a passthrough envelope; in copy mode, writes
+and falls behind; both panes write and fall behind. The explorer has 87
+scenarios, 14,180 states. puritty passes them.
+
+**Checked that they can fail:** with TK19.1's fix taken out, the envelope
+scenario breaks on 3.2's and 3.8's rules (row 3 blank where tmux has
+`AFTER`); with puritty continuing a pane without capturing it again,
+every scenario that pauses breaks (row 0 `line 1` where tmux has `A`).
+
+**Found, and left for Gilbert (review RV8):** the explorer's first
+envelope was cut inside its sequence (`… ]0;tit` | `le BEL ESC \`). A
+pause dropping the first piece leaves tmux's pane with nothing drawn,
+but puritty, reading from the continue, takes `le` as text and draws it
+at the cursor, where it stays until the program writes that row again.
+That is what TK19.1 called unavoidable from the stream alone; the
+scenario's envelope is now cut where a pause leaves nothing to draw, and
+the cut inside it is RV8.
+
+**Next** (TK19.3 step 3): the state key (geng-lang `m4-model-check.md`
+§MK17), repeatable writes and pauses, and what is owed with fairness.

@@ -9,14 +9,17 @@ module FakeTmux exposing
     , copyState
     , enterClock
     , enterCopy
+    , fallsBehind
     , known
     , makesNoCommand
     , pausePane
     , renameWindow
+    , screenOf
     , startBytes
     , switchWindow
     , tenths
     , world
+    , writes
     )
 
 {-| A tmux server as puritty's control mode sees it, for `TmuxMode`'s tests
@@ -117,6 +120,10 @@ type alias World =
     -- client continues them (`refresh-client -A '%N:continue'`); a pane
     -- that closes is no longer paused (geng-lang `m4-model-check.md` §MK15)
     , paused : Array Int
+    -- each pane's output tmux has and has not yet written to the client,
+    -- oldest first, as `%output` lines (`control.c`'s blocks): a pause
+    -- drops the pane's, and a closed pane's are still written
+    , queued : Array { pane : Int, line : String }
     }
 
 
@@ -153,6 +160,7 @@ world w =
     , extraKeys = []
     , mangled = []
     , paused = []
+    , queued = []
     }
 
 
@@ -748,7 +756,18 @@ one words w =
                                     )
                                 is
                                     Just id ->
-                                        { w = { w | paused = Array.keepIf (\p -> p /= id) w.paused }, ok = True, lines = [], notices = [] }
+                                        -- tmux says so, after the block (`control_continue_pane`;
+                                        -- no notification comes inside a block, tmux(1))
+                                        { w = { w | paused = Array.keepIf (\p -> p /= id) w.paused }
+                                        , ok = True
+                                        , lines = []
+                                        , notices =
+                                            if Array.member id w.paused then
+                                                [ "%continue %" ++ String.fromInt id ]
+
+                                            else
+                                                []
+                                        }
 
                                     Nothing ->
                                         reply []
@@ -1116,12 +1135,101 @@ continued value =
 continues it. -}
 pausePane : Int -> World -> { world : World, notices : Array String }
 pausePane id w =
-    if Array.any (\p -> p.id == id) w.panes then
-        { world = { w | paused = w.paused ++ [ id ] }, notices = [ "%pause %" ++ String.fromInt id ] }
+    if Array.any (\p -> p.id == id) w.panes && not (Array.member id w.paused) then
+        -- its queued output dropped (`control_pause_pane`)
+        { world = { w | paused = w.paused ++ [ id ], queued = Array.keepIf (\q -> q.pane /= id) w.queued }
+        , notices = [ "%pause %" ++ String.fromInt id ]
+        }
 
     else
         -- a pane gone is not paused
         { world = w, notices = [] }
+
+
+{-| A pane paused as `pause-after` pauses it: only with its output queued
+and unsent for too long (`control_check_age`), which is then dropped. -}
+fallsBehind : Int -> World -> { world : World, notices : Array String }
+fallsBehind id w =
+    if Array.any (\q -> q.pane == id) w.queued then
+        pausePane id w
+
+    else
+        { world = w, notices = [] }
+
+
+{-| A pane's program writes `bytes`, which leave row `row` of its screen
+showing `shows` when given: tmux's screen changes, and the bytes are
+queued for the client as `%output`, escaped as tmux escapes them, unless
+the pane is paused, when tmux sends nothing of them (`control.c`). -}
+writes : Int -> { bytes : String, row : Int, shows : Maybe String } -> World -> World
+writes id piece w =
+    let
+        written p =
+            when piece.shows is
+                Just text ->
+                    let
+                        top =
+                            max 0 (Array.length p.lines - p.rows)
+
+                        at =
+                            top + piece.row
+
+                        longEnough =
+                            p.lines ++ Array.repeat (max 0 (at + 1 - Array.length p.lines)) ""
+                    in
+                    { p | lines = Array.set at text longEnough }
+
+                Nothing ->
+                    p
+    in
+    if Array.any (\p -> p.id == id) w.panes then
+        { w
+            | panes =
+                Array.map
+                    (\p ->
+                        if p.id == id then
+                            written p
+
+                        else
+                            p
+                    )
+                    w.panes
+            , queued =
+                if Array.member id w.paused then
+                    w.queued
+
+                else
+                    Array.pushLast { pane = id, line = "%output %" ++ String.fromInt id ++ " " ++ escapedOutput piece.bytes } w.queued
+        }
+
+    else
+        w
+
+
+{-| A pane's bytes as `%output` carries them: below a space and the
+backslash as three octal digits (`control_write_output`). -}
+escapedOutput : String -> String
+escapedOutput bytes =
+    String.toArray bytes
+        |> Array.map
+            (\c ->
+                let
+                    code =
+                        Char.toCode c
+                in
+                if code < 32 || code == 92 then
+                    "\\" ++ String.fromInt (code // 64) ++ String.fromInt (modBy 8 (code // 8)) ++ String.fromInt (modBy 8 code)
+
+                else
+                    String.fromChar c
+            )
+        |> String.join ""
+
+
+{-| A pane's screen as tmux has it: its last `rows` lines. -}
+screenOf : Pane -> Array String
+screenOf p =
+    Array.dropFirst (max 0 (Array.length p.lines - p.rows)) p.lines
 
 
 {-| A pane gone, as when its program exits: the next one active if it was,
