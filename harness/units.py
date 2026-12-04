@@ -292,8 +292,10 @@ SUITES = [
         # an unset choice named for what it means (SG35); 884: a
         # pane's synchronized output, on each of six tmuxes (TM169); 896:
         # every chord by no name tmux lacks, and a C-M- binding found, on
-        # each (TM170, TM171)
-        896,
+        # each (TM170, TM171); 898: TB26's test restated for a new
+        # window's lock locked before it is in place, a gone window's left
+        # lock removed, ending.turn no window's (docs/tla.md TL4, TL5)
+        898,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

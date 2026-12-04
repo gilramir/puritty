@@ -98,3 +98,18 @@ to the agent"), and the agent's answer said.
 **Left, 2026-11-18**: Gilbert, "Let's skip this feature for now. We will
 revisit later." The passphrase is remembered in Credential Manager
 alone.
+
+## RV5 · Which windows "Close all windows" brings back (2026-12-03)
+
+Found with `tla.md` TL3. TB10's rule, from Ptyxis and Windows Terminal, is
+that a window closed by its button is kept only when it is the last open,
+since closing the last is quitting. Windows closed at once kept none of
+them; now (TL4) they take turns, and the last to take its turn is kept,
+which is one of them and not a chosen one.
+
+**The other way**: keep every window closed within a short time of the
+last, so that "Close all windows" or a desktop closing every window at
+logout brings all of them back, as being lost at logout already does. That
+needs a window closing to wait and see whether others follow, or a record
+of when each closed that the last one reads. A day's work, with the TLA+
+model extended to hold it.

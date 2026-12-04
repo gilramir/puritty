@@ -43,7 +43,7 @@ settingsFile =
         , setUp = \_ -> Task.succeed {}
         , tearDown = U.noTearDown
         , tests =
-            [ U.test "a window starting, its lock file made and not yet locked, is running to a window closing, and its file kept (review MB11)"
+            [ U.test "a window just started is running to a window closing, and its lock file kept (review MB11, docs/tla.md TL4)"
                 (\_ ->
                     Task.map3 (\fs proc pid -> { fs = fs, proc = proc, pid = pid }) File.initialize Process.initialize Process.currentId
                         |> Task.andThen
@@ -51,19 +51,20 @@ settingsFile =
                                 let
                                     dir =
                                         Path.fromString ("mb11-" ++ String.fromInt go.pid)
-
-                                    starting =
-                                        Path.append (Path.fromString "0123456789abcdef.lock") dir
                                 in
                                 Restore.fresh go.fs dir
                                     |> Task.andThen
                                         (\mine ->
-                                            File.writeFile go.fs Bytes.empty starting
-                                                |> Task.andThen (\_ -> Restore.others go.fs dir mine)
+                                            Restore.fresh go.fs dir
                                                 |> Task.andThen
-                                                    (\running ->
-                                                        File.exists go.fs starting
-                                                            |> Task.map (\there -> { running = running, kept = there })
+                                                    (\starting ->
+                                                        Restore.others go.fs dir mine
+                                                            |> Task.andThen
+                                                                (\running ->
+                                                                    File.exists go.fs (Path.append (Path.fromString (starting.id ++ ".lock")) dir)
+                                                                        |> Task.map (\there -> { running = running, kept = there })
+                                                                )
+                                                            |> Task.andThen (\seen -> Restore.forget go.fs dir starting |> Task.map (\_ -> seen))
                                                     )
                                                 |> Task.andThen (\seen -> Restore.forget go.fs dir mine |> Task.map (\_ -> seen))
                                         )
@@ -74,6 +75,78 @@ settingsFile =
                                                 |> Task.map (\_ -> {})
                                                 |> Task.onError (\_ -> Task.succeed {})
                                                 |> Task.map (\_ -> Expect.equal { running = True, kept = True } seen)
+                                        )
+                            )
+                )
+            , U.test "a lock file no window holds, with no state beside it, is a gone window's to a window closing: none runs, and the file removed (docs/tla.md TL4)"
+                (\_ ->
+                    Task.map3 (\fs proc pid -> { fs = fs, proc = proc, pid = pid }) File.initialize Process.initialize Process.currentId
+                        |> Task.andThen
+                            (\go ->
+                                let
+                                    dir =
+                                        Path.fromString ("tl4-" ++ String.fromInt go.pid)
+
+                                    left =
+                                        Path.append (Path.fromString "0123456789abcdef.lock") dir
+                                in
+                                Restore.fresh go.fs dir
+                                    |> Task.andThen
+                                        (\mine ->
+                                            File.writeFile go.fs Bytes.empty left
+                                                |> Task.andThen (\_ -> Restore.others go.fs dir mine)
+                                                |> Task.andThen
+                                                    (\running ->
+                                                        File.exists go.fs left
+                                                            |> Task.map (\there -> { running = running, kept = there })
+                                                    )
+                                                |> Task.andThen (\seen -> Restore.forget go.fs dir mine |> Task.map (\_ -> seen))
+                                        )
+                                    |> Task.onError (\_ -> Task.succeed { running = True, kept = True })
+                                    |> Task.andThen
+                                        (\seen ->
+                                            Process.run go.proc "rm" [ "-rf", Path.toString dir ] Process.defaultRunOptions
+                                                |> Task.map (\_ -> {})
+                                                |> Task.onError (\_ -> Task.succeed {})
+                                                |> Task.map (\_ -> Expect.equal { running = False, kept = False } seen)
+                                        )
+                            )
+                )
+            , U.test "a window holding ending.turn, the only one, finds none other running: the turn is no window's (docs/tla.md TL5)"
+                (\_ ->
+                    Task.map3 (\fs proc pid -> { fs = fs, proc = proc, pid = pid }) File.initialize Process.initialize Process.currentId
+                        |> Task.andThen
+                            (\go ->
+                                let
+                                    dir =
+                                        Path.fromString ("tl5-" ++ String.fromInt go.pid)
+                                in
+                                Restore.fresh go.fs dir
+                                    |> Task.andThen
+                                        (\mine ->
+                                            Restore.ending go.fs dir
+                                                |> Task.andThen
+                                                    (\turn ->
+                                                        Restore.others go.fs dir mine
+                                                            |> Task.andThen
+                                                                (\running ->
+                                                                    when turn is
+                                                                        Just endingLock ->
+                                                                            Restore.letGo endingLock |> Task.map (\_ -> { turn = True, running = running })
+
+                                                                        Nothing ->
+                                                                            Task.succeed { turn = False, running = running }
+                                                                )
+                                                    )
+                                                |> Task.andThen (\seen -> Restore.forget go.fs dir mine |> Task.map (\_ -> seen))
+                                        )
+                                    |> Task.onError (\_ -> Task.succeed { turn = False, running = True })
+                                    |> Task.andThen
+                                        (\seen ->
+                                            Process.run go.proc "rm" [ "-rf", Path.toString dir ] Process.defaultRunOptions
+                                                |> Task.map (\_ -> {})
+                                                |> Task.onError (\_ -> Task.succeed {})
+                                                |> Task.map (\_ -> Expect.equal { turn = True, running = False } seen)
                                         )
                             )
                 )

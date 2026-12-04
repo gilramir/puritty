@@ -978,6 +978,10 @@ file with no state made in the last ten seconds is a window starting:
 left, and counted as running. And `fresh` that cannot take its lock
 tries another id, five in all.
 
+*Replaced, 2026-12-03* (TB49, `tla.md` TL3): the ten seconds were a timing
+assumption, which TLC found a trace past. A new window's lock file is now
+locked before it is in place, and the young rule is gone.
+
 **Tested** (the app's native suite, 633): beside a fresh window's files,
 a new lock file with no state; `Restore.others` must answer that a
 window runs and leave the file. Before, it answered none and removed it.
@@ -1564,3 +1568,22 @@ the terminal loses nothing; names are wider by as much, and many tabs are
 cut to one width (TB45) sooner. The text sits a pixel higher (`ch // 2 + size // 3`),
 since at the old place the tails of `jpgy` touched the tab's edge. Looked
 at on Linux, at the default size only.
+
+## TB49 · Windows closed at once keep one, and the restore files model-checked (2026-12-03)
+
+TB10's rule is that closing the last window keeps it. Windows closed by
+their buttons at once each found the others' locks held and forgot their
+own tabs, so none was kept: on Xvfb, 3 windows sent `WM_DELETE_WINDOW` in
+one burst (a taskbar's "Close all windows") kept nothing in 5 trials of 5.
+TLC found this first, on a TLA+ model of the restore files
+(`harness/tla/Restore.tla`), with two other faults: a new window's lock
+file taken from under it after a pause of ten seconds (TB26's rule), and
+a lock file made again by `waiting` after its window forgot its files.
+`docs/tla.md` has the model, the traces and the changes.
+
+Now a window ending holds the state directory's `ending.turn` while it
+decides what to keep, so the last of windows ending at once is kept: 1
+kept in 5 trials of 5, with 2 windows and with 3 (`bench/tabs/closeall.py`).
+A new window's lock file is made as `ID.lock.new`, locked, and moved into
+place. Looking at a lock never makes one. `review.md` RV5 asks whether all
+the windows closed at once should come back instead.
