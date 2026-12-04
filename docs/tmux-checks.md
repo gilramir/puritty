@@ -997,3 +997,94 @@ has read and the events and actions left, so no state repeats and
 `Geng.Explore.eventually` has no cycle to find. A key made of `TmuxMode`'s
 state and the fake's world instead is the step before any loop here (the
 status timer firing for ever before 3.2 is the other).
+
+## TK19 · Survey: the pause as a loop, and a fault found on the way (2026-12-04)
+
+*Gilbert, 2026-12-04:* he has not reproduced the frozen pane, but thinks
+something is wrong in 0.3.0, and asked what checking the pause as a loop
+would take. The model-checking side (the state key) is geng-lang
+`m4-model-check.md` §MK17; this is puritty's side.
+
+### TK19.1 · Found: a pause inside a passthrough envelope garbles the pane
+
+`TmuxMode` keeps two things per pane that span `%output` lines: the
+`Passthrough` scan (`scans`: inside an envelope `ESC P tmux; … ESC \` or
+not, and bytes held back) and the start of an `ESC P 1000 p` held to be
+joined (`entryHeld`). On `%pause` neither is cleared, and the rebuild
+from the capture makes a new terminal but leaves them. tmux, on a pause,
+drops the pane's queued output, and on the continue starts it again from
+where the pane is then (3.8 `control.c`: `control_discard_pane`, and
+`control_continue_pane` setting the client's offset to the pane's). So
+the output after a continue has nothing to do with what was held.
+
+When the pause comes inside an envelope, `split` goes on reading as
+inside one: each ESC that is not doubled is dropped and the byte after
+it kept (TM134), so every escape sequence after the continue is printed
+as text, and what the pane's terminal answers is sent into the pane, as
+for a question inside an envelope. It lasts until the pane writes an
+`ESC \`, which a program may never do.
+
+**Measured on puritty's `TmuxMode`** (a TmuxTests probe, not kept): half
+an envelope (`ESC P tmux; ESC ESC ] 0;title`), `%pause %0`, then
+`ESC [1m AFTER ESC [0m`. On the rules of 3.2a, 3.4, 3.6a and 3.8 the pane
+shows `[1mAFTER[0m`; without the half envelope, `AFTER` in bold. (Before
+3.2 tmux never pauses.) 0.3.0 has the same code: the scan came on
+2026-11-18 (`406da2c`), the pause's answer is TM19's.
+
+**When it can happen:** a pane falls five seconds behind (`pause-after=5`)
+while its program writes an envelope. Envelopes carry pictures (yazi,
+snacks.nvim, ratatui-image: `images.md` IM33), large enough to be what puts puritty
+behind. Not checked against a real tmux: `bench/tmux/show.py` could pause
+a pane from another client (`refresh-client -A '%0:pause'`, as TM19's
+check does) after a program writes half an envelope.
+
+Not shown to be the frozen pane: it garbles a pane rather than stopping
+it. A full-screen program's cursor movement printed as text could look
+frozen or wrong.
+
+**The fix (not made; for Gilbert):** on `%pause`, drop the pane's scan and
+held entry, so what follows the continue is read from the start. What
+remains is unavoidable from the client's side: the output after the
+continue may begin inside an envelope or a sequence, and its tail is then
+drawn as text once, over the rebuilt screen. A nested `tmux -CC` reader
+in the pane (TM19) is cut the same way; its strict reader ends at the
+first line that is not tmux's and shows it (TM108).
+
+### TK19.2 · What the explorer lacks for a pause loop
+
+1. **No pane ever prints.** `FakeTmux` sends no `%output`, so the explorer
+   never sees a pane's text, and its end check compares the tabs, the
+   window and the panes' layout, not what is in them. It also sends no
+   `%continue` (3.8 does, on `refresh-client -A '%N:continue'`). With
+   output, `TK19.1`'s fault is a finite scenario: an envelope begun, a
+   pause, a line after.
+2. **No tmux queue.** tmux pauses a pane only with its output queued and
+   unsent (`control_check_age`), and the pause drops that queue, not what
+   is already on the socket. The fake would keep each pane's queued
+   output apart from the outbox, with a step of tmux's that writes it.
+3. **A key that repeats** (geng-lang §MK17): today's counts bytes read,
+   so no state comes twice and there is no cycle to find.
+4. **Repeatable events** (a print, a pause), which today are used once.
+5. **What is owed, with fairness:** tmux running lines, tmux writing
+   queued output and puritty reading are weakly fair; a pane's program
+   printing and tmux's pauses are not fair at all. "The pane shows what
+   tmux has" cannot be owed while a program prints for ever; what can be
+   is (a) a paused pane is continued, and (b) after a continue, puritty
+   draws the pane as tmux had it at the continue. A program's prints must
+   redraw in place (as `top` does), or puritty's history grows and no
+   state comes back.
+
+### TK19.3 · Recommendation
+
+In this order, each a checkpoint:
+
+1. **Fix TK19.1** and keep the probe as a test, on every tmux from 3.2:
+   small.
+2. **Output in the fake** (items 1 and 2 above), with an end check that
+   each pane's text is tmux's, and scenarios that print: plain lines, an
+   envelope cut by a pause, a pause in copy mode, a pause with a capture
+   still owed. This is most of the value: it would have found TK19.1, and
+   any fault where puritty drops or misdraws output, in finite scenarios
+   on today's key. About MK16's size of work.
+3. **The state key and the loop** (items 3 to 5), sized by what 2's
+   scenarios count; a day's work or more, with a core change first (§MK17).
