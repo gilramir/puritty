@@ -780,7 +780,8 @@ finish remote m0 =
 
 {-| What becomes of the window's saved tabs as it ends (docs/tabs.md
 TB10, `Saving.atEnd`): saved once more, kept only when no other window is
-open, or forgotten. Decided while the state directory's `ending.turn` is
+open (or kept when the turn could not be had, docs/review.md RV7), or
+forgotten. Decided while the state directory's `ending.turn` is
 held, so that windows ending at once take turns and the last of them is
 kept; then the window's own lock and `ending.turn` are let go, in that
 order, before the tabs' programs are ended (docs/tla.md TL4). -}
@@ -795,7 +796,16 @@ savedAtEnd m =
             Restore.ending fs t.dir
                 |> Task.andThen
                     (\turn ->
-                        decidedAtEnd m
+                        decidedAtEnd
+                            (when turn is
+                                Just _ ->
+                                    True
+
+                                Nothing ->
+                                    -- the turn not had in five seconds: its tabs kept (RV7)
+                                    meant Reason.Refused False
+                            )
+                            m
                             |> Task.andThen
                                 (\after ->
                                     -- forget closed it already; closing again is quiet
@@ -817,13 +827,13 @@ savedAtEnd m =
             meant Reason.NotSet Task.succeed m
 
 
-decidedAtEnd : (taken m : Model) -> Task Error Model
-decidedAtEnd m =
+decidedAtEnd : Bool -> (taken m : Model) -> Task Error Model
+decidedAtEnd turn m =
     let
         fs =
             m.settings.given.fs
     in
-    when Saving.atEnd { lost = m.lost, byButton = m.byButton } m.saving is
+    when Saving.atEnd { lost = m.lost, byButton = m.byButton, turn = turn } m.saving is
         Saving.SaveAgain _ ->
             saveNow 0 m
 

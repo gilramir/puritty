@@ -351,3 +351,67 @@ tests, 6.4 s more on node.
 `Restore.tla` stays: a change to the protocol is made there first, as
 TL4's were, then in `RestoreMachine`, and the explorer holds the code to
 the same properties.
+
+## TL12 · The wait for the turn explored, and what a give-up keeps (2026-12-04)
+
+TL11's explorer had a window wait for `ending.turn` as long as it takes,
+as the model does, so `Restore.ending`'s give-up after 250 tries was never
+reached. geng-lang `m4-model-check.md` §MK13 explored it, and found that a
+window that gives up its turn forgets its tabs while the holder still
+runs: windows closed at once keep none, TL3's first fault, whenever a turn
+is held past five seconds (review RV7). Gilbert took the change on
+2026-12-04.
+
+- **The change.** `Saving.atEnd` takes whether the turn was had: a window
+  closed by its button without it keeps its tabs (`SaveAgain`), rather
+  than asking whether others run (`SaveIfLast`). It cannot tell whether
+  the windows it finds are ending as it is; at worst it brings back one
+  window too many. `Main.savedAtEnd` hands `decidedAtEnd` the turn.
+- **The explorer waits three ways** (`RestoreExplorer.Wait`). `Blocks`, as
+  before, in the model's eight scenarios. `Polls 2`: two tries, then the
+  give-up, as `Restore` does it 250 times. `Loops`: at each sleep, the
+  window either tries again with its tries as they were
+  (`RestoreMachine.triesLeft`, which only the explorer calls) or goes on
+  to its last try, so the count is not in the state and the wait is a
+  cycle. Where it loops, a process holding the turn may hang, and
+  `Geng.Explore.eventually` holds that every window that ends exits, a
+  process's own steps weakly fair and the give-up strongly fair: however
+  long a turn is held, the five seconds end.
+- **`LastCloseKeeps` now allows two** when a window gave up its turn;
+  never none.
+
+| scenario | wait | states | holds |
+|---|---|---|---|
+| close2, giving up | `Polls 2` | 7,131 | `LastCloseKeeps` |
+| close3, giving up | `Polls 2` | 57,825 | `LastCloseKeeps` |
+| close2, a holder hung | `Loops`, the give-up fair | 11,940 | every window that ends exits |
+
+The eight scenarios of TL11 count the same states as before. **Checked
+that each can fail:** with the explorer's window deciding as it did before
+the change, both "giving up" scenarios keep nothing; and with the give-up
+not taken to come at last, "close2, a holder hung" finds a window trying
+for ever behind the hung holder, a test of its own. `crash` with a hung
+holder holds too (197,191 states), but takes 15.3 s, 14.2 of them the
+search itself, and is left out of the suite.
+
+**On the real program** (`bench/tabs/closeall.py --held 8`: the script
+holds `ending.turn` itself while the windows close, so each gives up),
+windows kept per trial:
+
+| build | 2 windows | 3 windows |
+|---|---|---|
+| before | 0, 1, 1; 1, 1, 0, 1, 0 | 0, 1, 1, 1, 1 |
+| after | 2, 2, 2, 2, 2 | 3, 3, 3, 3, 3 |
+
+Without the turn held, 3 windows closed at once keep 1 in 5 trials of 5
+after the change, as TL4 had it.
+
+**`RestoreMachine`'s tries are refined:** each constructor that counts
+tries (`EndingOpening`, `EndingTrying`, `EndingSleeping`, the seven
+`Fresh…`) holds `1 <= tries`, and `ending` asks it of its argument. The
+refinement checker proves that `next` keeps it for every value; with the
+give-up's test moved to `tries <= 0`, it refuses, with the counterexample
+`tries = 1` and a lock refused (geng-lang `m4-model-check.md` §MK14).
+
+**What it costs the tests:** "Restore explored" takes 14.3 s on node,
+against 6.4 s; the app suite is 910 tests.

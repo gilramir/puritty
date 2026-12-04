@@ -10,11 +10,18 @@ directory; only the puritty processes this run started are ever killed
 each to save its tabs, then sends WM_DELETE_WINDOW to every one in one
 burst on one X connection, and counts the `.toml` files left.
 
-    devbox run -- python3 bench/tabs/closeall.py [N] [TRIALS]   (after app/build.sh)
+    devbox run -- python3 bench/tabs/closeall.py [N] [TRIALS] [--held SECONDS]   (after app/build.sh)
+
+`--held SECONDS`: this script holds `ending.turn` (an `flock`, as a window
+taking its turn does) from just before the windows are closed until
+SECONDS later, so that each window gives up its turn after its five
+seconds (docs/tla.md TL12, review RV7). The rule is then that at least one
+window is kept, and at most N.
 """
 
 import ctypes
 import ctypes.util
+import fcntl
 import os
 import shutil
 import signal
@@ -93,8 +100,14 @@ def close_all(windows):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 2
-    trials = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    args = sys.argv[1:]
+    held = None
+    if "--held" in args:
+        i = args.index("--held")
+        held = float(args[i + 1])
+        del args[i:i + 2]
+    n = int(args[0]) if len(args) > 0 else 2
+    trials = int(args[1]) if len(args) > 1 else 5
     shutil.rmtree(WORK, ignore_errors=True)
     (WORK / "config" / "puritty").mkdir(parents=True)
     (WORK / "config" / "puritty" / "config.toml").write_text(
@@ -131,7 +144,15 @@ def main():
                 print(f"trial {t + 1}: {len(wins)} windows and {before} saved, not {n}: skipped")
                 kill_ours()
                 continue
+            turn = None
+            if held is not None:
+                turn = os.open(STATE / "ending.turn", os.O_RDWR | os.O_CREAT, 0o644)
+                fcntl.flock(turn, fcntl.LOCK_EX)
             close_all(wins)
+            if turn is not None:
+                time.sleep(held)
+                fcntl.flock(turn, fcntl.LOCK_UN)
+                os.close(turn)
             time.sleep(4.0)
             left = len(pids())
             k = len(files(".toml"))
@@ -142,8 +163,11 @@ def main():
     finally:
         kill_ours()
         xvfb.terminate()
-    print(f"kept per trial: {kept}  (the rule asks for 1)")
-    return 0 if kept and all(k == 1 for k in kept) else 1
+    if held is None:
+        print(f"kept per trial: {kept}  (the rule asks for 1)")
+        return 0 if kept and all(k == 1 for k in kept) else 1
+    print(f"kept per trial: {kept}  (the turn held {held:g} s: the rule asks for 1 to {n})")
+    return 0 if kept and all(1 <= k <= n for k in kept) else 1
 
 
 if __name__ == "__main__":

@@ -131,21 +131,5 @@ the move.
 
 ## RV7 · A window that gives up its turn forgets its tabs (2026-12-04)
 
-Found with geng-lang `m4-model-check.md` §MK13.1. A window ending waits
-five seconds for `ending.turn` (TL4), then decides without it, "as
-before". Explored with the wait as the code has it (1 to 5 tries
-instead of 250), `close2` and `close3` keep **nothing**:
-1. One window holds the turn and forgets its own tabs, since the other
-   still runs.
-2. The other gives up, lists, finds the first's lock still held, and
-   forgets its own tabs too.
-
-That's TL3's first fault, back whenever a turn is held past five seconds:
-a disk that stops answering, a suspend, or a stopped process.
-
-**The change probed:** a window that gives up keeps its tabs, without
-asking whether others run. Explored, it never keeps none; at worst it
-keeps two, one window too many brought back. The give-up itself has to
-stay: with a holder that hangs, it is what lets every other window
-exit (§MK13.2). The change is a few lines in `Main`'s ending, with
-`RestoreExplorer` gaining the bounded wait as a scenario.
+Decided 2026-12-04: a window that gives up its turn keeps its tabs. Built,
+`docs/tla.md` TL12.

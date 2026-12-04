@@ -298,8 +298,9 @@ SUITES = [
         # window's lock locked before it is in place, a gone window's left
         # lock removed, ending.turn no window's (docs/tla.md TL4, TL5);
         # 906: RestoreMachine explored in the TLA+ model's eight scenarios
-        # (docs/tla.md TL11)
-        906,
+        # (docs/tla.md TL11); 910: its wait explored giving up and as a
+        # loop with a holder hung, and shown able to wait for ever (TL12)
+        910,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

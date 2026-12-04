@@ -11,6 +11,7 @@ module FakeTmux exposing
     , enterCopy
     , known
     , makesNoCommand
+    , pausePane
     , renameWindow
     , startBytes
     , switchWindow
@@ -112,6 +113,10 @@ type alias World =
     -- which it would type out as letters or drop (corpus/tmux/*/
     -- unknown-keys.txt, docs/tmux.md TM170): none, ever, in a test
     , mangled : Array String
+    -- the panes paused (`%pause`, 3.2), whose output tmux holds until the
+    -- client continues them (`refresh-client -A '%N:continue'`); a pane
+    -- that closes is no longer paused (geng-lang `m4-model-check.md` §MK15)
+    , paused : Array Int
     }
 
 
@@ -147,6 +152,7 @@ world w =
     , promptHistory = Dict.empty
     , extraKeys = []
     , mangled = []
+    , paused = []
     }
 
 
@@ -732,7 +738,20 @@ one words w =
                                 { w = { w | newLayouts = True }, ok = True, lines = [], notices = [] }
 
                             else
-                                reply []
+                                -- `-A pane:state`, which `parsed` leaves among the rest
+                                when
+                                    (if String.contains "A" args.bools then
+                                        Array.first args.rest |> Maybe.andThen continued
+
+                                     else
+                                        Nothing
+                                    )
+                                is
+                                    Just id ->
+                                        { w = { w | paused = Array.keepIf (\p -> p /= id) w.paused }, ok = True, lines = [], notices = [] }
+
+                                    Nothing ->
+                                        reply []
 
         "send-keys" ->
             sendKeys args target w
@@ -1078,6 +1097,33 @@ copyState id w =
     { scroll = p.scroll, cx = p.cx, cy = p.cy, mode = p.mode }
 
 
+{-| The pane `refresh-client -A` continues, from its `%N:continue`. -}
+continued : String -> Maybe Int
+continued value =
+    when String.split ":" value is
+        [ pane, "continue" ] ->
+            if String.startsWith "%" pane then
+                String.toInt (String.dropFirst 1 pane)
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| A pane paused (`%pause`): tmux holds its output until the client
+continues it. -}
+pausePane : Int -> World -> { world : World, notices : Array String }
+pausePane id w =
+    if Array.any (\p -> p.id == id) w.panes then
+        { world = { w | paused = w.paused ++ [ id ] }, notices = [ "%pause %" ++ String.fromInt id ] }
+
+    else
+        -- a pane gone is not paused
+        { world = w, notices = [] }
+
+
 {-| A pane gone, as when its program exits: the next one active if it was,
 and tmux's word of it, the window's new layout and its active pane
 (measured, TK10). -}
@@ -1095,7 +1141,7 @@ closePane id w =
                 w.active
 
         next =
-            { w | panes = left, active = active }
+            { w | panes = left, active = active, paused = Array.keepIf (\p -> p /= id) w.paused }
     in
     { world = next
     , notices =

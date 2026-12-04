@@ -3299,15 +3299,21 @@ saving =
         , { name = "the next window's state is LastWindow's text of the same"
           , test = \_ -> Expect.equal (LastWindow.toText { maximized = False, columns = 80, rows = 24 }) (Saving.lastWindow owned)
           }
-        , { name = "at the end: lost, saved again; closed by its button, saved if the last; its tabs ended, forgotten; nothing without files"
+        , { name = "at the end: lost, saved again; closed by its button, saved if the last, or saved when its turn could not be had; its tabs ended, forgotten; nothing without files"
           , test =
                 \_ ->
                     let
                         t =
                             { dir = "state", window = "w1" }
                     in
-                    Expect.equal [ Saving.SaveAgain t, Saving.SaveIfLast t, Saving.Forget t, Saving.NoneSaved ]
-                        [ Saving.atEnd { lost = True, byButton = True } owned, Saving.atEnd { lost = False, byButton = True } owned, Saving.atEnd { lost = False, byButton = False } owned, Saving.atEnd { lost = True, byButton = False } fresh ]
+                    Expect.equal [ Saving.SaveAgain t, Saving.SaveIfLast t, Saving.SaveAgain t, Saving.Forget t, Saving.Forget t, Saving.NoneSaved ]
+                        [ Saving.atEnd { lost = True, byButton = True, turn = True } owned
+                        , Saving.atEnd { lost = False, byButton = True, turn = True } owned
+                        , Saving.atEnd { lost = False, byButton = True, turn = False } owned
+                        , Saving.atEnd { lost = False, byButton = False, turn = True } owned
+                        , Saving.atEnd { lost = False, byButton = False, turn = False } owned
+                        , Saving.atEnd { lost = True, byButton = False, turn = True } fresh
+                        ]
           }
         , { name = "restore turned on starts saving; off forgets what was saved, if anything; unchanged does nothing"
           , test =

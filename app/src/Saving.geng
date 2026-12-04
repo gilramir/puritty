@@ -125,7 +125,13 @@ resized now size state =
 at logout, keeps them, saved once more; one closed by its button keeps
 them, saved, only when no other window is open, since closing the last is
 quitting; one whose last tab ended forgets them. Nothing for a window
-that saves none. -}
+that saves none.
+
+A window closed by its button that could not take its turn (`ending.turn`
+held past five seconds) keeps its tabs too: it cannot tell whether the
+other windows it finds are ending as it is, and to forget its tabs then
+can leave none kept (docs/review.md RV7, geng-lang `m4-model-check.md`
+§MK13.1); keeping them can bring back one window too many. -}
 type End dir window
     = SaveAgain { dir : dir, window : window }
     | SaveIfLast { dir : dir, window : window }
@@ -133,7 +139,7 @@ type End dir window
     | NoneSaved
 
 
-atEnd : { lost : Bool, byButton : Bool } -> State dir window -> End dir window
+atEnd : { lost : Bool, byButton : Bool, turn : Bool } -> State dir window -> End dir window
 atEnd how state =
     when target state is
         Just t ->
@@ -141,7 +147,11 @@ atEnd how state =
                 SaveAgain t
 
             else if how.byButton then
-                SaveIfLast t
+                if how.turn then
+                    SaveIfLast t
+
+                else
+                    SaveAgain t
 
             else
                 Forget t

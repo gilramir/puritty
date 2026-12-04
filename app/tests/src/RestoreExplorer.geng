@@ -16,9 +16,19 @@ in names' order.
 
 At each step one process does its next operation; a window of the
 scenario ends (by its button, lost, or its last tab); a running window
-saves its tabs; or, where kills are allowed, a process is killed. A window
-waiting for `ending.turn` waits as long as it takes, as the model does: the
-five seconds after which it gives up are left out.
+saves its tabs; or, where kills are allowed, a process is killed.
+
+A window waiting for `ending.turn` waits one of three ways (`Wait`). In
+the model's scenarios it waits as long as it takes, as the model does: its
+try is not open while another holds the turn. Where it polls, it tries as
+`Restore` does, a few times rather than 250, and gives up, so that what a
+window does without its turn is explored (geng-lang `m4-model-check.md`
+§MK13.1; docs/review.md RV7). Where it loops, each sleep is two choices,
+to try again as if no try had been made, or to go on to the last try, so
+the count of tries is not in the state and the wait is a cycle; there a
+process holding the turn may hang, and that every window that ends exits
+is held by `Explore.eventually`, the give-up being strongly fair: it comes
+at last, as the five seconds do (§MK13.2, §MK16).
 -}
 
 import Bytes exposing (Bytes)
@@ -281,15 +291,24 @@ type alias Node =
     { fs : Fs
     , procs : Array Proc
     , spawnLost : Bool
+    , hung : Array Int
     , steps : Array String
     }
 
 
+{-| A process's next operation (`Go`), and, where the wait loops, its two
+ways on from a sleep between tries: to try again with its tries as they
+were, or to go on to the last (`GiveUp`, which gives up if that try fails
+too); a window ending, a running window saving, and a process killed, or
+hung while it holds the turn. -}
 type Choice
     = Go Int
+    | Retry Int
+    | GiveUp Int
     | Ends { proc : Int, how : End }
     | Saves Int
     | Kill Int
+    | Hang Int
 
 
 -- SCENARIOS
@@ -300,6 +319,8 @@ the windows' ids, the ids saved by windows gone, how the windows may end,
 whether processes may be killed, and what is checked. -}
 type alias Scenario =
     { name : String
+    , wait : Wait
+    , hangs : Bool
     , roles : Array Role
     , windows : Array String
     , dead : Array String
@@ -310,23 +331,37 @@ type alias Scenario =
     }
 
 
+{-| How a window waits for `ending.turn`: as long as it takes, its try
+not open while the turn is held; polling `n` times and giving up, as
+`Restore` does 250 times; or round a loop of trying again and going on to
+the last try, the give-up strongly fair or not. -}
+type Wait
+    = Blocks
+    | Polls Int
+    | Loops { giveUpFair : Bool }
+
+
 type Property
     = AllRestored
     | LastCloseKeeps
     | NoStrayLock
     | NoSpawnLost
+    | EveryEndExits
 
 
 scenarios : Array Scenario
 scenarios =
-    [ { name = "close2", roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ LastCloseKeeps ] }
-    , { name = "close3", roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, check = [ LastCloseKeeps ] }
-    , { name = "mixed", roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = False, saves = True, check = [ NoSpawnLost ] }
-    , { name = "mixedcrash", roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = True, saves = False, check = [] }
-    , { name = "crash", roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, LastTab ], kills = True, saves = False, check = [] }
-    , { name = "restore1", roles = [ AStart, Spare, Spare, Spare ], windows = [], dead = [ "a", "b", "c" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
-    , { name = "restore2", roles = [ AStart, AStart, Spare, Spare ], windows = [], dead = [ "a", "b" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
-    , { name = "stray", roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, Lost, LastTab ], kills = False, saves = False, check = [ NoStrayLock ] }
+    [ { name = "close2", wait = Blocks, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ LastCloseKeeps ] }
+    , { name = "close3", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, check = [ LastCloseKeeps ] }
+    , { name = "mixed", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = False, saves = True, check = [ NoSpawnLost ] }
+    , { name = "mixedcrash", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = True, saves = False, check = [] }
+    , { name = "crash", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, LastTab ], kills = True, saves = False, check = [] }
+    , { name = "restore1", wait = Blocks, hangs = False, roles = [ AStart, Spare, Spare, Spare ], windows = [], dead = [ "a", "b", "c" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
+    , { name = "restore2", wait = Blocks, hangs = False, roles = [ AStart, AStart, Spare, Spare ], windows = [], dead = [ "a", "b" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
+    , { name = "stray", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, Lost, LastTab ], kills = False, saves = False, check = [ NoStrayLock ] }
+    , { name = "close2, giving up", wait = Polls 2, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ LastCloseKeeps ] }
+    , { name = "close3, giving up", wait = Polls 2, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, check = [ LastCloseKeeps ] }
+    , { name = "close2, a holder hung", wait = Loops { giveUpFair = True }, hangs = True, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ EveryEndExits ] }
     ]
 
 
@@ -383,7 +418,7 @@ begin s =
                     )
                     { fs = saved, procs = [] }
     in
-    { fs = start.fs, procs = start.procs, spawnLost = False, steps = [] }
+    { fs = start.fs, procs = start.procs, spawnLost = False, hung = [], steps = [] }
 
 
 busy : Doing -> Step Int Failed -> Proc -> Proc
@@ -406,13 +441,18 @@ open s n =
         (\i p ->
             when p.phase is
                 Busy b ->
-                    (if enabled i b n then
-                        [ Go i ]
-
-                     else
+                    if Array.member i n.hung then
                         []
-                    )
-                        ++ killable s i
+
+                    else
+                        goes s i b n
+                            ++ (if s.hangs && p.turn /= Nothing then
+                                    [ Hang i ]
+
+                                else
+                                    []
+                               )
+                            ++ killable s i
 
                 Live ->
                     (if p.role == AWindow && p.ended == Nothing then
@@ -456,10 +496,42 @@ killable s i =
         []
 
 
+{-| A busy process's ways on: its next operation; or, waiting for the turn
+round a loop, at a sleep, to try again or to go on to its last try. -}
+goes : Scenario -> Int -> { doing : Doing, op : Op Int, machine : M.Machine Int Failed } -> Node -> Array Choice
+goes s i b n =
+    when { wait = s.wait, doing = b.doing, op = b.op } is
+        { wait = Loops _, doing = TakingTurn, op = Sleep _ } ->
+            [ Retry i, GiveUp i ]
+
+        _ ->
+            if s.wait == Blocks && not (enabled b n) then
+                []
+
+            else
+                [ Go i ]
+
+
+{-| The tries a window ending makes for `ending.turn`: as `Restore`, where
+the wait blocks (none fails); so many, where it polls; and two where it
+loops, the second being the last. -}
+triesOf : Wait -> (r : Int where 1 <= r)
+triesOf wait =
+    when wait is
+        Blocks ->
+            250
+
+        Polls k ->
+            max 1 k
+
+        Loops _ ->
+            2
+
+
 {-| A window taking its turn waits for `ending.turn` while another holds
 it. -}
-enabled : Int -> { doing : Doing, op : Op Int, machine : M.Machine Int Failed } -> Node -> Bool
-enabled _ b n =
+enabled : { doing : Doing, op : Op Int, machine : M.Machine Int Failed } -> Node -> Bool
+enabled b n =
     when { doing = b.doing, op = b.op } is
         { doing = TakingTurn, op = TryLock h } ->
             when Dict.get h n.fs.opens |> Maybe.andThen (\o -> Dict.get o.ino n.fs.locks) is
@@ -477,7 +549,7 @@ step : Scenario -> Choice -> Node -> Explore.Stepped Node
 step s c n =
     let
         after =
-            act c n
+            act s c n
     in
     { node = after.node, broken = after.broken |> orElse (\_ -> check s after.node) }
 
@@ -512,9 +584,27 @@ said what n =
     { n | steps = Array.pushLast what n.steps }
 
 
-act : Choice -> Node -> { node : Node, broken : Maybe String }
-act c n =
+act : Scenario -> Choice -> Node -> { node : Node, broken : Maybe String }
+act s c n =
     when c is
+        Retry i ->
+            let
+                p =
+                    procAt i n
+            in
+            when p.phase is
+                Busy b ->
+                    act s (Go i) (setProc i { p | phase = Busy { b | machine = M.triesLeft 2 b.machine } } n)
+
+                _ ->
+                    { node = n, broken = Nothing }
+
+        GiveUp i ->
+            act s (Go i) n
+
+        Hang i ->
+            { node = said ("p" ++ String.fromInt i ++ " hangs, holding the turn") { n | hung = Array.pushLast i n.hung }, broken = Nothing }
+
         Go i ->
             let
                 p =
@@ -557,7 +647,7 @@ act c n =
                 p =
                     procAt i n
             in
-            { node = said ("p" ++ String.fromInt i ++ " ends: " ++ endName how) (setProc i (busy TakingTurn (M.ending 250) { p | ended = Just how }) n), broken = Nothing }
+            { node = said ("p" ++ String.fromInt i ++ " ends: " ++ endName how) (setProc i (busy TakingTurn (M.ending (triesOf s.wait)) { p | ended = Just how }) n), broken = Nothing }
 
         Saves i ->
             let
@@ -631,7 +721,13 @@ finishStep i doing st n =
                             setProc i (busy Deciding (M.save w tabs) turned) n
 
                         { window = Just w, ended = Just Button } ->
-                            setProc i (busy AskingOthers (M.others w) turned) n
+                            when t is
+                                Just _ ->
+                                    setProc i (busy AskingOthers (M.others w) turned) n
+
+                                Nothing ->
+                                    -- its turn not had, it keeps its tabs (`Saving.atEnd`, RV7)
+                                    setProc i (busy Deciding (M.save w tabs) turned) n
 
                         { window = Just w } ->
                             setProc i (busy Deciding (M.forget w) turned) n
@@ -744,7 +840,8 @@ live p =
 
 settled : Node -> Bool
 settled n =
-    Array.all (\p -> p.phase == Live || p.phase == Over || p.phase == Idle) n.procs
+    Array.indexedMap (\i p -> p.phase == Live || p.phase == Over || p.phase == Idle || Array.member i n.hung) n.procs
+        |> Array.all identity
 
 
 check : Scenario -> Node -> Maybe String
@@ -800,8 +897,15 @@ check s n =
 
                                 LastCloseKeeps ->
                                     if Array.all (\p -> p.role /= AWindow || (p.ended == Just Button && not p.killed)) n.procs then
-                                        if Array.length tomls /= 1 then
-                                            Just ("every window closed by its button, and " ++ String.fromInt (Array.length tomls) ++ " kept (LastCloseKeeps, AtMostOneKept)")
+                                        let
+                                            gaveUp =
+                                                Array.any (\p -> p.role == AWindow && p.turn == Nothing) n.procs
+
+                                            kept =
+                                                Array.length tomls
+                                        in
+                                        if kept == 0 || (kept > 1 && not gaveUp) then
+                                            Just ("every window closed by its button, and " ++ String.fromInt kept ++ " kept (LastCloseKeeps, AtMostOneKept)")
 
                                         else
                                             Nothing
@@ -822,6 +926,10 @@ check s n =
 
                                     else
                                         Nothing
+
+                                EveryEndExits ->
+                                    -- held by the search for cycles (`explore`)
+                                    Nothing
                         )
                     |> Array.first
 
@@ -915,24 +1023,73 @@ type alias Found =
 {-| A scenario explored, `limit` states at most. -}
 explore : Int -> Scenario -> Found
 explore limit s =
-    { name = s.name
-    , found =
-        Explore.breadthFirst
+    let
+        machine : Explore.Machine Node Choice
+        machine =
             { limit = limit
             , split = \node -> { kept = node, copy = node }
             , open = open s
             , step = step s
-            , key = \node -> inspect { fs = node.fs, procs = node.procs, spawnLost = node.spawnLost }
+            , key = \node -> inspect { fs = node.fs, procs = node.procs, spawnLost = node.spawnLost, hung = node.hung }
             , ended = \node -> settled node && Array.isEmpty (open s node)
             , steps = .steps
             }
-            (let
-                first =
+
+        first =
+            let
+                n =
                     begin s
-             in
-             { node = first, broken = check s first }
-            )
+            in
+            { node = n, broken = check s n }
+    in
+    { name = s.name
+    , found =
+        if Array.member EveryEndExits s.check then
+            Explore.eventually { machine = machine, owed = exitsOwed, fairness = fairnessOf s } first
+
+        else
+            Explore.breadthFirst machine first
     }
+
+
+{-| Each window that has ended, and is neither over nor hung, owes its
+exit. -}
+exitsOwed : Node -> Array String
+exitsOwed n =
+    Array.indexedMap (\i p -> { i = i, p = p }) n.procs
+        |> Array.keepIf (\x -> x.p.ended /= Nothing && x.p.phase /= Over && not (Array.member x.i n.hung))
+        |> Array.map (\x -> "p" ++ String.fromInt x.i ++ " exits")
+
+
+{-| A process's own steps are weakly fair: one that can always move moves.
+Going on to its last try is strongly fair too, where the scenario says so:
+however long a turn is held, the five seconds end. The world's choices, a
+window ending, a save, a kill, a hang, may never come. -}
+fairnessOf : Scenario -> Choice -> Explore.Fairness
+fairnessOf s c =
+    let
+        own i =
+            Just ("p" ++ String.fromInt i)
+    in
+    when c is
+        Go i ->
+            { weak = own i, strong = Nothing }
+
+        Retry i ->
+            { weak = own i, strong = Nothing }
+
+        GiveUp i ->
+            { weak = own i
+            , strong =
+                if s.wait == Loops { giveUpFair = True } then
+                    Just ("p" ++ String.fromInt i ++ " gives up")
+
+                else
+                    Nothing
+            }
+
+        _ ->
+            Explore.unfair
 
 
 {-| A test for each scenario: nothing it holds broken, in every order. -}
@@ -964,4 +1121,24 @@ restoreExplorer =
                         )
                 )
                 scenarios
+                ++ [ U.test "the restore files in every order: without a give-up that comes at last, a window waits for ever behind one hung holding the turn (geng-lang m4-model-check.md §MK13.2)"
+                        (\_ ->
+                            let
+                                hung =
+                                    Array.findFirst (\s -> s.name == "close2, a holder hung") scenarios
+                                        |> Maybe.map (\x -> { x.value | wait = Loops { giveUpFair = False } })
+
+                                f =
+                                    Maybe.map (\s -> (explore 400000 s).found) hung
+                            in
+                            Task.succeed
+                                (when f |> Maybe.andThen .broken is
+                                    Just b ->
+                                        Expect.equal True (String.contains "is owed for ever" b.what && Array.member "(then, round and round:)" b.steps)
+
+                                    Nothing ->
+                                        Expect.fail "no window waited for ever"
+                                )
+                        )
+                   ]
         }

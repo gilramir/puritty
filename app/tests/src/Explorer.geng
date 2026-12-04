@@ -14,7 +14,9 @@ measured on every dumped tmux):
     own commands while it waits for nothing (its log's `for nothing waited
     for`);
   - **nothing owed when all is said**: once tmux has run every line and
-    puritty has read every block, puritty waits for nothing;
+    puritty has read every block, puritty waits for nothing, and no pane
+    tmux paused is left paused (a pane never continued shows nothing more:
+    geng-lang `m4-model-check.md` §MK15);
   - **a reply waited for each command**: what the user does makes puritty
     wait for as many replies as the commands in the lines it sends; and
     so does what puritty reads (the code review's TB21: a size sent after
@@ -680,6 +682,11 @@ finish budget node =
     else if not (Array.isEmpty node.tmux.expecting) then
         { node = node, broken = Just ("tmux owes nothing, and puritty waits for " ++ String.fromInt (Array.length node.tmux.expecting)) }
 
+    else if not (Array.isEmpty node.world.paused) then
+        -- a pane paused and never continued shows nothing more, ever
+        -- (geng-lang m4-model-check.md §MK15)
+        { node = node, broken = Just ("all is said, and pane " ++ String.join ", " (Array.map (\id -> "%" ++ String.fromInt id) node.world.paused) ++ " is still paused: puritty never continued it") }
+
     else
         -- all said and read: what puritty shows must be tmux's (TK11)
         let
@@ -933,6 +940,13 @@ windowAdded id pane =
 windowShown : Int -> Event
 windowShown id =
     { name = "another client shows window @" ++ String.fromInt id, happen = FakeTmux.switchWindow id }
+
+
+{-| tmux pauses a pane (3.2, `pause-after`): it holds the pane's output
+until puritty continues it. -}
+pauses : Int -> Event
+pauses id =
+    { name = "tmux pauses pane %" ++ String.fromInt id, happen = FakeTmux.pausePane id }
 
 
 paneExits : Int -> Event
@@ -1225,8 +1239,10 @@ menuScenarios rules =
 
 
 {-| A pane paused (`%pause`, from 3.2: puritty asks `pause-after`) and
-continued on one line with its state and captures, while it exits
-(TK10.7). -}
+continued on one line with its state and captures (TK10.7): while it
+exits, alone, and with the other pane paused too. The fake holds a paused
+pane until it is continued, and once all is said none may be left paused
+(geng-lang `m4-model-check.md` §MK15). -}
 pauseScenarios : String -> Array Scenario
 pauseScenarios rules =
     if rules == "2.7" then
@@ -1235,7 +1251,19 @@ pauseScenarios rules =
     else
         [ { name = "a pane paused as it exits"
           , world = twoPanes rules
-          , events = [ { name = "tmux pauses pane %1", happen = \w -> { world = w, notices = [ "%pause %1" ] } }, paneExits 1 ]
+          , events = [ pauses 1, paneExits 1 ]
+          , actions = []
+          , settled = True
+          }
+        , { name = "a pane paused"
+          , world = twoPanes rules
+          , events = [ pauses 1 ]
+          , actions = []
+          , settled = True
+          }
+        , { name = "both panes paused"
+          , world = twoPanes rules
+          , events = [ pauses 0, pauses 1 ]
           , actions = []
           , settled = True
           }

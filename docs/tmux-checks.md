@@ -963,3 +963,37 @@ None found a fault in puritty. And `endsClient`'s false positives have a
 test (TmuxTests, six versions): `display-message detach`, `send-keys
 -t %0 detach-client Enter`, `bind-key x detach-client` and `set -g @d
 kill-server` end nothing; `display-message x ; detach` ends the client.
+
+## TK18 · A paused pane is continued (2026-12-04)
+
+geng-lang `m4-model-check.md` §MK15 item 3. `%pause` (3.2, from
+`pause-after`) is tmux holding a pane's output until the client sends
+`refresh-client -A '%N:continue'`. A pane puritty never continued would
+show nothing more, ever: the class of fault the `-CC` panes that froze
+(still waiting for their log) could be. The fake did not keep pauses at
+all: TK10.7's scenario sent `%pause %1` and nothing held puritty to
+answering it.
+
+- **`FakeTmux` keeps paused panes** (`World.paused`): `pausePane` pauses
+  a pane that exists and tells `%pause`; `refresh-client -A '%N:continue'`
+  continues it (the parser leaves `-A`'s value among the rest, as it does
+  for every flag it does not know takes one); a pane that closes is no
+  longer paused.
+- **"Nothing owed when all is said" says one thing more:** once tmux has
+  run every line and puritty has read every block, no pane is left
+  paused.
+- **Two scenarios more**, on 3.2's and 3.8's rules: a pane paused, and
+  both panes paused, beside TK10.7's pane paused as it exits.
+
+puritty passes every one. **Checked against the fault once:** with the
+continue taken out of `TmuxMode`'s answer to `%pause`, "a pane paused" and
+"both panes paused" break on both tmuxes, with the pane named as still
+paused.
+
+**What it does not reach:** a pause that comes back for ever, as tmux
+would pause a pane that keeps outrunning puritty, is a loop, and a loop
+needs states that repeat. This explorer's key counts the bytes puritty
+has read and the events and actions left, so no state repeats and
+`Geng.Explore.eventually` has no cycle to find. A key made of `TmuxMode`'s
+state and the fake's world instead is the step before any loop here (the
+status timer firing for ever before 3.2 is the other).

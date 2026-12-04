@@ -15,6 +15,7 @@ module RestoreMachine exposing
     , next
     , others
     , save
+    , triesLeft
     , waiting
     )
 
@@ -133,21 +134,21 @@ type Pc h e
     | ForgetClosing { window : Window h, after : After }
     | ForgetLock { after : After }
     | FreshMaking
-    | FreshDrawing { tries : Int }
-    | FreshLooking { id : String, tries : Int }
-    | FreshOpening { id : String, tries : Int }
-    | FreshLocking { id : String, tries : Int, handle : h }
-    | FreshMoving { id : String, tries : Int, handle : h }
-    | FreshUnmaking { id : String, tries : Int, failed : Maybe (Failure e) }
-    | FreshRemoving { id : String, tries : Int, failed : Maybe (Failure e) }
+    | FreshDrawing { tries : Int where 1 <= tries }
+    | FreshLooking { id : String, tries : Int where 1 <= tries }
+    | FreshOpening { id : String, tries : Int where 1 <= tries }
+    | FreshLocking { id : String, tries : Int where 1 <= tries, handle : h }
+    | FreshMoving { id : String, tries : Int where 1 <= tries, handle : h }
+    | FreshUnmaking { id : String, tries : Int where 1 <= tries, failed : Maybe (Failure e) }
+    | FreshRemoving { id : String, tries : Int where 1 <= tries, failed : Maybe (Failure e) }
     | SaveWriting { id : String }
     | SaveMoving
     | OthersListing { mine : String }
     | OthersLooking { id : String, rest : Array String, handle : h }
     | OthersClosing { rest : Array String }
-    | EndingOpening { tries : Int }
-    | EndingTrying { handle : h, tries : Int }
-    | EndingSleeping { handle : h, tries : Int }
+    | EndingOpening { tries : Int where 1 <= tries }
+    | EndingTrying { handle : h, tries : Int where 1 <= tries }
+    | EndingSleeping { handle : h, tries : Int where 1 <= tries }
     | EndingClosing
     | LettingGo
 
@@ -260,9 +261,24 @@ others mine =
 holds it, so that windows ending at once take turns, and the last of them
 is the one kept (docs/tla.md TL3, TL4). One that cannot be had is waited
 for no longer: `Nothing`. -}
-ending : Int -> Step h e
+ending : (tries : Int where 1 <= tries) -> Step h e
 ending tries =
     ask (Open { name = "ending.turn", creation = CreateIfMissing }) (EndingOpening { tries = tries })
+
+
+{-| A machine sleeping between two tries of `ending.turn`, given `tries`
+tries left: how a search makes the wait a loop, putting the tries back as
+they were each time round, so that the count of tries is not part of where
+the machine is (geng-lang `m4-model-check.md` §MK13.4). Any other machine
+is as it was. `Restore` does not call it. -}
+triesLeft : (tries : Int where 1 <= tries) -> Machine h e -> Machine h e
+triesLeft tries m =
+    when m.pc is
+        EndingSleeping t ->
+            { pc = EndingSleeping { handle = t.handle, tries = tries } }
+
+        _ ->
+            m
 
 
 {-| A lock let go. -}
