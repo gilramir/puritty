@@ -117,6 +117,14 @@ at the right of the tab bar until the next key.
 `prefix Ctrl+Z` (suspend) does nothing and says why in the tab bar: tmux
 would take no more keys from puritty afterwards.
 
+puritty reads your key bindings and prefix when it attaches, and again
+after a command it sends for you that may change them: one from
+`prefix :`, or a binding such as `prefix r` that runs `source-file`. It
+does not see a change made outside it: `tmux source-file ~/.tmux.conf` or
+`tmux bind …` typed in a pane's shell, or run from another client. After
+one of those, run the same command from `prefix :` instead, or detach and
+attach again.
+
 ## The mouse
 
 - **Click** a pane to make it the active one.

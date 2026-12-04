@@ -5956,17 +5956,33 @@ ask opening it (TM25). -}
 keyRouted : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bytes -> Int -> (taken s : State) -> { state : State, commands : Array String }
 keyRouted k bytes ms s =
     let
-        -- a key whose name this tmux does not know goes as the bytes
-        -- puritty would send it without tmux: by its name tmux would type
-        -- the name out as letters (`S-BSpace` on 3.2 to 3.4), or send
-        -- nothing (TM170)
+        -- a key tmux cannot give a pane by its name goes as the bytes
+        -- puritty would send it without tmux: tmux would type the name out
+        -- as letters (`S-BSpace` on 3.2 to 3.4), or send nothing (TM170).
+        -- tmux binds such a key all the same and runs its binding from
+        -- `-K`, so a key a binding takes, where the client is, still goes
+        -- by name (TM171)
         unnamed =
             when keyName k is
                 Just name ->
-                    s.keys.byTable && not (KeyNames.known s.version name)
+                    s.keys.byTable && not (KeyNames.known s.version name) && not (boundHere name)
 
                 Nothing ->
                     meant Reason.NotKnown False
+
+        boundHere name =
+            let
+                listed =
+                    KeyNames.listedAs s.version name
+
+                table =
+                    if Bindings.tableAt ms s.keys == "root" && modeTable /= "" then
+                        modeTable
+
+                    else
+                        Bindings.tableAt ms s.keys
+            in
+            Dict.get (table ++ " " ++ listed) s.keys.bindings /= Nothing || (table == "root" && Array.member listed s.keys.prefixes)
 
         -- a key no binding can take goes straight to the pane: through
         -- the client (`-K`) tmux loses escape-sequence keys, and Enter
@@ -5976,8 +5992,8 @@ keyRouted k bytes ms s =
                 Just name ->
                     s.keys.table == "root"
                         && Maybe.withDefault (meant Reason.NotYet "") (Dict.get s.active s.modes) == ""
-                        && not (Array.member name s.keys.prefixes)
-                        && Dict.get ("root " ++ name) s.keys.bindings == Nothing
+                        && not (Array.member (KeyNames.listedAs s.version name) s.keys.prefixes)
+                        && Dict.get ("root " ++ KeyNames.listedAs s.version name) s.keys.bindings == Nothing
 
                 Nothing ->
                     meant Reason.NotKnown False
@@ -6042,7 +6058,9 @@ keyRouted k bytes ms s =
                     Nothing
 
                  else
-                    lookupName k
+                    -- by the name tmux printed its binding with: `M-C-a`
+                    -- for `C-M-a` before 3.5 (TM171)
+                    Maybe.map (KeyNames.listedAs s.version) (lookupName k)
                 )
                 ms
                 modeTable
@@ -13678,19 +13696,22 @@ newWindow s =
     sent [ Command.newWindow ] s
 
 
-{-| The keys of the tabs: Ctrl+Shift+T a new window, Ctrl+PgUp and
-Ctrl+PgDn the previous and next. -}
-tabKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> (taken s : State) -> { state : State, commands : Array String, used : Bool }
-tabKey k s =
+{-| The keys of the tabs, which `[keys]` names and puritty's window
+matches (`new_tab`, `previous_tab`, `next_tab`; by default Ctrl+Shift+T,
+Ctrl+PgUp, Ctrl+PgDn): a new window, the previous and the next (TM18). A
+key whose entry is empty, or another chord, is not one of them, and goes
+on to tmux (TM171). -}
+tabKey : { newWindow : Bool, previous : Bool, next : Bool } -> (taken s : State) -> { state : State, commands : Array String, used : Bool }
+tabKey which s =
     let
         command =
-            if k.action == 1 && Bitwise.and k.mods 15 == 3 && (k.sym == 0x54 || k.sym == 0x74) then
+            if which.newWindow then
                 Just Command.newWindow
 
-            else if k.action /= 0 && Bitwise.and k.mods 15 == 2 && k.sym == 0xFF55 then
+            else if which.previous then
                 Just Command.previousWindow
 
-            else if k.action /= 0 && Bitwise.and k.mods 15 == 2 && k.sym == 0xFF56 then
+            else if which.next then
                 Just Command.nextWindow
 
             else

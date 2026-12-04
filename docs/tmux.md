@@ -5827,10 +5827,10 @@ its letters (3.2 on) or sends nothing (2.7 to 3.1):
 | releases | names not known | among them |
 |---|---|---|
 | 2.7 to 3.1c | 91 | `S-BSpace`, `C-BSpace`, `C-S-a` to `C-S-z`, `C-Escape`, `S-Space`, `C-{` |
-| 3.2 to 3.3a | 149 to 150 | those, `S-Tab`, `S-Enter`, `C-Tab`, `C-Enter`, `C-0` to `C-9` but `C-2` and `C-6`, `C-!` and the like |
-| 3.4 | 145 | as 3.3, less `C-Tab` and `C-S-Tab` and their `C-M-` forms |
-| 3.5 to 3.6b | 11 | `C-BSpace`, `C-Escape`, `C-KPEnter`, `C-#` to `C-&`, `C-*`, and with `S-` |
-| 3.7 to 3.8 | 15 | those, and `S-KPEnter`, `M-S-KPEnter`, `C-M-KPEnter` and `C-M-S-KPEnter` |
+| 3.2 to 3.3a | 151 to 152 | those, `S-Tab`, `S-Enter`, `C-Tab`, `C-Enter`, `C-0` to `C-9` but `C-2` and `C-6`, `C-!`, `C-;` and the like |
+| 3.4 | 147 | as 3.3, less `C-Tab` and `C-S-Tab` and their `C-M-` forms |
+| 3.5 to 3.6b | 22 | `C-BSpace`, `C-Escape`, `C-KPEnter`, `C-#` to `C-&`, `C-*`, with `S-` and with `M-` (`C-M-Escape` comes as ESC and the letters) |
+| 3.7 to 3.8 | 24 | those, and `S-KPEnter`, `M-S-KPEnter`, `C-M-KPEnter` and `C-M-S-KPEnter` |
 
 So on 3.4, the tmux of Ubuntu 24.04 and of gmktec7, Shift+Backspace,
 Ctrl+Shift+a letter, Ctrl+a digit, Shift+Tab's chords and the rest
@@ -5858,3 +5858,103 @@ program's, with one window still. Against the build before the change, on
 3.4: `S-BSpace` and `C-S-a` arrived as letters, and Ctrl+Backspace,
 Ctrl+1 and Ctrl+Escape as nothing. The tmux suite, 166: `S-BSpace`,
 `C-BSpace`, `C-S-a` and `BSpace` across six versions.
+
+## TM171 · Keys checked everywhere: a binding by tmux's own spelling, and the tab keys' settings (2026-12-03)
+
+*Gilbert, 2026-12-03*, after TM170: how was it missed, with so much
+tested on so many tmuxes, and what else is like it? It was missed because
+the tests looked at what puritty sends, not at what tmux makes of it:
+`FakeTmux` took any key name, and the harnesses on real tmuxes pressed a
+handful of keys, mostly without modifiers. tmux takes a name it does not
+know without an error, so nothing failed. The answer is to check the
+boundary for every key, on every tmux, from both sides.
+
+**What `list-keys` prints.** The recorder (`record-keynames.py`) also
+binds each name a release knows and reads back how `list-keys` prints it,
+as puritty reads bindings: `corpus/tmux/<release>/listed-keys.txt`. From
+2.7 to 3.4, 90 to 94 names are printed otherwise: `C-M-a` as `M-C-a` (all
+the `C-M-` letters and punctuation), `C-M-Space` and `C-M-@` as `M-C-@`,
+`C-@` as `C-Space`, `C-i` as `Tab`, `C-m` as `Enter`, `C-[` as `Escape`;
+from 3.5, none. `show-options` prints a prefix the same way (`set -g
+prefix C-M-a` reads back `M-C-a` on 3.4). puritty looked a binding up by
+its own spelling, so a user's `bind -n C-M-a` was not found before 3.5:
+before 3.4 the key went to the pane as bytes and the binding never ran,
+and on 3.4 the key went straight to the pane (`send-keys -t`, TM50)
+instead of through tmux's tables. `Tmux.KeyNames.listedAs` gives the name
+as the attached tmux prints it, and `keyRouted` looks bindings and the
+prefix up by it. (3.7's `list-keys -T table` leaves out a table made after
+the server started; puritty reads plain `list-keys`, and so does the
+recorder.)
+
+**The measurement, corrected.** Two faults in TM170's recorder, found by
+the harness below: a name ending in `;` was cut at it (tmux ends a
+command at a trailing `;` in an argument), so `C-;` and `C-M-;` were
+never really sent (both unknown from 3.2 to 3.4); and a name was counted
+unknown only when its letters came alone, but 3.5 on put ESC before them
+for the `C-M-` forms of the names they lack with `C-` (`C-M-Escape`,
+`C-M-BSpace`, `C-M-#`). TM170's table has the corrected counts.
+
+**TM170 was too broad.** What TM170 measured is not which names tmux
+knows but which keys it cannot give a pane by name: `bind` takes
+`S-BSpace`, `C-S-a`, `C-1`, `C-BSpace` and `C-Escape` on 3.4 and 3.8
+alike, and `send-keys -K` with the name runs the binding. A key with no
+binding is what tmux types out as letters, or drops. So TM170's rule (a key
+whose name tmux cannot give a pane always goes as bytes) lost a user's
+`bind -n C-S-a` on 3.4: puritty sent Ctrl+Shift+A's bytes, which tmux read
+as `C-a`. Now such a key goes as bytes only when no binding takes it in
+the table the client is in (the pane's mode table at root in a mode) or as
+the prefix, looked up by tmux's spelling; otherwise by name with `-K`, as
+any key. The recorder reads `list-keys` for every name too, not only
+those tmux can give a pane: 3.4 lists `C-S-a` as `S-C-a`; a name `bind`
+refuses (`C-$` before 3.2) is left out.
+
+**A strict fake.** `FakeTmux`'s `send-keys` records each key name its
+tmux would not know (`World.mangled`, from the corpus). An app test
+presses every chord puritty names (the named keys, letters, digits and
+punctuation, with each of Shift, Ctrl and Alt; 637 of them) at root, after
+the prefix and in copy mode, on each of the six recorded tmuxes, and
+requires nothing mangled (a name by `-K` is mangled only when no table
+binds it); another binds Ctrl+Alt+A, Ctrl+Alt+Space, Ctrl+Shift+A,
+Shift+Backspace and Ctrl+Backspace in root by the name each tmux lists
+them with and requires the binding to run. Without TM170 the first fails
+on 3.4, 3.6a and 3.8; without the lookup by tmux's spelling the second
+fails on 2.7, 3.0, 3.2a and 3.4, and with TM170's rule as it was, on 3.4,
+3.6a and 3.8.
+
+**Every chord on a real tmux.** `harness/tmuxkeysall.py` presses every
+chord through puritty under `-CC`, with puritty's own shortcuts set to
+none: with nothing bound, each must reach the pane's program as bytes and
+never as a name's letters; then each named-key and letter chord is bound
+in root (`set -g @hit`) and must run its binding. Its first run found a
+third bug: under `-CC` the tab keys were fixed chords. `TmuxMode.tabKey`
+matched Ctrl+Shift+T, Ctrl+PgUp and Ctrl+PgDn whatever `[keys]` said, so
+`new_tab = ""` still made a tmux window, and a `new_tab` moved to another
+chord did nothing under tmux. Main now matches the `new_tab`,
+`previous_tab` and `next_tab` entries, as it does without tmux, and hands
+`tabKey` which was pressed.
+
+Its runs drove the corrections above as well: Ctrl+Alt+; arriving as
+`C-M-;` on 3.4, and `C-M-Escape` as ESC and its letters on 3.8, showed the
+recorder's faults; phase B on 3.4 lost every Ctrl+Shift letter, which
+showed TM170's rule too broad. (Its first phase B bound each chord with
+puritty attached, and nothing ran: see the end of this section. Names
+tmux takes as one key, `C-i` and Tab, keep only the last binding, so only
+a binding `list-keys` still shows is tried.)
+
+**Tested**, on the final build: `harness/tmuxkeysall.py` on 2.7, 3.3a,
+3.4, 3.6a and 3.8, 434 chords each, none reaching the pane as a name's
+letters, and every root binding running (406 on 2.7, 414 on 3.3a and 3.4,
+422 on 3.6a and 3.8). Ctrl+Alt+F1 to F12 reach the pane as nothing on
+every tmux, so before puritty's tmux path; not looked into further.
+`harness/tmuxkeynames.py` still passes. The app suite, 896.
+
+**Not done: a change to the keys from outside.** puritty reads tmux's
+tables and prefixes on attach and after its own commands that may change
+them (TM114). `tmux source-file` or `tmux bind` typed in a pane's shell,
+or run by another client, changes them with no notification, and puritty
+routes by its old copy until it attaches again: a new root binding's key
+goes straight to the pane, a changed prefix is not followed. The harness
+binds before puritty attaches for that reason. Polling `list-keys`, or
+reading it again after a `tmux` command ends in a pane or when the window
+is focused, were weighed; *Gilbert, 2026-12-03*: leave it, and say so in
+`docs/user/tmux.md` (Keys) with what to do instead.

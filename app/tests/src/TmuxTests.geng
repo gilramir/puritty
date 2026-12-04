@@ -4,6 +4,7 @@ module TmuxTests exposing (tmuxMode)
 delivered, keys typed, replies held back or let through, and the screen
 puritty draws read as rows of text. -}
 
+import Bitwise
 import Bytes exposing (Bytes)
 import Dict
 import Expect exposing (Expectation)
@@ -12,6 +13,7 @@ import RealTmux
 import Task
 import Test.Runner.UnitNode as U
 import Tmux.Caps as Caps
+import Tmux.KeyNames as KeyNames
 import Tmux.Syntax as Syntax
 import TmuxMode
 import TmuxPrompt
@@ -333,7 +335,54 @@ tmuxMode =
 onVersion : String -> Array { name : String, test : {} -> Expectation }
 onVersion version =
     Array.map (\c -> { c | name = c.name ++ ", tmux " ++ version })
-        [ { name = "attaching asks for nothing the fake does not know, and draws the pane"
+        [ { name = "every chord puritty names, at root, after the prefix and in copy mode, goes by no name this tmux does not know (TM170)"
+          , test =
+                \_ ->
+                    let
+                        -- each chord pressed from where `from` leaves the
+                        -- session, and what tmux was sent by a name it lacks
+                        each from before =
+                            (Array.foldl (\k run -> settle (press k (before run))) (from (attached (start version))) chords).world.mangled
+                    in
+                    Expect.equal
+                        { root = [], prefix = [], copy = [] }
+                        { root = each identity identity
+                        , prefix = each identity (\run -> settle (ctrl "b" run))
+                        , copy = each (inCopyMode 0) identity
+                        }
+          }
+        , { name = "a root binding of Ctrl+Alt+A, Ctrl+Alt+Space, Ctrl+Shift+A, Shift+Backspace and Ctrl+Backspace is found by the name this tmux lists it with (M-C-a, M-C-@, S-C-a before 3.5) and runs, by -K from 3.4 though tmux cannot give the last three to a pane (TM171)"
+          , test =
+                \_ ->
+                    let
+                        bound name =
+                            "bind-key    -T root       " ++ KeyNames.listedAs (FakeTmux.tenths version) name ++ "                     display-message hit"
+
+                        sent k =
+                            let
+                                made =
+                                    start version
+                            in
+                            (press k (attached { made | extraKeys = [ bound "C-M-a", bound "C-M-Space", bound "C-S-a", bound "S-BSpace", bound "C-BSpace" ] })).held
+
+                        ran commands =
+                            if FakeTmux.tenths version >= 34 then
+                                -- tmux runs it, given the key by `-K`
+                                Array.any (String.startsWith "send-keys -K") commands && not (Array.any (String.startsWith "send-keys -t") commands)
+
+                            else
+                                Array.any (String.contains "display-message hit") commands
+                    in
+                    Expect.equal
+                        { ctrlAltA = True, ctrlAltSpace = True, ctrlShiftA = True, shiftBack = True, ctrlBack = True }
+                        { ctrlAltA = ran (sent { mods = 6, sym = 0x61, unshifted = 0x61, text = Bytes.fromString "\u{0001}" })
+                        , ctrlAltSpace = ran (sent { mods = 6, sym = 0x20, unshifted = 0x20, text = Bytes.fromString "\u{0000}" })
+                        , ctrlShiftA = ran (sent { mods = 3, sym = 0x41, unshifted = 0x61, text = Bytes.fromString "\u{0001}" })
+                        , shiftBack = ran (sent { mods = 1, sym = 0xFF08, unshifted = 0xFF08, text = Bytes.fromString "\u{007F}" })
+                        , ctrlBack = ran (sent { mods = 2, sym = 0xFF08, unshifted = 0xFF08, text = Bytes.fromString "\u{0008}" })
+                        }
+          }
+        , { name = "attaching asks for nothing the fake does not know, and draws the pane"
           , test =
                 \_ ->
                     let
@@ -2722,6 +2771,52 @@ keys n run =
 
     else
         keys (n - 1) (settle (typeKey "k" run))
+
+
+{-| Every chord puritty gives tmux a name for (TmuxKeys.keyName), as the
+window gives it: the named keys, letters, digits and punctuation with each
+of Shift, Ctrl and Alt; Ctrl+B alone left out, being the prefix. -}
+chords : Array { mods : Int, sym : Int, unshifted : Int, text : Bytes }
+chords =
+    let
+        namedSyms =
+            Array.range 0xFFBE 0xFFC9 ++ [ 0xFF52, 0xFF54, 0xFF51, 0xFF53, 0xFF50, 0xFF57, 0xFF55, 0xFF56, 0xFF63, 0xFFFF, 0xFF09, 0xFE20, 0xFF0D, 0xFF8D, 0xFF1B, 0xFF08 ]
+
+        printable =
+            Array.range 0x20 0x7E |> Array.keepIf (\c -> c < 0x41 || c > 0x5A)
+
+        upper c =
+            if c >= 0x61 && c <= 0x7A then
+                c - 0x20
+
+            else
+                c
+
+        char c =
+            Char.fromCode c |> Maybe.map String.fromChar |> Maybe.withDefault ""
+    in
+    Array.flatten
+        (Array.map
+            (\mods ->
+                Array.map (\sym -> { mods = mods, sym = sym, unshifted = sym, text = Bytes.empty }) namedSyms
+                    ++ (printable
+                            |> Array.keepIf (\c -> Bitwise.and mods 6 /= 0 && not (mods == 2 && c == 0x62))
+                            |> Array.map
+                                (\c ->
+                                    let
+                                        shown =
+                                            if Bitwise.and mods 1 /= 0 then
+                                                upper c
+
+                                            else
+                                                c
+                                    in
+                                    { mods = mods, sym = shown, unshifted = c, text = Bytes.fromString (char shown) }
+                                )
+                       )
+            )
+            (Array.range 0 7)
+        )
 
 
 {-| The scenarios: puritty driven against the fake from attaching. A

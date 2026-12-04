@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """corpus/tmux/<release>/unknown-keys.txt: the key names puritty can send
 that a tmux release does not know (puritty docs/tmux.md TM170); and
-listed-keys.txt: each name it knows that `list-keys` prints otherwise,
+listed-keys.txt: each name that `list-keys` prints otherwise,
 bound in a table of its own (`M-C-a` for `C-M-a` before 3.5), a name and
 its printed form a line, tab between (TM171). Each name
 is given to `send-keys` in a pane whose program records what it reads; a
@@ -48,7 +48,9 @@ def unknown(tmux):
                         f"stty raw -echo; cat > {got}"], check=True)
         time.sleep(0.5)
         for i, n in enumerate(every):
-            subprocess.run([tmux, *sock, "send-keys", "-t", "x", n])
+            # a trailing `;` in an argument ends the command: escaped, the
+            # name is given whole, as puritty's quoted one is
+            subprocess.run([tmux, *sock, "send-keys", "-t", "x", n[:-1] + "\\;" if n.endswith(";") else n])
             subprocess.run([tmux, *sock, "send-keys", "-t", "x", "-l", f"\x01{i}\x02"])
         time.sleep(1)
         subprocess.run([tmux, *sock, "kill-server"])
@@ -59,7 +61,9 @@ def unknown(tmux):
         j = data.find(mark, at)
         if j < 0:
             sys.exit(f"record-keynames.py: {tmux}: the marker after {n} never came")
-        if data[at:j] in (b"", n.encode()):
+        # nothing, or the name's letters, alone or after a byte tmux puts
+        # first (ESC for `C-M-Escape` on 3.8)
+        if data[at:j] == b"" or n.encode() in data[at:j]:
             bad.append(n)
         at = j + len(mark)
     return bad
@@ -103,8 +107,8 @@ def listed(tmux, every, bad):
     subprocess.run([*sock, "new", "-d", "-s", "x"], check=True)
     out = []
     for n in every:
-        if n in bad:
-            continue
+        # every name, those send-keys cannot give a pane too: tmux binds
+        # them, and runs their bindings from `send-keys -K` (TM171)
         # a trailing `;` would end the command
         arg = n[:-1] + "\\;" if n.endswith(";") else n
         r = subprocess.run([*sock, "bind", "-T", "probe", arg, "display-message", "MARK"], capture_output=True, text=True)
@@ -129,7 +133,7 @@ def main():
         tmux = str(builds / release / "bin" / "tmux")
         bad = unknown(tmux)
         (corpus / release / "unknown-keys.txt").write_text("".join(n + "\n" for n in bad))
-        shown = listed(tmux, names(), set(bad))
+        shown = listed(tmux, names(), set())
         (corpus / release / "listed-keys.txt").write_text("".join(f"{n}\t{p}\n" for n, p in shown))
         print(release, len(bad), len(shown))
 

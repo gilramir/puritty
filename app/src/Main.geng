@@ -5004,8 +5004,16 @@ handleOne ms rest ev m =
                                                     -- the tabs' keys, then the active pane's
                                                     -- view (docs/tmux.md TM17, TM18)
                                                     let
+                                                        -- by the `[keys]` entries, as without
+                                                        -- tmux: new_tab on a press, the others on
+                                                        -- a repeat too (TM171)
                                                         tabbed =
-                                                            TmuxMode.tabKey k m.session.tmux
+                                                            TmuxMode.tabKey
+                                                                { newWindow = k.action == 1 && bound m.config.keyNewTab k
+                                                                , previous = k.action /= 0 && bound m.config.keyPreviousTab k
+                                                                , next = k.action /= 0 && bound m.config.keyNextTab k
+                                                                }
+                                                                m.session.tmux
                                                     in
                                                     if tabbed.used then
                                                         handle

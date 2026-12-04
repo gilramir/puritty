@@ -46,6 +46,8 @@ import Bitwise
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
 import RealTmux
+import Tmux.Customize as Customize
+import Tmux.KeyNames as KeyNames
 import Tmux.Syntax as Syntax
 
 
@@ -106,6 +108,10 @@ type alias World =
     , promptHistory : Dict String (Array String)
     -- bindings a test adds to the recorded ones, as `list-keys` lines
     , extraKeys : Array String
+    -- the key names given to `send-keys` that this tmux does not know,
+    -- which it would type out as letters or drop (corpus/tmux/*/
+    -- unknown-keys.txt, docs/tmux.md TM170): none, ever, in a test
+    , mangled : Array String
     }
 
 
@@ -140,6 +146,7 @@ world w =
     , buffers = []
     , promptHistory = Dict.empty
     , extraKeys = []
+    , mangled = []
     }
 
 
@@ -1108,6 +1115,43 @@ hex, as puritty sends a letter); otherwise nothing changes here (what the
 program would print is a test's to send). -}
 sendKeys : { bools : String, values : Dict String String, rest : Array String } -> Pane -> World -> { w : World, ok : Bool, lines : Array String, notices : Array String }
 sendKeys args p w =
+    let
+        -- keys by name (not `-H` bytes, `-l` text or `-X` commands) that
+        -- this tmux cannot give a pane (TM170); by `-K`, one that no table
+        -- binds, since tmux runs a binding of such a key (TM171)
+        unknown =
+            if String.contains "H" args.bools || String.contains "X" args.bools || String.contains "l" args.bools then
+                []
+
+            else
+                Array.keepIf
+                    (\name ->
+                        not (KeyNames.known (tenths w.version) name)
+                            && not (String.contains "K" args.bools && boundAnywhere (KeyNames.listedAs (tenths w.version) name) w)
+                    )
+                    args.rest
+    in
+    sendKeysKnown args p { w | mangled = w.mangled ++ unknown }
+
+
+{-| Whether a table of this tmux's binds the key named as `list-keys`
+prints it. -}
+boundAnywhere : String -> World -> Bool
+boundAnywhere listed w =
+    Array.any
+        (\line ->
+            when Customize.listedBinding line is
+                Just b ->
+                    b.key == listed
+
+                Nothing ->
+                    False
+        )
+        (bindingsOf w.version ++ w.extraKeys)
+
+
+sendKeysKnown : { bools : String, values : Dict String String, rest : Array String } -> Pane -> World -> { w : World, ok : Bool, lines : Array String, notices : Array String }
+sendKeysKnown args p w =
     let
         commandsOf =
             if String.contains "X" args.bools && String.contains "N" args.bools then

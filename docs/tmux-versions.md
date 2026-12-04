@@ -47,7 +47,7 @@ each distribution's own package (`almalinux-8` … `fedora-43`). Each folder:
 | `answers.txt` | puritty's own questions in the test states, as `app/tests/record-tmux.py` asks them |
 | `lines.txt` | 33 lines of several commands (some failing, some refused, some running others) and every line tmux wrote after each, by `app/tests/dump-lines.py` (`docs/tmux-checks.md` TK10) |
 | `unknown-keys.txt` | the key names puritty can send that the release types out as letters or sends nothing for, by `packages/tmux/tests/record-keynames.py` from the releases' builds (`docs/tmux.md` TM170); releases only |
-| `listed-keys.txt` | each name the release knows that `list-keys` prints otherwise when it is bound (`M-C-a` for `C-M-a` before 3.5), the name and its printed form a line, by the same script (`docs/tmux.md` TM171); releases only |
+| `listed-keys.txt` | each name that `list-keys` prints otherwise when it is bound, `(refused)` where `bind` refuses it (`M-C-a` for `C-M-a` before 3.5), the name and its printed form a line, by the same script (`docs/tmux.md` TM171); releases only |
 
 **Made by** `app/tests/dump-tmux.py` (one tmux; `lines.txt` by
 `dump-lines.py`), run in a container by

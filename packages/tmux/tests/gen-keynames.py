@@ -60,7 +60,8 @@ def branches(groups, item):
 
 
 by, groups = gathered("unknown-keys.txt", lambda t: [(n, True) for n in t.split()])
-lby, lgroups = gathered("listed-keys.txt", lambda t: [tuple(l.split("\t")) for l in t.splitlines()])
+# a name `bind` refuses has no binding to find: left out
+lby, lgroups = gathered("listed-keys.txt", lambda t: [tuple(l.split("\t")) for l in t.splitlines() if not l.endswith("\t(refused)")])
 text = "\n".join([
     "module Tmux.KeyNames exposing (known, listedAs)",
     "",
