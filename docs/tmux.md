@@ -5958,3 +5958,29 @@ binds before puritty attaches for that reason. Polling `list-keys`, or
 reading it again after a `tmux` command ends in a pane or when the window
 is focused, were weighed; *Gilbert, 2026-12-03*: leave it, and say so in
 `docs/user/tmux.md` (Keys) with what to do instead.
+
+## TM172 · A paste that starts with `-` reached no pane (2026-12-04)
+
+Reported from puritty 0.3.0 on Windows, over ssh to tmux -CC: a command
+line selected in one pane and pasted into another arrived when it was its
+first line, and not at all when it was its second, `--namespace foo
+--okta-secret-file`. The selection was right; the paste was refused.
+
+A paste goes to tmux as `set-buffer -b puritty-paste DATA` (and `-a` for
+each 1,024 bytes after), then `paste-buffer`. DATA is quoted, but quotes
+are the parser's: the command still sees a word starting with `-`, takes it
+for flags, and refuses the command (3.3 on: `invalid flag --`; before:
+its usage). `paste-buffer` then finds no buffer, and nothing is pasted. It
+is TK9's fault for typed keys (`tmux-checks.md`), on the second path that
+carries the user's text as a word, which `keys27` did not send.
+
+**Fix**: `--` before DATA in both shapes (`setBufferFirst`,
+`setBufferAppend`), as `sendLiteral` has. Run against every tmux the
+harness builds, 2.7 to 3.8 (33 releases): without `--`, each refuses
+`set-buffer -b p "--namespace foo"`; with it, each sets the buffer, and
+`-a -- " --x"` adds to it. The tmux tests hold both shapes to `--`, with
+the reported line as a test, and `Tmux27`'s model of 2.7 now takes a
+`set-buffer` only in that form. The other shapes that end in free words
+carry puritty's own names and formats, or keys, and tmux takes a lone `-`
+key as a key on every path tried (`send-keys`, `-K`, `bind-key`,
+`unbind-key`); no key name otherwise starts with `-`.

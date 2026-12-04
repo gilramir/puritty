@@ -145,8 +145,9 @@ SUITES = [
     # 161 since TP13: an entry's start held to the next output; 163 since
     # the security review's P8: an expectation that lapses, two; 164 since
     # P6: a guard for a closed reply is a forgery
-    # 166 since TM170: the key names each tmux knows
-    Suite("tmux", 166, runs_of("packages/tmux/tests")),
+    # 166 since TM170: the key names each tmux knows; 167 since TM172: a
+    # paste that starts with -
+    Suite("tmux", 167, runs_of("packages/tmux/tests")),
     Suite(
         "app",
         # 162 since TM70: a tmux -CC that never attaches, two. 170 since

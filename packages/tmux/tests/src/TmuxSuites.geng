@@ -728,7 +728,7 @@ command =
           , test =
                 \_ ->
                     Expect.equal
-                        [ "set-buffer -b puritty-paste \"a\\\"b\\$\\\\\\n한\""
+                        [ "set-buffer -b puritty-paste -- \"a\\\"b\\$\\\\\\n한\""
                         , "paste-buffer -p -r -d -b puritty-paste -t '%3'"
                         ]
                         (Command.pasteBytes False 3 { first = True, last = True } (Bytes.fromString "a\"b$\\\n한"))
@@ -737,23 +737,32 @@ command =
           , test =
                 \_ ->
                     Expect.equal
-                        [ "set-buffer -b puritty-paste \"\\~/.bashrc a\\~b\""
+                        [ "set-buffer -b puritty-paste -- \"\\~/.bashrc a\\~b\""
                         , "paste-buffer -p -r -d -b puritty-paste -t '%2'"
                         ]
                         (Command.pasteBytes False 2 { first = True, last = True } (Bytes.fromString "~/.bashrc a~b"))
+          }
+        , { name = "a paste that begins with - is not read as flags: -- before it (TM172)"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ "set-buffer -b puritty-paste -- \"--namespace foo --okta-secret-file\""
+                        , "paste-buffer -p -r -d -b puritty-paste -t '%2'"
+                        ]
+                        (Command.pasteBytes False 2 { first = True, last = True } (Bytes.fromString "--namespace foo --okta-secret-file"))
           }
         , { name = "a paste piece after the first that begins with ~ has it escaped too (review TP20)"
           , test =
                 \_ ->
                     Expect.equal
-                        [ "set-buffer -a -b puritty-paste \"\\~/x\"" ]
+                        [ "set-buffer -a -b puritty-paste -- \"\\~/x\"" ]
                         (Command.pasteBytes False 2 { first = False, last = False } (Bytes.fromString "~/x"))
           }
         , { name = "a paste's CR, LF, Tab and Escape as every tmux's parser takes them, a byte not UTF-8 in octal (TM94)"
           , test =
                 \_ ->
                     Expect.equal
-                        [ "set-buffer -b puritty-paste \"x\\r\\ny\\t\\e\\200z\""
+                        [ "set-buffer -b puritty-paste -- \"x\\r\\ny\\t\\e\\200z\""
                         , "paste-buffer -p -r -d -b puritty-paste -t '%1'"
                         ]
                         (Command.pasteBytes False 1 { first = True, last = True } (Bytes.flatten [ Bytes.fromString "x\r\ny\t\u{001B}", Bytes.fromUInt8s [ UInt8.fromInt 0x80 ], Bytes.fromString "z" ]))
@@ -762,7 +771,7 @@ command =
           , test =
                 \_ ->
                     Expect.equal
-                        [ [ "set-buffer -b puritty-paste \"one\"" ], [ "set-buffer -a -b puritty-paste \"two\"" ], [ "paste-buffer -p -r -d -b puritty-paste -t '%0'" ] ]
+                        [ [ "set-buffer -b puritty-paste -- \"one\"" ], [ "set-buffer -a -b puritty-paste -- \"two\"" ], [ "paste-buffer -p -r -d -b puritty-paste -t '%0'" ] ]
                         [ Command.pasteBytes False 0 { first = True, last = False } (Bytes.fromString "one")
                         , Command.pasteBytes False 0 { first = False, last = False } (Bytes.fromString "two")
                         , Command.pasteBytes False 0 { first = False, last = True } Bytes.empty

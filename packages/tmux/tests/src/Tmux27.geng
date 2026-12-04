@@ -89,7 +89,7 @@ line text =
 
 {-| What a paste's lines leave in its buffer, as 2.7 runs them: each
 line split and cut into commands as for `send-keys`, `set-buffer -b NAME
-DATA` starting the buffer and `set-buffer -a -b NAME DATA` adding to it
+-- DATA` starting the buffer and `set-buffer -a -b NAME -- DATA` adding to it
 (cmd-set-buffer.c), `paste-buffer` passed over; `Nothing` for a line
 refused, not modeled, or a command that is neither (the code review's
 TP7: a `;` cut off a word's end leaves a command of its own). -}
@@ -119,15 +119,15 @@ setBuffer cmd buffer =
             ints (Bytes.fromString t)
     in
     when cmd is
-        [ name, b, _, data ] ->
-            if name == word "set-buffer" && b == word "-b" then
+        [ name, b, _, end, data ] ->
+            if name == word "set-buffer" && b == word "-b" && end == word "--" then
                 Just data
 
             else
                 Nothing
 
-        [ name, a, b, _, data ] ->
-            if name == word "set-buffer" && a == word "-a" && b == word "-b" then
+        [ name, a, b, _, end, data ] ->
+            if name == word "set-buffer" && a == word "-a" && b == word "-b" && end == word "--" then
                 Just (buffer ++ data)
 
             else

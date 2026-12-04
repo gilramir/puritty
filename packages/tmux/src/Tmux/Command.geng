@@ -273,14 +273,16 @@ listCommandsShape =
     { name = "list-commands", parts = [], allowed = anyTmux }
 
 
+{-| `--` before the text, so that a paste that starts with `-` (a command
+line's `--namespace`) is not read as flags (TM172). -}
 setBufferFirst : Shape
 setBufferFirst =
-    { name = "set-buffer", parts = [ Value "b", Rest ], allowed = anyTmux }
+    { name = "set-buffer", parts = [ Value "b", EndOfFlags, Rest ], allowed = anyTmux }
 
 
 setBufferAppend : Shape
 setBufferAppend =
-    { name = "set-buffer", parts = [ Flag "a", Value "b", Rest ], allowed = anyTmux }
+    { name = "set-buffer", parts = [ Flag "a", Value "b", EndOfFlags, Rest ], allowed = anyTmux }
 
 
 pasteShape : Shape
