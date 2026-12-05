@@ -8,6 +8,7 @@ module SettingsWindow exposing
     , Typing
     , changed
     , choicesOf
+    , descriptionIn
     , fileRead
     , focused
     , fontNote
@@ -17,6 +18,7 @@ module SettingsWindow exposing
     , init
     , isFamily
     , isSystemFont
+    , labelIn
     , linesPerRow
     , listed
     , onHosts
@@ -25,6 +27,7 @@ module SettingsWindow exposing
     , rowCount
     , rowLines
     , rowTop
+    , speaking
     , suggestions
     , told
     , unread
@@ -97,6 +100,9 @@ fresh chars =
 
 type alias Model =
     { config : Config
+    -- the system's language, which the window speaks unless the
+    -- settings' `[window] language` says otherwise (`speaking`, SG37)
+    , system : String
     , path : String
     , reports : Array String
     , cols : Int
@@ -201,9 +207,10 @@ type Effect
     | PasteAsked
 
 
-init : { config : Config, path : String, reports : Array String, cols : Int, rows : Int, fonts : Array String, aliases : Array String, putty : Array Config.Host, launcher : Bool } -> Model
+init : { config : Config, system : String, path : String, reports : Array String, cols : Int, rows : Int, fonts : Array String, aliases : Array String, putty : Array Config.Host, launcher : Bool } -> Model
 init r =
     { config = r.config
+    , system = r.system
     , path = r.path
     , reports = r.reports
     , cols = r.cols
@@ -305,16 +312,45 @@ modified config s =
     s.get config /= s.get (Schema.defaultsFor config)
 
 
-matches : String -> Setting -> Bool
-matches query s =
+{-| The language the window speaks: the settings' `[window] language`,
+changed as soon as it is chosen, else the system's (`docs/sftp.md` FT56). -}
+speaking : Model -> Words.Lang
+speaking m =
+    Words.langFor m.config.speaks m.system
+
+
+{-| A setting's label in a language: the table's, else the schema's
+English. -}
+labelIn : Words.Lang -> Setting -> String
+labelIn lang s =
+    Words.lookup lang ("setting." ++ Schema.tableKey s ++ ".label") s.label
+
+
+{-| A setting's description in a language: the table's, else the
+schema's English. -}
+descriptionIn : Words.Lang -> Setting -> String
+descriptionIn lang s =
+    Words.lookup lang ("setting." ++ Schema.tableKey s ++ ".description") s.description
+
+
+{-| Whether a setting is found by what is typed in the search: its label
+or its description as the window shows them, in its language (SG37), or
+its name in the file (`font.size`), which no language changes. The
+English words a setting is also found by (`words`: "height" for rows)
+are English's alone. -}
+matches : Words.Lang -> String -> Setting -> Bool
+matches lang query s =
     let
         q =
             String.toLower query
 
         within t =
             String.contains q (String.toLower t)
+
+        english =
+            lang == Words.English && Array.any within s.words
     in
-    within s.label || within s.description || within (Schema.keyName s) || Array.any within s.words
+    within (labelIn lang s) || within (descriptionIn lang s) || within (Schema.keyName s) || english
 
 
 {-| The settings listed: the page's, or with a search every page's that
@@ -349,7 +385,7 @@ listedSettings m query =
                 Array.keepIf (\s -> Array.get m.page Schema.pages == Just s.page) Schema.settings
 
             else
-                Array.foldl (\p acc -> acc ++ Array.keepIf (\s -> s.page == p && matches query s) Schema.settings) [] Schema.pages
+                Array.foldl (\p acc -> acc ++ Array.keepIf (\s -> s.page == p && matches (speaking m) query s) Schema.settings) [] Schema.pages
     in
     if m.modifiedOnly then
         Array.keepIf (modified m.config) base
@@ -375,7 +411,7 @@ pageCount m p =
             Array.keepIf (\s -> s.page == p) Schema.settings
     in
     if query /= "" then
-        Array.length (Array.keepIf (matches query) on)
+        Array.length (Array.keepIf (matches (speaking m) query) on)
 
     else
         Array.length (Array.keepIf (modified m.config) on)

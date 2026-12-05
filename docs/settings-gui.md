@@ -1124,3 +1124,34 @@ The settings gate, 21 of 21. Looked at on Xvfb with the system's Noto
 Sans Thai (the pixels gate's fonts have no Thai, so no picture is
 pinned): marks stacked by HarfBuzz, and on the Appearance and Sound pages
 every description's lines end at a phrase's space.
+
+## SG37 · The search finds what the window shows, in its language (2026-12-05)
+
+Gilbert, 2026-12-05: search needs to work on the displayed language. The
+search matched a setting's English label and description, its name in the
+file and its English search words (`words`), whatever the window spoke,
+so Korean or Thai typed into it found nothing, and English found settings
+whose shown text did not have it.
+
+Now `SettingsWindow.matches` takes the window's language and matches the
+label and the description as the window shows them (`labelIn`,
+`descriptionIn`, the table's, else the schema's English, which
+`SettingsGui` draws with too), and the setting's name in the file
+(`font.size`, `bold_is`), which no language changes. The English search
+words are matched only in English, since they are English's synonyms
+for its labels. The page counts beside the page names count the same
+way. The window knows its language itself: its model holds the system's
+language, and `SettingsWindow.speaking` is the settings' `[window]
+language` over it, which `SettingsProgram` now asks instead of keeping a
+copy.
+
+Tested (the app suite, 938): in Thai "ตัวหนา" finds **Bold is bright**,
+"bold is" does not, and "bold_is" does; with the settings' language
+Korean over a Thai system, "굵은 글자" finds it and the Thai does not; in
+English "bold is" finds it and the Thai does not. Before, the Thai and
+Korean queries found nothing.
+
+The settings gate's `language-chosen` case found the language setting in
+a Korean window by typing "english", which matched only through the
+English search words; it types `window.language`, the setting's name in
+the file, now. 21 of 21.

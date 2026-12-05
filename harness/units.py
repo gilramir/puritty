@@ -305,8 +305,9 @@ SUITES = [
         # and at its end, and quiet on a moving screen or off, on each
         # tmux (TM173); 937: Thai's words, held to English's and Korean's
         # keys, and a line too wide wrapped between grapheme clusters
-        # (docs/settings-gui.md SG36)
-        937,
+        # (docs/settings-gui.md SG36); 938: the search in the window's
+        # language (SG37)
+        938,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

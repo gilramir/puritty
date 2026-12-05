@@ -317,7 +317,7 @@ putty =
                 ]
 
         start =
-            SettingsWindow.init { config = decoded Schema.example, path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [], putty = sessions, launcher = False }
+            SettingsWindow.init { config = decoded Schema.example, system = "en", path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [], putty = sessions, launcher = False }
 
         typed inputs =
             Screen.feedInputs ([ press 0xFF09, press 0xFF09 ] ++ Array.repeat (Array.length Schema.pages) (press 0xFF54) ++ [ press 0xFF53 ] ++ inputs) start
@@ -1234,7 +1234,7 @@ writing =
 
 opened : SettingsWindow.Model
 opened =
-    SettingsWindow.init { config = Config.defaults, path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [ "DejaVu Sans Mono", "Fira Code", "Fira Mono", "Noto Sans Mono" ], aliases = [], putty = [], launcher = False }
+    SettingsWindow.init { config = Config.defaults, system = "en", path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [ "DejaVu Sans Mono", "Fira Code", "Fira Mono", "Noto Sans Mono" ], aliases = [], putty = [], launcher = False }
 
 
 press : Int -> SettingsWindow.Input
@@ -1350,7 +1350,7 @@ onHostsWith : Array Recent.Recent -> Bool -> Array SettingsWindow.Input -> { sai
 onHostsWith recents launcher inputs =
     let
         start =
-            SettingsWindow.init { config = decoded Schema.example, path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [ "work", "build-box" ], putty = [], launcher = launcher }
+            SettingsWindow.init { config = decoded Schema.example, system = "en", path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [ "work", "build-box" ], putty = [], launcher = launcher }
                 |> SettingsWindow.withRecents recents
 
         toPage =
@@ -1538,6 +1538,31 @@ window =
                         { search = String.fromArray r.model.search
                         , rows = rowsShown r.model
                         , counts = Array.map (SettingsWindow.pageCount r.model) Schema.pages
+                        }
+          }
+        , { name = "a search finds a setting by its label and description in the window's language, not English's, and by its name in the file (SG37)"
+          , test =
+                \_ ->
+                    let
+                        found model query =
+                            Array.length (rowsShown (Screen.feedInputs ([ ctrl 'f' ] ++ typeIn query) model).model)
+
+                        thai =
+                            { opened | system = "th_TH.UTF-8" }
+
+                        -- the settings' language over the system's
+                        korean =
+                            { thai | config = decoded "[window]\nlanguage = \"ko\"\n" }
+                    in
+                    Expect.equal
+                        { thai = 1, thaiByEnglish = 0, thaiByKey = 1, korean = 1, koreanByThai = 0, english = 1, englishByThai = 0 }
+                        { thai = found thai "ตัวหนา"
+                        , thaiByEnglish = found thai "bold is"
+                        , thaiByKey = found thai "bold_is"
+                        , korean = found korean "굵은 글자"
+                        , koreanByThai = found korean "ตัวหนา"
+                        , english = found opened "bold is"
+                        , englishByThai = found opened "ตัวหนา"
                         }
           }
         , { name = "Enter opens a choice's list at its value; Down and Enter take the next, the system's first for an optional one"
@@ -2074,7 +2099,7 @@ window =
                             { example | start = "host:build-box", hosts = example.hosts ++ [ { web | jump = Just "build-box" } ] }
 
                         start =
-                            SettingsWindow.init { config = config, path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [], putty = [], launcher = False }
+                            SettingsWindow.init { config = config, system = "en", path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [], putty = [], launcher = False }
                                 |> SettingsWindow.withRecents [ Recent.Saved "build-box", Recent.Quick "me@there" ]
 
                         rename =

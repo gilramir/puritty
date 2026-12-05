@@ -60,8 +60,10 @@ CASES = [
     # "paste" finds copy_to_clipboard first (WS27.2), then the paste button
     ("search-and-choice", None, ["ctrl+f", ("type", "paste"), DOWN, DOWN, ENTER, DOWN, ENTER]),
     # puritty's language chosen in the window (FT56): it starts in Korean
-    # and its picture must be in English, the moment English is chosen
-    ("language-chosen", '[window]\nlanguage = "ko"\n', ["ctrl+f", ("type", "english"), DOWN, ENTER, "Up", ENTER]),
+    # and its picture must be in English, the moment English is chosen;
+    # found by its name in the file, since a Korean window's search does
+    # not match English (docs/settings-gui.md SG37)
+    ("language-chosen", '[window]\nlanguage = "ko"\n', ["ctrl+f", ("type", "window.language"), DOWN, ENTER, "Up", ENTER]),
     # the color scheme's list left open, its picture in window.png; the file
     # is not written
     ("choice-list-open", None, [DOWN, DOWN, DOWN, ENTER, DOWN, DOWN]),
