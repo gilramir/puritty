@@ -63,6 +63,7 @@ module TmuxMode exposing
     , setBackground
     , setBar
     , setCell
+    , setDrift
     , setEmbedder
     , setHints
     , setLook
@@ -117,6 +118,7 @@ import TmuxBorders exposing (frameOf, paneBorders)
 import TmuxCustomize exposing (Customizing, customizeAt, customizeListHeight, customizePlaced, customizeShown, drawCustomize)
 import TmuxDiag exposing (describe, expectName, noticeLine)
 import TmuxDiag exposing (withoutSearch)
+import TmuxDrift
 import TmuxExpect exposing (Context, Expect(..))
 import TmuxFind
 import TmuxHint
@@ -208,6 +210,14 @@ type alias State =
     -- the start of `ESC P 1000 p` a pane's output ended with, joined to
     -- its next output (the code review's TP13)
     , entryHeld : Dict Int Bytes
+    -- the drift check (`[debug] drift`, TM173): on or not, when the next
+    -- is due, what the last found of each pane, what it has to tell the
+    -- log, and when each pane's output was last read
+    , driftOn : Bool
+    , driftAt : Int
+    , drifts : Dict Int TmuxDrift.Seen
+    , driftNotes : Array String
+    , outputAt : Dict Int Int
     -- the tab bar at the window's top, or at its bottom where tmux's
     -- status line was (`[tmux] tabs`, TM22)
     , barTop : Bool
@@ -648,6 +658,11 @@ idle _ =
     , tabs = []
     , nested = Dict.empty
     , entryHeld = Dict.empty
+    , driftOn = False
+    , driftAt = -1
+    , drifts = Dict.empty
+    , driftNotes = []
+    , outputAt = Dict.empty
     , barTop = False
     , barTopConfig = False
     , keys = Bindings.follow
@@ -885,7 +900,16 @@ read size bytes s =
         asked =
             historyAsked wasAsking { state = r.state, commands = r.commands }
     in
-    { state = asked.state, outside = r.outside, commands = asked.commands, trace = r.trace, view = r.view }
+    let
+        -- what the drift check has to tell goes to the log with what tmux
+        -- said (TM173)
+        notes =
+            asked.state.driftNotes
+
+        st =
+            asked.state
+    in
+    { state = { st | driftNotes = [] }, outside = r.outside, commands = asked.commands, trace = r.trace ++ notes, view = r.view }
 
 
 {-| `read`'s bytes, before a prompt they opened asks its history. -}
@@ -1029,17 +1053,29 @@ traced e acc =
             let
                 n =
                     Bytes.length o.bytes
-            in
-            when acc.run is
-                Just r ->
-                    if r.pane == o.pane then
-                        { acc | run = Just { r | count = r.count + 1, bytes = r.bytes + n } }
+
+                st =
+                    acc.state
+
+                -- when each pane's output was last read, for the drift
+                -- check's log (TM173)
+                acc0 =
+                    if st.driftOn then
+                        { acc | state = { st | outputAt = Dict.set o.pane st.clock st.outputAt } }
 
                     else
-                        { (endRun acc) | run = Just { pane = o.pane, count = 1, bytes = n } }
+                        { acc | state = st }
+            in
+            when acc0.run is
+                Just r ->
+                    if r.pane == o.pane then
+                        { acc0 | run = Just { r | count = r.count + 1, bytes = r.bytes + n } }
+
+                    else
+                        { (endRun acc0) | run = Just { pane = o.pane, count = 1, bytes = n } }
 
                 Nothing ->
-                    meant Reason.NotOpen { acc | run = Just { pane = o.pane, count = 1, bytes = n } }
+                    meant Reason.NotOpen { acc0 | run = Just { pane = o.pane, count = 1, bytes = n } }
 
         _ ->
             let
@@ -3506,6 +3542,9 @@ replied expect ok lines acc =
         ForMap ->
             mapLoaded ok lines acc
 
+        ForDrift pane ->
+            { acc | state = driftSeen pane ok lines acc.state }
+
         ForMapCapture pane ->
             let
                 st =
@@ -5720,6 +5759,154 @@ hintTimed bytes ms r =
 hintMs : Int
 hintMs =
     1000
+
+
+{-| The drift check on or off (`[debug] drift`, TM173). -}
+setDrift : Bool -> (taken s : State) -> State
+setDrift on s =
+    if on == s.driftOn then
+        s
+
+    else if on then
+        { s | driftOn = True, driftAt = Clock.after s.clock driftMs }
+
+    else
+        { s | driftOn = False, driftAt = -1, drifts = Dict.empty }
+
+
+{-| How often the drift check asks tmux for its panes' screens. -}
+driftMs : Int
+driftMs =
+    5000
+
+
+{-| The drift check's question: each pane puritty keeps a terminal of,
+its screen as text, if no earlier question is still unanswered. -}
+driftAsked : Int -> (taken s : State) -> { state : State, commands : Array String }
+driftAsked ms s =
+    let
+        next =
+            { s | driftAt = Clock.after ms driftMs, clock = ms }
+    in
+    if Array.any (\a -> isDrift a.expect) s.expecting || Array.isEmpty s.ids then
+        { state = next, commands = [] }
+
+    else
+        sendAsking (Array.map (\id -> { command = Command.captureTarget ("%" ++ String.fromInt id), expect = ForDrift id }) s.ids) next
+
+
+isDrift : Expect -> Bool
+isDrift e =
+    when e is
+        ForDrift _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A pane's screen as tmux has it, held to puritty's (TM173): what is
+kept for the next check, and what is told, with what may explain it. -}
+driftSeen : Int -> Bool -> Array Bytes -> (taken s : State) -> State
+driftSeen pane ok lines s =
+    when paneScreen pane s is
+        Just shown ->
+            if ok then
+                let
+                    told =
+                        TmuxDrift.seen
+                            { pane = pane
+                            , ours = shown
+                            , theirs = Array.map Bytes.toStringLossy lines
+                            , now = s.clock
+                            , last = Dict.get pane s.drifts
+                            }
+
+                    notes =
+                        if told.next == Nothing then
+                            s.driftNotes ++ told.note
+
+                        else
+                            s.driftNotes ++ Array.map (\n -> n ++ driftContext pane s) told.note
+                in
+                { s | drifts = Dict.update pane (\_ -> told.next) s.drifts, driftNotes = notes }
+
+            else
+                -- the pane is gone from tmux
+                { s | drifts = Dict.remove pane s.drifts }
+
+        Nothing ->
+            -- a pane puritty no longer keeps
+            meant Reason.Gone { s | drifts = Dict.remove pane s.drifts }
+
+
+{-| What may explain a pane drawn otherwise than tmux has it, for the log:
+when its output was last read, and each state that holds or changes what
+it draws. -}
+driftContext : Int -> State -> String
+driftContext pane s =
+    let
+        facts =
+            [ when Dict.get pane s.outputAt is
+                Just at ->
+                    "its last output read " ++ String.fromInt (Clock.since at s.clock // 1000) ++ " s ago"
+
+                Nothing ->
+                    meant Reason.NotYet "no output of it read"
+            , if withPane pane s (\t -> Dict.get 2026 t.modes == Just True) == Just True then
+                "synchronized output (2026) set"
+
+              else
+                ""
+            , if withPane pane s (\t -> t.alt) == Just True then
+                "on the alternate screen"
+
+              else
+                ""
+            , if Dict.member pane s.copy then
+                "in copy mode"
+
+              else
+                ""
+            , if Dict.member pane s.nested then
+                "a nested tmux -CC read"
+
+              else
+                ""
+            , when Dict.get pane s.scans is
+                Just scan ->
+                    if scan.inside then
+                        "inside a passthrough envelope"
+
+                    else
+                        "the start of an envelope held"
+
+                Nothing ->
+                    -- no envelope begun
+                    meant Reason.NotOpen ""
+            , if Dict.member pane s.entryHeld then
+                "the start of an entry held"
+
+              else
+                ""
+            , if Array.isEmpty s.expecting then
+                ""
+
+              else
+                "puritty waiting for " ++ String.fromInt (Array.length s.expecting) ++ " replies"
+            , if s.active == pane then
+                "the active pane"
+
+              else
+                ""
+            ]
+                |> Array.keepIf (\f -> f /= "")
+    in
+    if Array.isEmpty facts then
+        ""
+
+    else
+        "; " ++ String.join ", " facts
 
 
 {-| Whether the keys are shown after the prefix (`[tmux] key_hints`). -}
@@ -10459,41 +10646,49 @@ dueAt s =
             clockAt s
     in
     Clock.soonest
-        (if s.agentsStale && s.on then
-            s.clock
+        (if s.driftOn && s.on then
+            s.driftAt
 
          else
             -1
         ) <|
-        Clock.soonest s.hintAt <|
-            Clock.soonest
-                (Clock.soonest
-                    (if mouseOptionsDone s then
-                        -- at once: the mouse's options unset (TB15)
-                        s.clock
+        Clock.soonest
+            (if s.agentsStale && s.on then
+                s.clock
 
-                     else
-                        s.pollAt
+             else
+                -1
+            )
+        <|
+            Clock.soonest s.hintAt <|
+                Clock.soonest
+                    (Clock.soonest
+                        (if mouseOptionsDone s then
+                            -- at once: the mouse's options unset (TB15)
+                            s.clock
+
+                         else
+                            s.pollAt
+                        )
+                        (if s.strayUntil == -2 then
+                            -- at once: the wait starts from the next tick's time
+                            s.clock
+
+                         else
+                            s.strayUntil
+                        )
                     )
-                    (if s.strayUntil == -2 then
-                        -- at once: the wait starts from the next tick's time
-                        s.clock
+                    (when s.numbers is
+                        Just n ->
+                            if clockDue >= 0 then
+                                Clock.earlier n.until clockDue
 
-                     else
-                        s.strayUntil
+                            else
+                                n.until
+
+                        Nothing ->
+                            meant Reason.NotOpen clockDue
                     )
-                )
-                (when s.numbers is
-                    Just n ->
-                        if clockDue >= 0 then
-                            Clock.earlier n.until clockDue
-
-                        else
-                            n.until
-
-                    Nothing ->
-                        meant Reason.NotOpen clockDue
-                )
 
 
 {-| The loop's time now, given before a read, a pointer's event or a
@@ -10509,7 +10704,11 @@ clockedAt ms s =
 their time, and the status line asked when it is due (TM72). -}
 tick : Int -> (taken s : State) -> { state : State, commands : Array String }
 tick ms s0 =
-    if s0.on && s0.agentsStale && s0.starting == Nothing then
+    if s0.driftOn && s0.on && s0.starting == Nothing && s0.driftAt >= 0 && Clock.reached s0.driftAt ms then
+        -- the drift check (TM173)
+        driftAsked ms s0
+
+    else if s0.on && s0.agentsStale && s0.starting == Nothing then
         -- which window each pane is in, for the panes' Program Status
         -- (TM163)
         sendAsking [ { command = agentsQuery, expect = ForAgentPanes } ] { s0 | agentsStale = False, clock = ms }

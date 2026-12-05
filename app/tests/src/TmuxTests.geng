@@ -77,6 +77,51 @@ settleUpTo n run =
             run
 
 
+{-| The drift check turned on (`[debug] drift`, TM173). -}
+drifting : (taken run : Run) -> Run
+drifting run =
+    { run | tmux = TmuxMode.setDrift True run.tmux }
+
+
+{-| tmux's pane %0 showing `text` on its top row, its output kept from
+puritty. -}
+tmuxShows : String -> (taken run : Run) -> Run
+tmuxShows text run =
+    { run | world = FakeTmux.writes 0 { bytes = "", row = 0, shows = Just text } run.world }
+
+
+{-| puritty's clock at `ms`, what that makes it ask answered: what the
+drift check told the log. -}
+driftTick : Int -> (taken run : Run) -> { run : Run, told : Array String }
+driftTick ms run =
+    let
+        r =
+            TmuxMode.tick ms run.tmux
+    in
+    settleTraced 200 { run | tmux = r.state, held = run.held ++ r.commands, ms = ms } []
+
+
+settleTraced : Int -> (taken run : Run) -> Array String -> { run : Run, told : Array String }
+settleTraced n run told =
+    when Array.popFirst run.held is
+        Just { first, rest } ->
+            if n <= 0 then
+                { run = run, told = told }
+
+            else
+                let
+                    answered =
+                        FakeTmux.answer first run.world
+
+                    r =
+                        TmuxMode.read (size answered.world) answered.bytes run.tmux
+                in
+                settleTraced (n - 1) { run | world = answered.world, held = rest ++ r.commands, tmux = r.state } (told ++ Array.keepIf (\l -> String.startsWith "drift" l) r.trace)
+
+        Nothing ->
+            { run = run, told = told }
+
+
 {-| A session attached to `w` and settled. -}
 attached : World -> Run
 attached w =
@@ -622,6 +667,67 @@ onVersion version =
                     else
                         -- before 3.2 tmux never pauses
                         Expect.pass
+          }
+        , { name = "a pane drawn otherwise than tmux has it at two checks is told in the log once, and again when it ends (TM173)"
+          , test =
+                \_ ->
+                    let
+                        first =
+                            driftTick 20000 (drifting (attached (start version)))
+
+                        -- tmux's top row changes, and its output never reaches
+                        -- puritty
+                        second =
+                            driftTick 25000 (tmuxShows "NEVER SEEN" first.run)
+
+                        third =
+                            driftTick 30000 second.run
+
+                        fourth =
+                            driftTick 35000 third.run
+
+                        -- puritty draws it at last
+                        fifth =
+                            driftTick 40000 (deliver (Bytes.fromString "%output %0 \\033[1;1HNEVER SEEN\\033[K\u{000D}\n") fourth.run)
+                    in
+                    Expect.equal
+                        { first = [], second = [], third = [ True ], fourth = [], fifth = [ "drift %0 gone after 15.0 s" ] }
+                        { first = first.told
+                        , second = second.told
+                        , third = Array.map (\l -> String.startsWith "drift %0: rows 0 of " l && String.contains "tmux's unchanged, for 5.0 s" l && String.contains "no output of it read" l) third.told
+                        , fourth = fourth.told
+                        , fifth = fifth.told
+                        }
+          }
+        , { name = "a pane that differs while tmux's screen keeps changing, or with the check off, is told nothing (TM173)"
+          , test =
+                \_ ->
+                    let
+                        moving =
+                            drifting (attached (start version))
+                                |> tmuxShows "ONE"
+                                |> driftTick 20000
+                                |> .run
+                                |> tmuxShows "TWO"
+                                |> driftTick 25000
+                                |> .run
+                                |> tmuxShows "THREE"
+                                |> driftTick 30000
+
+                        off =
+                            attached (start version)
+                                |> tmuxShows "NEVER SEEN"
+                                |> driftTick 20000
+                                |> .run
+                                |> driftTick 25000
+                                |> .run
+                                |> driftTick 30000
+                    in
+                    Expect.equal { moving = [], off = [], offAsked = False }
+                        { moving = moving.told
+                        , off = off.told
+                        , offAsked = String.contains "capture-pane -p -t" (String.join "\n" (TmuxMode.tick 40000 off.run.tmux).commands)
+                        }
           }
         , { name = "the wheel over a pane in copy mode scrolls copy mode, and sends its program nothing, mouse or not (review TB1, TM107)"
           , test =

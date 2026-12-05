@@ -301,8 +301,10 @@ SUITES = [
         # (docs/tla.md TL11); 910: its wait explored giving up and as a
         # loop with a holder hung, and shown able to wait for ever (TL12);
         # 916: a pane paused inside a passthrough envelope, on each tmux
-        # (docs/tmux-checks.md TK19.1)
-        916,
+        # (docs/tmux-checks.md TK19.1); 928: the drift check told, once
+        # and at its end, and quiet on a moving screen or off, on each
+        # tmux (TM173)
+        928,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

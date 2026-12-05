@@ -43,6 +43,16 @@ static geng_bytes *bytes_of(const void *s, size_t n) {
     return b;
 }
 
+/* A copy of `n` bytes of a Geng bytes value, read through it after the
+ * allocation: a pointer into its bytes kept across the allocation may be
+ * deep in an old block, which the collector does not count as holding it
+ * (geng-lang D521). */
+static geng_bytes *bytes_copied(void *bytes, size_t n) {
+    geng_bytes *b = bytes_alloc(n);
+    if (n > 0) memcpy(b->data, ((geng_bytes *) bytes)->data, n);
+    return b;
+}
+
 static geng_bytes *none(void) { return bytes_alloc(0); }
 
 static ptrlen pl(void *bytes) {
@@ -396,7 +406,7 @@ void *ssh_crypto_open(int32_t which, void *key, void *iv, int32_t seq, int32_t c
         unkey(&k);
         return none();
     }
-    geng_bytes *out = bytes_of(data, n - 16);
+    geng_bytes *out = bytes_copied(sealed, n - 16);
     memcpy(out->data, field, 4);
     ssh_cipher_decrypt(k.cipher, out->data + 4, (int) (n - 16 - 4));
     unkey(&k);
@@ -414,7 +424,7 @@ void *ssh_crypto_aesCtr(void *key, void *iv, void *data) {
     ssh_cipher *c = ssh_cipher_new(alg);
     ssh_cipher_setkey(c, ((geng_bytes *) key)->data);
     ssh_cipher_setiv(c, ((geng_bytes *) iv)->data);
-    geng_bytes *out = bytes_of(((geng_bytes *) data)->data, len(data));
+    geng_bytes *out = bytes_copied(data, len(data));
     if (out->length > 0) ssh_cipher_decrypt(c, out->data, out->length);
     ssh_cipher_free(c);
     return out;

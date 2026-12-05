@@ -103,6 +103,8 @@ read_files = false          # true: a program on this computer may
 [debug]
 log = false                 # true: a diagnostic log for each window,
                             # see the diagnostic log guide
+drift = false               # true, with log: tmux panes that stop
+                            # matching tmux are written in it
 ```
 
 ## More settings

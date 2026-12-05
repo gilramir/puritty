@@ -1,0 +1,110 @@
+module TmuxDrift exposing (Seen, Told, differing, seen)
+
+{-| The drift check (`[debug] drift`, docs/tmux.md TM173): whether what
+puritty shows of a tmux pane is what tmux has.
+
+Every few seconds puritty asks tmux for each pane's screen as text
+(`capture-pane -p`) and holds it to its own terminal of the pane, row by
+row, each to its last character. A difference once is only puritty
+behind, its output still on the way; the same rows differing at the next
+check, tmux's screen unchanged between, is a pane puritty stopped
+drawing, and it is told once in the diagnostic log, and told again when
+it ends. What is told is which rows and when, never what they hold: the
+log keeps nothing shown.
+-}
+
+import Reason
+
+
+{-| A pane found differing: its rows that do, tmux's screen then, since
+when, and whether it was told. -}
+type alias Seen =
+    { rows : Array Int, tmux : Array String, since : Int, told : Bool }
+
+
+{-| What a check makes of a pane: what to keep for the next, and what to
+tell, none or one line. -}
+type alias Told =
+    { next : Maybe Seen, note : Array String }
+
+
+{-| The rows where `ours` and `theirs` differ, each to its last character;
+a row one has and the other not is held to an empty one. -}
+differing : Array String -> Array String -> Array Int
+differing ours theirs =
+    let
+        row rows i =
+            when Array.get i rows is
+                Just r ->
+                    String.trimRight r
+
+                Nothing ->
+                    -- past the shorter screen's last row
+                    meant Reason.OutOfRange ""
+    in
+    Array.range 0 (max (Array.length ours) (Array.length theirs) - 1)
+        |> Array.keepIf (\i -> row ours i /= row theirs i)
+
+
+{-| A pane's check at `now` (ms): puritty's rows, tmux's, and what the
+last check kept. -}
+seen : { pane : Int, ours : Array String, theirs : Array String, now : Int, last : Maybe Seen } -> Told
+seen c =
+    let
+        rows =
+            differing c.ours c.theirs
+
+        name =
+            "drift %" ++ String.fromInt c.pane
+    in
+    if Array.isEmpty rows then
+        { next = Nothing
+        , note =
+            when c.last is
+                Just l ->
+                    if l.told then
+                        [ name ++ " gone after " ++ seconds (c.now - l.since) ]
+
+                    else
+                        []
+
+                Nothing ->
+                    -- no difference at the last check either
+                    meant Reason.NotYet []
+        }
+
+    else
+        let
+            tmux =
+                Array.map String.trimRight c.theirs
+        in
+        when c.last is
+            Just l ->
+                if l.tmux == tmux && l.rows == rows then
+                    if l.told then
+                        { next = Just l, note = [] }
+
+                    else
+                        { next = Just { l | told = True }
+                        , note =
+                            [ name
+                                ++ ": rows "
+                                ++ String.join "," (Array.map String.fromInt rows)
+                                ++ " of "
+                                ++ String.fromInt (Array.length c.theirs)
+                                ++ " differ from tmux's, tmux's unchanged, for "
+                                ++ seconds (c.now - l.since)
+                            ]
+                        }
+
+                else
+                    { next = Just { rows = rows, tmux = tmux, since = c.now, told = l.told && l.tmux == tmux }, note = [] }
+
+            Nothing ->
+                -- the first check to find it
+                meant Reason.NotYet { next = Just { rows = rows, tmux = tmux, since = c.now, told = False }, note = [] }
+
+
+seconds : Int -> String
+seconds ms =
+    String.fromInt (ms // 1000) ++ "." ++ String.fromInt (modBy 10 (ms // 100)) ++ " s"

@@ -962,6 +962,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "debug", "drift" ]
+      , kind = OnOff
+      , optional = False
+      , label = "Check tmux panes"
+      , description = "Under tmux -CC, every five seconds each pane on the screen is held to what tmux has, and a pane that stays different is written in the diagnostic log: which rows, and what may explain it, never what they show. To find why a pane stopped drawing; only with the diagnostic log on."
+      , words = [ "debug", "drift", "tmux", "pane", "frozen", "stuck", "check", "compare" ]
+      , page = Advanced
+      , applies = AtOnce
+      , get = \c -> Flag c.debugDrift
+      , set =
+            \v c ->
+                when v is
+                    Flag b ->
+                        { c | debugDrift = b }
+
+                    _ ->
+                        c
+      }
     , { key = [ "debug", "only" ]
       , kind = OneOf [ "probes", "app" ]
       , optional = True
@@ -2635,6 +2653,8 @@ example =
     [debug]
     log = false                   # true: each window writes a diagnostic log,
                                   # nothing typed, pasted or shown in it
+    drift = false                 # true, with log: tmux panes that stop
+                                  # matching tmux are written in it
     only = "probes"               # or "app": only what programs ask the
                                   # terminal, and what it ignores; all of
                                   # it when left out

@@ -82,6 +82,32 @@ Under `tmux -CC`, tmux answers its panes' questions itself, so a program
 inside tmux is not in these lines; run it outside tmux to see them. Without
 `only`, the log has these lines among the rest.
 
+## A tmux pane that stops drawing
+
+Under `tmux -CC`, puritty can check its panes against tmux. With the log
+on, turn on **Advanced → Check tmux panes**, or in the file:
+
+```toml
+[debug]
+log = true
+drift = true
+```
+
+Every five seconds puritty asks tmux what each pane shows, as text, and
+compares it with what puritty shows. A pane still behind at the next check,
+with tmux's screen unchanged in between, is written in the log once, with
+what might explain it. When it matches again, that is written too:
+
+```
+000912 14:02:31.118 tmux<  drift %3: rows 0,1,2,22 of 29 differ from tmux's, tmux's unchanged, for 5.0 s; its last output read 41 s ago, synchronized output (2026) set
+001040 14:03:16.120 tmux<  drift %3 gone after 50.0 s
+```
+
+The line gives the row numbers and times. It never gives what the rows
+hold. A pane that is busy, such as a build scrolling, keeps changing
+between checks and is not written. Leave it off unless you are chasing a
+pane that stopped drawing. It costs a question to tmux every five seconds.
+
 ## Marking the moment
 
 When something goes wrong, press **Ctrl+Alt+Shift+M** at once, or choose

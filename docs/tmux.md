@@ -5984,3 +5984,64 @@ the reported line as a test, and `Tmux27`'s model of 2.7 now takes a
 carry puritty's own names and formats, or keys, and tmux takes a lone `-`
 key as a key on every path tried (`send-keys`, `-K`, `bind-key`,
 `unbind-key`); no key name otherwise starts with `-`.
+
+## TM173 · The drift check: a pane held to tmux's screen (2026-12-04)
+
+Gilbert's `-CC` panes stopped drawing on 0.3.0 (Windows, ssh, Claude Code
+in a pane, 2026-12-03). It did not come back on purpose. The log he
+marked had no `%pause`, and the explorer found nothing more: not the
+pause (`tmux-checks.md` TK19), and not as a loop (TK19.5). The log only
+says what puritty read, so it cannot show the moment a pane stops
+matching tmux. This check can. Gilbert, 2026-12-04: off by default, and
+he turns it on where he uses it.
+
+**`[debug] drift`**, with `[debug] log` (`Main` passes on both,
+`TmuxMode.setDrift`). Every 5 s (`driftMs`) puritty asks tmux for each
+pane it keeps a terminal of, as `capture-pane -p -t %N` (`ForDrift`).
+It does not ask while an earlier question is still unanswered. It holds
+the reply to the pane's rows (`paneScreen`), each row trimmed of trailing
+spaces (`TmuxDrift.differing`). The time is in `dueAt`, so the loop
+wakes for it.
+
+**When it is written** (`TmuxDrift.seen`): a difference at one check
+alone is puritty behind, with its output still on the way. If the same
+rows differ at the next check, and tmux's screen is the one kept from the
+check before, the pane is written in the log once:
+
+```
+drift %3: rows 0,1,2,22 of 29 differ from tmux's, tmux's unchanged, for 5.0 s; its last output read 41 s ago, synchronized output (2026) set
+```
+
+The line ends with the states that hold or change what the pane draws
+(`driftContext`):
+- when its output was last read;
+- synchronized output set;
+- the alternate screen;
+- copy mode;
+- a nested `-CC`;
+- an envelope's scan or a held entry;
+- replies still awaited;
+- whether it is the active pane.
+
+When the pane matches again, `drift %3 gone after 50.0 s` is written.
+The notes go out with what tmux said in `read`'s trace, so they sit
+among tmux's lines in the log. Only row numbers and times are written,
+never what the rows hold (DG10).
+
+**Tested** (`TmuxTests`, on each of the six tmuxes):
+- tmux's top row changes and its output is kept from puritty: nothing
+  at the first check, the line at the second, nothing at the third, and
+  `gone after 15.0 s` once puritty draws the row;
+- with tmux's screen changing at each check, nothing is written;
+- with the check off, nothing is written and nothing is asked.
+
+The app suite has 928 tests (two tests on each of the six tmuxes).
+
+**A compiler bug it set off.** With the check in, the app tests built
+for Windows crashed in `TmuxMode`'s suite (an access violation, on
+beelink1 and under Wine). The build before it passed. The check had only
+moved when the nursery was collected. The fault was in the Geng compiler's
+C backend: a record update allocated its copy before it made the record
+it copies, so a collection in between scanned fields that were never set.
+It is fixed in geng-lang `m3-memory.md` §MM25 (Dnene92). With the fixed
+compiler, the Windows run passes 928 of 928.
