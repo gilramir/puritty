@@ -31,7 +31,14 @@
  *
  * A frame's image placements (X22): an image of one pixel placed in 300
  * cells of one frame must be drawn 300 times (before X22 a frame drew 256
- * and dropped the rest). */
+ * and dropped the rest).
+ *
+ * The glyph bound (docs/gpu.md GP8): with a bound of 20 of Terminus's
+ * glyphs, 100 glyphs drawn 10 a frame, five times round, must be kept
+ * fewer than 250 times, the bound doubled to hold them (before GP8
+ * every second frame forgot them all: 500 kept). With a bound so small
+ * that 16 times it holds fewer than 100, the bound stops at 16 times.
+ * Glyphs never drawn twice never double it. */
 #include "../src/Ext/puritty_text.c"
 
 #include <unistd.h>
@@ -160,10 +167,13 @@ int main(int argc, char **argv) {
     fallback_answer = NULL;
     int first = fallback(nowhere, 2);
     fallback_answer = argv[1];
+    /* the first also asked about U+20D0 alone (the security review's P3),
+     * so only the second's questions are counted */
+    int asked = fallback_asked;
     int second = fallback(hook, 2);
-    printf("fallback with Terminus as face %d: e+20D0 face %d, e+0309 face %d, the platform asked %d times\n", terminus, first,
-           second, fallback_asked);
-    if (first != -1 || second < 0 || fallback_asked != 2) {
+    printf("fallback with Terminus as face %d: e+20D0 face %d, e+0309 face %d, the platform asked %d times for it\n", terminus,
+           first, second, fallback_asked - asked);
+    if (first != -1 || second < 0 || fallback_asked - asked != 1) {
         printf("FAIL: e+0309 was answered from e+20D0's miss\n");
         wrong = 1;
     }
@@ -205,6 +215,45 @@ int main(int argc, char **argv) {
     if (pictures_drawn != PLACEMENTS) {
         printf("FAIL: a frame's placements past some were dropped\n");
         wrong = 1;
+    }
+    /* the glyph bound: 100 glyphs, 10 a frame, five times round */
+    long one_glyph = 0;
+    {
+        long before = glyph_bytes;
+        upload(terminus, 200, 8, 0, 0);
+        one_glyph = glyph_bytes - before;
+    }
+    struct {
+        const char *what;
+        long cap;
+        int round, times;
+        long most_kept, want_limit;
+    } bounds[3] = {
+        {"glyphs coming back", 20, 1, 5, 250, 0},
+        {"a bound too small", 2, 1, 5, 500, 32},
+        {"glyphs never back", 20, 0, 1, 500, 20},
+    };
+    for (int t = 0; t < 3; t++) {
+        reset_glyphs(1);
+        glyph_cap = glyph_limit = bounds[t].cap * one_glyph;
+        grows = 0;
+        long kept0 = st.uploaded;
+        for (int time = 0; time < bounds[t].times; time++)
+            for (int fr = 0; fr < 10; fr++) {
+                pt_frame(NULL, 0, &shown);
+                for (int g = 0; g < 10; g++) upload(terminus, (uint32_t) (1 + fr * 10 + g), 8, 0, 0);
+            }
+        if (!bounds[t].round)
+            for (int fr = 0; fr < 40; fr++) {
+                pt_frame(NULL, 0, &shown);
+                for (int g = 0; g < 10; g++) upload(terminus, (uint32_t) (101 + fr * 10 + g), 8, 0, 0);
+            }
+        long kept = st.uploaded - kept0, limit = (long) (glyph_limit / one_glyph);
+        printf("glyph bound, %s: %ld kept, the bound %ld glyphs after %ld doublings\n", bounds[t].what, kept, limit, grows);
+        if (kept > bounds[t].most_kept || (bounds[t].want_limit && limit != bounds[t].want_limit)) {
+            printf("FAIL: the glyph bound, %s\n", bounds[t].what);
+            wrong = 1;
+        }
     }
     rmdir(dir);
     printf(wrong ? "FAILED\n" : "OK\n");

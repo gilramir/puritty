@@ -16,9 +16,13 @@
  *     the platform finds (V26); a glyph is rasterized by FreeType and given
  *     to the platform to keep the first time it is drawn, a color one as
  *     an ARGB picture (§13.10);
- *   - past `glyph_cap` bytes kept, the glyphs are begun again (V37). The
+ *   - past `glyph_limit` bytes kept, the glyphs are begun again (V37). The
  *     target keeps what was drawn with the old ones, so nothing is redrawn:
- *     glyphs are kept again as frames need them.
+ *     glyphs are kept again as frames need them. When a quarter of what
+ *     was kept since the last time came back after being forgotten, the
+ *     limit is doubled instead, up to 16 times the setting (docs/gpu.md
+ *     GP8): a cap under what the screens show forgets and makes again
+ *     every glyph a few frames apart.
  *
  * Styles come resolved in each frame's style records (V35) and are kept
  * only for that frame's runs. Bold and italic come from the primary font's
@@ -70,6 +74,17 @@ int pt_cols, pt_rows;
 int pt_verbose;
 static int have_target;
 static long glyph_bytes, glyph_cap, resets;
+/* The bound in force (GP8): the setting, `glyph_cap`, doubled while the
+ * glyphs forgotten come back, up to `glyph_ceiling`; and since the bound
+ * was last passed, the glyphs kept and those of them kept once before. */
+static long long glyph_limit;
+static long grows, kept_since, again_since;
+/* 64 bits: Windows' long is 32, and 16 times a 1024 MB setting is not */
+static long long glyph_ceiling(void) {
+    long long most = 1024LL * 1024 * 1024, c = (long long) glyph_cap * 16;
+    if (c > most) c = most;
+    return c > glyph_cap ? c : glyph_cap;
+}
 static void ui_reset(void);
 
 /* A style's record by its id; from 65536 on, the same style selected
@@ -150,6 +165,7 @@ typedef struct {
     int own;           /* what the face is of itself: bold 1, italic 2 */
     int primary;       /* one of the primary font's faces */
     uint8_t *uploaded; /* a bit a glyph index and form */
+    uint8_t *seen;     /* the same, for a glyph kept since the font was set (GP8) */
     int16_t *advance;  /* the x_off each glyph was uploaded with */
     int16_t *ink;      /* each glyph's bitmap: left of its origin, top above it, width, height */
     ColorGlyph *pictures;
@@ -251,6 +267,7 @@ static int load_face(const char *file, int index, int is_primary) {
     size_face(F);
     F->hb = hb_ft_font_create_referenced(F->ft);
     F->uploaded = must(calloc(KEYS / 8, 1));
+    F->seen = must(calloc(KEYS / 8, 1));
     F->advance = must(calloc(KEYS, sizeof *F->advance));
     F->ink = must(calloc((size_t) KEYS * 4, sizeof *F->ink));
     if (pt_verbose) fprintf(stderr, "face %d: %s#%d scale %.3f\n", nfaces, F->file, index, F->scale);
@@ -391,13 +408,16 @@ static int fallback(const uint32_t *cps, int n) {
 /* GLYPHS */
 
 /* The platform's glyphs forgotten and begun again (V37), every face's
- * record of what it uploaded forgotten, and its color pictures freed. */
+ * record of what it uploaded forgotten, and its color pictures freed.
+ * `resized`: the glyphs will come back at another size (a zoom, another
+ * font), so none of them is counted as coming back (GP8). */
 static uint8_t box_uploaded[512];
 
-static void reset_glyphs(void) {
+static void reset_glyphs(int resized) {
     pt_glyphs_reset();
     for (int f = 0; f < nfaces; f++) {
         memset(faces[f].uploaded, 0, KEYS / 8);
+        if (resized) memset(faces[f].seen, 0, KEYS / 8);
         for (ColorGlyph *c = faces[f].pictures, *next; c; c = next) {
             next = c->next;
             if (c->picture) pt_picture_free(c->picture);
@@ -408,6 +428,7 @@ static void reset_glyphs(void) {
     memset(box_uploaded, 0, sizeof box_uploaded);
     ui_reset();
     glyph_bytes = 0;
+    kept_since = again_since = 0;
     resets++;
 }
 
@@ -427,6 +448,9 @@ static uint32_t upload(int f, uint32_t g, int advance, FT_Fixed squeeze, int syn
     F->uploaded[k >> 3] |= (uint8_t) (1 << (k & 7));
     F->advance[k] = (int16_t) advance;
     st.uploaded++;
+    kept_since++;
+    if (F->seen[k >> 3] & (1 << (k & 7))) again_since++;
+    F->seen[k >> 3] |= (uint8_t) (1 << (k & 7));
     double t0 = ns();
     /* A synthetic italic is the glyph slanted by 0.2, as fontconfig's
      * oblique matrix; a synthetic bold its outline widened by a 24th of
@@ -1126,7 +1150,7 @@ void pt_resize(int c, int r) {
 int pt_open(const char *font, const char *lang, int points, int dpi, long cap) {
     dpi0 = dpi;
     points0 = points;
-    glyph_cap = cap;
+    glyph_cap = glyph_limit = cap;
     if (lang && *lang) {
         lang_name = copy(lang);
         language = hb_language_from_string(lang_name, -1);
@@ -1184,7 +1208,7 @@ int pt_zoom(int points, int dpi) {
          * Clearing wrote all 10 MB of a face's tables, every zoom step
          * (the code review's X8) */
     }
-    reset_glyphs();
+    reset_glyphs(1);
     return 1;
 }
 
@@ -1213,12 +1237,13 @@ int pt_refont(const char *font, const char *lang, int points, int dpi, long cap)
         return -1;
     }
     free(file);
-    reset_glyphs();
+    reset_glyphs(1);
     for (int f = 0; f < nfaces; f++) {
         hb_font_destroy(faces[f].hb);
         FT_Done_Face(faces[f].ft);
         free(faces[f].file);
         free(faces[f].uploaded);
+        free(faces[f].seen);
         free(faces[f].advance);
         free(faces[f].ink);
         memset(&faces[f], 0, sizeof faces[f]);
@@ -1235,7 +1260,7 @@ int pt_refont(const char *font, const char *lang, int points, int dpi, long cap)
     }
     dpi0 = dpi;
     points0 = points < 4 ? 4 : points > 200 ? 200 : points;
-    glyph_cap = cap;
+    glyph_cap = glyph_limit = cap;
     file = pt_font_file(font, 0, &index);
     if (file == NULL || load_face(file, index, 1) != 0) {
         free(file);
@@ -1676,7 +1701,17 @@ static void image_place(const uint8_t *p) {
 
 void pt_frame(const uint8_t *list, size_t length, PtFrame *out) {
     double t0 = ns();
-    if (glyph_bytes > glyph_cap) reset_glyphs();
+    if (glyph_bytes > glyph_limit) {
+        /* a quarter of what was kept since the bound was last passed had
+         * been kept before and forgotten: the screens show more than the
+         * bound holds, and a reset would forget them again (GP8) */
+        if (again_since * 4 > kept_since && glyph_limit * 2 <= glyph_ceiling()) {
+            glyph_limit *= 2;
+            grows++;
+            kept_since = again_since = 0;
+        } else
+            reset_glyphs(0);
+    }
     const uint8_t *p = list, *end = list + length, *runs = NULL, *over = NULL;
     int first = pt_rows, last = -1, sized = 0;
     /* the frame's image placements, as many as it has: a fixed 256 dropped
@@ -1791,8 +1826,8 @@ const uint8_t *pt_ink(int *length) {
 void pt_stats(const char *who) {
     fprintf(stderr,
             "%s: frames %ld; clusters %ld (fallback %ld), fontconfig queries %ld (%.2f ms, %ld found none), segments %ld, "
-            "glyphs %ld; uploaded %ld (%ld bytes held), resets %ld; color %ld, squeezed %ld, clipped %ld; shape %.2f ms, raster %.2f ms, "
+            "glyphs %ld; uploaded %ld (%ld bytes held), resets %ld, grown %ld to %lld MB; color %ld, squeezed %ld, clipped %ld; shape %.2f ms, raster %.2f ms, "
             "draw %.2f ms\n",
             who, st.frames, st.clusters, st.fallback_clusters, st.fc_queries, st.fc_ns / 1e6, st.fc_failed, st.segments, st.glyphs,
-            st.uploaded, glyph_bytes, resets, st.color, st.squeezed, st.clipped, st.shape_ns / 1e6, st.raster_ns / 1e6, st.draw_ns / 1e6);
+            st.uploaded, glyph_bytes, resets, grows, glyph_limit >> 20, st.color, st.squeezed, st.clipped, st.shape_ns / 1e6, st.raster_ns / 1e6, st.draw_ns / 1e6);
 }

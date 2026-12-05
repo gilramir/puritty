@@ -114,7 +114,9 @@ every setting is somewhere; their defaults are shown.
 
 ```toml
 [font]
-glyph_cache_mb = 8          # the glyphs drawn kept for reuse, 4 to 1024 MB
+glyph_cache_mb = 8          # the glyphs drawn kept for reuse, 4 to 1024 MB;
+                            # doubled, up to 16 times, while glyphs let go
+                            # are drawn again
 
 [colors]
 bold_is_bright = false      # true: bold text in one of the first eight

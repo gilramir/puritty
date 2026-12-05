@@ -249,3 +249,73 @@ uses EGL, which this renderer would give it nearly for free
    context loss, the choosing rules and the setting. Measured on gmktec7
    with `probes/gpu/run.sh` against GP2's table.
 5. Daily use on gmktec7, then `"auto"`; then the Wayland window on it.
+
+## GP8 · GP4 fixed: the bound doubles while what it let go comes back (2026-12-05)
+
+Gilbert, 2026-12-05: "Fix the glyph cache bug." GP6's leaning (evict the
+glyphs not drawn for longest) did not survive measuring, and the fix is
+another one.
+
+**What was measured.** `harness/pixels/core-pixels`, built with a trace
+of every glyph drawn, fed vte-unicode at 224×58 cells and 192 dpi on
+Xvfb, a frame every 64 KB: 123 frames, 61 resets, and 840,793 glyphs
+made for 849,366 drawn. The trace has 45,594 distinct glyphs (43.2 MB,
+948 bytes each), and **one frame alone draws 6.7 MB of distinct glyphs**
+(the median, 7.06 at most). The 8 MB bound holds barely one screen.
+Replaying the trace under other policies, counting the glyphs made:
+
+| bound | reset (V37) | evict the oldest (LRU) | double when glyphs come back |
+|---|---:|---:|---:|
+| 8 MB | 838,583 | 837,976 | 76,307 (grows to 64 MB) |
+| 16 MB | 546,756 | 305,426 | |
+| 32 MB | 391,686 | 298,176 | |
+| 64 MB | 45,594 | 45,594 | |
+
+Evicting the oldest is no better than the reset when the screens show
+more than the bound holds: what it lets go is what the next frames ask
+for. Only room for the whole set helps. The same trace with the doubling
+decided by how often resets come (within 4, 8 or 16 frames) made 555,000,
+403,000 and 126,000 glyphs. Decided by a half of what came back, 114,000;
+by a quarter or an eighth, 76,307.
+
+A reader's text is near the edge too. `probes/fonts/gen.py`'s `cjk.txt`
+(6,000 ideographs and kana), 3,000 lines a screen at a time: 6,086 glyphs
+in 2.07 MB at 96 dpi, **6.57 MB at 192**, against V37's 8 MB, chosen as
+"four times a CJK reader's vocabulary" at 96 dpi. At 192 dpi it is 1.2
+times one, and bold forms or a second script pass it.
+
+**The rule.** `packages/text` keeps a second bit for each glyph and
+form: kept once since the font was set. When the bytes kept pass the
+bound at a frame's start, and a quarter of the glyphs kept since the
+bound was last passed had been kept before, the bound is doubled and
+nothing is forgotten. Otherwise the glyphs are begun again, as V37 says.
+The bound starts at `glyph_cache_mb` and doubles up to 16 times it, at
+most 1024 MB: 128 MB by default. A zoom or another font starts the
+count of what came back afresh, as the glyphs come back at another
+size; the bound stays where it grew. A program that writes ever new
+glyphs never grows it, and one built to grow it costs the X server 128
+MB at most, where V37 had 8 MB. `X11_STATS` says `grown N to M MB`.
+
+**What it gives:**
+
+| run | before | after |
+|---|---|---|
+| vte-unicode, core-pixels, 192 dpi | 7.85 s, 840,793 made, 61 resets | 1.98 s, 76,400 made, 2 resets, grown 3 to 64 MB |
+| vte-unicode, core-pixels, 96 dpi | (not run) | 1.09 s, 72,970 made, 1 reset, grown 1 to 16 MB |
+| vte-unicode in puritty, gmktec7 at 4K | 107 s | **1.47 s**, 2 resets, grown 3 to 64 MB |
+| gitlog in puritty, gmktec7 at 4K | 0.50 s | 0.50 s, not grown |
+
+The 96 dpi run grew too, so the 8 MB bound was already short for
+vte-unicode at ordinary sizes. WS26's 7.3 s in the renderer at 144 dpi
+on Windows was likely the same cliff. Not measured: puritty on beelink1
+again.
+
+**How it is held.** `packages/text/tests/cases.sh`: with a bound of 20
+glyphs, 100 glyphs drawn 10 a frame five times round must be made fewer
+than 250 times (190; the reset made 500), with a bound of 2 the bound
+must stop at 32, and glyphs never drawn twice must leave it at 20. With
+the doubling turned off, the first two fail. The perf gate does not
+draw, so GP6's "in the perf gate" is not where it is held. The case
+file's X14 case expected the platform asked twice; since the security
+review's P3 asks about a code point no font has once more, it is three,
+and the case now counts only the second cluster's question.

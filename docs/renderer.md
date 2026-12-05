@@ -200,7 +200,8 @@ now.
 
 **V37 · The glyph set is bounded by a reset.** Past a cap of uploaded
 glyph bytes, 8 MB and a setting, C frees the glyph set and starts a new
-one, and the next frame redraws the screen.
+one, and the next frame redraws the screen. (Amended by R37: the cap doubles, up to 16
+times, while what a reset let go comes back.)
 
 **V38 · Two gates: display lists pinned, and pixels on Xvfb.**
 `harness/view.py` (§R8) and `harness/pixels`, C§9's corpus and a set of
@@ -1395,3 +1396,14 @@ same as `padding_vertical`: 5 px at 96 dpi, 8 at 144. The range, 0 to
 **Not measured:** a HiDPI screen. Xvfb's `-dpi` did not reach puritty,
 whose cells came out the same at 192; Windows at 150% is the case to
 look at.
+
+## R37. The glyph bound doubles while what it let go comes back (2026-12-05, `gpu.md` GP8)
+
+V37's reset is kept, but it is not always taken. When the bytes kept pass
+the bound and a quarter of what was kept since it was last passed had
+been kept before, the bound doubles, up to 16 times `glyph_cache_mb`
+(128 MB by default), and nothing is forgotten. At 192 dpi one 4K screen
+of vte-unicode is 6.7 MB of distinct glyphs, and a reader's 6,000
+characters are 6.57 MB, against V37's 8 MB chosen at 96 dpi. vte-unicode
+in puritty at 4K took 107 s and takes 1.47 s. `gpu.md` GP8 has the
+measurements, and why evicting the oldest glyphs would not have helped.
