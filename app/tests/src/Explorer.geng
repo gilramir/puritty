@@ -25,7 +25,9 @@ measured on every dumped tmux):
     after it went to the question before its own).
 
 A step that breaks one is reported with the steps that led to it, the
-shortest such path. States already seen are skipped: two paths are the
+shortest such path. A loop scenario's programs and events go on for ever,
+and what is owed there is held to come, with tmux and puritty fair: a
+paused pane is continued, and drawn as tmux had it then (TK19.5). States already seen are skipped: two paths are the
 same state when tmux has the same lines to run and the same bytes to
 write, the same world events are left, and puritty has read the same
 bytes and done the same things between them.
@@ -34,6 +36,7 @@ The fake's rules are held to what every dumped tmux wrote
 (`lineShapesDiffer`, `LinesRecorded`).
 -}
 
+import Array.Builder as Builder
 import Bytes
 import Dict exposing (Dict)
 import Expect
@@ -45,6 +48,7 @@ import Test.Runner.UnitNode as U
 import Tmux.Command as Command
 import Tmux.Syntax as Syntax
 import TmuxMode
+import Vt
 
 
 -- WHAT THE REAL TMUXES WROTE, AND THE FAKE
@@ -314,6 +318,7 @@ type alias Node =
     -- cursor is on the bottom row, its lines at the top), so it is held
     -- nowhere else (docs/tmux-checks.md TK19.3)
     , screens : Bool
+    , loops : Bool
     , steps : Array String
     , read : Int
     }
@@ -339,6 +344,10 @@ type alias Scenario =
     , settled : Bool
     -- what the panes' programs write, in order (docs/tmux-checks.md TK19.3)
     , program : Array Piece
+    -- the programs' writing and the world's events going on for ever: each
+    -- piece written goes to the back, each event stays, and what is owed
+    -- is held to come (docs/tmux-checks.md TK19.5)
+    , loops : Bool
     }
 
 
@@ -437,6 +446,42 @@ flushes node =
             node
 
 
+{-| Each pane continued whose screen puritty now draws as tmux had it at
+the continue, no longer owed (TK19.5). -}
+drawn : (taken node : Node) -> Node
+drawn node =
+    if Dict.isEmpty node.world.continuedAt then
+        node
+
+    else
+        let
+            w =
+                node.world
+
+            owing =
+                Dict.keepIf
+                    (\id had ->
+                        when TmuxMode.paneScreen id node.tmux is
+                            Just rows ->
+                                not (sameScreen rows had)
+
+                            Nothing ->
+                                -- a pane puritty keeps no terminal of: gone
+                                False
+                    )
+                    w.continuedAt
+        in
+        { node | world = { w | continuedAt = owing } }
+
+
+{-| puritty's rows and tmux's, each to its last character, the same as
+far as both go. -}
+sameScreen : Array String -> Array String -> Bool
+sameScreen ours theirs =
+    Array.range 0 (min (Array.length ours) (Array.length theirs) - 1)
+        |> Array.all (\i -> Maybe.withDefault "" (Array.get i ours) == String.trimRight (Maybe.withDefault "" (Array.get i theirs)))
+
+
 {-| A character of a step's text, ESC shown as `^[`. -}
 visible : Char -> String
 visible c =
@@ -474,7 +519,7 @@ apply choice node =
                         r =
                             readsAll first.text { node | outbox = rest, steps = Array.pushLast line node.steps }
                     in
-                    { node = r.node
+                    { node = drawn r.node
                     , broken =
                         if r.unawaited then
                             Just "puritty read a reply to its own command while it waited for nothing"
@@ -500,7 +545,12 @@ apply choice node =
                         { node
                             | world = done.world
                             , outbox = Array.pushLast { text = String.join "" (Array.map (\n -> n ++ "\u{000D}\n") done.notices), told = [] } node.outbox
-                            , events = without i node.events
+                            , events =
+                                if node.loops then
+                                    node.events
+
+                                else
+                                    without i node.events
                             , steps = Array.pushLast e.name node.steps
                         }
                     , broken = Nothing
@@ -515,7 +565,12 @@ apply choice node =
                     { node =
                         { node
                             | world = FakeTmux.writes first.pane { bytes = first.bytes, row = first.row, shows = first.shows } node.world
-                            , program = rest
+                            , program =
+                                if node.loops then
+                                    Array.pushLast first rest
+
+                                else
+                                    rest
                             , steps = Array.pushLast ("pane %" ++ String.fromInt first.pane ++ "'s program writes " ++ String.join "" (Array.map visible (String.toArray first.bytes))) node.steps
                         }
                     , broken = Nothing
@@ -814,6 +869,7 @@ begin s =
                 , actions = s.actions
                 , program = s.program
                 , screens = not (Array.isEmpty s.program)
+                , loops = s.loops
                 , steps = []
                 , read = 0
                 }
@@ -921,7 +977,11 @@ taken at once (TK10.7). Every order left out reaches a state one taken
 reaches. -}
 open : Node -> Array Choice
 open node =
-    if Array.isEmpty node.events && Array.isEmpty node.program && Array.isEmpty node.world.queued && not (Array.isEmpty node.inbox) then
+    if node.loops then
+        -- the orders left out above may hide a cycle, so none is (TK19.5)
+        every node
+
+    else if Array.isEmpty node.events && Array.isEmpty node.program && Array.isEmpty node.world.queued && not (Array.isEmpty node.inbox) then
         [ Run ]
 
     else if Array.isEmpty node.actions && not (Array.isEmpty node.outbox) then
@@ -947,18 +1007,32 @@ every node =
            )
         ++ Array.indexedMap (\i _ -> Happen i) node.events
         ++ Array.indexedMap (\i _ -> Do i) node.actions
-        ++ (if Array.isEmpty node.program then
+        ++ (if Array.isEmpty node.program || (node.loops && writtenFull node) then
                 []
 
             else
                 [ Write ]
            )
-        ++ (if Array.isEmpty node.world.queued then
+        ++ (if Array.isEmpty node.world.queued || (node.loops && Array.length node.outbox >= 3) then
                 []
 
             else
                 [ Flush ]
            )
+
+
+{-| In a loop, a program whose pane has two pieces queued waits, as a
+program blocks on a full pipe, and tmux writes at most three things ahead
+of puritty's reading, as on a full socket: so that the states are finite
+(TK19.5). -}
+writtenFull : Node -> Bool
+writtenFull node =
+    when Array.first node.program is
+        Just piece ->
+            Array.length (Array.keepIf (\q -> q.pane == piece.pane) node.world.queued) >= 2
+
+        Nothing ->
+            False
 
 
 key : Node -> String
@@ -985,16 +1059,150 @@ start, as the explorer did, was 95% of its steps). The first step that
 broke something, with the steps to it, and how many states there were. -}
 explore : Int -> Scenario -> Explore.Found
 explore limit s =
-    Explore.breadthFirst
-        { limit = limit
-        , split = splitNode
-        , open = open
-        , step = takeChoice
-        , key = key
-        , ended = chosenAll
-        , steps = .steps
-        }
-        (startOf s)
+    if s.loops then
+        Explore.eventually
+            { machine =
+                { limit = limit
+                , split = splitNode
+                , open = open
+                , step = takeChoice
+                , key = stateKey
+                , ended = chosenAll
+                , steps = .steps
+                }
+            , owed = owedOf
+            , fairness = fairnessOf
+            }
+            (startOf s)
+
+    else
+        Explore.breadthFirst
+            { limit = limit
+            , split = splitNode
+            , open = open
+            , step = takeChoice
+            , key = key
+            , ended = chosenAll
+            , steps = .steps
+            }
+            (startOf s)
+
+
+{-| A loop's state, not its history (geng-lang `m4-model-check.md` §MK17):
+puritty's whole `TmuxMode.State`, each terminal given as its `Vt.dump`
+(what it shows, as the Ghostty oracle prints it) and the counters that only
+grow zeroed; the fake's world without the logs of what it heard and
+answered; what is in flight, block numbers left out; and what is left to
+happen. A field added to the state later is in the key without anyone
+remembering it; a counter added later makes states that never come again,
+and the search says it reached its limit. Two digests of the whole make a
+key of 62 bits. -}
+stateKey : Node -> String
+stateKey node =
+    let
+        t =
+            TmuxMode.copy node.tmux
+
+        dumps =
+            Vt.dump t.canvas
+                ++ String.join ""
+                    (Array.map
+                        (\i ->
+                            when Builder.get i t.panes is
+                                Just term ->
+                                    Vt.dump term
+
+                                Nothing ->
+                                    ""
+                        )
+                        (Array.range 0 (Builder.length t.panes - 1))
+                    )
+
+        tiny =
+            Vt.new { cols = 1, rows = 1, scrollbackBytes = 0, pageRows = Vt.defaultPageRows, checksums = False, cellWidth = 0, cellHeight = 0 }
+
+        w =
+            node.world
+
+        -- the counters that only grow, each given against what it is held
+        -- to: the highest reply closed against the number tmux gives next,
+        -- each reply waited for against the lines sent
+        reader =
+            t.reader
+
+        rest =
+            inspect t.ids
+                ++ inspect
+                    { t
+                        | ids = []
+                        , panes = Builder.empty 0
+                        , canvas = tiny
+                        , clock = 0
+                        , serial = 0
+                        , linesSent = 0
+                        , reader = { reader | closedUpTo = reader.closedUpTo - w.number }
+                        , expecting = Array.map (\a -> { a | line = a.line - t.linesSent }) t.expecting
+                    }
+
+        whole =
+            dumps
+                ++ rest
+                ++ inspect { w | heard = [], answered = [], number = 0 }
+                ++ String.join "\n" node.inbox
+                ++ String.join "" (Array.map (\o -> unnumbered w.number o.text) node.outbox)
+                ++ String.join "," (Array.map .name node.events)
+                ++ String.join "," (Array.map .name node.actions)
+                ++ String.join "," (Array.map (\p -> String.fromInt p.pane ++ p.bytes) node.program)
+    in
+    String.fromInt (digest 7 whole) ++ ":" ++ String.fromInt (digest 11 whole)
+
+
+{-| What tmux wrote, each block's number given against `next`, the number
+tmux gives next: they count up for ever. -}
+unnumbered : Int -> String -> String
+unnumbered next text =
+    String.split "\u{000D}\n" text
+        |> Array.map
+            (\line ->
+                if String.startsWith "%begin " line || String.startsWith "%end " line || String.startsWith "%error " line then
+                    when String.split " " line is
+                        [ guard, time, number, flags ] ->
+                            String.join " " [ guard, time, String.fromInt (Maybe.withDefault 0 (String.toInt number) - next), flags ]
+
+                        _ ->
+                            line
+
+                else
+                    line
+            )
+        |> String.join "\n"
+
+
+{-| In a loop, a paused pane owes its continue, and a pane continued owes
+being drawn as tmux had it then (TK19.5). -}
+owedOf : Node -> Array String
+owedOf node =
+    Array.map (\id -> "pane %" ++ String.fromInt id ++ " continued") node.world.paused
+        ++ Array.map (\id -> "pane %" ++ String.fromInt id ++ " drawn as at its continue") (Dict.keys node.world.continuedAt)
+
+
+{-| tmux running its lines, tmux writing what it holds, and puritty
+reading are each weakly fair: one that can always move moves. A program's
+writing, tmux's pausing and the user may never come. -}
+fairnessOf : Choice -> Explore.Fairness
+fairnessOf c =
+    when c is
+        Run ->
+            { weak = Just "tmux runs", strong = Nothing }
+
+        Flush ->
+            { weak = Just "tmux writes", strong = Nothing }
+
+        Read ->
+            { weak = Just "puritty reads", strong = Nothing }
+
+        _ ->
+            Explore.unfair
 
 
 -- THE SCENARIOS
@@ -1177,6 +1385,7 @@ scenarios rules =
         ++ menuScenarios rules
         ++ pauseScenarios rules
         ++ outputScenarios rules
+        ++ loopScenarios rules
         ++ pollScenarios rules
         ++ resizeScenarios rules
         ++ [ { name = "attaching to two panes, one of whose programs exits"
@@ -1184,6 +1393,7 @@ scenarios rules =
              , events = [ paneExits 1 ]
              , actions = []
              , settled = False
+             , loops = False
              , program = []
              }
            , { name = "a file sourced at the prompt"
@@ -1196,6 +1406,7 @@ scenarios rules =
              , events = []
              , actions = [ promptRuns "source-file /p.conf" ]
              , settled = True
+             , loops = False
              , program = []
              }
            , { name = "an if-shell run at the prompt"
@@ -1203,6 +1414,7 @@ scenarios rules =
              , events = []
              , actions = [ promptRuns "if-shell true 'display-message -p yes'" ]
              , settled = True
+             , loops = False
              , program = []
              }
            ]
@@ -1219,6 +1431,7 @@ scenarios rules =
                   , events = []
                   , actions = [ dragsLeftEdge { x = 10, y = 5 } ]
                   , settled = True
+                  , loops = False
                   , program = []
                   }
                 ]
@@ -1245,6 +1458,7 @@ reachScenarios rules =
       , events = []
       , actions = [ promptRuns "# a note", promptRuns "FOO=bar", promptRuns "%hidden X=1" ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "a binding of two commands pressed"
@@ -1252,6 +1466,7 @@ reachScenarios rules =
       , events = [ paneExits 1 ]
       , actions = [ prefixThen "z" ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "the session changes while attaching"
@@ -1259,6 +1474,7 @@ reachScenarios rules =
       , events = [ { name = "tmux tells the session changed", happen = \w -> { world = w, notices = [ "%session-changed $0 main" ] } } ]
       , actions = []
       , settled = False
+      , loops = False
       , program = []
       }
     ]
@@ -1268,6 +1484,7 @@ reachScenarios rules =
                   , events = [ { name = "another client turns the status line off", happen = \w -> { world = { w | options = Dict.set "status" "off" w.options }, notices = [] } } ]
                   , actions = [ { name = "the user takes tmux's look", act = \st -> { state = TmuxMode.setLook True st, commands = [] } }, timerFires ]
                   , settled = True
+                  , loops = False
                   , program = []
                   }
                 ]
@@ -1285,6 +1502,7 @@ windowScenarios rules =
       , events = [ windowCloses 0 ]
       , actions = []
       , settled = False
+      , loops = False
       , program = []
       }
     , { name = "another client opens, closes and shows windows"
@@ -1292,6 +1510,7 @@ windowScenarios rules =
       , events = [ windowAdded 2 3, windowCloses 1, windowShown 1 ]
       , actions = []
       , settled = True
+      , loops = False
       , program = []
       }
     ]
@@ -1325,6 +1544,7 @@ keyScenarios rules =
       , events = []
       , actions = [ prefixThen "w" ]
       , settled = False
+      , loops = False
       , program = []
       }
     , { name = "the window menu opened while attaching"
@@ -1332,6 +1552,7 @@ keyScenarios rules =
       , events = []
       , actions = [ prefixThen "<" ]
       , settled = False
+      , loops = False
       , program = []
       }
     , { name = "the tree opened as a pane exits"
@@ -1339,6 +1560,7 @@ keyScenarios rules =
       , events = [ paneExits 1 ]
       , actions = [ prefixThen "w" ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "copy mode's keys while its pane exits"
@@ -1346,6 +1568,7 @@ keyScenarios rules =
       , events = [ copyEntered 0, paneExits 0 ]
       , actions = [ typesKey "k", typesKey "k" ]
       , settled = True
+      , loops = False
       , program = []
       }
     ]
@@ -1363,6 +1586,7 @@ menuScenarios rules =
       , events = [ paneExits 0 ]
       , actions = [ prefixThen ">" ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "the pane menu opened and an item's key typed before it is shown, as its pane exits"
@@ -1374,6 +1598,7 @@ menuScenarios rules =
               }
             ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "a popup opened at the prompt as its pane exits"
@@ -1381,6 +1606,7 @@ menuScenarios rules =
       , events = [ paneExits 0 ]
       , actions = [ promptRuns "display-popup -E true" ]
       , settled = True
+      , loops = False
       , program = []
       }
     ]
@@ -1402,6 +1628,7 @@ pauseScenarios rules =
           , events = [ pauses 1, paneExits 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program = []
           }
         , { name = "a pane paused"
@@ -1409,6 +1636,7 @@ pauseScenarios rules =
           , events = [ pauses 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program = []
           }
         , { name = "both panes paused"
@@ -1416,6 +1644,7 @@ pauseScenarios rules =
           , events = [ pauses 0, pauses 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program = []
           }
         ]
@@ -1448,6 +1677,7 @@ outputScenarios rules =
             , events = []
             , actions = []
             , settled = True
+            , loops = False
             , program = [ writesRow 1 0 "first", writesRow 1 1 "second" ]
             }
     in
@@ -1461,6 +1691,7 @@ outputScenarios rules =
           , events = [ behind 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program = [ writesRow 1 0 "A", writesRow 1 1 "B", writesRow 1 2 "C" ]
           }
         , { name = "a pane falls behind inside a passthrough envelope"
@@ -1468,6 +1699,7 @@ outputScenarios rules =
           , events = [ behind 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program =
                 -- cut where a pause dropping the end leaves puritty inside
                 -- it, and one dropping the start leaves nothing drawn
@@ -1482,6 +1714,7 @@ outputScenarios rules =
           , events = [ copyEntered 1, behind 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program = [ writesRow 1 0 "A", writesRow 1 1 "B" ]
           }
         , { name = "both panes write, both fall behind"
@@ -1489,7 +1722,31 @@ outputScenarios rules =
           , events = [ behind 0, behind 1 ]
           , actions = []
           , settled = True
+          , loops = False
           , program = [ writesRow 0 0 "zero", writesRow 1 0 "one", writesRow 0 1 "zero again" ]
+          }
+        ]
+
+
+{-| Panes' programs writing for ever, and tmux pausing them whenever it
+has their output queued (docs/tmux-checks.md TK19.5): every pause is
+continued, and after every continue puritty draws the pane as tmux had it,
+with tmux and puritty fair and the programs and the pauses not. Both
+panes writing for ever holds too, in 14,422 states, but takes about 19
+minutes on each tmux's rules, so it is not here (TK19.5). -}
+loopScenarios : String -> Array Scenario
+loopScenarios rules =
+    if rules == "2.7" then
+        []
+
+    else
+        [ { name = "a pane writes for ever and falls behind, again and again"
+          , world = twoPanes rules
+          , events = [ behind 1 ]
+          , actions = []
+          , settled = True
+          , program = [ writesRow 1 0 "A", writesRow 1 0 "B" ]
+          , loops = True
           }
         ]
 
@@ -1531,6 +1788,7 @@ pollScenarios rules =
                       , events = []
                       , actions = [ timerFires ]
                       , settled = False
+                      , loops = False
                       , program = []
                       }
                     , { name = "the timer fires as a pane exits, on " ++ version ++ "'s answers"
@@ -1538,6 +1796,7 @@ pollScenarios rules =
                       , events = [ paneExits 1 ]
                       , actions = [ timerFires ]
                       , settled = True
+                      , loops = False
                       , program = []
                       }
                     , { name = "the timer fires again before the first poll is answered, on " ++ version ++ "'s answers"
@@ -1545,6 +1804,7 @@ pollScenarios rules =
                       , events = []
                       , actions = [ timerFires, timerFires ]
                       , settled = True
+                      , loops = False
                       , program = []
                       }
                     , { name = "the timer fires as another client closes a window and opens one, on " ++ version ++ "'s answers"
@@ -1560,6 +1820,7 @@ pollScenarios rules =
                       , events = [ windowCloses 1, windowAdded 2 3 ]
                       , actions = [ timerFires ]
                       , settled = True
+                      , loops = False
                       , program = []
                       }
                     ]
@@ -1586,6 +1847,7 @@ resizeScenarios rules =
       , events = []
       , actions = [ resizes 90 20 ]
       , settled = False
+      , loops = False
       , program = []
       }
     , { name = "puritty's window resized while attaching to the session's second window"
@@ -1593,6 +1855,7 @@ resizeScenarios rules =
       , events = []
       , actions = [ resizes 90 20 ]
       , settled = False
+      , loops = False
       , program = []
       }
     , { name = "puritty's window resized as a pane exits"
@@ -1600,6 +1863,7 @@ resizeScenarios rules =
       , events = [ paneExits 1 ]
       , actions = [ resizes 90 20 ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "puritty's window resized twice before tmux answers"
@@ -1607,6 +1871,7 @@ resizeScenarios rules =
       , events = []
       , actions = [ resizes 90 20, resizes 100 30 ]
       , settled = True
+      , loops = False
       , program = []
       }
     , { name = "puritty's window resized as another client shows another window"
@@ -1614,6 +1879,7 @@ resizeScenarios rules =
       , events = [ windowShown 1 ]
       , actions = [ resizes 90 20 ]
       , settled = True
+      , loops = False
       , program = []
       }
     ]

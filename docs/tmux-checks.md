@@ -1140,3 +1140,36 @@ the cut inside it is RV8, which Gilbert left as it is (2026-12-04).
 
 **Next** (TK19.3 step 3): the state key (geng-lang `m4-model-check.md`
 §MK17), repeatable writes and pauses, and what is owed with fairness.
+
+### TK19.5 · Built: the pause as a loop (2026-12-04)
+
+TK19.3's step 3, which Gilbert took on 2026-12-04. The key and its
+measurements are geng-lang `m4-model-check.md` §MK18 (with Dnene91: core's
+`Inspect` for a builder and owned bytes, which the key needs).
+
+- **A loop scenario** (`loops`): its program writes its pieces round and
+  round, and its events come any number of times. A program waits with
+  two pieces of its pane queued (a full pipe), and tmux writes at most
+  three things ahead of puritty's reading (a full socket), so the states
+  are finite. TK10.7's reductions are off in a loop.
+- **The key is the state** (`Explorer.stateKey`): `TmuxMode.State` through
+  `inspect`, each terminal as its `Vt.dump`, with the counters that only
+  grow zeroed or given against what they are held to; the fake's world
+  without its logs; what is in flight and left. The other scenarios keep
+  their history key.
+- **What is owed** (`Geng.Explore.eventually`): a paused pane is continued,
+  and a pane continued is drawn as tmux had it at the continue
+  (`World.continuedAt`, paid when puritty's rows match). tmux's running and
+  writing and puritty's reading are weakly fair; the program and the
+  pauses are not.
+
+**"A pane writes for ever and falls behind, again and again"**, on 3.2's
+and 3.8's rules: 260 states, holds, about 14 s of the app's tests. Both
+panes doing so holds too, in 14,422 states, but takes 19 minutes on each
+tmux's rules and is left out (`loopScenarios`' doc says so). **Checked
+that it can fail:** with no continue sent, "pane %1 continued" is owed for
+ever; with no capture taken again, "pane %1 drawn as at its continue" is,
+tmux having `B` at the continue and puritty `A`.
+
+So a pane paused over and over is continued and drawn every time, as far
+as the fake's tmux is tmux. Gilbert's freeze is not this either.

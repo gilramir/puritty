@@ -124,6 +124,10 @@ type alias World =
     -- oldest first, as `%output` lines (`control.c`'s blocks): a pause
     -- drops the pane's, and a closed pane's are still written
     , queued : Array { pane : Int, line : String }
+    -- each pane continued and its screen as tmux had it then, which the
+    -- capture puritty asks on the same line answers: what a loop holds
+    -- puritty to drawing (docs/tmux-checks.md TK19.5)
+    , continuedAt : Dict Int (Array String)
     }
 
 
@@ -161,6 +165,7 @@ world w =
     , mangled = []
     , paused = []
     , queued = []
+    , continuedAt = Dict.empty
     }
 
 
@@ -758,7 +763,21 @@ one words w =
                                     Just id ->
                                         -- tmux says so, after the block (`control_continue_pane`;
                                         -- no notification comes inside a block, tmux(1))
-                                        { w = { w | paused = Array.keepIf (\p -> p /= id) w.paused }
+                                        { w =
+                                            { w
+                                                | paused = Array.keepIf (\p -> p /= id) w.paused
+                                                , continuedAt =
+                                                    when Array.findFirst (\p -> p.id == id) w.panes is
+                                                        Just found ->
+                                                            if Array.member id w.paused then
+                                                                Dict.set id (screenOf found.value) w.continuedAt
+
+                                                            else
+                                                                w.continuedAt
+
+                                                        Nothing ->
+                                                            w.continuedAt
+                                            }
                                         , ok = True
                                         , lines = []
                                         , notices =
