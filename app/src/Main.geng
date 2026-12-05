@@ -1528,14 +1528,19 @@ statusNoticed m =
 
 
 {-| The desktop notifications programs asked for (OSC 9, 777, 99;
-docs/claude-code.md CL8), taken from every tab's terminal, one with no
-title given its tab's; the newest shown, at most one every 3 s, the others
+docs/claude-code.md CL8), taken from every tab's terminal and every tmux
+pane's (TM174), one with no title given its tmux window's name or its
+tab's; the newest shown, at most one every 3 s, the others
 dropped and said in the log (`Notices.shown`). -}
 noticesShown : (taken m : Model) -> Task Error Model
 noticesShown m0 =
     let
         own =
             Vt.takeNotices m0.session.term
+
+        -- the panes' too, under tmux -CC (docs/tmux.md TM174)
+        ownPanes =
+            TmuxMode.takeNotices m0.session.tmux
 
         label =
             TabBar.label m0.session.info own.term.title
@@ -1558,18 +1563,21 @@ noticesShown m0 =
                         taken =
                             Vt.takeNotices t.term
 
+                        panes =
+                            TmuxMode.takeNotices t.tmux
+
                         tabLabel =
                             TabBar.label t.info taken.term.title
                     in
-                    { tab = { t | term = taken.term }, out = titled tabLabel taken.notices }
+                    { tab = { t | term = taken.term, tmux = panes.state }, out = titled tabLabel (taken.notices ++ panes.notices) }
                 )
                 m0.tabs
 
         m =
-            { m0 | session = { m0.session | term = own.term }, tabs = others.state }
+            { m0 | session = { m0.session | term = own.term, tmux = ownPanes.state }, tabs = others.state }
 
         all =
-            titled label own.notices ++ others.out
+            titled label (own.notices ++ ownPanes.notices) ++ others.out
 
         decided =
             Notices.shown { on = m.config.desktopNotifications, now = m.turnMs } all m.notices

@@ -91,7 +91,9 @@ desktop = false
 ```
 
 On Linux, puritty shows notifications with `notify-send`, which most
-desktops have; on Windows, as a toast.
+desktops have; on Windows, as a toast. Under `tmux -CC` they come from
+tmux's panes too, with nothing to set in `tmux.conf`. One without a
+title of its own is named for its tmux window.
 
 ## Leave TERM_PROGRAM alone
 

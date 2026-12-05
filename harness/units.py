@@ -307,8 +307,9 @@ SUITES = [
         # keys, and a line too wide wrapped between grapheme clusters
         # (docs/settings-gui.md SG36); 938: the search in the window's
         # language (SG37); 940: Thai's words broken only where one ends,
-        # the marks never shown (SG38)
-        940,
+        # the marks never shown (SG38); 946: a tmux pane's desktop
+        # notification taken to be shown, on each tmux (docs/tmux.md TM174)
+        946,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

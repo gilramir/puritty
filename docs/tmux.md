@@ -6045,3 +6045,43 @@ C backend: a record update allocated its copy before it made the record
 it copies, so a collection in between scanned fields that were never set.
 It is fixed in geng-lang `m3-memory.md` §MM25 (Dnene92). With the fixed
 compiler, the Windows run passes 928 of 928.
+
+## TM174 · A pane's desktop notification is shown (2026-12-05)
+
+Gilbert, 2026-12-05, using `tmux -CC` from Windows to Linux at work: he
+had never seen a popup when Claude Code asked for his attention. Claude
+Code was set to send one, but none was shown.
+
+**Why.** A pane's terminal kept the notifications its program asked for
+(OSC 9, 777 and 99, `docs/claude-code.md` CL8), up to 16 of them, and
+nothing took them. `Main.noticesShown` took them only from the window's
+own terminal and from each tab's. A pane's bells were counted
+(`TmuxMode.bells`), but its notifications were missed when tmux's panes
+got terminals of their own.
+
+**What changed.** `TmuxMode.takeNotices` takes each pane's
+notifications, in the panes' order, and empties the pane's list.
+`noticesShown` takes them from the session's tmux and from each tab's,
+together with that tab's own. The usual rules then apply: the newest one
+is shown, at most one every 3 seconds, and none with `[notifications]
+desktop = false`. A notification with no title of its own, such as an
+OSC 9, is given the name of its pane's tmux window. When that window is
+not known yet, it gets the tab's label instead.
+
+tmux passes a pane's output to a control client as it is, whatever
+`allow-passthrough` says (`docs/images.md`). So Claude Code's
+notification reaches the pane with nothing set in `tmux.conf`. This
+was measured on tmux 3.4 with no configuration (`allow-passthrough` off):
+a pane's `printf '\033]777;notify;Claude Code;needs you\007'` came to
+the control client as `%output %0 \033]777;notify;Claude Code;needs
+you\007`. Claude
+Code's `preferredNotifChannel` still has to be one of the three that
+puritty shows.
+
+**Tested** (`TmuxTests`, on each of the six tmuxes):
+- an OSC 777 in a pane is taken once, with its own title;
+- a second take finds nothing;
+- an OSC 9 in a pane whose window is known is titled `sh`, the window's
+  name.
+
+The app suite has 946 tests.

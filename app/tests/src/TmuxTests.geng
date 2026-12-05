@@ -2319,6 +2319,42 @@ onVersion version =
                         }
                         { blocked = seen, cleared = TmuxMode.agents cleared.tmux }
           }
+        , { name = "a pane's desktop notification is taken to be shown, once, one with no title named for its window (TM174)"
+          , test =
+                \_ ->
+                    let
+                        -- Claude Code's, as tmux sends a pane's output on
+                        asked =
+                            deliver (Bytes.fromString "%output %0 \\033]777;notify;Claude Code;Claude needs your permission\\007\u{000D}\n") (attached (start version))
+
+                        taken =
+                            TmuxMode.takeNotices asked.tmux
+
+                        afterTaken =
+                            { asked | tmux = taken.state }
+
+                        again =
+                            TmuxMode.takeNotices afterTaken.tmux
+
+                        -- the pane's window known, as a Program Status has it asked (TM163)
+                        known =
+                            let
+                                fed =
+                                    deliver (Bytes.fromString "%output %0 \\033]7501;state=blocked:app=claude-code\\033\\134\u{000D}\n") { afterTaken | tmux = again.state }
+
+                                r =
+                                    TmuxMode.tick 5000 fed.tmux
+                            in
+                            settle { fed | tmux = r.state, held = fed.held ++ r.commands }
+
+                        -- an OSC 9 has no title of its own
+                        untitled =
+                            TmuxMode.takeNotices (deliver (Bytes.fromString "%output %0 \\033]9;waiting on you\\007\u{000D}\n") known).tmux
+                    in
+                    Expect.equal
+                        { taken = [ { title = "Claude Code", body = "Claude needs your permission" } ], again = [], untitled = [ { title = "sh", body = "waiting on you" } ] }
+                        { taken = taken.notices, again = again.notices, untitled = untitled.notices }
+          }
         , { name = "a binding of two commands sent by puritty (before 3.4) waits for both replies, so the window asked after it gets its own (review TA6, TM116)"
           , test =
                 \_ ->

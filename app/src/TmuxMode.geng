@@ -72,6 +72,7 @@ module TmuxMode exposing
     , syncHeld
     , tabKey
     , takeLeftWhy
+    , takeNotices
     , tick
     , title
     , typeInto
@@ -134,6 +135,7 @@ import TmuxTree exposing (Preview, PreviewItem, Tree, TreeRow, activeIndex, draw
 import TmuxView exposing (View, aboutCells, boxView, filtered, inert, moveView, shownLine, tmuxView, viewKey, viewOf, viewText)
 import Vt
 import Vt.Mouse as Mouse
+import Vt.Notice
 import Window
 
 
@@ -9586,6 +9588,53 @@ themeAsked value acc =
 bells : State -> Int
 bells s =
     s.audible
+
+
+{-| The desktop notifications the panes' programs asked for (OSC 9, 777
+and 99; Claude Code's, under `tmux -CC`), taken from each pane's terminal,
+in the panes' order; one with no title is given its tmux window's name
+(TM174). Without this they stayed in the panes, never shown. -}
+takeNotices : (taken s : State) -> { state : State, notices : Array Vt.Notice.Notice }
+takeNotices s =
+    noticesFrom 0 { state = s, notices = [] }
+
+
+noticesFrom : (i : Int where 0 <= i) -> (taken acc : { state : State, notices : Array Vt.Notice.Notice }) -> { state : State, notices : Array Vt.Notice.Notice }
+noticesFrom i acc =
+    if i < Builder.length acc.state.panes then
+        if Array.isEmpty (Builder.getProven i acc.state.panes).notices then
+            noticesFrom (i + 1) acc
+
+        else
+            let
+                s =
+                    acc.state
+
+                window =
+                    Array.get i s.ids
+                        |> Maybe.andThen (\pane -> Dict.get pane s.paneWindows)
+                        |> Maybe.andThen (\w -> Array.findFirst (\t -> t.id == w) s.tabs)
+                        |> Maybe.map (\found -> found.value.name)
+                        |> Maybe.withDefault (meant Reason.NotYet "")
+
+                titled =
+                    Array.map
+                        (\n ->
+                            if n.title == "" then
+                                { n | title = window }
+
+                            else
+                                n
+                        )
+                        (Builder.getProven i s.panes).notices
+            in
+            noticesFrom (i + 1)
+                { state = { s | panes = Builder.update i (\t -> (Vt.takeNotices t).term) s.panes }
+                , notices = acc.notices ++ titled
+                }
+
+    else
+        acc
 
 
 {-| Each pane's bells so far, by its id. -}
