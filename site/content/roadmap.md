@@ -2,7 +2,7 @@
 title = "Roadmap"
 +++
 
-puritty is at 0.3.0: its author's daily terminal, with builds for
+puritty is at 0.4.0: its author's daily terminal, with builds for
 Windows, RHEL 8, 9 and 10, Ubuntu 24.04 (and Linux Mint), and Debian 13. This is where it
 stands, and what comes next.
 
@@ -20,7 +20,9 @@ stands, and what comes next.
   options editor) drawn by puritty, in its look or tmux's, with vi keys
   and tmux's own history at its prompt, completion of commands, options
   and targets, the mouse in its session tree and options editor, and
-  tmux's `bell-action` and `visual-bell`. It adapts to each tmux from 2.7
+  tmux's `bell-action` and `visual-bell`; a map of every session, window
+  and pane to go to one or drag it elsewhere, a search of every pane, and
+  the keys that can follow the prefix shown. It adapts to each tmux from 2.7
   to 3.8, is checked against every release between, and is tested with
   the server killed, the client cut off and other ways a session goes
   wrong.
@@ -28,7 +30,13 @@ stands, and what comes next.
   iTerm2 images, in a shell, through tmux and in the panes of `tmux -CC`.
 - **Tabs**: colors of your own or per host, renaming, reopening a closed
   tab, and your tabs opened again when puritty starts.
-- **Search** in the scrollback.
+- **Search** in the scrollback, and in every pane of a tmux session.
+- **The file view**: this computer's files beside the host's, over the
+  tab's own SFTP connection, to copy, move, rename and delete on either
+  side.
+- **Claude Code**: each tab, and each pane under `tmux -CC`, marked
+  working, waiting on you or done, and a key to go to the next one
+  waiting.
 - **Copy and paste** with both of X's clipboards, and OSC 52 for programs
   that copy for you.
 - **The settings window** and the folder picker, in English, Korean and Thai, with every change taken
@@ -42,8 +50,8 @@ stands, and what comes next.
   passphrases remembered in Windows' Credential Manager when you ask.
 - **The diagnostic log**, to see what a program sent when something looks
   wrong.
-- **Builds** for Windows (signed with the author's code-signing
-  certificate), RHEL 8 (which also runs on any later x86-64
+- **Builds** for Windows, an installer or a zip (signed with the author's
+  code-signing certificate), RHEL 8 (which also runs on any later x86-64
   Linux), RHEL 9 and 10, and `.deb`s for Ubuntu 24.04 and Linux Mint 22
   and for Debian 13.
 - **A code review and a security review** of every part, from the
@@ -51,6 +59,9 @@ stands, and what comes next.
   client refuses a login with nothing proved, a forged tmux reply ends
   control mode, and programs copy to the clipboard only from the tab you
   are looking at.
+- **Model checking**: restoring windows and tabs, and tmux control mode,
+  explored state by state with a TLA+ model and a checker written in Geng,
+  with what they found fixed.
 
 ## Next
 
@@ -62,8 +73,5 @@ Not in a fixed order:
 - **GPU drawing** for local use, with OpenGL ES; the X11 renderer stays
   for remote X11 and machines with no GPU.
 - **Tabs**: dragging to reorder them, and typing into several at once.
-- **Time zones' rules**, read from the system's time zone database, so
-  that a time from the other side of a change to or from summer time is
-  shown right; the folder picker's times are an hour off then today.
 - **1.0.0**, with the first alpha of [Geng](https://geng-lang.org), the
   language puritty is written in.
