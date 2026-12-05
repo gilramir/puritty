@@ -198,8 +198,8 @@ osc52_read = "deny"         # or "allow"
 
 ## What's coming
 
-Built so far, beyond the terminal itself: the settings window (English and
-Korean), the host list with quick connect, Windows with the ssh client built
+Built so far, beyond the terminal itself: the settings window (English,
+Korean and Thai), the host list with quick connect, Windows with the ssh client built
 in, and the first part of **tmux control mode** (`tmux -CC`), where tmux's
 tiled, floating and modal panes are drawn as puritty's own
 ([the tmux guide](docs/user/tmux.md)). Next, in roughly this order:

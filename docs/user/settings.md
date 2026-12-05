@@ -18,8 +18,8 @@ the settings without editing the file: search, a page of settings at a time,
 each change written to the file and taken by every open window as you make
 it, Ctrl+Z to undo, with the keys or the mouse. It edits the file in place
 and keeps your comments. Its Hosts page adds, changes, copies, renames and
-removes hosts. It speaks English, or Korean when your language is Korean;
-`[window] language` chooses one over your system's.
+removes hosts. It speaks English, or Korean or Thai when your language is
+one of those; `[window] language` chooses one over your system's.
 A new window opens as the last one closed: maximized if it was, and
 otherwise at its size; `[window] columns` and `rows` are the size of the
 first. On its Sound page, the bell plays as you move through its list, and a key
@@ -40,7 +40,7 @@ title = "puritty"           # while the program has set none
 padding = 4                 # points between the text and the window's
                             # left and right edges, 0 to 72; 0 for none
 padding_vertical = 4        # the same above and below
-language = "en"             # puritty's own words: "en" or "ko"; your
+language = "en"             # puritty's own words: "en", "ko" or "th"; your
                             # system's language when left out
 
 [font]

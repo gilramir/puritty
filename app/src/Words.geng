@@ -10,15 +10,17 @@ module Words exposing
     , message
     , plain
     , say
+    , thai
     , with
     , words
     )
 
-{-| The settings window's words in English and Korean
-(`docs/settings-gui.md` SG4, SG7), as gren-i18next's tables: a key's text
-in the window's language, else in English, which is American (*color*), as
-the file's keys are (`[colors]`). A setting's English is the schema's own (`lookup`), so only its
-Korean is here, under `setting.<its key>.label` and `.description`.
+{-| The settings window's words in English, Korean and Thai
+(`docs/settings-gui.md` SG4, SG7, SG36), as gren-i18next's tables: a key's
+text in the window's language, else in English, which is American
+(*color*), as the file's keys are (`[colors]`). A setting's English is the
+schema's own (`lookup`), so only its Korean and Thai are here, under
+`setting.<its key>.label` and `.description`.
 
 What the window says (a check's problem, a host made, a write that failed)
 is a `Message`, a key and the values its `{{name}}` placeholders take,
@@ -34,6 +36,7 @@ import Reason
 type Lang
     = English
     | Korean
+    | Thai
 
 
 {-| The language puritty speaks: the settings' `[window] language`, else
@@ -44,11 +47,15 @@ langFor speaks system =
 
 
 {-| The language a system's language name gives: Korean for one that
-starts `ko` (`ko`, `ko-KR`, `ko_KR.UTF-8`), English for any other. -}
+starts `ko` (`ko`, `ko-KR`, `ko_KR.UTF-8`), Thai for one that starts `th`
+(`th`, `th-TH`, `th_TH.UTF-8`), English for any other. -}
 langOf : String -> Lang
 langOf name =
     if String.startsWith "ko" (String.toLower name) then
         Korean
+
+    else if String.startsWith "th" (String.toLower name) then
+        Thai
 
     else
         English
@@ -91,6 +98,9 @@ say lang m =
             -- each particle chosen for the value before it, once it is in
             Josa.resolve (I18Next.trf (tables lang) Curly m.key m.values)
 
+        Thai ->
+            I18Next.trf (tables lang) Curly m.key m.values
+
 
 {-| A key's text in a language, or `fallback` (the schema's English) where
 the language has none. -}
@@ -107,6 +117,13 @@ lookup lang key fallback =
             else
                 fallback
 
+        Thai ->
+            if I18Next.hasKey thai key then
+                I18Next.t thai key
+
+            else
+                fallback
+
 
 tables : Lang -> Array Translations
 tables lang =
@@ -116,6 +133,9 @@ tables lang =
 
         Korean ->
             [ korean, english ]
+
+        Thai ->
+            [ thai, english ]
 
 
 {-| The window's own words. -}
@@ -461,6 +481,7 @@ korean =
         , { key = "setting.window.language.label", text = "언어" }
         , { key = "choice.window.language.en", text = "English (영어)" }
         , { key = "choice.window.language.ko", text = "한국어" }
+        , { key = "choice.window.language.th", text = "ไทย (태국어)" }
         , { key = "setting.font.family.label", text = "글꼴" }
         , { key = "setting.font.size.label", text = "글꼴 크기" }
         , { key = "setting.font.language.label", text = "한자" }
@@ -538,7 +559,7 @@ korean =
         , { key = "setting.window.padding.description", text = "글자와 창의 왼쪽·오른쪽 가장자리 사이의 간격(포인트)." }
         , { key = "setting.window.padding_vertical.description", text = "글자와 창의 위·아래 가장자리 사이의 간격(포인트). 마지막 온전한 줄이나 칸 뒤에 남는 공간은 양쪽에 나눕니다." }
         , { key = "setting.window.title.description", text = "프로그램이 제목을 정하지 않았을 때의 창 제목." }
-        , { key = "setting.window.language.description", text = "puritty의 설정 창, 호스트 목록, 폴더 선택기, 파일 보기에 쓰는 언어: 영어나 한국어. 지정하지 않으면 시스템의 언어를 따릅니다. 한자를 그리는 모양은 바꾸지 않습니다. 그것은 아래의 한자 설정입니다." }
+        , { key = "setting.window.language.description", text = "puritty의 설정 창, 호스트 목록, 폴더 선택기, 파일 보기에 쓰는 언어: 영어, 한국어, 태국어 중 하나. 지정하지 않으면 시스템의 언어를 따릅니다. 한자를 그리는 모양은 바꾸지 않습니다. 그것은 아래의 한자 설정입니다." }
         , { key = "setting.font.family.description", text = "시스템에 있는 글꼴 이름. 직접 추가하려면 파일을 ~/.local/share/fonts에 복사하세요 (Windows에서는 오른쪽 클릭 후 설치). 자세한 내용은 글꼴 안내서를 보세요: gilramir.github.io/puritty/guide/fonts" }
         , { key = "setting.font.size.description", text = "포인트 단위." }
         , { key = "setting.font.language.description", text = "한자는 한국, 일본, 중국 본토, 대만, 홍콩에서 서로 다른 모양으로 씁니다. puritty는 한자와 그 주변의 CJK 문장 부호를, 어느 글꼴에서 오든 여기서 고른 지역의 모양으로 그립니다. 지정하지 않으면 시스템의 언어를 따릅니다." }
@@ -729,4 +750,369 @@ korean =
         , { key = "unit.cells", text = "칸" }
         , { key = "unit.lines", text = "줄" }
         , { key = "window.searchPlaceholder", text = "검색" }
+        ]
+
+
+thai : Translations
+thai =
+    table
+        [ { key = "window.search", text = "ค้นหาการตั้งค่า" }
+        , { key = "window.modifiedOnly", text = "เฉพาะที่เปลี่ยนแล้ว" }
+        , { key = "window.newWindows", text = "มีผลกับหน้าต่างใหม่" }
+        , { key = "window.noMatch", text = "ไม่มีการตั้งค่าที่ตรงกัน" }
+        , { key = "window.nothingModified", text = "ไม่มีการตั้งค่าใดที่ต่างจากค่าเริ่มต้น" }
+        , { key = "window.quickConnect", text = "เชื่อมต่อด่วน" }
+        , { key = "window.quickConnectHint", text = "ผู้ใช้@โฮสต์:พอร์ต คำสั่ง" }
+        , { key = "window.quickConnectDescription", text = "เชื่อมต่อโดยไม่บันทึกไว้" }
+        , { key = "window.newHost", text = "การเชื่อมต่อใหม่…" }
+        , { key = "window.localShell", text = "เชลล์ในเครื่อง" }
+        , { key = "window.localShellDescription", text = "เชลล์บนคอมพิวเตอร์เครื่องนี้ ไม่ผ่าน ssh" }
+        , { key = "window.localShellWhere", text = "คอมพิวเตอร์เครื่องนี้" }
+        , { key = "message.openingLocal", text = "กำลังเปิดเชลล์ในเครื่อง" }
+        , { key = "window.newHostDescription", text = "การเชื่อมต่อที่เก็บไว้ในการตั้งค่า ตั้งชื่อตามที่คุณพิมพ์" }
+        , { key = "window.systemDefault", text = "ตามระบบ" }
+        , { key = "window.systemShell", text = "เชลล์ของระบบ" }
+        , { key = "window.defaults", text = "ค่าเริ่มต้น" }
+        , { key = "window.ofSixteen", text = "จาก 16" }
+        , { key = "window.on", text = "เปิด" }
+        , { key = "window.off", text = "ปิด" }
+        , { key = "window.noFont", text = "ไม่มีฟอนต์ชื่อนี้ในระบบ" }
+        , { key = "window.monospaced", text = "ความกว้างคงที่" }
+        , { key = "window.sample", text = "Ab 0O 1lI {}[] ภาษาไทย" }
+        , { key = "window.reset", text = "คืนค่าเริ่มต้น" }
+        , { key = "window.title", text = "การตั้งค่า puritty" }
+        , { key = "window.hostsTitle", text = "โฮสต์ของ puritty" }
+        , { key = "window.hintTyping", text = "Enter เก็บไว้ · Esc กลับเป็นเหมือนเดิม" }
+        , { key = "window.hintQuick", text = "พิมพ์ ผู้ใช้@โฮสต์:พอร์ต เว้นวรรค แล้วตามด้วยคำสั่งเพื่อรันที่นั่น · Enter เชื่อมต่อ · ↑ ล่าสุด · ↓ ไปที่รายการ" }
+        , { key = "window.hintFont", text = "พิมพ์เพื่อกรอง · ↑ ↓ เลือก · Enter ใช้ค่านี้ · Esc กลับเป็นเหมือนเดิม" }
+        , { key = "window.hintSearch", text = "พิมพ์เพื่อค้นหา · ↓ ไปที่การตั้งค่า · Esc ล้าง" }
+        , { key = "window.hintPages", text = "↑ ↓ เลือกหน้า · Tab ย้าย · Esc ปิด" }
+        , { key = "window.hintRows", text = "Enter เปลี่ยน · Del คืนค่าเริ่มต้น · Ctrl+Z เลิกทำ · Ctrl+M เฉพาะที่เปลี่ยนแล้ว · Esc ปิด" }
+        , { key = "window.hintHosts", text = "Enter เปลี่ยน · Del ล้างค่า · ← ไปที่โฮสต์ · Ctrl+D ทำสำเนา · Ctrl+Z เลิกทำ" }
+        , { key = "window.hintHostList", text = "Enter เชื่อมต่อในหน้าต่างใหม่ · → เปลี่ยน · F2 แก้ไข · Del ลบ · Ctrl+D ทำสำเนา · Esc ปิด" }
+        , { key = "window.hintHostListHere", text = "Enter เชื่อมต่อที่นี่ · → เปลี่ยน · F2 แก้ไข · Del ลบ · Ctrl+D ทำสำเนา · Esc ปิด" }
+        , { key = "page.appearance", text = "รูปลักษณ์" }
+        , { key = "page.window", text = "หน้าต่าง" }
+        , { key = "page.textAndLanguage", text = "ข้อความและภาษา" }
+        , { key = "page.mouseAndSelection", text = "เมาส์และการเลือก" }
+        , { key = "page.program", text = "โปรแกรม" }
+        , { key = "page.sound", text = "เสียง" }
+        , { key = "page.advanced", text = "ขั้นสูง" }
+        , { key = "page.hosts", text = "โฮสต์" }
+        , { key = "page.keys", text = "ปุ่มลัด" }
+        , { key = "setting.keys.new_tab.label", text = "แท็บใหม่" }
+        , { key = "setting.keys.new_tab.description", text = "เปิดแท็บใหม่ที่ท้ายแถบแท็บ เริ่มจากที่ที่แท็บปัจจุบันอยู่ คือในโฟลเดอร์เดียวกัน หรือบนโฮสต์เดียวกัน ในแท็บที่อยู่ใต้ tmux -CC จะสร้างหน้าต่าง tmux ใหม่" }
+        , { key = "setting.keys.close_tab.label", text = "ปิดแท็บ" }
+        , { key = "setting.keys.close_tab.description", text = "ปิดแท็บปัจจุบัน โดยถามก่อนถ้ายังมีโปรแกรมทำงานอยู่ในแท็บนั้น ถ้ามีแท็บเดียว จะปิดหน้าต่าง" }
+        , { key = "setting.keys.rename_tab.label", text = "เปลี่ยนชื่อแท็บ" }
+        , { key = "setting.keys.rename_tab.description", text = "ขอชื่อใหม่ให้แท็บปัจจุบัน" }
+        , { key = "setting.keys.color_tab.label", text = "สีของแท็บ" }
+        , { key = "setting.keys.color_tab.description", text = "ขอสีให้แท็บปัจจุบัน ค่าเริ่มต้นไม่มีปุ่มลัด คลิกขวาที่แท็บ หรือใช้เมนู ก็ทำได้เช่นกัน" }
+        , { key = "setting.keys.reopen_tab.label", text = "เปิดแท็บที่ปิดไปอีกครั้ง" }
+        , { key = "setting.keys.files.label", text = "ไฟล์" }
+        , { key = "setting.keys.map.label", text = "แผนผังของ tmux" }
+        , { key = "setting.keys.next_waiting.label", text = "ที่ถัดไปที่รอคุณอยู่" }
+        , { key = "setting.keys.next_waiting.description", text = "ไปที่บานหน้าต่าง tmux ถัดไปที่โปรแกรมกำลังรอคุณอยู่ (◉) วนไปตามหน้าต่างของเซสชัน ถ้าไม่มี จะไปที่แท็บถัดไปที่รออยู่ Claude Code จะบอกเมื่อมันรออยู่ และภายใต้ tmux ต้องใช้ hook ตามคู่มือ Claude Code" }
+        , { key = "setting.keys.map.description", text = "ในแท็บที่อยู่ใต้ tmux -CC จะแสดงทุกเซสชัน หน้าต่าง และบานหน้าต่าง เพื่อไปที่นั่น หรือลากไปไว้ที่อื่น เมื่ออยู่ในแผนผัง จะปิดแผนผัง ถ้าไม่ได้ใช้ tmux -CC ปุ่มนี้จะส่งไปยังโปรแกรมเหมือนปุ่มอื่น ๆ" }
+        , { key = "setting.keys.files.description", text = "บนแท็บที่ใช้ ssh ของ puritty เอง จะเปิดมุมมองไฟล์ โดยแสดงไฟล์ของคอมพิวเตอร์เครื่องนี้ข้างไฟล์ของโฮสต์ เป็นแท็บถัดจากแท็บนั้น เมื่ออยู่ในมุมมองไฟล์ จะกลับไปที่เทอร์มินัล" }
+        , { key = "setting.keys.reopen_tab.description", text = "เปิดแท็บที่ปิดล่าสุดอีกครั้ง ถ้าปิดไปไม่เกินสิบนาที พร้อมหน้าจอและประวัติการเลื่อน ชื่อและสี โดยเปิดเชลล์ใหม่ในที่เดิม หรือเซสชันใหม่ไปยังโฮสต์เดิม" }
+        , { key = "setting.keys.next_tab.label", text = "แท็บถัดไป" }
+        , { key = "setting.keys.next_tab.description", text = "แสดงแท็บถัดไป ในแท็บที่อยู่ใต้ tmux -CC คือหน้าต่างถัดไปของ tmux ถ้ามีแท็บเดียว ปุ่มนี้จะส่งไปยังโปรแกรมเหมือนปุ่มอื่น ๆ" }
+        , { key = "setting.keys.previous_tab.label", text = "แท็บก่อนหน้า" }
+        , { key = "setting.keys.previous_tab.description", text = "แสดงแท็บก่อนหน้า ในแท็บที่อยู่ใต้ tmux -CC คือหน้าต่างก่อนหน้าของ tmux ถ้ามีแท็บเดียว ปุ่มนี้จะส่งไปยังโปรแกรมเหมือนปุ่มอื่น ๆ" }
+        , { key = "setting.keys.next_tab_always.label", text = "แท็บถัดไป จากแท็บใดก็ได้" }
+        , { key = "setting.keys.next_tab_always.description", text = "แสดงแท็บถัดไปของ puritty แม้จะอยู่ในแท็บที่อยู่ใต้ tmux -CC" }
+        , { key = "setting.keys.previous_tab_always.label", text = "แท็บก่อนหน้า จากแท็บใดก็ได้" }
+        , { key = "setting.keys.previous_tab_always.description", text = "แสดงแท็บก่อนหน้าของ puritty แม้จะอยู่ในแท็บที่อยู่ใต้ tmux -CC" }
+        , { key = "setting.keys.move_tab_right.label", text = "ย้ายแท็บไปทางขวา" }
+        , { key = "setting.keys.move_tab_right.description", text = "ย้ายแท็บปัจจุบันไปทางขวาหนึ่งตำแหน่ง" }
+        , { key = "setting.keys.move_tab_left.label", text = "ย้ายแท็บไปทางซ้าย" }
+        , { key = "setting.keys.move_tab_left.description", text = "ย้ายแท็บปัจจุบันไปทางซ้ายหนึ่งตำแหน่ง" }
+        , { key = "setting.keys.copy.label", text = "คัดลอก" }
+        , { key = "setting.keys.copy.description", text = "คัดลอกส่วนที่เลือกไปยังคลิปบอร์ด" }
+        , { key = "setting.keys.paste.label", text = "วาง" }
+        , { key = "setting.keys.paste.description", text = "วางสิ่งที่อยู่ในคลิปบอร์ด" }
+        , { key = "setting.keys.paste_selection.label", text = "วางส่วนที่เลือก" }
+        , { key = "setting.keys.paste_selection.description", text = "วางส่วนที่เลือก (PRIMARY ของ X)" }
+        , { key = "setting.keys.search.label", text = "ค้นหา" }
+        , { key = "setting.keys.search.description", text = "เปิดแถบค้นหาเหนือประวัติการเลื่อน" }
+        , { key = "setting.keys.settings.label", text = "การตั้งค่า" }
+        , { key = "setting.keys.settings.description", text = "เปิดหน้าต่างการตั้งค่า" }
+        , { key = "setting.window.columns.label", text = "จำนวนคอลัมน์" }
+        , { key = "setting.window.rows.label", text = "จำนวนแถว" }
+        , { key = "setting.window.padding.label", text = "ระยะขอบด้านข้าง" }
+        , { key = "setting.window.padding_vertical.label", text = "ระยะขอบด้านบนและด้านล่าง" }
+        , { key = "setting.window.title.label", text = "ชื่อหน้าต่าง" }
+        , { key = "setting.window.language.label", text = "ภาษา" }
+        , { key = "choice.window.language.en", text = "English (อังกฤษ)" }
+        , { key = "choice.window.language.ko", text = "한국어 (เกาหลี)" }
+        , { key = "setting.font.family.label", text = "ฟอนต์" }
+        , { key = "setting.font.size.label", text = "ขนาดฟอนต์" }
+        , { key = "setting.font.language.label", text = "อักษรจีน (ฮั่น)" }
+        , { key = "choice.font.language.ko", text = "เกาหลี" }
+        , { key = "choice.font.language.ja", text = "ญี่ปุ่น" }
+        , { key = "choice.font.language.zh-cn", text = "จีน (จีนแผ่นดินใหญ่)" }
+        , { key = "choice.font.language.zh-tw", text = "จีน (ไต้หวัน)" }
+        , { key = "choice.font.language.zh-hk", text = "จีน (ฮ่องกง)" }
+        , { key = "choice.debug.only.probes", text = "คำถามและคำตอบ" }
+        , { key = "choice.debug.only.app", text = "คำถาม คำตอบ และสิ่งที่ถูกละเว้น" }
+        , { key = "unset.debug.only", text = "ทั้งหมด" }
+        , { key = "setting.font.ligatures.label", text = "ตัวอักษรควบ" }
+        , { key = "setting.font.glyph_cache_mb.label", text = "แคชของรูปอักขระ" }
+        , { key = "setting.colors.foreground.label", text = "สีตัวอักษร" }
+        , { key = "setting.colors.scheme.label", text = "ชุดสี" }
+        , { key = "setting.colors.background.label", text = "สีพื้นหลัง" }
+        , { key = "setting.colors.bold_is_bright.label", text = "ตัวหนาเป็นสีสว่าง" }
+        , { key = "setting.colors.palette.label", text = "จานสี" }
+        , { key = "setting.cursor.blink_ms.label", text = "การกะพริบของเคอร์เซอร์" }
+        , { key = "setting.frames.every_ms.label", text = "ระยะห่างระหว่างเฟรม" }
+        , { key = "setting.frames.sync_timeout_ms.label", text = "เวลารอของการแสดงผลแบบซิงโครไนซ์" }
+        , { key = "setting.scrollback.lines.label", text = "ประวัติการเลื่อน" }
+        , { key = "setting.program.command.label", text = "คำสั่ง" }
+        , { key = "setting.start.label", text = "สิ่งที่ puritty เปิดเมื่อเริ่ม" }
+        , { key = "setting.connections.recent.label", text = "การเชื่อมต่อล่าสุด" }
+        , { key = "setting.connections.remember_secrets.label", text = "จำรหัสผ่าน" }
+        , { key = "setting.notifications.desktop.label", text = "การแจ้งเตือนบนเดสก์ท็อป" }
+        , { key = "setting.terminal.charset.label", text = "ชุดอักขระ" }
+        , { key = "setting.selection.word_boundaries.label", text = "ขอบเขตของคำ" }
+        , { key = "setting.selection.copy_to_clipboard.label", text = "คัดลอกส่วนที่เลือกไปยังคลิปบอร์ด" }
+        , { key = "setting.mouse.paste_button.label", text = "ปุ่มวาง" }
+        , { key = "setting.tmux.tabs.label", text = "แท็บของ tmux" }
+        , { key = "setting.tmux.look.label", text = "ข้อความถามและข้อความแจ้งของ tmux" }
+        , { key = "setting.tmux.start.label", text = "เริ่มโหมดควบคุมของ tmux" }
+        , { key = "setting.tmux.key_hints.label", text = "ปุ่มที่แสดงหลังปุ่ม prefix ของ tmux" }
+        , { key = "setting.tmux.key_hints.description", text = "ภายใต้ tmux -CC เมื่อกดปุ่ม prefix แล้วไม่กดปุ่มใดต่อภายในหนึ่งวินาที จะแสดงปุ่มที่ตามได้และสิ่งที่แต่ละปุ่มทำ กดปุ่มใดก็ได้ ปุ่มนั้นจะทำงานตามปกติ และรายการจะหายไป" }
+        , { key = "setting.tabs.bar.label", text = "แถบแท็บ" }
+        , { key = "setting.sound.bell.label", text = "เสียงกริ่ง" }
+        , { key = "setting.sound.keys.label", text = "เสียงปุ่ม" }
+        , { key = "setting.tabs.look.label", text = "รูปลักษณ์ของแถบแท็บ" }
+        , { key = "setting.tabs.middle_click_closes.label", text = "คลิกปุ่มกลางเพื่อปิดแท็บ" }
+        , { key = "setting.tabs.ask_before_closing.label", text = "ถามก่อนปิดแท็บที่กำลังทำงาน" }
+        , { key = "setting.tabs.restore.label", text = "เปิดแท็บเดิมเมื่อ puritty เริ่มทำงาน" }
+        , { key = "setting.debug.log.label", text = "บันทึกการวินิจฉัย" }
+        , { key = "setting.debug.only.label", text = "บันทึกการวินิจฉัยเก็บเฉพาะ" }
+        , { key = "setting.debug.drift.label", text = "ตรวจบานหน้าต่าง tmux" }
+        , { key = "setting.keys.mark_log.label", text = "ใส่เครื่องหมายในบันทึกการวินิจฉัย" }
+        , { key = "setting.images.read_files.label", text = "รูปภาพจากไฟล์" }
+        , { key = "setting.clipboard.paste_images.label", text = "วางรูปภาพเป็นไฟล์" }
+        , { key = "setting.clipboard.paste_folder.label", text = "โฟลเดอร์สำหรับรูปภาพที่วาง" }
+        , { key = "setting.files.upload_through_shell.label", text = "อัปโหลดผ่านเชลล์" }
+        , { key = "setting.files.drop_uploads.label", text = "ส่งไฟล์ที่ลากมาวางไปยังโฮสต์" }
+        , { key = "setting.hosts.*.paste_folder.label", text = "โฟลเดอร์สำหรับวาง" }
+        , { key = "setting.clipboard.osc52_read.label", text = "โปรแกรมอ่านคลิปบอร์ดได้" }
+        , { key = "setting.clipboard.osc52_write.label", text = "โปรแกรมเขียนคลิปบอร์ดได้" }
+        , { key = "setting.hosts.name.label", text = "ชื่อ" }
+        , { key = "setting.hosts.*.host.label", text = "โฮสต์" }
+        , { key = "setting.hosts.*.user.label", text = "ผู้ใช้" }
+        , { key = "setting.hosts.*.port.label", text = "พอร์ต" }
+        , { key = "setting.hosts.*.identity.label", text = "กุญแจ" }
+        , { key = "setting.hosts.*.jump.label", text = "เชื่อมต่อผ่าน" }
+        , { key = "setting.hosts.*.command.label", text = "คำสั่ง" }
+        , { key = "setting.hosts.*.charset.label", text = "ชุดอักขระ" }
+        , { key = "setting.hosts.*.title.label", text = "ชื่อหน้าต่าง" }
+        , { key = "setting.hosts.*.client.label", text = "ไคลเอนต์" }
+        , { key = "setting.hosts.*.trivial_login.label", text = "เข้าสู่ระบบโดยไม่ต้องยืนยันตัวตน" }
+        , { key = "setting.hosts.*.colors.foreground.label", text = "สีตัวอักษร" }
+        , { key = "setting.hosts.*.colors.background.label", text = "สีพื้นหลัง" }
+        , { key = "setting.hosts.*.colors.tab.label", text = "แท็บ" }
+        , { key = "setting.hosts.*.colors.palette.label", text = "จานสี" }
+        , { key = "setting.hosts.*.font.family.label", text = "ฟอนต์" }
+        , { key = "setting.hosts.*.font.size.label", text = "ขนาดฟอนต์" }
+        , { key = "setting.window.columns.description", text = "ความกว้างของหน้าต่างเมื่อเปิด นับเป็นช่อง" }
+        , { key = "setting.window.rows.description", text = "ความสูงของหน้าต่างเมื่อเปิด นับเป็นช่อง" }
+        , { key = "setting.window.padding.description", text = "ระยะห่างระหว่างข้อความกับขอบซ้ายและขวาของหน้าต่าง หน่วยเป็นพอยต์" }
+        , { key = "setting.window.padding_vertical.description", text = "ระยะห่างระหว่างข้อความกับขอบบนและล่างของหน้าต่าง หน่วยเป็นพอยต์ ที่ว่างที่เหลือหลังแถวหรือคอลัมน์สุดท้ายที่เต็ม จะแบ่งให้ทั้งสองด้าน" }
+        , { key = "setting.window.title.description", text = "ชื่อของหน้าต่าง ในระหว่างที่โปรแกรมยังไม่ได้ตั้งชื่อเอง" }
+        , { key = "setting.window.language.description", text = "ภาษาของหน้าต่างการตั้งค่า รายการโฮสต์ ตัวเลือกโฟลเดอร์ และมุมมองไฟล์ของ puritty ได้แก่ อังกฤษ เกาหลี หรือไทย ถ้าไม่ได้ตั้ง จะใช้ภาษาของระบบ การตั้งค่านี้ไม่เปลี่ยนรูปแบบการวาดอักษรจีน สำหรับเรื่องนั้นให้ดูที่ อักษรจีน (ฮั่น) ด้านล่าง" }
+        , { key = "setting.font.family.description", text = "ฟอนต์ ตามชื่อตระกูลที่ระบบเรียก หากต้องการเพิ่มฟอนต์ของคุณเอง ให้คัดลอกไฟล์ไปไว้ใน ~/.local/share/fonts (บน Windows ให้คลิกขวาที่ไฟล์แล้วเลือก Install) ดูเพิ่มเติมได้ในคู่มือฟอนต์: gilramir.github.io/puritty/guide/fonts" }
+        , { key = "setting.font.size.description", text = "หน่วยเป็นพอยต์" }
+        , { key = "setting.font.language.description", text = "อักษรจีน (ฮันจา คันจิ ฮั่นจื้อ) เขียนต่างกันในเกาหลี ญี่ปุ่น จีนแผ่นดินใหญ่ ไต้หวัน และฮ่องกง puritty จะวาดอักษรเหล่านี้ และเครื่องหมายวรรคตอน CJK ที่อยู่รอบ ๆ ตามรูปแบบของภูมิภาคที่เลือกไว้ที่นี่ ไม่ว่าจะมาจากฟอนต์ใด ถ้าไม่ได้ตั้ง จะใช้ภาษาของระบบ" }
+        , { key = "setting.font.ligatures.description", text = "เชื่อมตัวอักษรที่ฟอนต์เชื่อมไว้ เช่นที่ Fira Code วาด != หรือ .. เป็นเครื่องหมายเดียว ช่องที่อยู่ใต้เคอร์เซอร์จะวาดแยกเสมอ" }
+        , { key = "setting.font.glyph_cache_mb.description", text = "จำนวนรูปอักขระที่เก็บไว้ก่อนจะต้องสร้างใหม่ จะเพิ่มเป็นสองเท่า ได้ถึง 16 เท่า เมื่อรูปอักขระที่ทิ้งไปแล้วถูกวาดอีก" }
+        , { key = "setting.colors.foreground.description", text = "สีของข้อความที่ไม่มีสีของตัวเอง" }
+        , { key = "setting.colors.scheme.description", text = "สีที่คัดลอกมาจากเทอร์มินัลอื่น ได้แก่ Ghostty, Alacritty, PuTTY, xterm และ Windows Terminal สีตัวอักษร สีพื้นหลัง หรือจานสีที่ตั้งไว้ที่นี่ จะใช้แทนชุดสีนี้" }
+        , { key = "setting.colors.background.description", text = "สีด้านหลังข้อความที่ไม่มีสีของตัวเอง" }
+        , { key = "setting.colors.bold_is_bright.description", text = "ข้อความตัวหนาที่ใช้หนึ่งในแปดสีแรก จะวาดด้วยสีสว่างของสีนั้น" }
+        , { key = "setting.colors.palette.description", text = "สีพื้นฐาน 16 สีที่โปรแกรมเลือกด้วยหมายเลข 0 ถึง 15 ได้แก่ ดำ แดง เขียว เหลือง น้ำเงิน ม่วงแดง ฟ้า และขาว ตามด้วยสีสว่างของแต่ละสี ให้พิมพ์เป็นสีฐานสิบหกคั่นด้วยจุลภาค เริ่มจากสี 0 เช่น #000000, #cd0000, #00cd00 สีที่ไม่ได้ใส่จะใช้ค่าเริ่มต้น" }
+        , { key = "setting.cursor.blink_ms.description", text = "ระยะเวลาที่เคอร์เซอร์แบบกะพริบแสดงอยู่ แล้วซ่อน เมื่อโปรแกรมขอให้กะพริบ 500 ms คือกะพริบหนึ่งครั้งต่อวินาที 0 คือไม่กะพริบเลย" }
+        , { key = "setting.frames.every_ms.description", text = "ผลลัพธ์จะถูกวาดไม่บ่อยกว่าช่วงเวลานี้" }
+        , { key = "setting.frames.sync_timeout_ms.description", text = "ระยะเวลาที่โปรแกรมหน่วงเฟรมไว้ได้ (โหมด 2026)" }
+        , { key = "setting.scrollback.lines.description", text = "ที่สำหรับประวัติเต็มบรรทัดตามจำนวนนี้ 0 คือไม่เก็บเลย" }
+        , { key = "setting.program.command.description", text = "โปรแกรมที่จะรัน และอาร์กิวเมนต์ของโปรแกรม ถ้าว่างไว้ จะใช้เชลล์ของระบบ" }
+        , { key = "setting.notifications.desktop.description", text = "โปรแกรมขอให้แสดงการแจ้งเตือนบนเดสก์ท็อปได้ เช่นที่ Claude Code ทำเมื่อรอคุณอยู่ ปิด: ไม่แสดงการแจ้งเตือนใด ๆ" }
+        , { key = "setting.connections.remember_secrets.description", text = "กำหนดว่ากล่องที่ถามรหัสผ่าน หรือวลีรหัสผ่านของกุญแจ จะเสนอให้จำไว้ใน Credential Manager ของ Windows (ask) หรือไม่เสนอเลย จะไม่มีการจำอะไร เว้นแต่คุณจะเลือกช่องนั้น ใช้ได้บน Windows เท่านั้น" }
+        , { key = "setting.connections.recent.description", text = "จำนวนการเชื่อมต่อล่าสุดที่รายการโฮสต์จะแสดงไว้ก่อน ไม่ว่าจะเป็นโฮสต์ที่บันทึกไว้ หรือสิ่งที่พิมพ์ในการเชื่อมต่อด่วน 0 คือไม่เก็บเลย รายการนี้เก็บไว้กับแท็บที่บันทึกไว้ของหน้าต่าง ไม่ได้อยู่ในไฟล์นี้" }
+        , { key = "setting.start.description", text = "สิ่งที่ `puritty` เปิดเมื่อไม่มีอะไรต่อท้าย: \"shell\" คือเชลล์ในเครื่อง \"hosts\" คือรายการโฮสต์ \"host:NAME\" คือโฮสต์นั้น ค่าเริ่มต้นคือรายการโฮสต์บน Windows และเชลล์บน Linux" }
+        , { key = "setting.terminal.charset.description", text = "สิ่งที่โปรแกรมอ่านและเขียน ถ้าไม่ได้ตั้ง จะใช้ของโลแคล" }
+        , { key = "setting.selection.word_boundaries.description", text = "อักขระที่ถือเป็นจุดจบของคำ เมื่อดับเบิลคลิก" }
+        , { key = "setting.selection.copy_to_clipboard.description", text = "ข้อความที่เลือกด้วยเมาส์ จะถูกคัดลอกไปยังคลิปบอร์ดเมื่อปล่อยปุ่ม เหมือนที่ PuTTY ทำ บน Windows ปุ่มวางและ Shift+Insert จะวางจากคลิปบอร์ด ข้อความที่คัดลอกจากโปรแกรมอื่นจึงวางได้ด้วย เปิดเป็นค่าเริ่มต้นบน Windows" }
+        , { key = "setting.mouse.paste_button.description", text = "ปุ่มเมาส์ที่ใช้วางส่วนที่เลือก" }
+        , { key = "setting.tmux.tabs.description", text = "ตำแหน่งของแถบแท็บของหน้าต่าง tmux ภายใต้ tmux -CC คือด้านล่าง ที่เดิมของแถบสถานะของ tmux หรือด้านบน" }
+        , { key = "setting.tabs.bar.description", text = "เวลาที่แถบแท็บของ puritty เองจะแสดง คือเมื่อมีแท็บตั้งแต่สองแท็บขึ้นไป หรือแสดงเสมอ" }
+        , { key = "setting.sound.bell.description", text = "เสียงกริ่งของโปรแกรม (Ctrl-G) ว่าจะเป็นแบบใด ได้แก่ ไม่มีเสียง เสียงบี๊ปของเดสก์ท็อป หรือเสียงของคอมพิวเตอร์รุ่นคลาสสิก คือ Apple II, IBM PC, Atari ST, BBC Micro หรือเสียงเริ่มต้นของ X" }
+        , { key = "setting.sound.keys.description", text = "เสียงคลิกทุกครั้งที่พิมพ์ปุ่ม และอีกเสียงหนึ่งสำหรับ Enter" }
+        , { key = "setting.tabs.look.description", text = "แท็บมุมมนของ puritty ที่แท็บปัจจุบันเป็นสีอำพัน หรือแท็บสี่เหลี่ยมธรรมดาที่แท็บปัจจุบันเป็นสีอ่อน แบบที่เทอร์มินัลส่วนใหญ่ใช้" }
+        , { key = "setting.tabs.ask_before_closing.description", text = "การปิดแท็บจะถามก่อน เมื่อมีโปรแกรมทำงานอยู่ในเชลล์ของแท็บนั้น หรือเซสชัน ssh ยังเปิดอยู่ เชลล์ที่ว่างอยู่จะปิดทันที" }
+        , { key = "setting.debug.only.description", text = "สำหรับผู้พัฒนาแอปพลิเคชัน: บันทึกจะเก็บเฉพาะสิ่งที่โปรแกรมถามเทอร์มินัลและคำตอบ (probes) หรือสิ่งเหล่านั้นรวมกับลำดับอักขระที่เทอร์มินัลละเว้น (app) ถ้าไม่ได้ตั้ง จะเก็บทั้งหมด" }
+        , { key = "setting.debug.drift.description", text = "ภายใต้ tmux -CC ทุกห้าวินาที บานหน้าต่างแต่ละบานบนหน้าจอจะถูกเทียบกับที่ tmux มีอยู่ และบานที่ยังต่างอยู่จะถูกเขียนลงบันทึกการวินิจฉัย ว่าเป็นแถวใด และอะไรอาจเป็นสาเหตุ โดยไม่เขียนสิ่งที่แถวนั้นแสดง ใช้เพื่อหาสาเหตุที่บานหน้าต่างหยุดวาด ทำงานเฉพาะเมื่อเปิดบันทึกการวินิจฉัย" }
+        , { key = "setting.debug.log.description", text = "แต่ละหน้าต่างจะเขียนสิ่งที่ทำลงในไฟล์ของตัวเอง เพื่อหาสาเหตุของปัญหา ได้แก่ ชื่อปุ่ม ขนาดของสิ่งที่วาง สิ่งที่ tmux บอกและสิ่งที่ส่งไป แต่จะไม่เขียนสิ่งที่พิมพ์ วาง หรือแสดง ไฟล์อยู่ในโฟลเดอร์บันทึกของ puritty และเก็บไว้ยี่สิบไฟล์ล่าสุด" }
+        , { key = "setting.keys.mark_log.description", text = "ขณะที่บันทึกการวินิจฉัยเปิดอยู่ จะเขียนเครื่องหมายที่มีหมายเลขลงไป พร้อมสถานะของหน้าต่าง เพื่อให้หาบรรทัดรอบ ๆ ปัญหาได้ง่าย เมนูก็มีคำสั่งนี้เช่นกัน ขณะที่บันทึกปิดอยู่ ปุ่มนี้จะส่งไปยังโปรแกรมเหมือนปุ่มอื่น ๆ" }
+        , { key = "setting.tabs.restore.description", text = "puritty จะเปิดหน้าต่างและแท็บที่เปิดอยู่ตอนปิดครั้งล่าสุดขึ้นมาอีกครั้ง ทั้งโฮสต์หรือไดเรกทอรี ชื่อ สี และลำดับ หน้าต่างที่ปิดไปขณะที่หน้าต่างอื่นยังเปิดอยู่ จะไม่ถูกเปิดคืน" }
+        , { key = "setting.tabs.middle_click_closes.description", text = "คลิกปุ่มกลางบนแท็บเพื่อปิดแท็บนั้น และจบสิ่งที่ทำงานอยู่ในแท็บ" }
+        , { key = "setting.tmux.look.description", text = "รูปแบบของข้อความถาม คำถาม และข้อความแจ้งของ tmux -CC แบบของ puritty ในกล่องเหนือหน้าต่าง หรือแบบของ tmux ในแถวของแถบแท็บ แบบที่ tmux วาดแถบสถานะ" }
+        , { key = "setting.tmux.start.description", text = "เมื่อผลลัพธ์ในแท็บเริ่มโหมดควบคุมของ tmux (tmux -CC) โดยที่แท็บไม่ได้เริ่มเอง ให้ถามก่อน หรือเริ่มทันที การเริ่มทันทีจะทำให้โปรแกรมในแท็บ หรือไฟล์ที่แสดงในแท็บ ยึดแท็บไปได้แบบเดียวกับที่ tmux ทำ" }
+        , { key = "setting.images.read_files.description", text = "กำหนดว่าโปรแกรมบนคอมพิวเตอร์เครื่องนี้ แสดงรูปภาพโดยระบุชื่อไฟล์ได้หรือไม่ แล้ว puritty จะอ่านไฟล์นั้น แบบที่กราฟิกของ Kitty ยอมให้ทำ (ซึ่ง mod ของ Claude Code ใช้) ไม่ใช้กับเซสชัน ssh ใน puritty และไม่ใช้ในบานหน้าต่างของ tmux ปิดเป็นค่าเริ่มต้น เพราะมิฉะนั้น โปรแกรมที่เข้าถึงผ่าน ssh ในแท็บ อาจทำให้ไฟล์บนคอมพิวเตอร์เครื่องนี้แสดงออกมาได้ และรู้จากคำตอบว่ามีไฟล์ใดอยู่บ้าง" }
+        , { key = "setting.clipboard.paste_images.description", text = "เมื่อคลิปบอร์ดมีรูปภาพแต่ไม่มีข้อความ เช่นหลังถ่ายภาพหน้าจอ ปุ่มวางจะบันทึกรูปภาพเป็นไฟล์ บนคอมพิวเตอร์ที่โปรแกรมของแท็บทำงานอยู่ แล้ววางชื่อไฟล์ ซึ่ง Claude Code และโปรแกรมที่คล้ายกันจะรับเป็นรูปภาพ สำหรับเซสชัน ssh ใน puritty ไฟล์จะส่งผ่านการเชื่อมต่อไปยังโฟลเดอร์สำหรับวางของโฮสต์ บนคอมพิวเตอร์เครื่องนี้ จะไปยังโฟลเดอร์ของ puritty ask: กล่องจะบอกชื่อไฟล์ และจะไม่เขียนอะไรจนกว่าคุณจะตอบตกลง allow: เขียนโดยไม่ถาม deny: ไม่วางรูปภาพ บน Windows แท็บบนคอมพิวเตอร์เครื่องนี้จะได้รับการวางที่ว่างเปล่าแทน แบบที่ Windows Terminal ส่ง ซึ่ง Claude Code ใน WSL จะถือเป็นสัญญาณให้อ่านคลิปบอร์ดเอง เมื่อไม่มีอะไรถูกเขียน จึงไม่มีอะไรต้องถาม" }
+        , { key = "setting.clipboard.osc52_read.description", text = "กำหนดว่าโปรแกรมอ่านคลิปบอร์ดด้วย OSC 52 ได้หรือไม่" }
+        , { key = "setting.clipboard.osc52_write.description", text = "กำหนดว่าโปรแกรมคัดลอกไปยังคลิปบอร์ดด้วย OSC 52 ได้หรือไม่ แบบที่ tmux และ nvim ทำผ่าน ssh รับเฉพาะจากแท็บปัจจุบัน ขณะที่หน้าต่างมีโฟกัส" }
+        , { key = "setting.hosts.name.description", text = "ชื่อที่ใช้เรียกโฮสต์นี้ ในรายการและในบรรทัดคำสั่ง (puritty --host NAME)" }
+        , { key = "setting.hosts.*.host.description", text = "ที่ที่จะเชื่อมต่อ เป็นชื่อหรือที่อยู่" }
+        , { key = "setting.hosts.*.user.description", text = "ผู้ใช้ที่จะเข้าสู่ระบบ ถ้าไม่ได้ตั้ง ssh จะเลือกเอง" }
+        , { key = "setting.hosts.*.port.description", text = "ถ้าไม่ได้ตั้ง จะใช้ 22 ซึ่งเป็นค่าของ ssh" }
+        , { key = "setting.hosts.*.identity.description", text = "ไฟล์กุญแจส่วนตัวที่ใช้เข้าสู่ระบบ ถ้าไม่ได้ตั้ง ssh จะเลือกเอง" }
+        , { key = "setting.hosts.*.jump.description", text = "ชื่อของโฮสต์อื่น หรือ ผู้ใช้@โฮสต์:พอร์ต ที่จะเชื่อมต่อผ่าน" }
+        , { key = "setting.hosts.*.command.description", text = "รันที่นั่นบนเทอร์มินัล แทนเชลล์สำหรับเข้าสู่ระบบ" }
+        , { key = "setting.hosts.*.charset.description", text = "ชุดอักขระของโฮสต์ ถ้าไม่ได้ตั้ง จะใช้ของการตั้งค่า" }
+        , { key = "setting.hosts.*.title.description", text = "ชื่อของหน้าต่าง ถ้าไม่ได้ตั้ง จะใช้ชื่อของโฮสต์" }
+        , { key = "setting.hosts.*.paste_folder.description", text = "ที่ที่รูปภาพที่วางจะถูกเก็บบนโฮสต์นี้ ใช้แทนของการตั้งค่า (paste_folder ของ clipboard) โดย ~/ คือโฮมบนโฮสต์นั้น" }
+        , { key = "setting.clipboard.paste_folder.description", text = "ที่ที่รูปภาพที่วางจะถูกเก็บบนโฮสต์ของเซสชัน ssh ใน puritty โดย ~/ คือโฮมบนโฮสต์นั้น paste_folder ของโฮสต์เองจะใช้ก่อน ถ้าว่างไว้ จะใช้ ~/.cache/puritty/paste เป็นที่ชั่วคราว ทุกครั้งที่วาง puritty จะลบรูปภาพของตัวเองที่นั่นที่เก่ากว่าหนึ่งวัน และไม่ลบอย่างอื่น" }
+        , { key = "setting.files.upload_through_shell.description", text = "เมื่อโฮสต์ปิด SFTP ไว้ ไฟล์ที่ส่งไปจะไปผ่านคำสั่งที่รันที่นั่นแทนได้หรือไม่ puritty จะรัน sh, cat, mv, touch และ ls บนโฮสต์ในนามของคุณ โดยเขียนไฟล์ด้วยชื่อของตัวเอง แล้วเปลี่ยนชื่อตอนจบ ปิดเป็นค่าเริ่มต้น เพราะเป็นการรันคำสั่งแทนคุณ การอัปโหลดไปยังโฮสต์แบบนั้นจะล้มเหลว และบอกเหตุผล การดาวน์โหลดต้องใช้ SFTP เสมอ" }
+        , { key = "setting.files.drop_uploads.description", text = "กำหนดว่าไฟล์ที่ลากมาวางบนแท็บ ssh จะส่งไปยังโฮสต์ของแท็บนั้น ผ่านการเชื่อมต่อของแท็บ ซึ่งจะเขียนไฟล์ของคุณไว้ที่นั่น หรือไม่ ask: เมื่อ puritty หาโฟลเดอร์ได้เอง (บานหน้าต่าง tmux -CC ที่คุณวางลงไป) กล่องจะบอกชื่อไฟล์และโฟลเดอร์ และจะไม่ส่งอะไรจนกว่าคุณจะตอบตกลง เมื่อ puritty ถามโฟลเดอร์จากคุณ การเลือกโฟลเดอร์ถือเป็นการตอบตกลง allow: ส่งโดยไม่ถาม deny: ไม่ส่งไฟล์ที่วาง ในแท็บบนคอมพิวเตอร์เครื่องนี้ การวางจะวางพาธของไฟล์ ไม่ว่าค่านี้จะเป็นอะไร" }
+        , { key = "setting.hosts.*.trivial_login.description", text = "กำหนดว่า ssh ของ puritty เอง จะยอมรับเซิร์ฟเวอร์ที่ให้คุณเข้าได้โดยไม่ต้องใช้กุญแจ รหัสผ่าน หรือคำตอบ หรือไม่ ถ้าไม่ได้ตั้ง จะปฏิเสธ เพราะเซิร์ฟเวอร์แบบนั้นอาจขอวลีรหัสผ่านโดยทำทีเป็น puritty ได้" }
+        , { key = "setting.hosts.*.client.description", text = "ssh ตัวใดที่ใช้เชื่อมต่อ คือของ OpenSSH บนเทอร์มินัล หรือของ puritty เอง ถ้าไม่ได้ตั้ง จะใช้ของ puritty บน Windows และของ OpenSSH บน Linux" }
+        , { key = "setting.hosts.*.colors.foreground.description", text = "สีของข้อความ ใช้แทนของการตั้งค่า" }
+        , { key = "setting.hosts.*.colors.background.description", text = "สีด้านหลังข้อความ ใช้แทนของการตั้งค่า โดยทั่วไปใช้สีแดงสำหรับเครื่อง production" }
+        , { key = "setting.hosts.*.colors.tab.description", text = "สีของแท็บของโฮสต์นี้ในแถบ จนกว่าแท็บจะมีสีของตัวเอง ถ้าไม่ได้ตั้ง จะไม่มีสี" }
+        , { key = "setting.hosts.*.colors.palette.description", text = "สี 16 สีที่มีชื่อ ใช้แทนของการตั้งค่า" }
+        , { key = "setting.hosts.*.font.family.description", text = "ฟอนต์ ใช้แทนของการตั้งค่า" }
+        , { key = "setting.hosts.*.font.size.description", text = "หน่วยเป็นพอยต์ ใช้แทนของการตั้งค่า" }
+        , { key = "message.plain", text = "{{text}}" }
+        , { key = "message.more", text = "{{first}} (และอีก {{more}} รายการ)" }
+        , { key = "message.hostFromSettings", text = "จากการตั้งค่า" }
+        , { key = "message.hostThrough", text = "ผ่าน {{jump}} · จากการตั้งค่า" }
+        , { key = "message.hostFromSshConfig", text = "จาก ~/.ssh/config" }
+        , { key = "message.recent", text = "การเชื่อมต่อล่าสุด · → บันทึกไว้" }
+        , { key = "message.recentSaved", text = "การเชื่อมต่อล่าสุด บันทึกแล้ว" }
+        , { key = "message.quickConnected", text = "จากการเชื่อมต่อด่วน" }
+        , { key = "message.recentForgotten", text = "{{name}} ถูกลบออกจากการเชื่อมต่อล่าสุดแล้ว" }
+        , { key = "message.fontNotUsed", text = "ใช้ที่นี่ไม่ได้ กำลังแสดง {{used}}" }
+        , { key = "message.fontNotHere", text = "ไม่มีในฟอนต์ของคอมพิวเตอร์เครื่องนี้" }
+        , { key = "message.asSshConfig", text = "ตามที่ ~/.ssh/config กำหนด" }
+        , { key = "message.modifiedOnly", text = "เฉพาะการตั้งค่าที่ต่างจากค่าเริ่มต้น" }
+        , { key = "message.connecting", text = "กำลังเชื่อมต่อกับ {{name}}" }
+        , { key = "message.opened", text = "เปิด {{name}} ในหน้าต่างใหม่แล้ว" }
+        , { key = "message.openedLocal", text = "เปิดเชลล์ในเครื่องในหน้าต่างใหม่แล้ว" }
+        , { key = "message.fromSshConfig", text = "{{name}} มาจาก ~/.ssh/config ให้เปลี่ยนที่ไฟล์นั้น" }
+        , { key = "message.hostFromPutty", text = "จาก PuTTY" }
+        , { key = "message.fromPutty", text = "{{name}} มาจาก PuTTY ให้ลบใน PuTTY" }
+        , { key = "message.hostFromPuttySaved", text = "{{name}} เป็นโฮสต์ในการตั้งค่าแล้ว จากเซสชันของ PuTTY" }
+        , { key = "message.removeFromList", text = "หากต้องการลบโฮสต์ ให้กลับไปที่รายการ แล้วกด Delete ที่นั่น" }
+        , { key = "message.hostNeedsAddress", text = "โฮสต์ต้องระบุที่ที่จะเชื่อมต่อ" }
+        , { key = "message.isDefault", text = "{{key}} กลับเป็นค่าเริ่มต้นแล้ว" }
+        , { key = "message.backAsItWas", text = "{{key}} กลับเป็นเหมือนเดิมแล้ว" }
+        , { key = "message.hostsBack", text = "โฮสต์กลับเป็นเหมือนเดิมแล้ว" }
+        , { key = "message.nothingToUndo", text = "ไม่มีอะไรให้เลิกทำ" }
+        , { key = "message.hostExists", text = "มีโฮสต์ชื่อ {{name}} อยู่แล้ว" }
+        , { key = "message.copied", text = "{{name}} เป็นสำเนาของ {{from}}" }
+        , { key = "message.hostAdded", text = "{{name}} เป็นโฮสต์ในการตั้งค่าแล้ว" }
+        , { key = "message.hostRemoved", text = "ลบ {{name}} แล้ว · Ctrl+Z เพื่อนำกลับมา" }
+        , { key = "message.renamed", text = "{{from}} เปลี่ยนชื่อเป็น {{to}} แล้ว" }
+        , { key = "message.hostMade", text = "สร้าง {{name}} แล้ว ให้ระบุที่ที่จะเชื่อมต่อ" }
+        , { key = "message.notAnAddress", text = "\"{{text}}\" ไม่ใช่ที่ที่จะเชื่อมต่อในรูปแบบ ผู้ใช้@โฮสต์:พอร์ต" }
+        , { key = "message.noFile", text = "ไม่มีไฟล์การตั้งค่าให้เขียน" }
+        , { key = "message.notWritten", text = "ไม่ได้เขียน: {{why}}" }
+        , { key = "message.notStarted", text = "ไม่ได้เริ่ม: {{why}}" }
+        , { key = "message.noExecutable", text = "ไม่ทราบไฟล์ของโปรแกรมนี้เอง จึงเริ่มหน้าต่างใหม่ไม่ได้" }
+        , { key = "problem.outOfRange", text = "{{n}} ไม่อยู่ระหว่าง {{low}} ถึง {{high}}" }
+        , { key = "problem.notWhole", text = "ไม่ใช่จำนวนเต็ม" }
+        , { key = "problem.noFont", text = "ไม่มีฟอนต์ชื่อนี้" }
+        , { key = "problem.notTrueOrFalse", text = "ไม่ใช่ true หรือ false" }
+        , { key = "problem.tooManyColors", text = "มี {{n}} สี แต่จานสีมี {{most}} สี" }
+        , { key = "problem.notColors", text = "ไม่ใช่รายการสี" }
+        , { key = "problem.notOneOf", text = "\"{{text}}\" ไม่ใช่หนึ่งใน {{choices}}" }
+        , { key = "problem.notCommand", text = "ไม่ใช่รายการสตริงของโปรแกรมและอาร์กิวเมนต์" }
+        , { key = "problem.addressEmpty", text = "ที่ที่จะเชื่อมต่อว่างอยู่" }
+        , { key = "problem.notString", text = "ไม่ใช่สตริง" }
+        , { key = "problem.notColor", text = "\"{{text}}\" ไม่ใช่สีในรูปแบบ #rrggbb" }
+        , { key = "problem.hostNeedsName", text = "โฮสต์ต้องมีชื่อ" }
+        , { key = "problem.whereToConnect", text = "ที่ที่จะเชื่อมต่อ: ชื่อหรือที่อยู่" }
+        , { key = "problem.notLaunch", text = "\"{{text}}\" ไม่ใช่ \"shell\" \"hosts\" หรือ \"host:\" ตามด้วยชื่อโฮสต์" }
+        , { key = "problem.notAChord", text = "\"{{text}}\" ไม่ใช่ปุ่มลัด เช่น Ctrl+Shift+T หรือ Ctrl+PageDown หรือว่างไว้ถ้าไม่ใช้" }
+        , { key = "problem.quoteNotClosed", text = "เครื่องหมายคำพูดไม่ได้ปิด" }
+        , { key = "picker.unmark", text = "ลบที่คั่นหน้า {{path}}" }
+        , { key = "picker.unstar", text = "ลบที่คั่นหน้าของโฟลเดอร์นี้ (Ctrl+D)" }
+        , { key = "picker.star", text = "คั่นหน้าโฟลเดอร์นี้ (Ctrl+D)" }
+        , { key = "picker.sendTo", text = "ส่งไปที่ {{path}}" }
+        , { key = "picker.send", text = "ส่ง" }
+        , { key = "picker.typePath", text = "พิมพ์พาธ (/, ~ หรือ Ctrl+L)" }
+        , { key = "picker.badName", text = "ชื่อโฟลเดอร์ต้องไม่ว่าง และต้องไม่มี /" }
+        , { key = "picker.badCharset", text = "ชื่อนี้มีอักขระที่ชุดอักขระของโฮสต์เขียนไม่ได้" }
+        , { key = "picker.shellFolder", text = "โฟลเดอร์ของเชลล์" }
+        , { key = "picker.home", text = "โฮม" }
+        , { key = "picker.recent", text = "ล่าสุด" }
+        , { key = "picker.bookmarks", text = "ที่คั่นหน้า" }
+        , { key = "picker.addHint", text = "Ctrl+D เพิ่มโฟลเดอร์นี้" }
+        , { key = "picker.newFolder", text = "โฟลเดอร์ใหม่" }
+        , { key = "picker.newFolderColon", text = "โฟลเดอร์ใหม่:" }
+        , { key = "picker.cancel", text = "ยกเลิก" }
+        , { key = "picker.andOneMore", text = "{{first}} และอีก 1 รายการ" }
+        , { key = "picker.andMore", text = "{{first}} และอีก {{count}} รายการ" }
+        , { key = "picker.files", text = "ไฟล์" }
+        , { key = "picker.title", text = "ส่ง {{what}} ไปยัง {{host}}" }
+        , { key = "picker.readingHost", text = "กำลังอ่านโฟลเดอร์ของโฮสต์…" }
+        , { key = "picker.name", text = "ชื่อ" }
+        , { key = "picker.size", text = "ขนาด" }
+        , { key = "picker.modified", text = "วันที่แก้ไข" }
+        , { key = "picker.dropInto", text = "วางลงใน {{name}}" }
+        , { key = "picker.sameName", text = "◆ ชื่อเดียวกัน" }
+        , { key = "picker.noMatch", text = "ไม่มีชื่อใดที่นี่ที่มี \"{{filter}}\"" }
+        , { key = "picker.empty", text = "ไม่มีอะไรในโฟลเดอร์นี้" }
+        , { key = "picker.reading", text = "กำลังอ่าน…" }
+        , { key = "picker.dropToSend", text = "วางเพื่อส่งไปที่ {{path}}" }
+        , { key = "picker.readingSoFar", text = "กำลังอ่าน… ได้ {{count}} รายการแล้ว" }
+        , { key = "picker.oneItem", text = "1 รายการ" }
+        , { key = "picker.items", text = "{{count}} รายการ" }
+        , { key = "files.dropToCopy", text = "วางเพื่อคัดลอกไปที่ {{path}}" }
+        , { key = "files.selected", text = "เลือก {{count}} รายการ {{size}}" }
+        , { key = "files.copy", text = "คัดลอก" }
+        , { key = "files.move", text = "ย้าย" }
+        , { key = "files.rename", text = "เปลี่ยนชื่อ" }
+        , { key = "files.delete", text = "ลบ" }
+        , { key = "files.copyTo", text = "คัดลอก {{what}} ไปยังโฟลเดอร์นี้บน {{where}}:" }
+        , { key = "files.moveTo", text = "ย้าย {{what}} ไปยังโฟลเดอร์นี้บน {{where}}:" }
+        , { key = "files.thisComputer", text = "คอมพิวเตอร์เครื่องนี้" }
+        , { key = "files.tab", text = "{{host}} · ไฟล์" }
+        , { key = "files.busyToClose", text = "มุมมองไฟล์กำลังคัดลอกอยู่ ให้ยกเลิกก่อน หรือรอให้เสร็จ" }
+        , { key = "files.localHead", text = "คอมพิวเตอร์เครื่องนี้" }
+        , { key = "files.remoteHead", text = "โฮสต์" }
+        , { key = "files.deleteWhat", text = "ลบ {{what}} จาก {{place}} หรือไม่" }
+        , { key = "files.noUndo", text = "ย้อนกลับไม่ได้ เพราะโฮสต์ไม่มีถังขยะ" }
+        , { key = "files.counting", text = "กำลังนับสิ่งที่อยู่ข้างใน…" }
+        , { key = "files.droppedHere", text = "ไฟล์เหล่านี้อยู่บนคอมพิวเตอร์เครื่องนี้แล้ว ให้วางลงฝั่งของโฮสต์เพื่อคัดลอกไปที่นั่น" }
+        , { key = "files.holds", text = "ข้างในมี {{files}} ใน {{folders}} รวม {{size}}" }
+        , { key = "files.oneFile", text = "1 ไฟล์" }
+        , { key = "files.files", text = "{{count}} ไฟล์" }
+        , { key = "files.oneFolder", text = "1 โฟลเดอร์" }
+        , { key = "files.folders", text = "{{count}} โฟลเดอร์" }
+        , { key = "files.renameTo", text = "เปลี่ยนชื่อ {{name}} เป็น:" }
+        , { key = "files.renameOne", text = "เปลี่ยนชื่อได้ทีละรายการ ให้ไฮไลต์แถวนั้นโดยไม่เลือกอะไร" }
+        , { key = "files.nothingChosen", text = "ยังไม่ได้เลือก ให้ไฮไลต์แถว หรือเลือกด้วย Space" }
+        , { key = "files.noPlace", text = "พิมพ์โฟลเดอร์ที่จะใส่" }
+        , { key = "files.opening", text = "การเปิดไฟล์จะมาพร้อมกับการแก้ไขไฟล์ระยะไกลในภายหลัง" }
+        , { key = "files.conflict", text = "มีอยู่แล้ว {{count}} จาก {{total}} รายการ" }
+        , { key = "files.replace", text = "แทนที่" }
+        , { key = "files.keepBoth", text = "เก็บทั้งสอง" }
+        , { key = "files.skip", text = "ข้าม" }
+        , { key = "files.ifNewer", text = "แทนที่ถ้าใหม่กว่า" }
+        , { key = "files.progress", text = "{{name}} · {{n}} จาก {{count}} · {{done}} จาก {{total}} · {{rate}}/s · เหลือ {{left}}" }
+        , { key = "files.copied", text = "คัดลอก {{what}} ไปยัง {{place}} แล้ว" }
+        , { key = "files.moved", text = "ย้าย {{what}} ไปยัง {{place}} แล้ว" }
+        , { key = "files.deleted", text = "ลบ {{what}} จาก {{place}} แล้ว" }
+        , { key = "files.renamed", text = "เปลี่ยนชื่อ {{from}} เป็น {{to}} แล้ว" }
+        , { key = "files.tabHint", text = "Tab: อีกฝั่ง" }
+        , { key = "files.hint", text = "ลากแถวไปอีกฝั่ง หรือกด F5 · Space หรือ Ctrl+คลิก เพื่อเลือก · Ctrl+P ไปที่ตำแหน่งต่าง ๆ" }
+        , { key = "unit.cells", text = "ช่อง" }
+        , { key = "unit.lines", text = "บรรทัด" }
+        , { key = "window.searchPlaceholder", text = "ค้นหา" }
+        , { key = "choice.window.language.th", text = "ไทย" }
         ]

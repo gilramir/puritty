@@ -63,6 +63,7 @@ import TabOrder
 import Tabs
 import Task exposing (Task)
 import Test.Runner.UnitNode as U
+import Text
 import Time
 import TmuxTests
 import Toml
@@ -737,11 +738,15 @@ schema =
 
                         korean =
                             decoded "[window]\nlanguage = \"ko\"\n"
+
+                        thai =
+                            decoded "[window]\nlanguage = \"th\"\n"
                     in
                     Expect.equal
-                        { english = Words.English, korean = Words.Korean, system = Words.Korean, han = Nothing, french = True }
+                        { english = Words.English, korean = Words.Korean, thai = Words.Thai, system = Words.Korean, han = Nothing, french = True }
                         { english = Words.langFor english.speaks "ko"
                         , korean = Words.langFor korean.speaks "en"
+                        , thai = Words.langFor thai.speaks "en"
                         , system = Words.langFor (decoded "").speaks "ko"
                         , han = english.language
                         , french =
@@ -2249,9 +2254,10 @@ hosts =
         ]
 
 
-{-| The tables of words (`docs/settings-gui.md` SG4, SG7): Korean has
-every English key and no other, every setting has a Korean label and
-description, and a message's values are put in its words. -}
+{-| The tables of words (`docs/settings-gui.md` SG4, SG7, SG36): Korean
+and Thai have every English key and no other, every setting has a Korean
+and a Thai label and description, and a message's values are put in its
+words. -}
 words : U.Suite
 words =
     let
@@ -2313,6 +2319,75 @@ words =
                     Expect.equal
                         { english = "1 is not from 4 to 200", korean = "1은 4부터 200까지의 값이 아닙니다" }
                         { english = Words.say Words.English m, korean = Words.say Words.Korean m }
+          }
+        , { name = "English has every key of Thai's own words"
+          , test = \_ -> Expect.equal [] (I18Next.keys Words.thai |> Array.keepIf own |> Array.keepIf (\key -> not (I18Next.hasKey Words.english key)))
+          }
+        , { name = "Thai has every key of English"
+          , test = \_ -> Expect.equal [] (I18Next.keys Words.english |> Array.keepIf (\key -> not (I18Next.hasKey Words.thai key)))
+          }
+        , { name = "every setting has a Thai label and description"
+          , test = \_ -> Expect.equal [] (Array.keepIf (\key -> not (I18Next.hasKey Words.thai key)) settingKeys)
+          }
+        , { name = "every setting Thai names is a setting"
+          , test =
+                \_ ->
+                    Expect.equal []
+                        (I18Next.keys Words.thai
+                            |> Array.keepIf (String.startsWith "setting.")
+                            |> Array.keepIf (\key -> not (Array.member key settingKeys))
+                        )
+          }
+        , { name = "Thai has every key Korean has"
+          , test = \_ -> Expect.equal [] (I18Next.keys Words.korean |> Array.keepIf (\key -> not (I18Next.hasKey Words.thai key)))
+          }
+        , { name = "a Thai message has its values put in, and the window's words are Thai"
+          , test =
+                \_ ->
+                    Expect.equal
+                        { range = "1 ไม่อยู่ระหว่าง 4 ถึง 200", removed = "ลบ เว็บ แล้ว · Ctrl+Z เพื่อนำกลับมา", search = "ค้นหาการตั้งค่า", page = "ขั้นสูง" }
+                        { range = Words.say Words.Thai (Words.message "problem.outOfRange" |> Words.with "n" "1" |> Words.with "low" "4" |> Words.with "high" "200")
+                        , removed = Words.say Words.Thai (Words.message "message.hostRemoved" |> Words.with "name" "เว็บ")
+                        , search = (Words.words Words.Thai).search
+                        , page = Words.lookup Words.Thai "page.advanced" "Advanced"
+                        }
+          }
+        , { name = "a system's Thai is Thai"
+          , test = \_ -> Expect.equal [ Words.Thai, Words.Thai, Words.Thai, Words.English ] (Array.map Words.langOf [ "th", "th-TH", "th_TH.UTF-8", "en_US.UTF-8" ])
+          }
+        , { name = "a Thai description too wide for a line is broken between its clusters, a vowel kept with its consonant, nothing cut (SG36)"
+          , test =
+                \_ ->
+                    let
+                        description =
+                            Words.lookup Words.Thai "setting.clipboard.paste_images.description" ""
+
+                        lines =
+                            SettingsGui.wrapAll 14 140 description
+
+                        squeezed t =
+                            String.replace " " "" t
+                    in
+                    Expect.equal
+                        { many = True, fit = True, cut = False, whole = True, split = False }
+                        { many = Text.width 14 description <= 140 || Array.length lines > 1
+                        , fit = Array.all (\l -> Text.width 14 l <= 140) lines
+                        , cut = Array.any (String.endsWith "…") lines
+                        , whole = String.join "" (Array.map squeezed lines) == squeezed description
+                        , split =
+                            Array.any (\l -> Array.any (\v -> String.endsWith v l) [ "เ", "แ", "โ", "ใ", "ไ" ]) lines
+                                || Array.any (\l -> Array.any (\v -> String.startsWith v l) [ "ะ", "า", "ำ" ]) lines
+                        }
+          }
+        , { name = "a word too wide for a line with no space or slash, a fingerprint, is wrapped and not cut (SG36)"
+          , test =
+                \_ ->
+                    let
+                        fingerprint =
+                            "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+                    in
+                    Expect.equal { joined = fingerprint, cut = False }
+                        (SettingsGui.wrapAll 14 140 fingerprint |> (\ls -> { joined = String.join "" ls, cut = Array.any (String.endsWith "…") ls }))
           }
         , { name = "a key Korean lacks is the English given"
           , test = \_ -> Expect.equal "Fallback" (Words.lookup Words.Korean "page.none" "Fallback")

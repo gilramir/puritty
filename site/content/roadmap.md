@@ -31,7 +31,7 @@ stands, and what comes next.
 - **Search** in the scrollback.
 - **Copy and paste** with both of X's clipboards, and OSC 52 for programs
   that copy for you.
-- **The settings window** and the folder picker, in English and Korean, with every change taken
+- **The settings window** and the folder picker, in English, Korean and Thai, with every change taken
   by every open window at once: fonts, color schemes, your own keys,
   bells and key sounds.
 - **Hosts**: a host list with quick connect, hosts kept in the settings and

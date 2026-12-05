@@ -70,6 +70,8 @@ list (WS21), on Linux `LANG` and `LC_*`. A language that starts `ko` is
 Korean; any other is English. A setting the table has no Korean for falls
 back to its English, so a new setting never shows nothing.
 
+*Since SG36 three:* a language that starts `th` is Thai.
+
 ## SG5 · Steps
 
 1. The renderer's records and `measure`, on both platforms, held by the
@@ -1084,3 +1086,41 @@ were shown as the file's words: `probes` **Questions and answers**, `app`
 
 Tested: an app test holds the three English names, the three Korean, and
 the languages' and character set's unset entry staying the system's.
+
+## SG36 · Thai, and a line too wide broken between its characters (2026-12-05)
+
+Gilbert, 2026-12-05: a Thai translation. `Words.thai` has a text for
+every key Korean has, 359 with the language's own name, from the English
+(the schema's labels and descriptions, the window's own words), not from
+the Korean: what the window says, every setting's label and description,
+the pages, the choices, the folder picker and the file view. `[window]
+language` takes `th`, and a system language that starts `th` (`th_TH.UTF-8`)
+is Thai. There is no particle to choose (SG33), so `Words.say` puts the
+values in and nothing more; the fallback is English, as Korean's is.
+
+**Thai writes no space between words**, only between phrases and
+sentences, and `wrapAll` broke a line at spaces (and an address after its
+slashes, SG18), cutting with "…" a piece still too wide. A Thai phrase is
+often wider than a description's line, so it would have been cut, which
+SG12 forbids. Now a piece too wide for a line is broken between its
+grapheme clusters (`String.graphemes`, UAX #29), and two Thai rules keep a
+syllable whole where a cluster boundary is not one: a vowel written before
+its consonant (เ แ โ ใ ไ) stays with what follows it, and a vowel written
+after one (ะ า ำ ๅ) or ๆ with what comes before. This is not word breaking,
+which for Thai needs a dictionary (ICU's); a long phrase can still be
+broken inside a word, though never inside a syllable's cluster. The Thai
+text puts a space at each phrase boundary, as Thai typesetting does, so
+most lines end at one. The same rule now wraps a fingerprint or another
+piece with no space or slash, in a description or a dialog (SG32), where
+it was cut at its end; nothing is hidden.
+
+Tested (the app suite, 937): Thai has every English key and every key
+Korean has, every setting has a Thai label and description and every one
+it names is a setting, a Thai message takes its values, a system's `th`
+is Thai and `[window] language = "th"` chooses it, a Thai description at
+a narrow width wraps with nothing cut, nothing lost and no vowel parted
+from its consonant, and a fingerprint wraps whole.
+The settings gate, 21 of 21. Looked at on Xvfb with the system's Noto
+Sans Thai (the pixels gate's fonts have no Thai, so no picture is
+pinned): marks stacked by HarfBuzz, and on the Appearance and Sound pages
+every description's lines end at a phrase's space.
