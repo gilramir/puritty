@@ -149,3 +149,30 @@ terminal, tmux drops it.
   which drops synchronized output, pictures and the mouse in pixels on the
   way. Claude Code run on another machine, through puritty's own ssh
   client, has all of them.
+
+## Text repeated in the scrollback after a resize
+
+Scroll back in Claude Code's history after its pane or window changes
+width, and you may find part of the conversation twice or more: a block
+at the old width and the same block again at the new one, a table drawn
+three times. That's Claude Code, not puritty. When the width changes,
+Claude Code draws its answer again, but the part that had already
+scrolled into history is out of its reach, so the old copy stays above
+the new one. tmux's own history of the pane has the same copies (seen
+2026-12-05 in Claude Code 2.1.337, after zooming its tmux pane). It's
+reported to Claude Code many times, for example
+[#49086](https://github.com/anthropics/claude-code/issues/49086) and
+[#53248](https://github.com/anthropics/claude-code/issues/53248).
+
+What helps:
+
+- **Claude Code's fullscreen view** (`/tui fullscreen` in a session, or
+  `CLAUDE_CODE_NO_FLICKER=1` before you start it) draws on the alternate
+  screen, so a redraw never reaches the scrollback. You scroll inside
+  Claude Code then, with the wheel, which puritty passes on.
+- **Don't resize Claude Code's pane** while you want its history whole.
+  Under tmux, zooming a pane, splitting its window or closing a pane
+  beside it are all resizes.
+- **Clearing the history** (`tmux clear-history` in tmux) takes the
+  copies away, along with everything else that was there. Ctrl+L redraws
+  only the screen.
