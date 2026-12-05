@@ -339,3 +339,30 @@ with `--sign` signs the exe before both and the MSI after. Its version is
 the tag's for a release, the program's for a preview. It is listed in
 `SHA256SUMS`, the notes and the `gh` command. A Windows build now needs
 beelink1 reachable even unsigned, since WiX runs there.
+
+## RL17 · 0.4.0 (2026-12-05)
+
+Gilbert, 2026-12-05: "we're going to release puritty 0.4.0 today". Then,
+once everything was pushed: "go ahead and make the 0.4.0 release; i
+logged into simplysign on beelink1 so you can sign the files; makes sure
+you build the windows zip and the msi". 0.4.0 is the first release with
+RL16's MSI. Its other additions are the file view (FT55–FT65), the tmux
+map, search of every pane and the keys after the prefix (TM161, TM162,
+TM167), Claude Code's state in tmux's panes with Ctrl+Shift+J (TM163,
+TM166) and their desktop notifications (TM174), and Thai in the settings
+window (`docs/settings-gui.md` SG36–SG38). `purittyVersion` says `0.4.0`,
+and the site's front page and roadmap say what 0.4.0 has. The checks are
+RL12's.
+
+Measured, 2026-12-05, from commit `0aa7ae7`: the unit gate passed 21 of
+21 runs; `puppet.py --all` passed every tmux release from 2.7 to 3.8, 24
+of them (3.7 with 47 of 47 steps, its broken `break-pane` left out);
+`puppet-trials.py` passed 138 of 138 trials. `scripts/prerelease.sh
+--sign 0.4.0` built all six targets with their smoke runs and the two
+`.deb`s installed with apt. puritty.exe was signed on beelink1 before the
+zip and the MSI were made, and the MSI after. Each signed file was
+checked against the one sent. WiX gave only WS39's two expected warnings,
+ICE61 and ICE69. The release was made with `gh release create` without
+`--draft` and is GitHub's latest, with ten files: the zip, the MSI, five
+tarballs, two `.deb`s and `SHA256SUMS`. Each file, downloaded back, matched
+`SHA256SUMS`.
