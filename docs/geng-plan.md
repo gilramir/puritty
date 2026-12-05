@@ -867,7 +867,8 @@ file transfer safety, memory limits, the oracle's gaps, bytes over ETX).
 ETX on a VM with no GPU (Q10), where the X11 renderer is the path. It is an
 option, not a requirement: the X11 renderer serves Mint's local desktop too. EGL and GLES 3, the same display list, partial
 redraw with buffer age, runtime selection by S§6.4's rules, failure visible and never
-fatal.
+fatal. Surveyed in `gpu.md` (2026-12-05): measured at 4K, what it
+would cost and take, and a glyph-cache cliff to fix first (GP4).
 
 **Phase 6 · Platform 2: RHEL8 under ETX.** G10: the pidfd question settled on a
 real RHEL8 kernel (`probes/rhel8/inspect.sh`), and a fallback in `os` if it needs
