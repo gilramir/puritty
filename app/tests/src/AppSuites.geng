@@ -2404,6 +2404,61 @@ words =
                                 || Array.any (\l -> Array.any (\v -> String.startsWith v l) [ "ะ", "า", "ำ" ]) lines
                         }
           }
+        , { name = "no Thai text shown or searched has a word's end mark in it, and a description to wrap has them (SG38)"
+          , test =
+                \_ ->
+                    let
+                        marked t =
+                            String.contains "\u{200B}" t
+                    in
+                    Expect.equal { shown = [], said = False, wrapped = True }
+                        { shown = I18Next.keys Words.thai |> Array.keepIf (\key -> marked (Words.lookup Words.Thai key ""))
+                        , said = marked (Words.say Words.Thai (Words.message "message.hostRemoved" |> Words.with "name" "เว็บ"))
+                        , wrapped = marked (Words.lookupBreaking Words.Thai "setting.tabs.restore.description" "")
+                        }
+          }
+        , { name = "a Thai description is broken only where a word ends, and the marks are not drawn (SG38)"
+          , test =
+                \_ ->
+                    let
+                        text =
+                            Words.lookupBreaking Words.Thai "setting.tabs.restore.description" ""
+
+                        lines =
+                            SettingsGui.wrapAll 14 140 text
+
+                        breaks c =
+                            c == ' ' || String.fromChar c == "\u{200B}"
+
+                        -- where a line may end, counted in the characters that are not a space or a mark
+                        allowed =
+                            String.toArray text
+                                |> Array.foldl
+                                    (\c acc ->
+                                        if breaks c then
+                                            { acc | at = Array.pushLast acc.n acc.at }
+
+                                        else
+                                            { acc | n = acc.n + 1 }
+                                    )
+                                    { n = 0, at = [] }
+                                |> .at
+
+                        counted l =
+                            Array.length (Array.keepIf (\c -> not (breaks c)) (String.toArray l))
+
+                        ends =
+                            Array.foldl (\l acc -> { total = acc.total + counted l, at = Array.pushLast (acc.total + counted l) acc.at }) { total = 0, at = [] } lines
+                                |> .at
+                                |> Array.dropLast 1
+                    in
+                    Expect.equal { many = True, atWords = True, drawn = False, whole = True }
+                        { many = Text.width 14 (String.replace "\u{200B}" "" text) <= 140 || Array.length lines > 1
+                        , atWords = Array.all (\e -> Array.member e allowed) ends
+                        , drawn = Array.any (String.contains "\u{200B}") lines
+                        , whole = Array.foldl (\l n -> n + counted l) 0 lines == counted text
+                        }
+          }
         , { name = "a word too wide for a line with no space or slash, a fingerprint, is wrapped and not cut (SG36)"
           , test =
                 \_ ->

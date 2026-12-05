@@ -306,8 +306,9 @@ SUITES = [
         # tmux (TM173); 937: Thai's words, held to English's and Korean's
         # keys, and a line too wide wrapped between grapheme clusters
         # (docs/settings-gui.md SG36); 938: the search in the window's
-        # language (SG37)
-        938,
+        # language (SG37); 940: Thai's words broken only where one ends,
+        # the marks never shown (SG38)
+        940,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),
@@ -511,6 +512,7 @@ def main() -> int:
     # test reading the dumps as they are (docs/tmux-checks.md TK2); every
     # format variable asked, against each tmux's (TK8); the lines of
     # several commands each tmux answered, as the explorer reads them (TK10);
+    # the Thai words as app/words/th.txt has them (docs/settings-gui.md SG38);
     # every notification a tmux sends, with what puritty does with it (TK11);
     # every piece from elsewhere with its notice (THIRD-PARTY-NOTICES.md); and
     # the terminal updated in place on feed's path (docs/vt-core.md VC81)
@@ -520,6 +522,7 @@ def main() -> int:
                       ("tmux-versions", [sys.executable, str(ROOT / "packages" / "tmux" / "tests" / "gen-versions.py"), "--check"]),
                       ("tmux-keynames", [sys.executable, str(ROOT / "packages" / "tmux" / "tests" / "gen-keynames.py"), "--check"]),
                       ("tmux-lines", [sys.executable, str(ROOT / "app" / "tests" / "gen-lines.py"), "--check"]),
+                      ("thai-words", [sys.executable, str(ROOT / "app" / "words" / "gen-thai.py"), "--check"]),
                       ("tmux-notices", [sys.executable, str(ROOT / "scripts" / "tmux-notices.py")]),
                       ("notices", [sys.executable, str(ROOT / "scripts" / "notices.py")]),
                       ("inplace", [sys.executable, str(ROOT / "scripts" / "inplace.py")])]:

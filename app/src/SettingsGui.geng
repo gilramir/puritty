@@ -519,7 +519,7 @@ unsetText lang s systems =
 
 settingDescription : Lang -> Setting -> String
 settingDescription lang s =
-    SettingsWindow.descriptionIn lang s
+    Words.lookupBreaking lang ("setting." ++ Schema.tableKey s ++ ".description") s.description
 
 
 {-| Where a row's label and its description's first line have their
@@ -632,8 +632,10 @@ descriptionOf lang s =
 
 {-| A text in as many lines of `room` pixels as it takes, broken at spaces;
 a word too wide for a line, an address, is broken after its slashes too
-(SG18), and a piece still too wide, as a Thai phrase can be, between its
-grapheme clusters (SG36). -}
+(SG18), and at a U+200B, which marks a word's end where words are
+written with no space between them, as Thai's are, and is taken out
+(SG38); a piece still too wide, a long word or a fingerprint, is broken
+between its grapheme clusters (SG36). -}
 wrapAll : Int -> Int -> String -> Array String
 wrapAll size room whole =
     let
@@ -682,6 +684,12 @@ wrapAll size room whole =
             else
                 { lines = Array.pushLast acc.current acc.lines, current = p.text }
 
+        -- a piece's words where they are written with no space between
+        -- them (SG38): the first spaced as the piece is, the rest not
+        words p =
+            String.split "\u{200B}" p.text
+                |> Array.indexedMap (\i w -> { text = w, spaced = i == 0 && p.spaced })
+
         -- a piece still too wide, a Thai phrase or a fingerprint, broken
         -- between grapheme clusters (SG36); a Thai vowel written before
         -- its consonant (เ to ไ) stays with what follows it, and one
@@ -712,7 +720,7 @@ wrapAll size room whole =
                 [ p ]
 
         done =
-            Array.foldl put { lines = [], current = "" } (Array.mapAndFlatten pieces (String.split " " whole) |> Array.mapAndFlatten between)
+            Array.foldl put { lines = [], current = "" } (Array.mapAndFlatten pieces (String.split " " whole) |> Array.mapAndFlatten words |> Array.mapAndFlatten between)
     in
     Array.pushLast done.current done.lines
         |> Array.map (fit size room)

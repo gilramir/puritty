@@ -1155,3 +1155,48 @@ The settings gate's `language-chosen` case found the language setting in
 a Korean window by typing "english", which matched only through the
 English search words; it types `window.language`, the setting's name in
 the file, now. 21 of 21.
+
+## SG38 · Thai broken where a word ends, found by ICU beforehand (2026-12-05)
+
+Gilbert, 2026-12-05, after SG37: do the ICU word breaks for Thai. SG36
+broke a Thai phrase too wide for a line between any two grapheme
+clusters, so a line could end inside a word (หน้าจ / อ, in the screen's
+picture). Applications usually find Thai's word ends as they lay a line
+out, with a dictionary: ICU's line breaker in browsers and Android,
+libthai under Pango and Qt, Windows' and macOS's own. puritty's words are
+fixed, so they are found once, beforehand, and kept with the text.
+
+- **`app/words/th.txt`** holds the Thai, a key, a tab and the text, with
+  `|` between two Thai characters where a word ends. It is what a
+  translator edits and a Thai reader reviews; the marks show where a line
+  may break.
+- **`app/words/gen-thai.py`** writes `app/src/WordsThai.geng` from it,
+  each `|` a U+200B; `--check`, in the unit gate as `thai-words`, fails
+  when the two differ, and a `|` anywhere but between two Thai characters
+  is an error. `--segment` marks a line that has none with ICU's Thai line
+  breaker (PyICU, ICU 74.2 here), and `--icu` lists where `th.txt`'s marks
+  differ from ICU's. The gate needs no ICU, so it gives the same answer on
+  every machine whatever ICU it has.
+- **ICU's dictionary lacks the loanwords** a terminal's settings are full
+  of, and breaks inside them (แท็|บ, โปร|แก|รม, จะบัน|ทึก), and then
+  misreads the words beside them (เสีย|ง|บี๊ป, วา|งบน, ต่อว่า|งอ|ยู่).
+  `gen-thai.py`'s `WHOLE` keeps 43 words whole and marks their edges;
+  ว่าง is kept only with อยู่, since ระหว่าง holds it. Every one of the 302
+  marked lines' pieces was then read as a word.
+- **The marks are drawn nowhere and searched nowhere.** `Words.lookup` and
+  `Words.say` take them out; `Words.lookupBreaking` keeps them, and only
+  a setting's description is drawn through it, into `SettingsGui.wrapAll`,
+  which breaks at a mark as at a space without one, and takes the marks
+  out. A word wider than a line still falls to SG36's clusters. A message
+  in a dialog (SG32) is said without marks and wraps as SG36 does; none
+  of the Thai messages is long enough to need more.
+
+Tested (the app suite, 940): no Thai text looked up or said holds a mark;
+a Thai description at a narrow width breaks only where `th.txt` marks a
+word's end or has a space, draws no mark, and loses nothing. Without
+`wrapAll`'s step at the marks, the second fails: a line ends inside a
+word, and the marks are drawn.
+Settings gate 21 of 21. Looked at on Xvfb as in SG36: a description's
+lines now run to the width and end between words inside a phrase
+(หากต้องการเพิ่ม / ฟอนต์ของคุณเอง), where SG36's ended at the phrase's space
+before it, and no mark is drawn.
