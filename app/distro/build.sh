@@ -22,7 +22,7 @@ C=$R/vendor/gren-lang/compiler
 out=${PURITTY_DISTRO_OUT:-$here/../puritty-$name}
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 PURITTY_DISTRO=$name \
-GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_CC=$here/cc NIX_HARDENING_ENABLE= \
+GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$here/cc NIX_HARDENING_ENABLE= \
 GENG_PKG_CONFIG=$here/pkg-config \
 GENG_CFLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fstack-clash-protection -fPIE $GENG_CFLAGS" \
 GENG_LDFLAGS="-pie -Wl,-z,relro,-z,now $GENG_LDFLAGS" \

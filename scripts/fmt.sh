@@ -21,5 +21,5 @@ if [ $# -eq 0 ]; then
         -not -path '*/node_modules/*' -not -path './.harness-work/*' | sort)
 fi
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core \
+GENG_BIN=$C/geng GENG_STD=$R/std \
     exec node $C/app fmt $check "$@"

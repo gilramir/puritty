@@ -26,7 +26,7 @@ H="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fstack-clash-protection"
 HL="-Wl,-z,relro,-z,now"
 C=$R/vendor/gren-lang/compiler
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
+GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_PKG_CONFIG=$(command -v pkg-config) \
 GENG_CFLAGS="$H ${P:+-DPURITTY_PULSE_SIMPLE=\"$P\"} $GENG_CFLAGS" \
 GENG_LDFLAGS="$HL $GENG_LDFLAGS" \

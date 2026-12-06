@@ -16,6 +16,6 @@ R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/vendor/gren-lang/compiler
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_DEP_ERRORS=1 \
+GENG_BIN=$C/geng GENG_STD=$R/std GENG_DEP_ERRORS=1 \
 GENG_PKG_CONFIG=$(command -v pkg-config) PKG_CONFIG_PATH=$I:$PKG_CONFIG_PATH \
     exec node $C/app checks Main --baseline ../../corpus/checks/baseline.tsv "$@"

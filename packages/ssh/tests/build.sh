@@ -12,11 +12,11 @@ if [ "$1" = "--windows" ]; then
   shift
   eval "$("$R/scripts/windows-toolchain.sh")"
   PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-  GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_CC=x86_64-w64-mingw32-clang NIX_HARDENING_ENABLE= \
+  GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=x86_64-w64-mingw32-clang NIX_HARDENING_ENABLE= \
   GENG_LDFLAGS="$GENG_WINDOWS_LDFLAGS" GENG_CORE_PASSES=$PASSES \
     exec node $C/app make Main --platform=windows --output=ssh-tests.exe "$@"
 fi
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
+GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_CORE_PASSES=$PASSES \
   exec node $C/app make Main --output=ssh-tests "$@"

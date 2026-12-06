@@ -14,14 +14,14 @@ if [ "$1" = "--windows" ]; then
   eval "$("$R/scripts/windows-toolchain.sh")"
   rm -f tests.exe
   PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-  GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_CC=x86_64-w64-mingw32-clang NIX_HARDENING_ENABLE= \
+  GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=x86_64-w64-mingw32-clang NIX_HARDENING_ENABLE= \
   GENG_LDFLAGS="$GENG_WINDOWS_LDFLAGS" \
   GENG_CORE_PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends \
     exec node $C/app make Native --platform=windows --output=tests.exe "$@" >/dev/null
 fi
 rm -f tests
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-GENG_BIN=$C/geng GENG_CORE=$R/vendor/gren-lang/core GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
+GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_CORE_PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends \
   node $C/app make Native --output=tests >/dev/null
 exec ./tests "$@"
