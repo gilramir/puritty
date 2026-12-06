@@ -1,7 +1,7 @@
 module TmuxSuites exposing (suites)
 
 {-| The tmux package's unit tests (puritty `docs/tmux.md` TM13), with
-gren-unit-node: control mode read from sessions recorded with tmux 3.8
+`test`: control mode read from sessions recorded with tmux 3.8
 (`record.sh`, `Fixtures`), whole and split at every byte; the layouts in
 both forms; the commands.
 -}
@@ -13,7 +13,7 @@ import Expect exposing (Expectation)
 import Fixtures
 import Keys27Recorded
 import Task exposing (Task)
-import Test.Runner.UnitNode as U
+import Test
 import Tmux.Bindings as Bindings
 import Tmux.Borders as Borders
 import Tmux.Caps as Caps
@@ -32,20 +32,20 @@ import UInt8
 
 {-| Every suite, for the node runner (`Main`) and the native one
 (`native/`'s `Native`). -}
-suites : Array U.Suite
+suites : Array Test.Suite
 suites =
     [ control, layout, command, bindings, syntax, style, borders, customize, caps, catalog, keys27, passthrough ]
 
 
-run : String -> Array { name : String, test : {} -> Expectation } -> U.Suite
+run : String -> Array { name : String, test : {} -> Expectation } -> Test.Suite
 run name tests =
-    U.suite
+    Test.suite
         { name = name
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
-        , tests = Array.map (\c -> U.test c.name (\fix -> Task.succeed (c.test fix))) tests
+        , tearDown = Test.noTearDown
+        , tests = Array.map (\c -> Test.test c.name (\fix -> Task.succeed (c.test fix))) tests
         }
 
 
@@ -173,7 +173,7 @@ contains part whole =
     String.indices (hex part) (hex whole) |> Array.any (\i -> modBy 2 i == 0)
 
 
-control : U.Suite
+control : Test.Suite
 control =
     run "Control"
         [ { name = "a session: entered, notifications, replies, %exit, then left"
@@ -656,7 +656,7 @@ wallMessage =
     "\u{0007}\u{0007}\r\nBroadcast message from root@nene (somewhere) (Sat Nov 21 06:03:16 2026):\r\n\r\nWarning communications lost with UPS\r\n\r\n"
 
 
-layout : U.Suite
+layout : Test.Suite
 layout =
     run "Layout"
         [ { name = "a layout nested past 512 brackets is refused, not read down the stack; 500 deep is read; a split's box clamped (review TP10)"
@@ -758,7 +758,7 @@ layout =
         ]
 
 
-command : U.Suite
+command : Test.Suite
 command =
     run "Command"
         [ { name = "a paste to tmux: quotes, $, a backslash, a line end and UTF-8 as tmux reads them, then pasted"
@@ -901,7 +901,7 @@ typedIn presses =
         |> .out
 
 
-bindings : U.Suite
+bindings : Test.Suite
 bindings =
     run "Bindings"
         [ { name = "a key's name as each tmux knows it, measured (TM170): S-BSpace dropped before 3.2, typed out by 3.2 to 3.4, known from 3.5; C-BSpace by none; C-S-a from 3.5; an unknown version (0) read as the newest"
@@ -1227,7 +1227,7 @@ ifFormat line =
             "none"
 
 
-syntax : U.Suite
+syntax : Test.Suite
 syntax =
     run "Syntax"
         [ { name = "confirm-before -p, its question and the command"
@@ -1423,7 +1423,7 @@ syntax =
         ]
 
 
-style : U.Suite
+style : Test.Suite
 style =
     run "Style"
         [ { name = "an option's style: 3.8's theme colors, named, bright, 256 and RGB"
@@ -1514,7 +1514,7 @@ style =
 
 {-| tmux's borders as puritty draws them in tmux's look (puritty `docs/tmux.md`
 TM48): which cells, their glyphs, and which take the active color. -}
-borders : U.Suite
+borders : Test.Suite
 borders =
     let
         -- a `Layout.Pane`, its place and size held to its invariant's bounds
@@ -1565,7 +1565,7 @@ borders =
         ]
 
 
-customize : U.Suite
+customize : Test.Suite
 customize =
     let
         t36 =
@@ -1867,7 +1867,7 @@ customize =
 {-| What a tmux takes, read from its `list-commands` (TM72): usage lines as
 2.7, 3.0 and 3.8 answer them (`corpus/tmux`), and the 2.x way of sending
 keys, measured on 2.7 and 2.9a. -}
-caps : U.Suite
+caps : Test.Suite
 caps =
     let
         v27 =
@@ -1924,7 +1924,7 @@ caps =
 (`corpus/tmux`, `docs/tmux-checks.md` TK2): where a shape is allowed by
 what that tmux takes, each of its flags must be in that command's usage
 line. Finite and complete: every shape, every tmux. -}
-catalog : U.Suite
+catalog : Test.Suite
 catalog =
     let
         refused =
@@ -1960,7 +1960,7 @@ catalog =
 {-| Check 2 (puritty `docs/tmux-checks.md` TK3): what `sendBytesPlain`
 sends a tmux before 3.0, through a model of tmux 2.7 (`Tmux27`), must
 write the pane exactly the bytes typed. -}
-keys27 : U.Suite
+keys27 : Test.Suite
 keys27 =
     let
         sent b =
@@ -2068,7 +2068,7 @@ keys27 =
 
 {-| tmux's passthrough envelope read out of a pane's output (puritty
 `docs/images.md` IM33). -}
-passthrough : U.Suite
+passthrough : Test.Suite
 passthrough =
     let
         esc =

@@ -1,7 +1,7 @@
 module AppSuites exposing (suites)
 
 {-| The application's unit tests (`docs/settings.md` ST17), with
-gren-unit-node: the settings' table and its lenient decoder, the settings
+`test`: the settings' table and its lenient decoder, the settings
 window, the hosts, the words, chords, restoring, diagnostics, search and
 `TmuxMode` (`TmuxTests`). `Tests` runs them on node (`./run.sh`) and
 `native/`'s `NativeTests` as a native program, and `windows/` builds
@@ -62,7 +62,7 @@ import TabBar
 import TabOrder
 import Tabs
 import Task exposing (Task)
-import Test.Runner.UnitNode as U
+import Test
 import Text
 import Time
 import TmuxTests
@@ -75,7 +75,7 @@ import Words
 
 {-| Every suite, for the node runner (`Tests`) and the native one
 (`native/`'s `NativeTests`). -}
-suites : Array U.Suite
+suites : Array Test.Suite
 suites =
     [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, dropping, tabsState, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, SshSuites.sshScreen, SshSuites.diagEvents, TmuxTests.tmuxMode, Explorer.explorer, RestoreExplorer.restoreExplorer, PickerTests.picker, FileViewTests.fileView, MapTests.map, HintTests.hint, FindTests.find ]
 
@@ -84,16 +84,16 @@ suites =
 it is opened (the code review's VI11, `docs/images.md` IM38): on Windows
 Windows' own answer, which the Windows run of these suites asks; on Linux
 every absolute path. -}
-drives : U.Suite
+drives : Test.Suite
 drives =
-    U.suite
+    Test.suite
         { name = "drives"
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
+        , tearDown = Test.noTearDown
         , tests =
-            [ U.test "a path on this machine's system drive is local; one with no drive letter, on Windows, is not (review VI11)"
+            [ Test.test "a path on this machine's system drive is local; one with no drive letter, on Windows, is not (review VI11)"
                 (\_ ->
                     (if Platform.pathSeparator == "\\" then
                         [ "C:\\Windows\\win.ini", "c:/Windows/win.ini", "\\Windows\\win.ini", "Windows\\win.ini" ]
@@ -119,7 +119,7 @@ drives =
 
 {-| A tab's OSC 52 requests waiting while it is not shown (the code
 review's MB6): a thousand writes keep one a selection, and reads one. -}
-clips : U.Suite
+clips : Test.Suite
 clips =
     let
         write selection text =
@@ -168,7 +168,7 @@ clips =
 
 {-| The window's clock, which starts over every 2^30 ms (`docs/rhel8-etx.md`
 RE11): times compared by their difference, right across the start. -}
-clock : U.Suite
+clock : Test.Suite
 clock =
     let
         late =
@@ -243,7 +243,7 @@ clock =
 {-| Files dropped on the window (`docs/sftp.md` FT21, FT22): the lists
 the window's layers give, as Nemo, Dolphin and Explorer gave them, read
 into paths; and paths quoted for a shell, to be pasted. -}
-drops : U.Suite
+drops : Test.Suite
 drops =
     let
         bytes ints =
@@ -297,7 +297,7 @@ drops =
 
 
 {-| PuTTY's saved sessions as hosts (`docs/settings-gui.md` SG21). -}
-putty : U.Suite
+putty : Test.Suite
 putty =
     let
         session name lines =
@@ -438,7 +438,7 @@ putty =
 
 
 {-| Remembered passwords and passphrases (`docs/saved-secrets.md` PW8). -}
-remembered : U.Suite
+remembered : Test.Suite
 remembered =
     let
         on =
@@ -614,7 +614,7 @@ remembered =
 
 {-| The tabs' order and the shown one's place (`docs/tabs.md` TB15), three
 tabs 10, 11, 12 with the last shown. -}
-tabOrder : U.Suite
+tabOrder : Test.Suite
 tabOrder =
     run "TabOrder"
         [ { name = "moved left, the shown tab goes before the one before it"
@@ -644,15 +644,15 @@ tabOrder =
         ]
 
 
-run : String -> Array { name : String, test : {} -> Expectation } -> U.Suite
+run : String -> Array { name : String, test : {} -> Expectation } -> Test.Suite
 run name tests =
-    U.suite
+    Test.suite
         { name = name
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
-        , tests = Array.map (\c -> U.test c.name (\fix -> Task.succeed (c.test fix))) tests
+        , tearDown = Test.noTearDown
+        , tests = Array.map (\c -> Test.test c.name (\fix -> Task.succeed (c.test fix))) tests
         }
 
 
@@ -677,7 +677,7 @@ decoded text =
             Config.defaults
 
 
-schema : U.Suite
+schema : Test.Suite
 schema =
     run "Schema"
         [ { name = "the Han characters' regions are shown by name, Hong Kong among them, and the file keeps the code (ST36)"
@@ -1071,7 +1071,7 @@ another s =
             Schema.Text "Ctrl+Alt+F5"
 
 
-writing : U.Suite
+writing : Test.Suite
 writing =
     run "Writing"
         [ { name = "with a color scheme, a color equal to puritty's own is written, and the scheme's own is its default (review PS4)"
@@ -1410,7 +1410,7 @@ changedRow key m =
     Array.any (\s -> Schema.keyName s == key && SettingsWindow.changed m.config s) (SettingsWindow.listed m)
 
 
-notifications : U.Suite
+notifications : Test.Suite
 notifications =
     run "notifications"
         [ { name = "a notification's body is given to notify-send as plain text: &, < and > as entities (review X28)"
@@ -1419,7 +1419,7 @@ notifications =
         ]
 
 
-window : U.Suite
+window : Test.Suite
 window =
     run "SettingsWindow"
         [ { name = "what is typed stays the setting's it was typed into when Modified only changes the rows under it (review PS3)"
@@ -2195,7 +2195,7 @@ window =
         ]
 
 
-hosts : U.Suite
+hosts : Test.Suite
 hosts =
     let
         config =
@@ -2283,7 +2283,7 @@ hosts =
 and Thai have every English key and no other, every setting has a Korean
 and a Thai label and description, and a message's values are put in its
 words. -}
-words : U.Suite
+words : Test.Suite
 words =
     let
         own key =
@@ -2514,7 +2514,7 @@ pressedAt mods sym unshifted consumed keycode =
 
 
 {-| The `[keys]` table's names (docs/tabs.md TB6). -}
-chords : U.Suite
+chords : Test.Suite
 chords =
     run "Chord"
         [ { name = "names read in any case and order, and written one way"
@@ -2632,7 +2632,7 @@ chords =
         ]
 
 
-restoring : U.Suite
+restoring : Test.Suite
 restoring =
     run "RestoreFile"
         [ { name = "a window's tabs come back as they were saved (docs/tabs.md TB10)"
@@ -2693,7 +2693,7 @@ restoring =
 
 {-| The diagnostic log says nothing typed, pasted or shown (docs/diagnostics.md
 DG1): keys by name, tmux's bytes counted, long quoted arguments by length. -}
-diagnostics : U.Suite
+diagnostics : Test.Suite
 diagnostics =
     let
         typedKey mods sym unshifted text =
@@ -2862,7 +2862,7 @@ diagnostics =
 
 
 {-| tmux's copy-mode matches as puritty marks them (`docs/tmux.md` TM41). -}
-cells : U.Suite
+cells : Test.Suite
 cells =
     run "Cells"
         [ { name = "a wide character takes two cells, a control character none, the rest one (review TB19)"
@@ -2879,7 +2879,7 @@ cells =
 
 {-| The tab bar's labels, places and hit test, out of Main (review MB19,
 docs/tabs.md TB29). Text is measured by the function handed in. -}
-tabBar : U.Suite
+tabBar : Test.Suite
 tabBar =
     let
         mark id text =
@@ -2957,7 +2957,7 @@ tabBar =
 
 {-| The closed tabs' slots, out of Main (review MB19, docs/tabs.md TB30),
 over records that carry only a name and the time they closed. -}
-closedTabs : U.Suite
+closedTabs : Test.Suite
 closedTabs =
     let
         closed name at =
@@ -3018,7 +3018,7 @@ closedTabs =
 
 {-| The left button's selection, out of Main (review MB19, docs/tabs.md
 TB31), over a terminal of 20 by 4 that shows two lines. -}
-selecting : U.Suite
+selecting : Test.Suite
 selecting =
     let
         term {} =
@@ -3117,7 +3117,7 @@ selecting =
 
 {-| The menu's items, the pop-up's under tmux -CC, and what a key or a
 press picks, out of Main (review MA12, docs/tabs.md TB33). -}
-menu : U.Suite
+menu : Test.Suite
 menu =
     let
         config =
@@ -3221,7 +3221,7 @@ menu =
 {-| The shell text a pasted picture makes, out of Main (review MA12,
 docs/tabs.md TB34). Each command here was run through sh as it is
 written, and did what its test says. -}
-hostCommand : U.Suite
+hostCommand : Test.Suite
 hostCommand =
     run "HostCommand"
         [ { name = "the paste folder: the cache's when none is set, ~ the host's home, anything else as it is inside double quotes"
@@ -3251,7 +3251,7 @@ hostCommand =
 
 {-| When the next frame is due and whether the cursor blinks, out of Main
 (review MA12, docs/tabs.md TB35). -}
-frame : U.Suite
+frame : Test.Suite
 frame =
     let
         idle =
@@ -3284,7 +3284,7 @@ frame =
 
 {-| The bell, the tabs' states and the desktop notifications, out of Main
 (review MA12, docs/tabs.md TB37). -}
-notices : U.Suite
+notices : Test.Suite
 notices =
     let
         rung =
@@ -3394,7 +3394,7 @@ notices =
 {-| When a window's tabs are saved, what is saved and what becomes of it,
 out of Main (review MA12, docs/tabs.md TB38). Strings stand for the state
 directory and the window's files. -}
-saving : U.Suite
+saving : Test.Suite
 saving =
     let
         fresh : Saving.State String String
@@ -3481,7 +3481,7 @@ saving =
 
 {-| A pasted picture: gathered, routed, its upload's answer and the
 question, out of Main (review MA12, docs/tabs.md TB41). -}
-picturePaste : U.Suite
+picturePaste : Test.Suite
 picturePaste =
     let
         png =
@@ -3599,7 +3599,7 @@ picturePaste =
 {-| Files dropped: the list gathered, where they go on a host, the question
 and what a drop on a tab comes to, out of Main (review MA12, docs/tabs.md
 TB42). -}
-dropping : U.Suite
+dropping : Test.Suite
 dropping =
     let
         start =
@@ -3719,7 +3719,7 @@ dropping =
 
 {-| A window's tabs not shown, their order and the shown place, out of
 Main (review MB19, MA12, docs/tabs.md TB43), over a stand-in for a tab. -}
-tabsState : U.Suite
+tabsState : Test.Suite
 tabsState =
     let
         -- tab 0 shown; 1 and 2 opened after it, each shown in turn, the
@@ -3804,7 +3804,7 @@ tabsState =
         ]
 
 
-searching : U.Suite
+searching : Test.Suite
 searching =
     let
         term text =

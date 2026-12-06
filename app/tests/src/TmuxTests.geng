@@ -11,7 +11,7 @@ import Expect exposing (Expectation)
 import FakeTmux exposing (World)
 import RealTmux
 import Task
-import Test.Runner.UnitNode as U
+import Test
 import Tmux.Caps as Caps
 import Tmux.KeyNames as KeyNames
 import Tmux.Syntax as Syntax
@@ -312,16 +312,16 @@ numbered n =
     Array.range 1 n |> Array.map (\i -> "line " ++ String.fromInt i)
 
 
-tmuxMode : U.Suite
+tmuxMode : Test.Suite
 tmuxMode =
-    U.suite
+    Test.suite
         { name = "TmuxMode"
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
+        , tearDown = Test.noTearDown
         , tests =
-            Array.map (\c -> U.test c.name (\_ -> Task.succeed (c.test {})))
+            Array.map (\c -> Test.test c.name (\_ -> Task.succeed (c.test {})))
                 ([ { name = "the fake answers as the real tmuxes do, in every recorded state (TM68)"
                    , test = \_ -> Expect.equal [] fakeDiffers
                    }

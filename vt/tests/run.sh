@@ -1,6 +1,6 @@
 #!/bin/sh
 # The core's unit tests (docs/vt-core.md §VC46), built with the passes the
-# core is built with everywhere else, on node, with gren-unit-node. Its
+# core is built with everywhere else, on node, with `test`. Its
 # arguments are the runner's, e.g. a glob of the tests to run.
 set -e
 cd "$(dirname "$0")"

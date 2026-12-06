@@ -1,7 +1,7 @@
 #!/bin/sh
 # The core's unit tests as a native program (geng-lang m1b-test.md §TS11):
 # the suites ../run.sh runs on node, built with the passes the core is
-# built with and devbox's clang, and run by gren-unit-node's native runner.
+# built with and devbox's clang, and run by test-runner-os.
 # Its arguments are the runner's, e.g. a glob of the tests to run. With
 # --windows it builds tests.exe instead, to run on Windows.
 set -e

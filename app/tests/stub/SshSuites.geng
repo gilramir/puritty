@@ -6,22 +6,22 @@ the same. -}
 
 import Expect
 import Task
-import Test.Runner.UnitNode as U
+import Test
 
 
-passedOver : String -> Array String -> U.Suite
+passedOver : String -> Array String -> Test.Suite
 passedOver name tests =
-    U.suite
+    Test.suite
         { name = name
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
-        , tests = Array.map (\t -> U.test t (\_ -> Task.succeed Expect.pass)) tests
+        , tearDown = Test.noTearDown
+        , tests = Array.map (\t -> Test.test t (\_ -> Task.succeed Expect.pass)) tests
         }
 
 
-sshScreen : U.Suite
+sshScreen : Test.Suite
 sshScreen =
     passedOver "SshScreen"
         [ "a status and a banner are lines on the screen, what cannot be shown as ?"
@@ -41,7 +41,7 @@ sshScreen =
         ]
 
 
-diagEvents : U.Suite
+diagEvents : Test.Suite
 diagEvents =
     passedOver "DiagEvents"
         [ "a window's events as the log says them; a motion, none"

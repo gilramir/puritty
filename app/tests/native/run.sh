@@ -2,7 +2,7 @@
 # The application's unit tests as a native program (geng-lang m1b-test.md
 # §TS11): the suites ../run.sh runs on node, built as app/build.sh builds
 # puritty (its passes, devbox's clang, the X11 package's libraries) and run
-# by gren-unit-node's native runner. Run from puritty's devbox, which has
+# by test-runner-os. Run from puritty's devbox, which has
 # those libraries. Its arguments are the runner's, e.g. a glob of the tests
 # to run.
 set -e

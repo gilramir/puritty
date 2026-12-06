@@ -2,7 +2,7 @@ module Main exposing (main)
 
 {-| ssh-crypto's tests (puritty `docs/ssh-client.md` SC11 step 3): every
 vector in `vectors.txt` (`make-vectors.py`), checked through `SshCrypto`,
-a test for each kind of vector, run by gren-unit-node's native runner: a
+a test for each kind of vector, run by test-runner-os: a
 failing kind shows its counts and its first failures, and the program ends
 with status 1 when any fails. The runner's own arguments are taken too (a
 glob of tests, `-v`, `--list`, `--junit-xml PATH`).
@@ -42,8 +42,8 @@ import Os.Path as Path
 import SshCrypto exposing (Cipher(..))
 import SshCrypto.Testing as Testing
 import Task exposing (Task)
-import Test.Runner.UnitNode as U
-import Test.Runner.UnitNode.Program as Program
+import Test
+import Test.Runner.Os
 import Time
 import UInt8
 
@@ -78,10 +78,8 @@ main =
                         |> Task.onError (\e -> Console.write ("cannot read " ++ path ++ ": " ++ Os.Error.toString e ++ "\n") |> Task.andThen (\_ -> Os.Env.exitWithCode 2))
                         |> Task.andThen
                             (\bytes ->
-                                Program.runWith (withoutVectors r.env)
-                                    { name = "ssh-crypto-tests"
-                                    , version = "0.1.0"
-                                    , init = Task.succeed {}
+                                Test.Runner.Os.runWith (withoutVectors r.env)
+                                    { init = Task.succeed {}
                                     , fileSystem = \_ -> Just r.perm
                                     , globalSetUp = \_ -> Task.succeed {}
                                     , globalTearDown = \_ -> Task.succeed {}
@@ -105,18 +103,18 @@ withoutVectors env =
 
 {-| A test for each kind of vector in the file, in the order the file first
 has them, and `keyload`'s, which reads and signs with each key. -}
-vectorSuite : String -> U.Suite
+vectorSuite : String -> Test.Suite
 vectorSuite text =
-    U.suite
+    Test.suite
         { name = "Vectors"
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
-        , setUp = U.noFixture
-        , tearDown = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
+        , setUp = Test.noFixture
+        , tearDown = Test.noTearDown
         , tests =
             kindsOf text
-                |> Array.map (\kind -> U.test kind (\_ -> Task.succeed (expectTally (tallyOf kind text))))
-                |> Array.pushLast (U.test "keyload" (\_ -> keyTests text |> Task.map expectTally))
+                |> Array.map (\kind -> Test.test kind (\_ -> Task.succeed (expectTally (tallyOf kind text))))
+                |> Array.pushLast (Test.test "keyload" (\_ -> keyTests text |> Task.map expectTally))
         }
 
 

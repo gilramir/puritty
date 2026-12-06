@@ -7,7 +7,7 @@ lines, and run a suite whose tests need no fixture.
 import Bytes exposing (Bytes)
 import Expect exposing (Expectation)
 import Task
-import Test.Runner.UnitNode as U
+import Test
 import UInt8
 import Vt
 
@@ -55,13 +55,13 @@ text b =
 
 
 {-| A suite of tests that need no fixture. -}
-run : String -> Array { name : String, test : {} -> Expectation } -> U.Suite
+run : String -> Array { name : String, test : {} -> Expectation } -> Test.Suite
 run name tests =
-    U.suite
+    Test.suite
         { name = name
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
-        , tests = Array.map (\c -> U.test c.name (\fix -> Task.succeed (c.test fix))) tests
+        , tearDown = Test.noTearDown
+        , tests = Array.map (\c -> Test.test c.name (\fix -> Task.succeed (c.test fix))) tests
         }

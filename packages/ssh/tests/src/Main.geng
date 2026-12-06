@@ -63,8 +63,8 @@ import Ssh.Transport as Transport exposing (Event(..), Transport)
 import Ssh.Wire as Wire
 import SshCrypto
 import Task exposing (Task)
-import Test.Runner.UnitNode as U
-import Test.Runner.UnitNode.Program as Program
+import Test
+import Test.Runner.Os
 import TransferDrive
 import TransferExplorer
 import UInt8
@@ -124,9 +124,9 @@ main =
 
 
 {-| A file of cases (`known-hosts FILE`, `config FILE`) run as a suite by
-gren-unit-node's native runner, a test for each case; the arguments after
+test-runner-os, a test for each case; the arguments after
 the file are the runner's (a glob, `-v`, `--list`, `--junit-xml PATH`). -}
-cases : (String -> U.Suite) -> { args : Array String, fs : File.Permission, net : Net.Permission } -> Task Never {}
+cases : (String -> Test.Suite) -> { args : Array String, fs : File.Permission, net : Net.Permission } -> Task Never {}
 cases suiteFor r =
     when Array.get 1 r.args is
         Just file ->
@@ -143,14 +143,12 @@ cases suiteFor r =
             fuzzOrUsage r
 
 
-{-| Suites run by gren-unit-node's native runner, with the runner's
+{-| Suites run by test-runner-os, with the runner's
 arguments. -}
-suites : Array String -> { args : Array String, fs : File.Permission, net : Net.Permission } -> Array U.Suite -> Task Never {}
+suites : Array String -> { args : Array String, fs : File.Permission, net : Net.Permission } -> Array Test.Suite -> Task Never {}
 suites rest r these =
-    Program.runWith { args = rest, argsAsBytes = Array.map Bytes.fromString rest }
-        { name = "ssh-tests"
-        , version = "0.1.0"
-        , init = Task.succeed {}
+    Test.Runner.Os.runWith { args = rest, argsAsBytes = Array.map Bytes.fromString rest }
+        { init = Task.succeed {}
         , fileSystem = \_ -> Just r.fs
         , globalSetUp = \_ -> Task.succeed {}
         , globalTearDown = \_ -> Task.succeed {}
@@ -162,7 +160,7 @@ suites rest r these =
 (`docs/ssh-client.md` SC27): a channel opened, confirmed, then a message
 about it that does not read, which ends the session, as an unreadable
 confirmation does, rather than being dropped. -}
-connectionSuite : U.Suite
+connectionSuite : Test.Suite
 connectionSuite =
     let
         -- a direct channel, confirmed by the server: its channel 7, a
@@ -1001,7 +999,7 @@ connectionSuite =
 {-| The session's channel window (`docs/ssh-client.md` SC35): data past
 our window or our largest packet dropped; the session's channel given
 back only what is taken, a direct channel's as it comes. -}
-windowCases : Array (U.Test {})
+windowCases : Array (Test.Test {})
 windowCases =
     let
         -- the session's channel, confirmed: the server's channel 7
@@ -1113,7 +1111,7 @@ windowCases =
 {-| `Ssh.Sftp`'s reading of what a server sends, with no server
 (docs/sftp.md FT14): packets split and joined as a channel may deliver
 them, and the streams it refuses. -}
-sftpSuite : U.Suite
+sftpSuite : Test.Suite
 sftpSuite =
     let
         pkt kind body =
@@ -1445,9 +1443,9 @@ sftpChild server run =
 
 
 {-| A case's test: it passes, or fails saying how. -}
-caseTest : String -> ({} -> Maybe String) -> U.Test {}
+caseTest : String -> ({} -> Maybe String) -> Test.Test {}
 caseTest name check =
-    U.test name
+    Test.test name
         (\_ ->
             Task.succeed
                 (when check {} is
@@ -1460,14 +1458,14 @@ caseTest name check =
         )
 
 
-suiteOf : String -> Array (U.Test {}) -> U.Suite
+suiteOf : String -> Array (Test.Test {}) -> Test.Suite
 suiteOf name tests =
-    U.suite
+    Test.suite
         { name = name
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
-        , setUp = U.noFixture
-        , tearDown = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
+        , setUp = Test.noFixture
+        , tearDown = Test.noTearDown
         , tests = tests
         }
 
@@ -2004,7 +2002,7 @@ split size b k acc =
 {-| `make-known-hosts.py`'s cases: the lines found for a name, as
 `ssh-keygen -F` found them; a key's verdict; the host key algorithms'
 order. A test for each, named by its number and its line. -}
-knownHostsSuite : String -> U.Suite
+knownHostsSuite : String -> Test.Suite
 knownHostsSuite text =
     let
         caseLines =
@@ -2176,7 +2174,7 @@ knownHostsSuite text =
 config's lines after `| `, and `want FIELD: VALUE` lines, each field
 (ignored, methods, kex, hostkeys, ciphers, refused) held to what
 `Config.client` makes of the host's settings. -}
-clientConfigSuite : String -> U.Suite
+clientConfigSuite : String -> Test.Suite
 clientConfigSuite text =
     let
         parsedCases =
@@ -2280,14 +2278,14 @@ clientConfigSuite text =
                         )
                         one.want
             in
-            U.test name (\_ -> Task.succeed (Expect.equal (Array.map String.trimRight one.want) (Array.map String.trimRight gotLines)))
+            Test.test name (\_ -> Task.succeed (Expect.equal (Array.map String.trimRight one.want) (Array.map String.trimRight gotLines)))
     in
-    U.suite
+    Test.suite
         { name = "client-config"
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
+        , tearDown = Test.noTearDown
         , tests = Array.map testOf parsedCases
         }
 
@@ -2295,7 +2293,7 @@ clientConfigSuite text =
 {-| `make-config.py`'s cases: each config resolved for its host, and the
 lines held to what `ssh -G` printed, keyword by keyword in order. A test for
 each, named by the case. -}
-configSuite : String -> U.Suite
+configSuite : String -> Test.Suite
 configSuite text =
     let
         lines =

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The unit suites' gate (docs/vt-core.md VC61, VC62): every gren-unit-node
+"""The unit suites' gate (docs/vt-core.md VC61, VC62): every unit
 suite puritty has, built and run where puritty runs, each held to its count.
 
 - on node: vt, tmux and the application's suites (each `run.sh`);

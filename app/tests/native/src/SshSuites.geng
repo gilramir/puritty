@@ -18,26 +18,26 @@ import Ssh.Connection as Connection
 import Ssh.Session as Session
 import SshScreen
 import Task
-import Test.Runner.UnitNode as U
+import Test
 import Vt
 import Window
 
 
-suiteOf : String -> Array (U.Test {}) -> U.Suite
+suiteOf : String -> Array (Test.Test {}) -> Test.Suite
 suiteOf name tests =
-    U.suite
+    Test.suite
         { name = name
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
+        , tearDown = Test.noTearDown
         , tests = tests
         }
 
 
-pure : String -> ({} -> Expectation) -> U.Test {}
+pure : String -> ({} -> Expectation) -> Test.Test {}
 pure name expect =
-    U.test name (\_ -> Task.succeed (expect {}))
+    Test.test name (\_ -> Task.succeed (expect {}))
 
 
 screenOf : Maybe String -> SshScreen.Screen
@@ -159,7 +159,7 @@ typedThen keys screen =
     go.last
 
 
-sshScreen : U.Suite
+sshScreen : Test.Suite
 sshScreen =
     let
         password =
@@ -317,7 +317,7 @@ sshScreen =
         ]
 
 
-diagEvents : U.Suite
+diagEvents : Test.Suite
 diagEvents =
     suiteOf "DiagEvents"
         [ pure "a window's events as the log says them; a motion, none"

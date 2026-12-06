@@ -5,27 +5,27 @@ rows read from each form tmux lists them in. -}
 
 import Expect
 import Task
-import Test.Runner.UnitNode as U
+import Test
 import TmuxHint
 
 
-hint : U.Suite
+hint : Test.Suite
 hint =
-    U.suite
+    Test.suite
         { name = "tmux hint"
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
+        , tearDown = Test.noTearDown
         , tests =
-            [ U.test "3.7's format: the table's own keys, the note or the command"
+            [ Test.test "3.7's format: the table's own keys, the note or the command"
                 (\_ ->
                     Task.succeed
                         (Expect.equal [ { key = "c", words = "Create a new window" }, { key = "y", words = "switch-client -T mine" } ]
                             (TmuxHint.ofFormat "prefix" [ "prefix\tc\t0\tCreate a new window\tnew-window", "root\tx\t0\t\tlist-keys", "prefix\ty\t0\t\tswitch-client -T mine", "broken" ])
                         )
                 )
-            , U.test "3.1's notes: the key, its spaces, and the rest"
+            , Test.test "3.1's notes: the key, its spaces, and the rest"
                 (\_ ->
                     Task.succeed
                         (Expect.equal [ { key = "\"", words = "Split window vertically" }, { key = "M-Right", words = "Resize  it" } ]

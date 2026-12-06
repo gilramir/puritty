@@ -39,7 +39,7 @@ import Reason
 import RestoreFile exposing (TabColor(..))
 import RestoreMachine as M exposing (Answer(..), Creation(..), Op(..), Outcome(..), Step(..))
 import Task
-import Test.Runner.UnitNode as U
+import Test
 
 
 -- THE FILE SYSTEM
@@ -1093,18 +1093,18 @@ fairnessOf s c =
 
 
 {-| A test for each scenario: nothing it holds broken, in every order. -}
-restoreExplorer : U.Suite
+restoreExplorer : Test.Suite
 restoreExplorer =
-    U.suite
+    Test.suite
         { name = "Restore explored"
-        , setUpSuite = U.noSuiteFixture
-        , tearDownSuite = U.noTearDown
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
         , setUp = \_ -> Task.succeed {}
-        , tearDown = U.noTearDown
+        , tearDown = Test.noTearDown
         , tests =
             Array.map
                 (\s ->
-                    U.test ("the restore files in every order: " ++ s.name ++ " (docs/tla.md TL11)")
+                    Test.test ("the restore files in every order: " ++ s.name ++ " (docs/tla.md TL11)")
                         (\_ ->
                             let
                                 f =
@@ -1121,7 +1121,7 @@ restoreExplorer =
                         )
                 )
                 scenarios
-                ++ [ U.test "the restore files in every order: without a give-up that comes at last, a window waits for ever behind one hung holding the turn (geng-lang m4-model-check.md §MK13.2)"
+                ++ [ Test.test "the restore files in every order: without a give-up that comes at last, a window waits for ever behind one hung holding the turn (geng-lang m4-model-check.md §MK13.2)"
                         (\_ ->
                             let
                                 hung =
