@@ -17,7 +17,7 @@ if [ "$1" = "--check" ]; then
 fi
 if [ $# -eq 0 ]; then
     cd "$ROOT"
-    set -- $(find . -name '*.geng' -not -path '*/.gren/*' -not -path './vendor/*' \
+    set -- $(find . -name '*.geng' -not -path '*/.gren/*' -not -path '*/.geng/*' -not -path './vendor/*' \
         -not -path '*/node_modules/*' -not -path './.harness-work/*' | sort)
 fi
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
