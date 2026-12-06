@@ -879,7 +879,7 @@ finishShown remote m =
             |> Task.andThen
                 (\_ ->
                     Os.Env.exitWithCode
-                        (m.ssh |> Maybe.andThen .exitStatus |> Maybe.withDefault (meant Reason.FromOutside 0))
+                        (exitStatus (m.ssh |> Maybe.andThen .exitStatus |> Maybe.withDefault (meant Reason.FromOutside 0)))
                 )
 
     else
@@ -898,14 +898,22 @@ finishShown remote m =
                 )
             |> Task.andThen
                 (\code ->
-                    Os.Env.exitWithCode
-                        (if code < 0 then
-                            1
-
-                         else
-                            code
-                        )
+                    Os.Env.exitWithCode (exitStatus code)
                 )
+
+
+{-| The status puritty ends with for its shell's or the remote side's. One a
+parent could not read, negative or past 255 (SSH's is 32 bits), is a failure,
+1, where `UInt8.fromInt` would make a negative one 0.
+-}
+exitStatus : Int -> UInt8
+exitStatus code =
+    when UInt8.fromIntChecked code is
+        Just status ->
+            status
+
+        Nothing ->
+            meant Reason.FromOutside 1
 
 
 syncHeld : Vt.Term -> Bool
