@@ -2256,3 +2256,67 @@ SC47's test is now both: with the host's allowance, a login at once and one
 after a keyboard-interactive round with no prompts are `NoCredential` then
 `Authenticated`; without it, each is `TrivialRefused` alone; a login by
 password is `Authenticated` either way. The connection tests pass 32.
+
+## SC49 · A read the loop's race drops gives nothing up (2026-12-06)
+
+Gilbert, 2026-12-06, at work over VDI with puritty 0.4.0 on Windows and
+`tmux -CC` to Linux: the window stopped changing, but tmux still took
+his keys. Panes he opened while the window was frozen were there when
+he attached again.
+
+**What the log showed** (`diagnostics.md`, a 9 MB log of seven hours).
+At 11:47:43.239 the last of tmux's lines was read. At 11:47:43.449 the
+drift check (TM173) sent its nine `capture-pane`s, as it had every 5
+seconds, each batch answered within 30 ms. These were never answered,
+and nothing more came from tmux: no `%output`, and none of the
+subscriptions it had sent every second. puritty went on writing: a
+`refresh-client -C` for each size, and the keys at 12:01. The monitor
+change Gilbert remembered, at 11:54, came seven minutes after the
+freeze, and only its first change was seen.
+
+**Why.** SC35 made `Backend.ssh`'s read say `Taken` itself: it was
+`Source.next` on the session's notices, and for an `Output` a
+`Source.emit … Taken` before it answered `Data`. `Main.race` races that
+read against the window's events, the timer and the rest, every turn.
+geng-lang gives a reader's answer back when its process is killed before
+it steps it (D377, D1045). But once it has stepped the answer, the item
+is read. Here the step ran the emit, a second task, and the process
+waited a round for it. A sibling that settled in that round, a timer or
+an event, killed it with the output in it. `Taken` had gone, so the
+server's window was not lost, but the bytes were. Most such losses
+garble a pane for a moment, which the drift check shows. One that holds
+a reply's `%end` leaves the reply open, and every later line goes into
+it (TM175's before). That is the freeze.
+
+A nested race loses in the same way. `withSshHelpers` (FT31) raced the
+tab's read against the helpers' events inside its read. The inner race
+answers the outer read with a plain value, with no give-back, so OpenSSH
+`ssh` tabs could lose output too.
+
+**What changed.**
+
+- `Backend` has `reads`, a list, in place of `read`, and `taken`. Each
+  read is a reader's answer and pure work after it (`Task.map`), never a
+  second task nor a race of its own. `Main.race` puts every read of the
+  shown tab and of the tabs behind it in its own race. `withSshHelpers`
+  adds its events' read to the list.
+- `Main.feed` says `taken` for the bytes once the loop has them, before
+  `TmuxMode` or the core sees them. A pseudo terminal's `taken` does
+  nothing.
+- TM175: a reply whose `%end` is lost is cut at the next reply's guard,
+  so a loss can no longer freeze the window.
+
+What geng-lang could do so that this cannot be written again is in
+`upstream/geng-lang-race-drops-a-reader-at-work.md`.
+
+**Tested.**
+
+- `sshd.py` has `flow-raced`, which reads the session's 8 MB as the
+  window does. Every other turn the read races a sibling that settles one
+  round after it, the round in which the old read was still at work. The
+  turns between race a 1 ms sleep. The window's `Taken` is said once the
+  read has won. Every byte came, 8,000,005, in each run. The old read
+  (`--raced-old`, not pinned) got 4,133,376, 4,112,389 and 4,100,101 in
+  three runs: each quick turn lost the notice it found waiting. 87 cases
+  pass.
+- The app suite passes 946 tests. puritty builds for Linux.

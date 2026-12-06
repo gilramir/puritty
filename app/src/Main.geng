@@ -1754,18 +1754,23 @@ race m0 =
                             Just events ->
                                 [ Source.next events |> Task.map SettingsChanged ]
 
+                    -- the shown tab's reads, raced here with nothing
+                    -- after them that a lost race would drop (SC49)
+                    reads =
+                        Array.map (Task.map Read) remote.reads
+
                     -- the tabs not shown keep reading, and writing what
                     -- waits for them (docs/tabs.md TB2)
                     behindTabs =
                         Array.mapAndFlatten
                             (\t ->
-                                Array.pushFirst (t.remote.read |> Task.map (\incoming -> Behind { id = t.id, incoming = incoming }))
-                                    (if t.writing then
-                                        [ t.remote.writable |> Task.map (\_ -> BehindWritable t.id) ]
+                                Array.map (Task.map (\incoming -> Behind { id = t.id, incoming = incoming })) t.remote.reads
+                                    ++ (if t.writing then
+                                            [ t.remote.writable |> Task.map (\_ -> BehindWritable t.id) ]
 
-                                     else
-                                        []
-                                    )
+                                        else
+                                            []
+                                       )
                             )
                             (hiddenOf m)
 
@@ -1777,10 +1782,16 @@ race m0 =
                     -- (docs/tabs.md TB22)
                     raced =
                         if m.shownLast then
-                            Task.race (Window.events |> Task.map Events) (timer ++ writing ++ following ++ behindTabs ++ [ remote.read |> Task.map Read ])
+                            Task.race (Window.events |> Task.map Events) (timer ++ writing ++ following ++ behindTabs ++ reads)
 
                         else
-                            Task.race (remote.read |> Task.map Read) ([ Window.events |> Task.map Events ] ++ timer ++ writing ++ following ++ behindTabs)
+                            when Array.popFirst reads is
+                                Just shown ->
+                                    Task.race shown.first (shown.rest ++ [ Window.events |> Task.map Events ] ++ timer ++ writing ++ following ++ behindTabs)
+
+                                Nothing ->
+                                    -- every backend has a read
+                                    meant Reason.NotOpen Task.race (Window.events |> Task.map Events) (timer ++ writing ++ following ++ behindTabs)
                 in
                 raced
                     |> Task.andThen
@@ -2810,7 +2821,19 @@ replyCap =
 done to its panes and its commands queued; the rest fed to the core. -}
 feed : Backend -> Bytes -> Int -> (taken m : Model) -> Task Error Model
 feed remote chunk ms m =
-    feedRead remote (ReadChunk chunk) ms m
+    let
+        n =
+            Bytes.length chunk
+    in
+    -- taken said here, once the loop has the bytes, and not in the read,
+    -- which a lost race would drop with them (`docs/ssh-client.md` SC49)
+    (if n > 0 then
+        remote.taken n
+
+     else
+        Task.succeed {}
+    )
+        |> Task.andThen (\_ -> feedRead remote (ReadChunk chunk) ms m)
 
 
 {-| What `TmuxMode` is given: a read, or the answer to its question

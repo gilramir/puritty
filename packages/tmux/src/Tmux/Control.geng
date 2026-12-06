@@ -185,6 +185,10 @@ type Event
     -- was the program's, not tmux's (the security review's P6). The caller
     -- leaves control mode.
     | Forged
+    -- the reply numbered so had no `%end`: a later reply's guard came
+    -- inside it, and it was cut, answered as failed with the lines it had
+    -- (puritty `docs/tmux.md` TM175)
+    | Cut Int
 
 
 {-| tmux 3.8's notifications (`docs/tmux.md` TM5.3). Ids are the numbers
@@ -578,6 +582,25 @@ line bytes block events =
                         , events = Array.pushLast (Reply { number = open.number, flags = open.flags, ok = g.kind == "%end", lines = open.lines }) events
                         }
 
+                    else if later g open then
+                        -- a later reply's guard: the open one's `%end` was
+                        -- lost (puritty `docs/tmux.md` TM175). It is cut, a
+                        -- failed reply with the lines it has, so that every
+                        -- reply tmux sent is still one; a `%end` or
+                        -- `%error` lost its `%begin` and its lines too.
+                        -- A program's line that looks so is caught when
+                        -- tmux's own `%end` for the open reply follows,
+                        -- at or below the highest closed (`Forged`)
+                        let
+                            cut =
+                                Array.pushLast (Reply { number = open.number, flags = open.flags, ok = False, lines = open.lines }) (Array.pushLast (Cut open.number) events)
+                        in
+                        if g.kind == "%begin" then
+                            { block = Just { time = g.time, number = g.number, flags = g.flags, lines = [], size = 0 }, events = cut }
+
+                        else
+                            { block = Nothing, events = Array.pushLast (Reply { number = g.number, flags = g.flags, ok = False, lines = [] }) cut }
+
                     else
                         { block = Just { open | lines = Array.pushLast bytes open.lines, size = open.size + Bytes.length bytes }, events = events }
 
@@ -597,6 +620,16 @@ line bytes block events =
 
                     Nothing ->
                         meant Reason.NotKnown { block = Nothing, events = Array.pushLast (Notice (notice bytes)) events }
+
+
+{-| Whether guard `g`, read inside the reply `open`, is a later reply's:
+a higher number, at the same second or after. tmux sends one reply at a
+time, so inside a reply it means the open one's `%end` was lost. -}
+later : { kind : String, time : String, number : Int, flags : Int } -> Block -> Bool
+later g open =
+    Maybe.map2 (\t o -> g.number > open.number && t >= o) (String.toInt g.time) (String.toInt open.time)
+        -- a time that is not a number is not tmux's
+        |> Maybe.withDefault (meant Reason.FromOutside False)
 
 
 {-| Whether a line is a guard at or below `closed`, the highest reply

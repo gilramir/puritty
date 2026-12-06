@@ -188,6 +188,9 @@ FLOW_COMMAND = "head -c 8000000 /dev/zero | tr '\\0' '\\n'; echo done"
 FLOW_CASES = [
     ("flow-taken", []),
     ("flow-held", ["--hold-output"]),
+    # each read raced as puritty's window races it, the window given back
+    # once the read has won: every byte (SC49)
+    ("flow-raced", ["--raced"]),
 ]
 
 

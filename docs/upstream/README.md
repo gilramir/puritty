@@ -22,6 +22,7 @@ DEC status reports the core answers and Ghostty does not make
 |---|---|---|---|
 | [`send-keys -K` drops escape-sequence keys, and Enter under extended keys](tmux-send-keys-K-drops-keys.md) | `tmux/tmux` | 2026-11-12, `tmux.md` TM50 | not filed (Gilbert decides) |
 | [`rotate-window` moves the panes and tells control clients no layout change](tmux-rotate-window-tells-no-layout.md) | `tmux/tmux` | 2026-11-15, `tmux-checks.md` TK12 | not filed (Gilbert decides) |
+| [A race drops a reader that is still at work on its answer (an enhancement, not a defect)](geng-lang-race-drops-a-reader-at-work.md) | `geng-lang` | 2026-12-06, `ssh-client.md` SC49 | not filed (Gilbert, later) |
 | [A short Ed25519 key or an even RSA modulus in a public key blob fails an assertion](putty-asserts-on-malformed-host-keys.md) | PuTTY | 2026-11-10, `ssh-client.md` SC14 | not to be filed |
 | [Signature verification accepts an unreduced RSA signature and an Ed25519 point with x = 0 and the sign bit set](putty-verify-accepts-malleable-signatures.md) | PuTTY | 2026-11-10, `ssh-client.md` SC13 | not to be filed |
 | [A `#` color's digits are scaled, where XParseColor takes them as the high bits](ghostty-hash-colors-scaled.md) | `ghostty-org/ghostty` | 2026-11-16, `vt-core.md` §VC71 | not to be filed |

@@ -3101,7 +3101,7 @@ sessionMode r target =
                                                 |> Task.andThen (\env -> uploadOverSession r.fs (Array.dropFirst (found.index + 1) env.argsAsBytes) sources)
 
                                         Nothing ->
-                                            watch r.args sources { output = [], sides = Dict.empty, open = 0, opened = 0, fs = r.fs }
+                                            watch r.args sources { output = [], sides = Dict.empty, open = 0, opened = 0, fs = r.fs, turn = 0 }
                         )
             )
 
@@ -3233,11 +3233,71 @@ options; the output shown at the end. The side channels' lines
 and said at the end, in order, so that how their events interleave with
 the session's does not move the pins. -}
 type alias Watch =
-    { output : Array Bytes, sides : Dict.Dict Int { lines : Array String, output : Array Bytes }, open : Int, opened : Int, fs : File.Permission }
+    { output : Array Bytes, sides : Dict.Dict Int { lines : Array String, output : Array Bytes }, open : Int, opened : Int, fs : File.Permission, turn : Int }
 
 
 watch : Array String -> { notices : Source Session.Notice, inputs : Source Session.Input } -> Watch -> Task Never {}
 watch args sources w =
+    if Array.member "--raced" args || Array.member "--raced-old" args then
+        watchRaced args sources w
+
+    else
+        watchAlone args sources w
+
+
+{-| `--raced`: the notices read as puritty's window reads them, raced
+each turn, and the output given back once the read has won
+(docs/ssh-client.md SC49). Every other turn the sibling is one task that
+answers at once, so it settles in the drain after the read's answer, as
+a window's event or timer can: a read that is still at work then is
+killed. The turns between race a short sleep, which lets the session
+read its socket. `--raced-old`: the read before SC49, which gave the
+output back inside the read, a second task after the reader's answer, so
+that the quick sibling dropped every notice it found waiting. -}
+watchRaced : Array String -> { notices : Source Session.Notice, inputs : Source Session.Input } -> Watch -> Task Never {}
+watchRaced args sources w =
+    let
+        read =
+            if Array.member "--raced-old" args then
+                Source.next sources.notices
+                    |> Task.andThen
+                        (\notice ->
+                            when notice is
+                                Just (Session.Output bytes) ->
+                                    Source.emit sources.inputs (Session.Taken (Bytes.length bytes)) |> Task.map (\_ -> Just notice)
+
+                                _ ->
+                                    Task.succeed (Just notice)
+                        )
+
+            else
+                Source.next sources.notices |> Task.map Just
+
+        turned =
+            { w | turn = w.turn + 1 }
+    in
+    Source.new
+        |> Task.andThen
+            (\spare ->
+                if modBy 2 w.turn == 0 then
+                    Task.race read [ Source.emit spare {} |> Task.map (\_ -> Nothing) ]
+
+                else
+                    Task.race read [ Process.sleep 1 |> Task.map (\_ -> Nothing) ]
+            )
+        |> Task.andThen
+            (\heard ->
+                when heard is
+                    Just notice ->
+                        watchOn args sources turned notice
+
+                    Nothing ->
+                        watchRaced args sources turned
+            )
+
+
+watchAlone : Array String -> { notices : Source Session.Notice, inputs : Source Session.Input } -> Watch -> Task Never {}
+watchAlone args sources w =
     -- `--hold-output`: the output is taken by no one, and three quiet
     -- seconds end the session, saying how much came (docs/ssh-client.md
     -- SC35)
@@ -3358,7 +3418,8 @@ watchOn args sources w notice0 =
                             |> Task.andThen (\opened -> watch args sources { w | open = opened, opened = opened })
 
                     Just (Session.Output bytes) ->
-                        (if Array.member "--hold-output" args then
+                        (if Array.member "--hold-output" args || Array.member "--raced-old" args then
+                            -- held, or given back already by the read
                             Task.succeed {}
 
                          else
@@ -3376,7 +3437,15 @@ watchOn args sources w notice0 =
                                 )
 
                     Just (Session.Exited status) ->
-                        say ("output: " ++ String.replace "\r" "" (String.trim (Bytes.toStringLossy (Bytes.flatten w.output))))
+                        (if Array.member "--raced" args || Array.member "--raced-old" args then
+                            say ("raced: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came")
+
+                         else
+                            Task.succeed {}
+                        )
+                            |> Task.andThen
+                                (\_ -> say ("output: " ++ String.replace "\r" "" (String.trim (Bytes.toStringLossy (Bytes.flatten w.output))))
+                                )
                             |> Task.andThen (\_ -> say ("exit status " ++ String.fromInt status))
                             |> Task.andThen (\_ -> watch args sources { w | output = [] })
 

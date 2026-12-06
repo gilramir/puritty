@@ -39,9 +39,14 @@ type alias Size =
     }
 
 
-{-| `read` answers what came; `writeSome` takes what it can and answers how
-much; `writable` waits until it can take more, and the loop races it beside
-`read` (V48). `kill` ends the remote end; `waitForExit` answers its exit
+{-| `reads` answer what came, each raced by the loop beside its own
+branches; `taken` says that many bytes of a `Data` were fed, which an ssh
+session gives the server its window back for (SC35, SC49). A read is
+one a race may drop: it must take nothing it cannot give back when it
+loses, so it is a reader's answer and pure work after it, never a second
+task nor a race of its own (`docs/ssh-client.md` SC49). `writeSome`
+takes what it can and answers how much; `writable` waits until it can
+take more, and the loop races it beside the reads (V48). `kill` ends the remote end; `waitForExit` answers its exit
 status, negative for none. `answer` and `reconnect` are the ssh session's:
 the user's answer to its question, and a new connection after one ended,
 at the window's size then.
@@ -63,7 +68,8 @@ it on its connection (`docs/sftp.md` FT12, FT13); a pseudo terminal has
 none.
 -}
 type alias Backend =
-    { read : Task Error Incoming
+    { reads : Array (Task Error Incoming)
+    , taken : Int -> Task Error {}
     , writeSome : Bytes -> Task Error Int
     , writable : Task Error {}
     , resize : Size -> Task Error {}
@@ -89,7 +95,8 @@ pty child =
                     fd =
                         Process.terminalHandle terminal
                 in
-                { read = File.read fd |> Task.map Data
+                { reads = [ File.read fd |> Task.map Data ]
+                , taken = \_ -> Task.succeed {}
                 , writeSome = \bytes -> File.writeSome bytes fd
                 , writable = File.writable fd
                 , resize = \size -> Process.resize terminal size
@@ -124,24 +131,31 @@ ssh permissions options =
                 Light.spawn (supervise permissions options sources)
                     |> Task.map
                         (\_ ->
-                            { read =
-                                -- output read is output the loop takes, now: the
-                                -- session gives the server window back for it, and
-                                -- only for it (SC35)
-                                Source.next sources.notices
-                                    |> Task.andThen
+                            { reads =
+                                -- the notice and nothing after it but pure work:
+                                -- a read that loses the loop's race once it had
+                                -- begun a second task lost its output, and an
+                                -- `%end` lost so held tmux's every later line
+                                -- (SC49)
+                                [ Source.next sources.notices
+                                    |> Task.map
                                         (\notice ->
                                             when notice is
                                                 Nothing ->
-                                                    meant Reason.NoMore Task.succeed (Data Bytes.empty)
+                                                    meant Reason.NoMore (Data Bytes.empty)
 
                                                 Just (Session.Output bytes) ->
-                                                    Source.emit sources.inputs (Session.Taken (Bytes.length bytes))
-                                                        |> Task.map (\_ -> Data bytes)
+                                                    Data bytes
 
                                                 Just other ->
-                                                    Task.succeed (Notice other)
+                                                    Notice other
                                         )
+                                ]
+                            , taken =
+                                -- output fed is output the loop took: the session
+                                -- gives the server window back for it, and only
+                                -- for it (SC35)
+                                \n -> Source.emit sources.inputs (Session.Taken n)
                             , writeSome = \bytes -> Source.emit sources.inputs (Session.Keys bytes) |> Task.map (\_ -> Bytes.length bytes)
                             , writable = Task.succeed {}
                             , resize = \size -> Source.emit sources.inputs (Session.Resize size)
@@ -218,19 +232,22 @@ withSshHelpers cp via b =
                     |> Task.map
                         (\_ ->
                             { b
-                                | read =
-                                    Task.race b.read
-                                        [ Source.next s.events
-                                            |> Task.map
-                                                (\e ->
-                                                    when e is
-                                                        Just side ->
-                                                            Notice (Session.Side side)
+                                | reads =
+                                    -- beside the tab's own, not raced with them
+                                    -- here: a race's answer is not given back
+                                    -- when the loop's race drops it (SC49)
+                                    b.reads
+                                        ++ [ Source.next s.events
+                                                |> Task.map
+                                                    (\e ->
+                                                        when e is
+                                                            Just side ->
+                                                                Notice (Session.Side side)
 
-                                                        Nothing ->
-                                                            meant Reason.NoMore (Data Bytes.empty)
-                                                )
-                                        ]
+                                                            Nothing ->
+                                                                meant Reason.NoMore (Data Bytes.empty)
+                                                    )
+                                           ]
                                 , side = Just (\i -> Source.emit s.inputs i)
                             }
                         )

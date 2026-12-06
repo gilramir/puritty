@@ -6085,3 +6085,38 @@ puritty shows.
   name.
 
 The app suite has 946 tests.
+
+## TM175 · A reply whose `%end` was lost is cut (2026-12-06)
+
+`ssh-client.md` SC49's freeze: a read the loop dropped held a reply's
+`%end`. `Control.line` closes a reply only on an `%end` or `%error` that
+repeats its `%begin`'s time, number and flags (TM123). Every later line
+went into the reply, the next replies' guards too, and nothing would have
+come out before `replyMost`, 64 MiB. Keys still went to tmux, but nothing
+from tmux was shown.
+
+tmux sends one reply at a time, its numbers rising. So a guard inside a
+reply with a higher number, at the same second or after, means the open
+reply's `%end` was lost:
+
+- **a `%begin`**: the open reply is cut, a failed `Reply` with the lines
+  it has, after a `Cut` event that the log writes. The new reply is read.
+- **an `%end` or `%error`**: its `%begin` was lost too. The open reply
+  is cut as above, and this one is a failed reply with no lines.
+
+Each reply tmux sent stays one reply, so `TmuxMode`, which matches replies
+to its questions in order, does not lose its place. A cut reply answers
+its question as failed.
+
+A program can write such a line into a reply, for example in a capture
+of its pane, but it gains nothing from it. tmux's own `%end` for the reply
+follows, at or below the highest number closed, and is `Forged` (P6):
+puritty leaves tmux, as it does today for a guard it has already seen.
+
+**Tested** (`TmuxSuites`, 171 tests):
+- a reply cut at the next `%begin`, then that reply read, then a
+  notification;
+- a reply cut at a lost `%begin`'s `%end`, each reply still one;
+- a later `%begin` a program wrote, then tmux's `%end` for the open
+  reply, `Forged`;
+- a lower number, or an earlier second, still a line of the reply.
