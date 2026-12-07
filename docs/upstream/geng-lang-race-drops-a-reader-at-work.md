@@ -6,6 +6,15 @@
 as of 2026-12-06, through puritty 0.4.0 (`ssh-client.md` SC49). Not filed
 yet: Gilbert will take it up in geng-lang later.
 
+**Taken up** in geng-lang on 2026-12-07 as Dnene122 (`releasing.md`
+§RL19). Its first and second options are built on all three schedulers,
+with one this write-up did not have. A branch that steps a reader's answer
+commits its race, and its siblings are cancelled then. A race whose branch
+did only pure work after its read carries the give-back out (the second). So both shapes below lose nothing now.
+What is left is an inner race whose branch acts on its item before the outer
+race kills it, which geng-lang's register keeps. `Backend.geng`'s rule, a
+reader's answer and pure work, still holds, and it is what that case needs.
+
 ## Summary
 
 This is not a defect. geng-lang does what D377 says. The rule is easy to
