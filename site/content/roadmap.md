@@ -2,7 +2,7 @@
 title = "Roadmap"
 +++
 
-puritty is at 0.4.0: its author's daily terminal, with builds for
+puritty is at 0.4.1: its author's daily terminal, with builds for
 Windows, RHEL 8, 9 and 10, Ubuntu 24.04 (and Linux Mint), and Debian 13. This is where it
 stands, and what comes next.
 

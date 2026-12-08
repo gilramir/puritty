@@ -366,3 +366,26 @@ ICE61 and ICE69. The release was made with `gh release create` without
 `--draft` and is GitHub's latest, with ten files: the zip, the MSI, five
 tarballs, two `.deb`s and `SHA256SUMS`. Each file, downloaded back, matched
 `SHA256SUMS`.
+
+## RL18 · 0.4.1 (2026-12-08)
+
+Gilbert, 2026-12-08, once `geng fmt`'s list rule was in and every
+repository reformatted: "after all that, I want a new 0.4.1 release of
+puritty". 0.4.1 is a fix release. A read that the loop's race dropped no
+longer loses ssh output, and a tmux reply whose `%end` was lost is cut
+(`c1a944b`); puritty's exit status goes through a checked `UInt8`
+(`8be52ae`); the Claude Code guide says why text repeats in the
+scrollback after a resize. The rest is Geng's: the unit suites run on
+Geng's test framework, no manifest or lock names a standard package by
+its old identifier, imports name what they use, and the sources are
+formatted with `geng fmt`'s list rule (29 blank lines above comments in
+lists, nothing else). `purittyVersion` says `0.4.1`, and the site's
+front page and roadmap say so. The checks are RL12's.
+
+Measured, 2026-12-08, from `2f759b2` with the version bumped: the unit
+gate passed 21 of 21 runs (1,456 s); `puppet.py --all`, against an
+`app/puritty-noble` built that morning, passed every tmux release from
+2.7 to 3.8, 24 of them (3.7 with 47 of 47 steps, its broken
+`break-pane` left out), in 1,440 s; `puppet-trials.py` passed 138 of 138
+trials in 2,269 s. The signed build and the upload wait on the push and
+a SimplySign login on beelink1.
