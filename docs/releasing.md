@@ -387,5 +387,14 @@ gate passed 21 of 21 runs (1,456 s); `puppet.py --all`, against an
 `app/puritty-noble` built that morning, passed every tmux release from
 2.7 to 3.8, 24 of them (3.7 with 47 of 47 steps, its broken
 `break-pane` left out), in 1,440 s; `puppet-trials.py` passed 138 of 138
-trials in 2,269 s. The signed build and the upload wait on the push and
-a SimplySign login on beelink1.
+trials in 2,269 s.
+
+Gilbert then pushed, logged into SimplySign on beelink1, and said "once
+it's all built you can upload the release to GitHub". `scripts/prerelease.sh
+--sign 0.4.1`, from `91f3a06`, built all six targets with their smoke runs
+in 1,312 s, and the two `.deb`s installed with apt. puritty.exe was signed
+before the zip and the MSI were made, and the MSI after, each checked
+against the file sent; WiX gave only ICE61 and ICE69. The release was made
+with `gh release create` without `--draft` and is GitHub's latest, with
+ten files, and each of the nine it lists, downloaded back, matched
+`SHA256SUMS`.
