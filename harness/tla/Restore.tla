@@ -333,8 +333,8 @@ FUnlink(p) ==
 -----------------------------------------------------------------------------
 (* Restore.claim, from Start: a plain start, or `puritty restore`. The     *)
 (* first saved window whose lock can be taken is claimed; one whose state  *)
-(* cannot be read is forgotten. A plain start that claims none makes a     *)
-(* fresh window; `puritty restore` that claims none ends.                  *)
+(* is gone is forgotten. A plain start that claims none makes a fresh      *)
+(* window; `puritty restore` that claims none ends.                        *)
 
 CList(p) ==
     /\ pc[p] = "c_list"

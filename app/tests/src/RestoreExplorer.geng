@@ -277,17 +277,11 @@ failed proc op fs =
             { fs = fs, answer = Did (Err "failed") }
 
 
-{-| Whether an operation can fail here: a sleep cannot. A read can, but
-is left out while what a claim does with a state it cannot read is decided:
-it forgets it, as it forgets one it cannot decode, so a read that fails
-once loses a gone window's tabs (docs/tla.md TL14). -}
+{-| Whether an operation can fail here: a sleep cannot. -}
 canFail : Op Int -> Bool
 canFail op =
     when op is
         Sleep _ ->
-            False
-
-        Read _ ->
             False
 
         _ ->

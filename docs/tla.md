@@ -574,3 +574,48 @@ it loses a gone window's tabs for good. Reads are left out of the faults
 lets go of the lock and passes the window over, so it is tried again at
 the next start. A file that can never be read is then left there, read
 and passed over at every start: a leak, not a loss.
+
+## TL15 · A state not read is passed over, and a forget that fails says so (2026-12-09)
+
+TL14 left two things open, and both are decided here.
+
+**A read that fails no longer loses a window's tabs.** A claim forgot
+any state it could not read, as it forgets one it cannot decode. Now:
+
+- **A state read but not decoded** is forgotten, as before. It never will
+  be decoded.
+- **A state that is gone** is forgotten too, its lock file with it. A
+  read finds this as an error like any other, so the claim asks
+  (`Exists`, place `ClaimLooking`) before deciding. This is the case the
+  stray scenario met: a window forgetting its files while a start
+  claims them.
+- **A state that is there and cannot be read**, or one whose look fails,
+  is passed over (`ClaimPassing`). Its lock is let go, and its files are
+  left to be tried at the next start.
+- **The cost.** A state that can never be read stays on disk, read and
+  passed over at every start. That is a leak, not a loss. A window's
+  `waiting` may start a `puritty restore` for it, which passes it over
+  and ends.
+
+The explorer's faults now include reads. All eight one-fault scenarios
+hold:
+
+| with one fault | states |
+|---|---|
+| close2, close3 | 37,479, 67,705 |
+| mixed, mixedcrash | 84,461, 8,323 |
+| restore1, restore2 | 196, 3,911 |
+| crash, stray (`RestoreExplorer.slow`) | 357,228, 288,006 |
+
+**Checked that it can fail.** The explorer as it is now was run with the
+claim of 0640eb2 under it. Six of the eight scenarios break
+`OnlyOwnerForgets`, each with a read that fails and the state removed
+after it.
+
+**`NotForgotten`.** TL14's `notForgotten` ended a window's own forget
+with `Done Forgotten`, though its state was still there. It ends with
+`NotForgotten` now. `Restore.forget` answers `{}` either way, so what
+the program does is unchanged; the outcome says what happened.
+
+The spec has no failures, so it is unchanged but for the comment on
+`CRead`. Its walks are all still the spec's (TL13).
