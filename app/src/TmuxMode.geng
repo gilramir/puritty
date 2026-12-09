@@ -13659,7 +13659,8 @@ copyLine bytes s =
                                 was.base
 
                             Nothing ->
-                                Dict.get pane answered.modeAt |> Maybe.withDefault (meant Reason.NotYet pushed)
+                                -- this copy mode's first answer
+                                meant Reason.NotYet (Dict.get pane answered.modeAt |> Maybe.withDefault (meant Reason.NotYet pushed))
 
                     -- the rows come in since: tmux's `history_size` is the
                     -- pane's own (measured, 3.4), which grows by them while
@@ -13675,7 +13676,7 @@ copyLine bytes s =
                                     was.hsize
 
                                 Nothing ->
-                                    max 0 (num 3 - arrived)
+                                    meant Reason.NotYet (max 0 (num 3 - arrived))
                         , located = located
                         , cx = num 4
                         , cy = num 5

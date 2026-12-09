@@ -319,7 +319,7 @@ next m answer =
 
                 Err _ ->
                     -- not read: gone, or there and failing (TL15)
-                    ask (Exists (stateOf c.id)) (ClaimLooking c)
+                    meant Reason.Refused ask (Exists (stateOf c.id)) (ClaimLooking c)
 
         ClaimLooking c ->
             when there answer is
@@ -380,7 +380,7 @@ next m answer =
                 Err _ ->
                     -- not removed: gone already (a look that found a lock
                     -- file with no state), or still there
-                    ask (Exists (stateOf f.window.id)) (ForgetChecking f)
+                    meant Reason.Refused ask (Exists (stateOf f.window.id)) (ForgetChecking f)
 
         ForgetChecking f ->
             when there answer is
@@ -451,7 +451,8 @@ next m answer =
                     ask (Close f.handle) (FreshUnmaking { id = f.id, tries = f.tries, failed = Nothing })
 
                 Err e ->
-                    meant Reason.Refused Done (Made (Err e))
+                    -- closed and removed as a refusal is, then said (TL16)
+                    meant Reason.Refused ask (Close f.handle) (FreshUnmaking { id = f.id, tries = f.tries, failed = Just e })
 
         FreshMoving f ->
             when did answer is

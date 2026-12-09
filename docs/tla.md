@@ -619,3 +619,57 @@ the program does is unchanged; the outcome says what happened.
 
 The spec has no failures, so it is unchanged but for the comment on
 `CRead`. Its walks are all still the spec's (TL13).
+
+## TL16 · A fresh window whose lock fails leaves nothing behind (2026-12-09)
+
+`fresh` makes `ID.lock.new`, locks it with `TryLock` and moves it to
+`ID.lock` (TL1). Each way out cleaned up after itself but one. A lock
+refused closes the file, removes it and draws another id. A move that
+fails closes, removes and says why. A `TryLock` that answered an error
+said why at once (`Done (Made (Err e))`). That left the file open until
+puritty exited, and `ID.lock.new` on disk for good, since nothing reads
+`.lock.new` names and every window draws a new id. The window ran
+unsaved, as it should, and only a disk or the system failing could
+bring it about. A process asks `fresh` at start and when `[tabs]
+restore` is turned on, so this leaked once or twice per process, not
+per save.
+
+**The change:** an error from `TryLock` goes the way a failed move
+goes. The file is closed and removed, and then the error is said
+(`FreshUnmaking { failed = Just e }`). Another id is not tried: the
+error comes from the disk or the system, not from the id.
+
+**The explorer now holds it (`FreshLeavesNothing`).** When a process's
+`fresh` ends with no window, it holds no file open, and no
+`n<proc>-<k>.lock.new` of its own is left. This holds under faults, as
+`OneWindowEach` does. The one excuse is a removal of that file that
+failed. A process killed never ends its `fresh`.
+- **Checked that it can fail:** on the code before the change, 3 of the
+  18 scenarios break it: mixed, mixedcrash and restore2, each with a
+  fault. The trace is the same in each: a starting process opens
+  `n1-0.lock.new`, its `TryLock` fails, and its `fresh` ends holding
+  the file.
+- With the change, all 18 hold, and so do the two slow ones. Only the
+  fault scenarios count more states, by the close and removal after a
+  `TryLock` that fails:
+
+| with one fault | TL15 | now |
+|---|---|---|
+| mixed, mixedcrash | 84,461, 8,323 | 84,467, 8,332 |
+| restore2 | 3,911 | 3,913 |
+| crash, stray (`RestoreExplorer.slow`) | 357,228, 288,006 | 357,846, 288,093 |
+
+close2, close3 and restore1 with a fault are unchanged (37,479, 67,705,
+196). The spec models no failures, and the walks (TL13) have no
+faults, so neither changes.
+
+**The checks gate.** `scripts/checks.sh` found four fallbacks new to the
+baseline. Two were from TL15: a read that fails, and a removal that
+fails, each followed by a look. Two were from TM176: a copy mode's first
+answer, with nothing of it kept yet. They are marked `meant`:
+`Reason.Refused` for the first two, `Reason.NotYet` for the others.
+Those commits had not run it, nor the unit gate, whose count of the app
+suite's tests was still 946: TL14's six fault scenarios and TM176's test
+on each of six tmux versions make it 958. `harness/units.py -s app` ran all 958
+on node, Linux and Windows and every one passed; the count was the only
+fault it found.

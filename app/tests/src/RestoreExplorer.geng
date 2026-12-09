@@ -702,11 +702,11 @@ act s c n =
                             else
                                 p.drawn
 
-                        broken =
-                            removedNotOwn i b.op n
+                        next =
+                            finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op) { n | fs = done.fs } |> setProc i { p | drawn = drawn })
                     in
-                    { node = finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op) { n | fs = done.fs } |> setProc i { p | drawn = drawn })
-                    , broken = broken
+                    { node = next
+                    , broken = removedNotOwn i b.op n |> orElse (\_ -> freshLeft i b.doing { op = b.op, failed = False } next)
                     }
 
                 Exiting ->
@@ -732,9 +732,12 @@ act s c n =
 
                             else
                                 p.drawn
+
+                        next =
+                            finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op ++ ", which fails") { n | fs = done.fs, faults = n.faults - 1 } |> setProc i { p | drawn = drawn })
                     in
-                    { node = finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op ++ ", which fails") { n | fs = done.fs, faults = n.faults - 1 } |> setProc i { p | drawn = drawn })
-                    , broken = Nothing
+                    { node = next
+                    , broken = freshLeft i b.doing { op = b.op, failed = True } next
                     }
 
                 _ ->
@@ -928,6 +931,60 @@ removedNotOwn i op n =
 
         _ ->
             Nothing
+
+
+{-| A `fresh` that ended with no window leaves nothing of its own: no file
+open, and no lock file half made (`ID.lock.new`, its ids being
+`n<proc>-<k>`). Held under faults too; a removal of that file that fails is
+the one excuse, and a process killed never ends its `fresh` (TL16). -}
+freshLeft : Int -> Doing -> { op : Op Int, failed : Bool } -> Node -> Maybe String
+freshLeft i doing last n =
+    let
+        p =
+            procAt i n
+
+        stillMaking =
+            when p.phase is
+                Busy a ->
+                    a.doing == Making
+
+                _ ->
+                    False
+
+        excused =
+            when last.op is
+                Remove _ ->
+                    last.failed
+
+                _ ->
+                    False
+
+        prefix =
+            "n" ++ String.fromInt i ++ "-"
+
+        left =
+            Dict.keys n.fs.names |> Array.findFirst (\name -> String.startsWith prefix name && String.endsWith ".lock.new" name)
+
+        holding =
+            Dict.values n.fs.opens |> Array.any (\o -> o.proc == i)
+    in
+    if doing /= Making || stillMaking || p.window /= Nothing then
+        Nothing
+
+    else if holding then
+        Just ("p" ++ String.fromInt i ++ "'s fresh ended with no window and a file still open (FreshLeavesNothing)")
+
+    else
+        when left is
+            Just name ->
+                if excused then
+                    Nothing
+
+                else
+                    Just (name.value ++ " is left by a fresh that ended with no window (FreshLeavesNothing)")
+
+            Nothing ->
+                Nothing
 
 
 active : Proc -> Bool

@@ -309,8 +309,11 @@ SUITES = [
         # (docs/settings-gui.md SG36); 938: the search in the window's
         # language (SG37); 940: Thai's words broken only where one ends,
         # the marks never shown (SG38); 946: a tmux pane's desktop
-        # notification taken to be shown, on each tmux (docs/tmux.md TM174)
-        946,
+        # notification taken to be shown, on each tmux (docs/tmux.md TM174);
+        # 952: the restore explorer's scenarios with one fault, six (docs/
+        # tla.md TL14); 958: copy mode's view held as output comes in, on
+        # each tmux (docs/tmux.md TM176)
+        958,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),
