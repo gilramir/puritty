@@ -239,6 +239,13 @@ benchmark inputs in `.harness-work/perf/inputs` (`harness/perf.py
 
 It runs on Linux under X11, locally or over `ssh -X`.
 
+The repository is one Geng workspace: `geng.toml` at the root lists its
+members (the application, its packages under `vt/` and `packages/`, their
+tests and the harness programs), gives them their `geng` range and the
+paths of what comes from geng-lang, and there is one `geng.lock` beside
+it. A member names another as `"workspace"`. `probes/` are experiments
+and are not members.
+
 ---
 
 ## Acknowledgments

@@ -10,6 +10,7 @@ usage: store DIR
 -}
 
 import Bytes exposing (Bytes)
+import Config
 import Console
 import Os.Env
 import Os.File as File
@@ -28,7 +29,7 @@ set : Array String -> Schema.Value -> Store -> Task String Store
 set key value s =
     when Schema.find key is
         Just setting ->
-            SettingsFile.change (Schema.write setting value) s
+            SettingsFile.change (Schema.write Config.defaults setting value) s
 
         Nothing ->
             Task.fail ("no setting " ++ String.join "." key)

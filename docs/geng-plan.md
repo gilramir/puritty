@@ -646,7 +646,8 @@ does not build. That is trivial, and it is noted so that it isn't forgotten.
 ## 5. New packages
 
 They start inside this repository, under `packages/`, as `[sources]` paths, the way
-geng-lang develops its own. A package that is useful outside puritty moves out to
+geng-lang develops its own. (Since 2026-12-09 they are members of the repository's
+workspace instead, which supplies their paths: geng-lang `workspaces.md` §WK10.) A package that is useful outside puritty moves out to
 its own repository once its API settles (Q5).
 
 | Package | Kind | Contents |
