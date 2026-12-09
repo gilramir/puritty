@@ -12,7 +12,7 @@ is not written.
 One line a walk: the scenario, a tab, the states joined by `;`, each state
 its ids joined by `|`, each id `id:TL,holder` (T and L `1` or `0`, the
 holder `pN` or `none`). The scenarios where a process may hang are left
-out: the spec has no hang.
+out, and those with faults: the spec has neither.
 -}
 
 import Console
@@ -129,7 +129,7 @@ walks count s seed acc =
 main : Task Never {}
 main =
     R.scenarios
-        |> Array.keepIf (\s -> not s.hangs)
+        |> Array.keepIf (\s -> not s.hangs && s.faults == 0)
         |> Array.indexedMap (\i s -> walks 1000 s (1000 + i * 77) [])
         |> Array.flatten
         |> String.join "\n"

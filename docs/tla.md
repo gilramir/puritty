@@ -490,3 +490,87 @@ that alters only what a process remembers is invisible to it until it
 changes a file. And it holds the spec to the explorer's code, so faults
 the explorer's file system cannot have (an operation failing, an id drawn
 twice) are in neither.
+
+## TL14 · The explorer's file system fails, and what a fault costs (2026-12-09)
+
+TL2 left a collision of ids out of the model, and neither the model nor
+`RestoreExplorer` ever had an operation fail. geng-lang
+`m4-model-check.md` §MK19.3 read `RestoreMachine`'s transitions from Core
+and found six that no walk took: `fresh` trying another id, and a probe's
+close failing. All six lie behind a failure the file system never gave.
+
+**A fault is a choice.** A scenario may allow a number of faults. While
+one is left, a busy process's next operation may fail instead of being
+done (`Fail`):
+- It does nothing and answers an error.
+- A close is the exception. On Linux a close that answers an error has
+  still let go of the descriptor, and so of its lock.
+- An id drawn fails by colliding: it answers the id of a window whose
+  lock file is there.
+- A sleep does not fail.
+
+Each of the model's eight scenarios has a copy with one fault. Under a
+fault only the rules that keep the windows apart must hold:
+`OneWindowEach`, `HoldsItsLock`, `OnlyOwnerForgets`, and that nothing is
+left stuck. What a scenario keeps (`LastCloseKeeps`, `AllRestored`,
+`NoStrayLock`) can fairly be lost to a disk that fails: a save that
+fails keeps nothing.
+
+**What one fault found.** The first run of the copies, each scenario's
+own rules still checked, failed 8 of 8:
+
+| what broke | where | why |
+|---|---|---|
+| two kept (`AtMostOneKept`) | close2, close3 | a failed removal of a closing window's state leaves it saved: one window too many comes back, which RV7 accepts |
+| a saved state removed by another (`OnlyOwnerForgets`) | mixed, mixedcrash, crash, restore2 | a read of a gone window's state that fails is forgotten, as one that cannot be decoded is: its tabs are lost |
+| `AllRestored` | restore1 | `waiting`'s listing fails, so the chain stops; the rest come back at the next start |
+| two windows of `a` (`OneWindowEach`) | stray | see below |
+
+**The fault fixed: a removal that fails no longer lets go of the lock.**
+`forget` removes the state, closes the lock and removes the lock file. It
+went on after the removal failed. So a starting puritty could take the
+lock, read the state that was still there and claim the window. That
+happened while the window was still forgetting it, and the window was
+about to remove `a.lock`, by then the claimer's lock file. Now:
+- A removal that fails is followed by a look (`ForgetChecking`, an
+  `Exists`). A state already gone, as when `others` forgets a lock file
+  with no state, goes on as before.
+- A state still there is not forgotten (`notForgotten`). A window
+  forgetting its own keeps its lock until it lets go of it as it ends,
+  and its tabs come back at the next start. A process forgetting a gone
+  window's state lets go of the lock it took, and that window stays
+  saved.
+- The one change to what the program does: the extra look is made only
+  after a removal fails.
+
+**The explorer was imprecise once, and is fixed.** A window that forgot
+its own files still counted as owning its id until it let go of its lock.
+So an id drawn by collision at that moment broke `OneWindowEach`, which
+no file could. The spec takes the id from such a window (`FUnlink`), and
+now so does the explorer.
+- **The model's own scenarios count more states:** mixed 12,060,
+  mixedcrash 1,847, crash 43,191, stray 24,548, close3 giving up 58,365.
+  The key now tells apart a window before and after forgetting; nothing
+  new can be reached.
+- **Checked that it can fail:** with the old `forget`, four of the copies
+  break `OneWindowEach` mid-forget, as above. With the change all eight
+  hold:
+
+| with one fault | states |
+|---|---|
+| close2, close3 | 37,719, 67,705 |
+| mixed, mixedcrash | 83,992, 8,061 |
+| restore1, restore2 | 190, 3,489 |
+| crash, stray (`RestoreExplorer.slow`, not in the suite) | 368,287, 296,620 |
+
+With the six in it, the app suite runs 952 tests in 94 s.
+
+**Left for a decision: a read that fails.** A claim forgets a saved state
+it cannot read, as `Restore.claim` has done since TB10. That is right for
+a file that cannot be decoded, which will never be read. It is wrong for
+a read that fails once (an I/O error, a file system that hiccups), where
+it loses a gone window's tabs for good. Reads are left out of the faults
+(`canFail`) until it is decided. The change would be: a read that fails
+lets go of the lock and passes the window over, so it is tried again at
+the next start. A file that can never be read is then left there, read
+and passed over at every start: a leak, not a loss.

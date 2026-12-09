@@ -131,6 +131,7 @@ type Pc h e
     | WaitingListing
     | WaitingClosing
     | ForgetState { window : Window h, after : After }
+    | ForgetChecking { window : Window h, after : After }
     | ForgetClosing { window : Window h, after : After }
     | ForgetLock { after : After }
     | FreshMaking
@@ -235,7 +236,8 @@ save w bytes =
     ask (Write { name = w.id ++ ".toml.new", bytes = bytes }) (SaveWriting { id = w.id })
 
 
-{-| A window's files gone: it is not restored. -}
+{-| A window's files gone: it is not restored. A state that cannot be
+removed is not forgotten, and its lock is not let go (`notForgotten`). -}
 forget : Window h -> Step h e
 forget w =
     forgetting w Forgot
@@ -352,7 +354,25 @@ next m answer =
             Done (Waiting True)
 
         ForgetState f ->
-            ask (Close f.window.lock) (ForgetClosing f)
+            when did answer is
+                Ok _ ->
+                    ask (Close f.window.lock) (ForgetClosing f)
+
+                Err _ ->
+                    -- not removed: gone already (a look that found a lock
+                    -- file with no state), or still there
+                    ask (Exists (stateOf f.window.id)) (ForgetChecking f)
+
+        ForgetChecking f ->
+            when there answer is
+                Ok False ->
+                    ask (Close f.window.lock) (ForgetClosing f)
+
+                _ ->
+                    -- the state is still there, or cannot be told: it is not
+                    -- forgotten, and its lock is not let go while it is,
+                    -- or another process could claim a window that runs
+                    meant Reason.Refused (notForgotten f)
 
         ForgetClosing f ->
             ask (Remove (lockOf f.window.id)) (ForgetLock { after = f.after })
@@ -511,6 +531,20 @@ closeFailed p =
 
     else
         probed p.back Held
+
+
+{-| A state that could not be removed stays, and so does its lock file: a
+window forgetting its own keeps its lock until it lets go of it as it ends,
+and its tabs come back at the next start; a look forgetting a gone
+window's lets go of the lock it took, and the window stays saved. -}
+notForgotten : { window : Window h, after : After } -> Step h e
+notForgotten f =
+    when f.after is
+        Forgot ->
+            Done Forgotten
+
+        _ ->
+            ask (Close f.window.lock) (ForgetLock { after = f.after })
 
 
 {-| The names in a listing that end in `suffix`, but `but`, without it; a
