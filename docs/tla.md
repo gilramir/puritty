@@ -204,8 +204,9 @@ plans, is that register's item.
 
 ## TL7 · How to run
 
-    harness/tla/run.sh                 every scenario, as built and fixed
+    harness/tla/run.sh                 every scenario, as built and fixed, and the walks (TL13)
     harness/tla/run.sh close2 crash    some
+    harness/tla/run.sh traces          only the walks
 
 A run's whole output and its trace are in `$TMPDIR/puritty-tla/`. Traces
 print only what each step changed (`-difftrace`). The real program's
@@ -415,3 +416,77 @@ give-up's test moved to `tries <= 0`, it refuses, with the counterexample
 
 **What it costs the tests:** "Restore explored" takes 14.3 s on node,
 against 6.4 s; the app suite is 910 tests.
+
+## TL13 · The spec held to the code's walks (2026-12-09)
+
+TL11 said a change to the protocol is made in `Restore.tla` first. RV7
+(TL12) was made in the code only, so the spec described no give-up a day
+after TL11 was written, and nothing said so. geng-lang
+`m4-model-check.md` §MK19 surveyed what would catch that. Of what it
+tried, checking the spec against the real machine's walks was the one that
+did. It is built here.
+
+**The spec, brought back to the code:**
+- **`waiting`'s look takes two steps.** It is `GLock`, then `GLet`. The
+  code asks `TryLock` and then `Close`, and between the two another process
+  finds the lock held. The spec had both in one step ("nothing between"),
+  an assumption the code does not make. Every property holds with the
+  steps apart: `crash` fixed is 82,855 states, against TL2's 82,605.
+- **The give-up is in the spec.** With the constant `GiveUp`, a window
+  waiting for `ending.turn` while another holds it may give up its wait
+  (`EGiveUp`), at any step its try is refused. The count of tries is left
+  out, as in the explorer's loop. As `Saving.atEnd` has it, a window
+  closed by its button then keeps its tabs, as a lost one does, and one
+  whose last tab ended forgets them. `gaveUp` records it, and
+  `AtMostOneKept` excuses a window that gave up: it may keep one too many,
+  but `LastCloseKeeps` still holds that it never keeps none. `EUnend` lets
+  go of the turn only if the window holds it.
+- **Two scenarios:** `close2g` and `close3g` are `close2` and `close3` with
+  `GiveUp`. Fixed, every property holds (184 and 29,831 states). Built,
+  `LastCloseKeeps` breaks as in close2 and close3. **Checked that they can
+  fail:** with a window that gave up deciding as before RV7 (by asking
+  whether others run), both break `LastCloseKeeps`. That is TL3's first
+  fault, as §MK13.1 found it in the explorer.
+
+**The walks.** `app/tests/src/RestoreWalks.geng` runs the real
+`RestoreMachine` through `RestoreExplorer`'s scenarios: 1,000 walks each,
+a choice at each step drawn from a fixed seed, so every run writes the same
+walks. It writes each state as what the spec can see of the files: per id,
+the `.toml` there or not, the `.lock` there or not, and who holds the lock
+at that path. `harness/tla/traces.py` builds it as the app's tests are
+built. For each scenario it then writes a module `TV` over the scenario's
+`MC_` module (`Fixed = TRUE`). `TV` picks a walk and follows it, the spec
+taking any number of steps that do not change what it can see. The spec's
+own variables (each process's `pc`, `todo`, `cur` and the rest) are TLC's
+to find. Every state reached is dumped. A walk is the spec's when some
+state has it at its last observation. A walk refused is reported with the
+first observation the spec cannot reach.
+
+| scenario | distinct walks | all the spec's |
+|---|---|---|
+| close2, close3 | 2, 12 | yes |
+| mixed, mixedcrash | 22, 10 | yes |
+| crash | 36 | yes |
+| restore1, restore2 | 1, 8 | yes |
+| stray | 120 | yes |
+| close2g, close3g (the explorer's "giving up") | 10, 335 | yes |
+
+**Checked that it can fail, from both sides:**
+- **The spec changed.** With the give-up deciding as before RV7, 8 of
+  close2g's 10 walks and 163 of close3g's 335 are refused. Each is reported
+  at a window letting go of its lock while another still holds the turn.
+- **The code changed.** With the turn named `ending.lock` again (TL5), 2 of
+  2 walks are refused in close2, 15 of 28 in mixed, 1 of 37 in crash, and
+  18 of 137 in stray. Mixed breaks none of the properties, but its walks
+  are refused: the check sees the code do what the spec does not before
+  anything breaks.
+
+**What it costs:** `run.sh` takes 2 min 37 s, against 24 s. About 70 s of
+that is building the walker, and the rest is ten TLC runs, close3g's the
+largest.
+
+**What it does not do:** it sees the files, not the processes. A change
+that alters only what a process remembers is invisible to it until it
+changes a file. And it holds the spec to the explorer's code, so faults
+the explorer's file system cannot have (an operation failing, an id drawn
+twice) are in neither.

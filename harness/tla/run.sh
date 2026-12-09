@@ -2,7 +2,9 @@
 # Model-check the specs here (docs/tla.md) in each scenario, as built and with
 # their Fixed changes (TL4, TL9), and hold each answer to expect.tsv. TLC comes from the
 # nixpkgs devbox.json pins its other tools from.
-# Usage: harness/tla/run.sh [scenario ...]   (all by default)
+# Then (TL13) the walks of the real RestoreMachine are held to Restore.tla by
+# traces.py: a walk the spec cannot follow is the spec and the code apart.
+# Usage: harness/tla/run.sh [scenario ...] [traces]   (all, and traces, by default)
 # A run's whole output, its trace with it, is in $TMPDIR/puritty-tla/.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,9 +12,15 @@ tla=$(nix --extra-experimental-features 'nix-command flakes' build --no-link --p
     github:NixOS/nixpkgs/c80073788adf88abfdc443465311f00e7a231600#tlaplus)
 work=${TMPDIR:-/tmp}/puritty-tla
 mkdir -p "$work"
+traces=
 if [ $# -eq 0 ]; then
     set -- $(cd "$here" && ls MC_*.cfg | sed "s/^MC_//; s/\.cfg$//")
+    traces=1
 fi
+for a in "$@"; do
+    [ "$a" = traces ] && traces=1
+done
+set -- $(for a in "$@"; do [ "$a" = traces ] || echo "$a"; done)
 status=0
 for s in "$@"; do
     for v in built fixed; do
@@ -47,4 +55,7 @@ for s in "$@"; do
         fi
     done
 done
+if [ -n "$traces" ]; then
+    python3 "$here/traces.py" "$tla" "$work" || status=1
+fi
 exit $status
