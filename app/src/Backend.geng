@@ -107,9 +107,9 @@ pty child =
                     File.close fd
                         |> Task.onError (\_ -> Task.succeed {})
                         |> Task.andThen (\_ -> Process.kill child)
-                        |> Task.andThen (\_ -> Light.spawn (Process.waitForExit child))
+                        |> Task.andThen (\_ -> Light.spawn (exitStatus child))
                         |> Task.map (\_ -> {})
-                , waitForExit = Process.waitForExit child
+                , waitForExit = exitStatus child
                 , answer = \_ -> Task.succeed {}
                 , reconnect = \_ -> Task.succeed {}
                 , busy = Process.foreground terminal
@@ -365,7 +365,7 @@ helperOutput s ref subsystem child pipes =
                     said =
                         Bytes.flatten (Array.map .said both)
                 in
-                Process.waitForExit child
+                exitStatus child
                     |> Task.onError (\_ -> Task.succeed -1)
                     |> Task.andThen
                         (\status ->
@@ -420,4 +420,23 @@ errorOutput h pieces =
 
                 else
                     errorOutput h (Array.pushLast b pieces)
+            )
+
+
+{-| A child's exit status, as `waitForExit` answers it here: its own, or -1
+when it did not exit by itself, since a signal ended it or its end was not
+recorded. `Os.Process.waitForExit` says which (geng-lang Dnene138), and
+nothing here tells them apart.
+-}
+exitStatus : Process.Child -> Task x Int
+exitStatus child =
+    Process.waitForExit child
+        |> Task.map
+            (\ending ->
+                when ending is
+                    Process.ExitedWith status ->
+                        status
+
+                    _ ->
+                        -1
             )

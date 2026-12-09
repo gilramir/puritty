@@ -1434,7 +1434,19 @@ sftpChild server run =
                             { send = \bytes -> File.write bytes io.input |> Task.mapError Os.Error.toString, receive = File.read io.output |> Task.mapError Os.Error.toString }
                             |> Task.andThen (\_ -> File.close io.input |> Task.mapError Os.Error.toString)
                             |> Task.andThen (\_ -> OsProcess.waitForExit child)
-                            |> Task.andThen (\status -> say ("sftp-server exited, status " ++ String.fromInt status))
+                            |> Task.andThen
+                                (\ending ->
+                                    say
+                                        ("sftp-server "
+                                            ++ (when ending is
+                                                    OsProcess.ExitedWith status ->
+                                                        "exited, status " ++ String.fromInt status
+
+                                                    _ ->
+                                                        OsProcess.describeEnding ending
+                                               )
+                                        )
+                                )
 
                     Nothing ->
                         Task.fail "no pipes"
