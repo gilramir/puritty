@@ -96,6 +96,7 @@ type Outcome h e
     | Made (Result (Failure e) (Window h))
     | Saved (Result (Failure e) {})
     | Forgotten
+    | NotForgotten
     | Running Bool
     | Turn (Maybe h)
     | LetGo
@@ -125,12 +126,15 @@ type alias Machine h e =
 type Pc h e
     = ClaimListing
     | ClaimReading { id : String, rest : Array String, handle : h }
+    | ClaimLooking { id : String, rest : Array String, handle : h }
+    | ClaimPassing { rest : Array String }
     | Probing { back : Back }
     | ProbeLocking { handle : h, back : Back }
     | ProbeClosing { handle : h, again : Bool, back : Back }
     | WaitingListing
     | WaitingClosing
     | ForgetState { window : Window h, after : After }
+    | ForgetChecking { window : Window h, after : After }
     | ForgetClosing { window : Window h, after : After }
     | ForgetLock { after : After }
     | FreshMaking
@@ -202,7 +206,12 @@ ask op pc =
 
 
 {-| The first saved window whose own is gone, claimed: its lock taken and
-its state read. One whose state cannot be read is forgotten. A claim makes
+its state read. One whose state is read but cannot be decoded is
+forgotten: it never will be. One whose state is gone is forgotten too, its
+lock file with it. One whose state is there and cannot be read is passed
+over, its lock let go and its files left, to be tried at the next start: a
+read that fails once does not lose a window's tabs, and one that always
+fails leaves its files behind (docs/tla.md TL15). A claim makes
 the lock file if it is missing, and forgets it again when the state is
 gone too. -}
 claim : Step h e
@@ -235,7 +244,8 @@ save w bytes =
     ask (Write { name = w.id ++ ".toml.new", bytes = bytes }) (SaveWriting { id = w.id })
 
 
-{-| A window's files gone: it is not restored. -}
+{-| A window's files gone: it is not restored. A state that cannot be
+removed is not forgotten, and its lock is not let go: `NotForgotten`. -}
 forget : Window h -> Step h e
 forget w =
     forgetting w Forgot
@@ -298,21 +308,32 @@ next m answer =
             claimFrom (named ".toml" Nothing (listed answer))
 
         ClaimReading c ->
-            let
-                read =
-                    when got answer is
-                        Ok bytes ->
-                            RestoreFile.decode (Bytes.toString bytes |> Maybe.withDefault (meant Reason.FromOutside ""))
+            when got answer is
+                Ok bytes ->
+                    when RestoreFile.decode (Bytes.toString bytes |> Maybe.withDefault (meant Reason.FromOutside "")) is
+                        Ok s ->
+                            Done (Claimed (Just { window = { id = c.id, lock = c.handle }, state = s }))
 
                         Err _ ->
-                            meant Reason.FromOutside Err "not read"
-            in
-            when read is
-                Ok s ->
-                    Done (Claimed (Just { window = { id = c.id, lock = c.handle }, state = s }))
+                            meant Reason.FromOutside forgetting { id = c.id, lock = c.handle } (ClaimNext c.rest)
 
                 Err _ ->
-                    meant Reason.FromOutside forgetting { id = c.id, lock = c.handle } (ClaimNext c.rest)
+                    -- not read: gone, or there and failing (TL15)
+                    meant Reason.Refused ask (Exists (stateOf c.id)) (ClaimLooking c)
+
+        ClaimLooking c ->
+            when there answer is
+                Ok False ->
+                    -- gone with its window: its lock file goes too
+                    ask (Close c.handle) (ForgetClosing { window = { id = c.id, lock = c.handle }, after = ClaimNext c.rest })
+
+                _ ->
+                    -- there and not read, or cannot be told: passed over,
+                    -- its lock let go, to be tried at the next start
+                    meant Reason.Refused ask (Close c.handle) (ClaimPassing { rest = c.rest })
+
+        ClaimPassing c ->
+            claimFrom c.rest
 
         Probing p ->
             when opened answer is
@@ -352,7 +373,25 @@ next m answer =
             Done (Waiting True)
 
         ForgetState f ->
-            ask (Close f.window.lock) (ForgetClosing f)
+            when did answer is
+                Ok _ ->
+                    ask (Close f.window.lock) (ForgetClosing f)
+
+                Err _ ->
+                    -- not removed: gone already (a look that found a lock
+                    -- file with no state), or still there
+                    meant Reason.Refused ask (Exists (stateOf f.window.id)) (ForgetChecking f)
+
+        ForgetChecking f ->
+            when there answer is
+                Ok False ->
+                    ask (Close f.window.lock) (ForgetClosing f)
+
+                _ ->
+                    -- the state is still there, or cannot be told: it is not
+                    -- forgotten, and its lock is not let go while it is,
+                    -- or another process could claim a window that runs
+                    meant Reason.Refused (notForgotten f)
 
         ForgetClosing f ->
             ask (Remove (lockOf f.window.id)) (ForgetLock { after = f.after })
@@ -412,7 +451,8 @@ next m answer =
                     ask (Close f.handle) (FreshUnmaking { id = f.id, tries = f.tries, failed = Nothing })
 
                 Err e ->
-                    meant Reason.Refused Done (Made (Err e))
+                    -- closed and removed as a refusal is, then said (TL16)
+                    meant Reason.Refused ask (Close f.handle) (FreshUnmaking { id = f.id, tries = f.tries, failed = Just e })
 
         FreshMoving f ->
             when did answer is
@@ -511,6 +551,20 @@ closeFailed p =
 
     else
         probed p.back Held
+
+
+{-| A state that could not be removed stays, and so does its lock file: a
+window forgetting its own keeps its lock until it lets go of it as it ends,
+and its tabs come back at the next start (`NotForgotten`); a look forgetting a gone
+window's lets go of the lock it took, and the window stays saved. -}
+notForgotten : { window : Window h, after : After } -> Step h e
+notForgotten f =
+    when f.after is
+        Forgot ->
+            Done NotForgotten
+
+        _ ->
+            ask (Close f.window.lock) (ForgetLock { after = f.after })
 
 
 {-| The names in a listing that end in `suffix`, but `but`, without it; a

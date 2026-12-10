@@ -320,6 +320,9 @@ type alias State =
     -- since the question was sent, to ask again (TM31)
     , copy : Dict Int Copying
     , copyAsked : Dict Int Bool
+    -- the rows each pane had pushed into its history when tmux last said
+    -- its mode changed: where copy mode's frozen copy ends (TM176)
+    , modeAt : Dict Int Int
     -- each pane's mode by tmux's name for it (`clock-mode`), the time
     -- of day in ms at a reading of the loop's clock for the clock (TM32,
     -- RE11), and the tree
@@ -445,6 +448,11 @@ type alias Copying =
     -- time (TM103)
     , lineTime : String
     , search : String
+    -- the rows the pane had pushed when copy mode began: tmux's copy mode
+    -- is a copy of the pane taken then, which later output does not
+    -- change, so its view is that many rows further back as output
+    -- comes in (TM176)
+    , base : Int
     }
 
 
@@ -700,6 +708,7 @@ idle _ =
     , lightBackground = False
     , copy = Dict.empty
     , copyAsked = Dict.empty
+    , modeAt = Dict.empty
     , paneModes = Dict.empty
     , dayAt = Nothing
     , modeOrder = []
@@ -4152,7 +4161,12 @@ notice n acc =
             { acc | state = { st | said = text } }
 
         PaneModeChanged pane ->
-            ask [ { command = Command.displayAt ("%" ++ String.fromInt pane) modeFormat, expect = ForModes } ] { acc | state = st }
+            let
+                -- where a copy mode begun now has its copy end (TM176)
+                pushed =
+                    Maybe.withDefault (meant Reason.Gone 0) (withPane pane st Vt.rowsPushed)
+            in
+            ask [ { command = Command.displayAt ("%" ++ String.fromInt pane) modeFormat, expect = ForModes } ] { acc | state = { st | modeAt = Dict.set pane pushed st.modeAt } }
 
         SubscriptionChanged sub ->
             if sub.name == "puritty-theme" then
@@ -4592,7 +4606,21 @@ feedTerm id bytes s =
                     Nothing ->
                         meant Reason.NotOpen fed0
         in
-        if back > 0 then
+        if Dict.member id fed.copy then
+            -- copy mode's view is of a copy that output does not change:
+            -- as far back as tmux says, from where the copy ends (TM176)
+            when Dict.get id fed.copy is
+                Just c ->
+                    let
+                        t =
+                            Builder.getProven at fed.panes
+                    in
+                    { fed | back = Dict.set id (min (Vt.scrollbackRows t) (c.scroll + max 0 (Vt.rowsPushed t - c.base))) fed.back }
+
+                Nothing ->
+                    meant Reason.NotOpen fed
+
+        else if back > 0 then
             -- a view scrolled back stays on its rows as more come in
             let
                 t =
@@ -7858,7 +7886,7 @@ spans : Layout.Pane -> State -> Array { row : Int, from : Int, to : Int }
 spans q s =
     when Dict.get q.id s.copy |> Maybe.andThen .selection is
         Just sel ->
-            copySpans q (Maybe.withDefault (meant Reason.NotOpen { scroll = 0, hsize = 0, located = False, cx = 0, cy = 0, selection = Nothing, rectangle = False, marked = False, count = 0, partial = False, timedOut = False, lineTime = "", search = "" }) (Dict.get q.id s.copy)) sel
+            copySpans q (Maybe.withDefault (meant Reason.NotOpen { scroll = 0, hsize = 0, located = False, cx = 0, cy = 0, selection = Nothing, rectangle = False, marked = False, count = 0, partial = False, timedOut = False, lineTime = "", search = "", base = 0 }) (Dict.get q.id s.copy)) sel
 
         Nothing ->
             meant Reason.NotOpen ownSpans q s
@@ -13581,6 +13609,7 @@ forgetPanesIn gone s =
     { s
         | copy = Dict.keepIf kept s.copy
         , copyAsked = Dict.keepIf kept s.copyAsked
+        , modeAt = Dict.keepIf kept s.modeAt
         , back = Dict.keepIf kept s.back
         , modes = Dict.keepIf kept s.modes
         , paneModes = Dict.keepIf kept s.paneModes
@@ -13619,9 +13648,35 @@ copyLine bytes s =
                     located =
                         Maybe.andThen String.toInt (Array.get 4 words) /= Nothing
 
+                    pushed =
+                        Maybe.withDefault (meant Reason.Gone 0) (withPane pane answered Vt.rowsPushed)
+
+                    -- where this copy mode's copy ends: kept from its first
+                    -- answer, or where tmux last said the mode changed
+                    base =
+                        when Dict.get pane answered.copy is
+                            Just was ->
+                                was.base
+
+                            Nothing ->
+                                -- this copy mode's first answer
+                                meant Reason.NotYet (Dict.get pane answered.modeAt |> Maybe.withDefault (meant Reason.NotYet pushed))
+
+                    -- the rows come in since: tmux's `history_size` is the
+                    -- pane's own (measured, 3.4), which grows by them while
+                    -- copy mode's copy does not
+                    arrived =
+                        max 0 (pushed - base)
+
                     c =
                         { scroll = num 2
-                        , hsize = num 3
+                        , hsize =
+                            when Dict.get pane answered.copy is
+                                Just was ->
+                                    was.hsize
+
+                                Nothing ->
+                                    meant Reason.NotYet (max 0 (num 3 - arrived))
                         , located = located
                         , cx = num 4
                         , cy = num 5
@@ -13638,12 +13693,13 @@ copyLine bytes s =
                         , timedOut = num 15 == 1
                         , lineTime = Maybe.withDefault (meant Reason.FromOutside "") (Array.get 16 words)
                         , search = String.join " " (Array.dropFirst 17 words)
+                        , base = base
                         }
 
                     most =
                         Maybe.withDefault (meant Reason.Gone 0) (withPane pane answered Vt.scrollbackRows)
                 in
-                { answered | copy = Dict.set pane c answered.copy, back = Dict.set pane (min most c.scroll) answered.back }
+                { answered | copy = Dict.set pane c answered.copy, back = Dict.set pane (min most (c.scroll + arrived)) answered.back }
 
         _ ->
             meant Reason.FromOutside s

@@ -28,8 +28,11 @@ CONSTANTS
     Dead,         \* ids whose window ended and left its tabs to restore
     Ends,         \* how a window may end: subset of {"button", "lost", "lastTab"}
     MayCrash,     \* whether any process may be killed at any step
-    Fixed         \* FALSE: Restore.geng as built; TRUE: with docs/tla.md's
+    Fixed,        \* FALSE: Restore.geng as built; TRUE: with docs/tla.md's
                   \* two changes (TL4)
+    GiveUp        \* Fixed: whether a window waiting for ending.turn may give
+                  \* up its wait while another holds it (Restore.ending's
+                  \* five seconds; TL12, review RV7)
 
 None == "none"
 Inodes == 1..MaxInode
@@ -49,10 +52,11 @@ VARIABLES
     fId, fIno, back,  \* forget's arguments and where it returns to
     ended,    \* Procs -> how the window ended, or None
     spawnLost, \* a `puritty restore` that had no process to run in
-    ending    \* Fixed: who holds ending.turn, the state directory's one
+    ending,   \* Fixed: who holds ending.turn, the state directory's one
+    gaveUp    \* Procs -> BOOLEAN: the window gave up its wait for the turn
 
 vars == << toml, path, young, holder, nextIno, pc, todo, cur, h, winId, winIno,
-           fId, fIno, back, ended, spawnLost, ending >>
+           fId, fIno, back, ended, spawnLost, ending, gaveUp >>
 
 -----------------------------------------------------------------------------
 (* Helpers *)
@@ -134,6 +138,7 @@ Init ==
     /\ ended = [p \in Procs |-> None]
     /\ spawnLost = FALSE
     /\ ending = None
+    /\ gaveUp = [p \in Procs |-> FALSE]
 
 -----------------------------------------------------------------------------
 (* A running window: saveNow, and its end (Main.savedAtEnd, Saving.atEnd) *)
@@ -187,6 +192,21 @@ EndTake(p) ==
     /\ UNCHANGED << path, young, holder, nextIno, todo, cur, h, winId, winIno,
                     ended, spawnLost >>
 
+\* Fixed and GiveUp: the wait for ending.turn given up while another holds
+\* it, after Restore.ending's 250 tries (five seconds). The count is left
+\* out: a wait may give up at any step it is refused. A window closed by its
+\* button then keeps its tabs, as a lost one does, since it cannot tell
+\* whether the others it would find are ending with it (Saving.atEnd, RV7);
+\* a window whose last tab ended forgets them either way.
+EGiveUp(p) ==
+    /\ GiveUp
+    /\ pc[p] = "e_take"
+    /\ ending \notin {None, p}
+    /\ gaveUp' = [gaveUp EXCEPT ![p] = TRUE]
+    /\ Dispatch(p, IF ended[p] = "button" THEN "lost" ELSE ended[p])
+    /\ UNCHANGED << path, young, holder, nextIno, todo, cur, h, winId, winIno,
+                    ended, spawnLost, ending >>
+
 \* Fixed: its own lock closed (forget closed it already), then ending.turn
 ERelease(p) ==
     /\ pc[p] = "e_release"
@@ -197,7 +217,8 @@ ERelease(p) ==
 
 EUnend(p) ==
     /\ pc[p] = "e_unend"
-    /\ ending' = None
+    \* a window that gave up its wait holds no turn to let go
+    /\ ending' = IF ending = p THEN None ELSE ending
     /\ pc' = [pc EXCEPT ![p] = "exit"]
     /\ UNCHANGED << toml, path, young, holder, nextIno, todo, cur, h, winId, winIno,
                     fId, fIno, back, ended, spawnLost >>
@@ -312,8 +333,8 @@ FUnlink(p) ==
 -----------------------------------------------------------------------------
 (* Restore.claim, from Start: a plain start, or `puritty restore`. The     *)
 (* first saved window whose lock can be taken is claimed; one whose state  *)
-(* cannot be read is forgotten. A plain start that claims none makes a     *)
-(* fresh window; `puritty restore` that claims none ends.                  *)
+(* is gone is forgotten. A plain start that claims none makes a fresh      *)
+(* window; `puritty restore` that claims none ends.                        *)
 
 CList(p) ==
     /\ pc[p] = "c_list"
@@ -420,17 +441,26 @@ GOpen(p) ==
 GLock(p) ==
     /\ pc[p] = "g_lock"
     /\ IF holder[h[p]] = None
-       THEN \* one waits: taken and let go (one step: nothing between)
-            \* and `puritty restore` started in an idle process
-            /\ IF \E q \in Procs : pc[q] = "idle"
-               THEN LET q == CHOOSE q \in Procs : pc[q] = "idle"
-                    IN /\ pc' = [pc EXCEPT ![p] = "run", ![q] = "c_list"]
-                       /\ UNCHANGED spawnLost
-               ELSE /\ pc' = [pc EXCEPT ![p] = "run"]
-                    /\ spawnLost' = TRUE
+       THEN \* one waits: taken, then let go in a step of its own, as
+            \* Restore.waiting closes the handle it took it by
+            /\ holder' = [holder EXCEPT ![h[p]] = p]
+            /\ pc' = [pc EXCEPT ![p] = "g_let"]
        ELSE /\ pc' = [pc EXCEPT ![p] = "g_open"]
-            /\ UNCHANGED spawnLost
-    /\ UNCHANGED << toml, path, young, holder, nextIno, todo, cur, h, winId, winIno,
+            /\ UNCHANGED holder
+    /\ UNCHANGED << toml, path, young, nextIno, todo, cur, h, winId, winIno,
+                    fId, fIno, back, ended, spawnLost, ending >>
+
+\* the lock let go, and `puritty restore` started in an idle process
+GLet(p) ==
+    /\ pc[p] = "g_let"
+    /\ holder' = Release(h[p])
+    /\ IF \E q \in Procs : pc[q] = "idle"
+       THEN LET q == CHOOSE q \in Procs : pc[q] = "idle"
+            IN /\ pc' = [pc EXCEPT ![p] = "run", ![q] = "c_list"]
+               /\ UNCHANGED spawnLost
+       ELSE /\ pc' = [pc EXCEPT ![p] = "run"]
+            /\ spawnLost' = TRUE
+    /\ UNCHANGED << toml, path, young, nextIno, todo, cur, h, winId, winIno,
                     fId, fIno, back, ended, ending >>
 
 -----------------------------------------------------------------------------
@@ -450,18 +480,21 @@ Step(p) ==
     \/ OList(p) \/ OOpen(p) \/ OLock(p) \/ OLook(p)
     \/ FToml(p) \/ FClose(p) \/ FUnlink(p)
     \/ CList(p) \/ COpen(p) \/ CLock(p) \/ CRead(p) \/ NOpen(p) \/ NLock(p)
-    \/ GList(p) \/ GOpen(p) \/ GLock(p)
+    \/ GList(p) \/ GOpen(p) \/ GLock(p) \/ GLet(p)
 
-Next == (\E p \in Procs : Step(p) \/ Crash(p)) \/ Age
+\* every step but a give-up leaves gaveUp as it was
+Next ==
+    \/ (((\E p \in Procs : Step(p) \/ Crash(p)) \/ Age) /\ UNCHANGED gaveUp)
+    \/ \E p \in Procs : EGiveUp(p)
 
 \* every process keeps taking its steps (a running window may stay running)
 Fairness ==
     /\ \A p \in Procs :
-        WF_vars(EndTake(p) \/ ERelease(p) \/ EUnend(p) \/ NMove(p) \/ Exit(p) \/ OList(p) \/ OOpen(p) \/ OLock(p) \/ OLook(p)
+        WF_vars(UNCHANGED gaveUp /\ (EndTake(p) \/ ERelease(p) \/ EUnend(p) \/ NMove(p) \/ Exit(p) \/ OList(p) \/ OOpen(p) \/ OLock(p) \/ OLook(p)
                 \/ FToml(p) \/ FClose(p) \/ FUnlink(p)
                 \/ CList(p) \/ COpen(p) \/ CLock(p) \/ CRead(p) \/ NOpen(p) \/ NLock(p)
-                \/ GList(p) \/ GOpen(p) \/ GLock(p))
-    /\ WF_vars(Age)
+                \/ GList(p) \/ GOpen(p) \/ GLock(p) \/ GLet(p)))
+    /\ WF_vars(Age /\ UNCHANGED gaveUp)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -505,9 +538,11 @@ LastCloseKeeps ==
     (Settled /\ \A p \in Procs : Role[p] = "window" => ended[p] = "button")
         => \E i \in Ids : toml[i]
 
-\* and only that one: windows closed one after another come back as the last
+\* and only that one: windows closed one after another come back as the last,
+\* unless one gave up its wait for the turn, which may keep one too many
+\* (RV7: never none)
 AtMostOneKept ==
-    (Settled /\ \A p \in Procs : Role[p] = "window" => ended[p] = "button")
+    (Settled /\ \A p \in Procs : Role[p] = "window" => ended[p] = "button" /\ ~gaveUp[p])
         => \A i, j \in Ids : toml[i] /\ toml[j] => i = j
 
 \* no lock file is left behind with no state and no window

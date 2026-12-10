@@ -1,0 +1,136 @@
+module RestoreWalks exposing (main)
+
+{-| Walks of the real `RestoreMachine`, for `harness/tla/traces.py` to hold
+`harness/tla/Restore.tla` to (docs/tla.md TL13). Each walk is
+`RestoreExplorer`'s: windows' processes against the explorer's file
+system, a choice at each step drawn from a fixed seed, so a run writes the
+same walks each time. Each state is written as what the spec can see of
+the files: per id, whether `ID.toml` is there, whether `ID.lock` is, and
+which process holds the lock at that path. A step that changes none of it
+is not written.
+
+One line a walk: the scenario, a tab, the states joined by `;`, each state
+its ids joined by `|`, each id `id:TL,holder` (T and L `1` or `0`, the
+holder `pN` or `none`). The scenarios where a process may hang are left
+out, and those with faults: the spec has neither.
+-}
+
+import Console
+import Dict exposing (Dict)
+import RestoreExplorer as R
+import Task exposing (Task)
+
+
+{-| What the spec can see of a node's files. Names that are no window's
+(`ending.turn`, a `.new` beside a file) are not a window's id. -}
+observe : R.Node -> String
+observe n =
+    let
+        fs =
+            n.fs
+
+        idOf name =
+            if String.endsWith ".lock" name || String.endsWith ".toml" name then
+                Just (String.dropLast 5 name)
+
+            else
+                Nothing
+
+        ids =
+            Dict.keys fs.names
+                |> Array.mapAndKeepJust idOf
+                |> Array.keepIf (\i -> not (String.contains "." i) && i /= "ending")
+                |> Array.foldl (\i acc -> Dict.set i {} acc) Dict.empty
+                |> Dict.keys
+
+        holder id =
+            when Dict.get (id ++ ".lock") fs.names |> Maybe.andThen (\ino -> Dict.get ino fs.locks) |> Maybe.andThen (\h -> Dict.get h fs.opens) is
+                Just o ->
+                    "p" ++ String.fromInt (o.proc + 1)
+
+                Nothing ->
+                    "none"
+
+        bit b =
+            if b then
+                "1"
+
+            else
+                "0"
+    in
+    ids
+        |> Array.map (\id -> id ++ ":" ++ bit (Dict.member (id ++ ".toml") fs.names) ++ bit (Dict.member (id ++ ".lock") fs.names) ++ "," ++ holder id)
+        |> String.join "|"
+
+
+{-| A small generator, enough to vary the walks: it needs no quality. -}
+nextSeed : Int -> Int
+nextSeed s =
+    modBy 65537 (s * 75 + 74)
+
+
+walk : R.Scenario -> Int -> Int -> R.Node -> Array String -> { seed : Int, obs : Array String }
+walk s seed fuel n acc =
+    let
+        choices =
+            R.open s n
+    in
+    if fuel <= 0 || Array.isEmpty choices then
+        { seed = seed, obs = acc }
+
+    else
+        let
+            next =
+                nextSeed seed
+        in
+        when Array.get (modBy (Array.length choices) (next // 64)) choices is
+            Nothing ->
+                { seed = next, obs = acc }
+
+            Just c ->
+                let
+                    stepped =
+                        R.step s c n
+
+                    o =
+                        observe stepped.node
+
+                    seen =
+                        if Array.last acc == Just o then
+                            acc
+
+                        else
+                            Array.pushLast o acc
+                in
+                -- a broken rule is the explorer's to report; the walk ends there
+                if stepped.broken /= Nothing then
+                    { seed = next, obs = seen }
+
+                else
+                    walk s next (fuel - 1) stepped.node seen
+
+
+walks : Int -> R.Scenario -> Int -> Array String -> Array String
+walks count s seed acc =
+    if count <= 0 then
+        acc
+
+    else
+        let
+            first =
+                R.begin s
+
+            w =
+                walk s seed 400 first [ observe first ]
+        in
+        walks (count - 1) s w.seed (Array.pushLast (s.name ++ "\t" ++ String.join ";" w.obs) acc)
+
+
+main : Task Never {}
+main =
+    R.scenarios
+        |> Array.keepIf (\s -> not s.hangs && s.faults == 0)
+        |> Array.indexedMap (\i s -> walks 1000 s (1000 + i * 77) [])
+        |> Array.flatten
+        |> String.join "\n"
+        |> (\t -> Console.write (t ++ "\n"))

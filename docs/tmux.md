@@ -6120,3 +6120,56 @@ puritty leaves tmux, as it does today for a guard it has already seen.
 - a later `%begin` a program wrote, then tmux's `%end` for the open
   reply, `Forged`;
 - a lower number, or an earlier second, still a line of the reply.
+
+## TM176 · Copy mode holds still while output comes in (2026-12-09)
+
+**The bug (Gilbert, 2026-12-09).** puritty on Windows, ssh to Linux,
+`tmux -CC`, and Claude Code streaming in a pane. `prefix [` and scrolling
+back did not hold the view: as output came in, what he was reading
+scrolled away. Plain tmux does not do that.
+
+**Why.** tmux's copy mode works on a copy of the pane taken when it
+begins (`window_copy_clone_screen`), and later output does not change it.
+Measured on 3.4:
+- Ten lines printed while in copy mode leave `scroll_position` at 0.
+- The copy cursor stays on `line 29`.
+- `history-bottom` lands on the screen as it was when copy mode began.
+- But `history_size` grows by ten: it is the pane's own history, not
+  the copy's.
+
+TM31 drew copy mode from puritty's own copy of the pane, set back by
+`scroll_position` from the bottom. That bottom moves with every line of
+`%output`. It failed in two ways:
+- At the bottom (`scroll_position` 0, just after `prefix [`), the view
+  followed the live screen, since only a view already scrolled back
+  was kept on its rows as output came in (`feedTerm`).
+- Scrolled back, tmux's answer to the next question set the view back
+  to `scroll_position` again, one row further off for each line that
+  had come in.
+
+**The fix: copy mode's view is counted from where its copy ends.**
+- When tmux says a pane's mode changed (`%pane-mode-changed`, in the same
+  stream as the pane's `%output`), puritty notes the rows the pane has pushed
+  into its history (`Vt.rowsPushed`, `modeAt`).
+- When copy mode begins, that count is its `base`. The view is set back
+  by `scroll_position` plus the rows pushed since `base`, both when
+  tmux answers and as output comes in (`feedTerm`).
+- The copy's history is `history_size` less the rows pushed since,
+  taken at the first answer and kept. The selection's rows and the
+  slider are counted on it, as tmux counts them.
+
+**Checked:** a test in `TmuxTests`, on each of the six tmuxes the fake
+answers as:
+- Copy mode entered, then five lines in: the view's rows are the same.
+- Scrolled back seven with `k`, then five lines in: the top row is still
+  `line 170` at `[7/176]`.
+- Without the change, all six fail both ways.
+
+**Not yet:**
+- A row the program rewrites in place, below the history, shows the new
+  text. puritty keeps the live screen, not tmux's copy of it. A status
+  line that Claude Code redraws will change under the view; lines that
+  scroll in will not.
+- `refresh-from-pane` takes a new copy without saying so. The view is
+  then off by the rows pushed since copy mode began, until copy mode is
+  left and entered again.

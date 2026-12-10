@@ -204,8 +204,9 @@ plans, is that register's item.
 
 ## TL7 · How to run
 
-    harness/tla/run.sh                 every scenario, as built and fixed
+    harness/tla/run.sh                 every scenario, as built and fixed, and the walks (TL13)
     harness/tla/run.sh close2 crash    some
+    harness/tla/run.sh traces          only the walks
 
 A run's whole output and its trace are in `$TMPDIR/puritty-tla/`. Traces
 print only what each step changed (`-difftrace`). The real program's
@@ -415,3 +416,260 @@ give-up's test moved to `tries <= 0`, it refuses, with the counterexample
 
 **What it costs the tests:** "Restore explored" takes 14.3 s on node,
 against 6.4 s; the app suite is 910 tests.
+
+## TL13 · The spec held to the code's walks (2026-12-09)
+
+TL11 said a change to the protocol is made in `Restore.tla` first. RV7
+(TL12) was made in the code only, so the spec described no give-up a day
+after TL11 was written, and nothing said so. geng-lang
+`m4-model-check.md` §MK19 surveyed what would catch that. Of what it
+tried, checking the spec against the real machine's walks was the one that
+did. It is built here.
+
+**The spec, brought back to the code:**
+- **`waiting`'s look takes two steps.** It is `GLock`, then `GLet`. The
+  code asks `TryLock` and then `Close`, and between the two another process
+  finds the lock held. The spec had both in one step ("nothing between"),
+  an assumption the code does not make. Every property holds with the
+  steps apart: `crash` fixed is 82,855 states, against TL2's 82,605.
+- **The give-up is in the spec.** With the constant `GiveUp`, a window
+  waiting for `ending.turn` while another holds it may give up its wait
+  (`EGiveUp`), at any step its try is refused. The count of tries is left
+  out, as in the explorer's loop. As `Saving.atEnd` has it, a window
+  closed by its button then keeps its tabs, as a lost one does, and one
+  whose last tab ended forgets them. `gaveUp` records it, and
+  `AtMostOneKept` excuses a window that gave up: it may keep one too many,
+  but `LastCloseKeeps` still holds that it never keeps none. `EUnend` lets
+  go of the turn only if the window holds it.
+- **Two scenarios:** `close2g` and `close3g` are `close2` and `close3` with
+  `GiveUp`. Fixed, every property holds (184 and 29,831 states). Built,
+  `LastCloseKeeps` breaks as in close2 and close3. **Checked that they can
+  fail:** with a window that gave up deciding as before RV7 (by asking
+  whether others run), both break `LastCloseKeeps`. That is TL3's first
+  fault, as §MK13.1 found it in the explorer.
+
+**The walks.** `app/tests/src/RestoreWalks.geng` runs the real
+`RestoreMachine` through `RestoreExplorer`'s scenarios: 1,000 walks each,
+a choice at each step drawn from a fixed seed, so every run writes the same
+walks. It writes each state as what the spec can see of the files: per id,
+the `.toml` there or not, the `.lock` there or not, and who holds the lock
+at that path. `harness/tla/traces.py` builds it as the app's tests are
+built. For each scenario it then writes a module `TV` over the scenario's
+`MC_` module (`Fixed = TRUE`). `TV` picks a walk and follows it, the spec
+taking any number of steps that do not change what it can see. The spec's
+own variables (each process's `pc`, `todo`, `cur` and the rest) are TLC's
+to find. Every state reached is dumped. A walk is the spec's when some
+state has it at its last observation. A walk refused is reported with the
+first observation the spec cannot reach.
+
+| scenario | distinct walks | all the spec's |
+|---|---|---|
+| close2, close3 | 2, 12 | yes |
+| mixed, mixedcrash | 22, 10 | yes |
+| crash | 36 | yes |
+| restore1, restore2 | 1, 8 | yes |
+| stray | 120 | yes |
+| close2g, close3g (the explorer's "giving up") | 10, 335 | yes |
+
+**Checked that it can fail, from both sides:**
+- **The spec changed.** With the give-up deciding as before RV7, 8 of
+  close2g's 10 walks and 163 of close3g's 335 are refused. Each is reported
+  at a window letting go of its lock while another still holds the turn.
+- **The code changed.** With the turn named `ending.lock` again (TL5), 2 of
+  2 walks are refused in close2, 15 of 28 in mixed, 1 of 37 in crash, and
+  18 of 137 in stray. Mixed breaks none of the properties, but its walks
+  are refused: the check sees the code do what the spec does not before
+  anything breaks.
+
+**What it costs:** `run.sh` takes 2 min 37 s, against 24 s. About 70 s of
+that is building the walker, and the rest is ten TLC runs, close3g's the
+largest.
+
+**What it does not do:** it sees the files, not the processes. A change
+that alters only what a process remembers is invisible to it until it
+changes a file. And it holds the spec to the explorer's code, so faults
+the explorer's file system cannot have (an operation failing, an id drawn
+twice) are in neither.
+
+## TL14 · The explorer's file system fails, and what a fault costs (2026-12-09)
+
+TL2 left a collision of ids out of the model, and neither the model nor
+`RestoreExplorer` ever had an operation fail. geng-lang
+`m4-model-check.md` §MK19.3 read `RestoreMachine`'s transitions from Core
+and found six that no walk took: `fresh` trying another id, and a probe's
+close failing. All six lie behind a failure the file system never gave.
+
+**A fault is a choice.** A scenario may allow a number of faults. While
+one is left, a busy process's next operation may fail instead of being
+done (`Fail`):
+- It does nothing and answers an error.
+- A close is the exception. On Linux a close that answers an error has
+  still let go of the descriptor, and so of its lock.
+- An id drawn fails by colliding: it answers the id of a window whose
+  lock file is there.
+- A sleep does not fail.
+
+Each of the model's eight scenarios has a copy with one fault. Under a
+fault only the rules that keep the windows apart must hold:
+`OneWindowEach`, `HoldsItsLock`, `OnlyOwnerForgets`, and that nothing is
+left stuck. What a scenario keeps (`LastCloseKeeps`, `AllRestored`,
+`NoStrayLock`) can fairly be lost to a disk that fails: a save that
+fails keeps nothing.
+
+**What one fault found.** The first run of the copies, each scenario's
+own rules still checked, failed 8 of 8:
+
+| what broke | where | why |
+|---|---|---|
+| two kept (`AtMostOneKept`) | close2, close3 | a failed removal of a closing window's state leaves it saved: one window too many comes back, which RV7 accepts |
+| a saved state removed by another (`OnlyOwnerForgets`) | mixed, mixedcrash, crash, restore2 | a read of a gone window's state that fails is forgotten, as one that cannot be decoded is: its tabs are lost |
+| `AllRestored` | restore1 | `waiting`'s listing fails, so the chain stops; the rest come back at the next start |
+| two windows of `a` (`OneWindowEach`) | stray | see below |
+
+**The fault fixed: a removal that fails no longer lets go of the lock.**
+`forget` removes the state, closes the lock and removes the lock file. It
+went on after the removal failed. So a starting puritty could take the
+lock, read the state that was still there and claim the window. That
+happened while the window was still forgetting it, and the window was
+about to remove `a.lock`, by then the claimer's lock file. Now:
+- A removal that fails is followed by a look (`ForgetChecking`, an
+  `Exists`). A state already gone, as when `others` forgets a lock file
+  with no state, goes on as before.
+- A state still there is not forgotten (`notForgotten`). A window
+  forgetting its own keeps its lock until it lets go of it as it ends,
+  and its tabs come back at the next start. A process forgetting a gone
+  window's state lets go of the lock it took, and that window stays
+  saved.
+- The one change to what the program does: the extra look is made only
+  after a removal fails.
+
+**The explorer was imprecise once, and is fixed.** A window that forgot
+its own files still counted as owning its id until it let go of its lock.
+So an id drawn by collision at that moment broke `OneWindowEach`, which
+no file could. The spec takes the id from such a window (`FUnlink`), and
+now so does the explorer.
+- **The model's own scenarios count more states:** mixed 12,060,
+  mixedcrash 1,847, crash 43,191, stray 24,548, close3 giving up 58,365.
+  The key now tells apart a window before and after forgetting; nothing
+  new can be reached.
+- **Checked that it can fail:** with the old `forget`, four of the copies
+  break `OneWindowEach` mid-forget, as above. With the change all eight
+  hold:
+
+| with one fault | states |
+|---|---|
+| close2, close3 | 37,719, 67,705 |
+| mixed, mixedcrash | 83,992, 8,061 |
+| restore1, restore2 | 190, 3,489 |
+| crash, stray (`RestoreExplorer.slow`, not in the suite) | 368,287, 296,620 |
+
+With the six in it, the app suite runs 952 tests in 94 s.
+
+**Left for a decision: a read that fails.** A claim forgets a saved state
+it cannot read, as `Restore.claim` has done since TB10. That is right for
+a file that cannot be decoded, which will never be read. It is wrong for
+a read that fails once (an I/O error, a file system that hiccups), where
+it loses a gone window's tabs for good. Reads are left out of the faults
+(`canFail`) until it is decided. The change would be: a read that fails
+lets go of the lock and passes the window over, so it is tried again at
+the next start. A file that can never be read is then left there, read
+and passed over at every start: a leak, not a loss.
+
+## TL15 · A state not read is passed over, and a forget that fails says so (2026-12-09)
+
+TL14 left two things open, and both are decided here.
+
+**A read that fails no longer loses a window's tabs.** A claim forgot
+any state it could not read, as it forgets one it cannot decode. Now:
+
+- **A state read but not decoded** is forgotten, as before. It never will
+  be decoded.
+- **A state that is gone** is forgotten too, its lock file with it. A
+  read finds this as an error like any other, so the claim asks
+  (`Exists`, place `ClaimLooking`) before deciding. This is the case the
+  stray scenario met: a window forgetting its files while a start
+  claims them.
+- **A state that is there and cannot be read**, or one whose look fails,
+  is passed over (`ClaimPassing`). Its lock is let go, and its files are
+  left to be tried at the next start.
+- **The cost.** A state that can never be read stays on disk, read and
+  passed over at every start. That is a leak, not a loss. A window's
+  `waiting` may start a `puritty restore` for it, which passes it over
+  and ends.
+
+The explorer's faults now include reads. All eight one-fault scenarios
+hold:
+
+| with one fault | states |
+|---|---|
+| close2, close3 | 37,479, 67,705 |
+| mixed, mixedcrash | 84,461, 8,323 |
+| restore1, restore2 | 196, 3,911 |
+| crash, stray (`RestoreExplorer.slow`) | 357,228, 288,006 |
+
+**Checked that it can fail.** The explorer as it is now was run with the
+claim of 0640eb2 under it. Six of the eight scenarios break
+`OnlyOwnerForgets`, each with a read that fails and the state removed
+after it.
+
+**`NotForgotten`.** TL14's `notForgotten` ended a window's own forget
+with `Done Forgotten`, though its state was still there. It ends with
+`NotForgotten` now. `Restore.forget` answers `{}` either way, so what
+the program does is unchanged; the outcome says what happened.
+
+The spec has no failures, so it is unchanged but for the comment on
+`CRead`. Its walks are all still the spec's (TL13).
+
+## TL16 · A fresh window whose lock fails leaves nothing behind (2026-12-09)
+
+`fresh` makes `ID.lock.new`, locks it with `TryLock` and moves it to
+`ID.lock` (TL1). Each way out cleaned up after itself but one. A lock
+refused closes the file, removes it and draws another id. A move that
+fails closes, removes and says why. A `TryLock` that answered an error
+said why at once (`Done (Made (Err e))`). That left the file open until
+puritty exited, and `ID.lock.new` on disk for good, since nothing reads
+`.lock.new` names and every window draws a new id. The window ran
+unsaved, as it should, and only a disk or the system failing could
+bring it about. A process asks `fresh` at start and when `[tabs]
+restore` is turned on, so this leaked once or twice per process, not
+per save.
+
+**The change:** an error from `TryLock` goes the way a failed move
+goes. The file is closed and removed, and then the error is said
+(`FreshUnmaking { failed = Just e }`). Another id is not tried: the
+error comes from the disk or the system, not from the id.
+
+**The explorer now holds it (`FreshLeavesNothing`).** When a process's
+`fresh` ends with no window, it holds no file open, and no
+`n<proc>-<k>.lock.new` of its own is left. This holds under faults, as
+`OneWindowEach` does. The one excuse is a removal of that file that
+failed. A process killed never ends its `fresh`.
+- **Checked that it can fail:** on the code before the change, 3 of the
+  18 scenarios break it: mixed, mixedcrash and restore2, each with a
+  fault. The trace is the same in each: a starting process opens
+  `n1-0.lock.new`, its `TryLock` fails, and its `fresh` ends holding
+  the file.
+- With the change, all 18 hold, and so do the two slow ones. Only the
+  fault scenarios count more states, by the close and removal after a
+  `TryLock` that fails:
+
+| with one fault | TL15 | now |
+|---|---|---|
+| mixed, mixedcrash | 84,461, 8,323 | 84,467, 8,332 |
+| restore2 | 3,911 | 3,913 |
+| crash, stray (`RestoreExplorer.slow`) | 357,228, 288,006 | 357,846, 288,093 |
+
+close2, close3 and restore1 with a fault are unchanged (37,479, 67,705,
+196). The spec models no failures, and the walks (TL13) have no
+faults, so neither changes.
+
+**The checks gate.** `scripts/checks.sh` found four fallbacks new to the
+baseline. Two were from TL15: a read that fails, and a removal that
+fails, each followed by a look. Two were from TM176: a copy mode's first
+answer, with nothing of it kept yet. They are marked `meant`:
+`Reason.Refused` for the first two, `Reason.NotYet` for the others.
+Those commits had not run it, nor the unit gate, whose count of the app
+suite's tests was still 946: TL14's six fault scenarios and TM176's test
+on each of six tmux versions make it 958. `harness/units.py -s app` ran all 958
+on node, Linux and Windows and every one passed; the count was the only
+fault it found.

@@ -622,6 +622,43 @@ onVersion version =
                         { scroll = 7, top = { text = "line 170", edge = timed version "[7/176]" } }
                         { scroll = (FakeTmux.copyState 0 seen.run.world).scroll, top = split 0 seen }
           }
+        , { name = "copy mode's view stays on its lines as output comes in, scrolled back or not: tmux's copy mode is a copy that output does not change (TM176)"
+          , test =
+                \_ ->
+                    let
+                        arrive run =
+                            run
+                                |> deliver (Bytes.fromString "%output %0 \\015\\012new 1\\015\\012new 2\\015\\012new 3\\015\\012new 4\\015\\012new 5\\015\\012\u{000D}\n")
+                                |> settle
+                                |> look
+
+                        entered =
+                            attached (start version)
+                                |> inCopyMode 0
+                                |> look
+
+                        enteredRows =
+                            Array.dropFirst 1 entered.rows
+
+                        atBottom =
+                            arrive entered.run
+
+                        scrolled =
+                            attached (start version)
+                                |> inCopyMode 0
+                                |> keys 30
+                                |> look
+
+                        scrolledTop =
+                            split 0 scrolled
+
+                        scrolledThen =
+                            arrive scrolled.run
+                    in
+                    Expect.equal
+                        { atBottom = enteredRows, scrolled = scrolledTop }
+                        { atBottom = Array.dropFirst 1 atBottom.rows, scrolled = split 0 scrolledThen }
+          }
         , { name = "a pane on the screen holding synchronized output (mode 2026) holds the window's frame until it ends it (TM169)"
           , test =
                 \_ ->

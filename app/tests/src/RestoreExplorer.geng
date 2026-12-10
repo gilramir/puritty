@@ -1,4 +1,4 @@
-module RestoreExplorer exposing (Found, explore, restoreExplorer, scenarios)
+module RestoreExplorer exposing (Found, Node, Scenario, begin, explore, open, restoreExplorer, scenarios, slow, step)
 
 {-| The restore files' protocol in every order (docs/tla.md TL11; geng-lang
 `m4-model-check.md` §MK12): `RestoreMachine`, the steps `Restore` runs,
@@ -236,6 +236,58 @@ perform proc reserved newId op fs =
             { fs = fs, answer = Slept }
 
 
+{-| An operation failing, as a disk or the system can make it fail: it does
+nothing and answers an error. A close is the exception: on Linux a close
+that answers an error has still let go of the descriptor, and its lock with
+it. An id drawn fails by colliding: it answers the id of a window whose
+files are there, as 8 random bytes could. -}
+failed : Int -> Op Int -> Fs -> { fs : Fs, answer : Answer Int Failed }
+failed proc op fs =
+    when op is
+        List ->
+            { fs = fs, answer = Listed (Err "failed") }
+
+        Open _ ->
+            { fs = fs, answer = Opened (Err { notFound = False, error = "failed" }) }
+
+        TryLock _ ->
+            { fs = fs, answer = Locked (Err "failed") }
+
+        Close _ ->
+            { fs = (perform proc [] "" op fs).fs, answer = Did (Err "failed") }
+
+        Read _ ->
+            { fs = fs, answer = Got (Err "failed") }
+
+        Exists _ ->
+            { fs = fs, answer = Is (Err "failed") }
+
+        DrawId ->
+            when Dict.keys fs.names |> Array.findFirst (String.endsWith ".lock") is
+                Just name ->
+                    { fs = fs, answer = Drew (Ok (String.dropLast 5 name.value)) }
+
+                Nothing ->
+                    { fs = fs, answer = Drew (Err "failed") }
+
+        Sleep _ ->
+            { fs = fs, answer = Slept }
+
+        _ ->
+            { fs = fs, answer = Did (Err "failed") }
+
+
+{-| Whether an operation can fail here: a sleep cannot. -}
+canFail : Op Int -> Bool
+canFail op =
+    when op is
+        Sleep _ ->
+            False
+
+        _ ->
+            True
+
+
 -- THE PROCESSES
 
 
@@ -292,6 +344,7 @@ type alias Node =
     , procs : Array Proc
     , spawnLost : Bool
     , hung : Array Int
+    , faults : Int
     , steps : Array String
     }
 
@@ -300,7 +353,8 @@ type alias Node =
 ways on from a sleep between tries: to try again with its tries as they
 were, or to go on to the last (`GiveUp`, which gives up if that try fails
 too); a window ending, a running window saving, and a process killed, or
-hung while it holds the turn. -}
+hung while it holds the turn; and, where the scenario allows faults, a
+process's next operation failing (`Fail`). -}
 type Choice
     = Go Int
     | Retry Int
@@ -309,6 +363,7 @@ type Choice
     | Saves Int
     | Kill Int
     | Hang Int
+    | Fail Int
 
 
 -- SCENARIOS
@@ -316,7 +371,8 @@ type Choice
 
 {-| A scenario, as `harness/tla/MC_*.tla` gives it: each process's role,
 the windows' ids, the ids saved by windows gone, how the windows may end,
-whether processes may be killed, and what is checked. -}
+whether processes may be killed, how many operations may fail (`fail`),
+and what is checked. -}
 type alias Scenario =
     { name : String
     , wait : Wait
@@ -327,6 +383,7 @@ type alias Scenario =
     , ends : Array End
     , kills : Bool
     , saves : Bool
+    , faults : Int
     , check : Array Property
     }
 
@@ -351,17 +408,33 @@ type Property
 
 scenarios : Array Scenario
 scenarios =
-    [ { name = "close2", wait = Blocks, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ LastCloseKeeps ] }
-    , { name = "close3", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, check = [ LastCloseKeeps ] }
-    , { name = "mixed", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = False, saves = True, check = [ NoSpawnLost ] }
-    , { name = "mixedcrash", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = True, saves = False, check = [] }
-    , { name = "crash", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, LastTab ], kills = True, saves = False, check = [] }
-    , { name = "restore1", wait = Blocks, hangs = False, roles = [ AStart, Spare, Spare, Spare ], windows = [], dead = [ "a", "b", "c" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
-    , { name = "restore2", wait = Blocks, hangs = False, roles = [ AStart, AStart, Spare, Spare ], windows = [], dead = [ "a", "b" ], ends = [], kills = False, saves = False, check = [ AllRestored, NoSpawnLost ] }
-    , { name = "stray", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, Lost, LastTab ], kills = False, saves = False, check = [ NoStrayLock ] }
-    , { name = "close2, giving up", wait = Polls 2, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ LastCloseKeeps ] }
-    , { name = "close3, giving up", wait = Polls 2, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, check = [ LastCloseKeeps ] }
-    , { name = "close2, a holder hung", wait = Loops { giveUpFair = True }, hangs = True, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, check = [ EveryEndExits ] }
+    [ { name = "close2", wait = Blocks, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, faults = 0, check = [ LastCloseKeeps ] }
+    , { name = "close3", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, faults = 0, check = [ LastCloseKeeps ] }
+    , { name = "mixed", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = False, saves = True, faults = 0, check = [ NoSpawnLost ] }
+    , { name = "mixedcrash", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = True, saves = False, faults = 0, check = [] }
+    , { name = "crash", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, LastTab ], kills = True, saves = False, faults = 0, check = [] }
+    , { name = "restore1", wait = Blocks, hangs = False, roles = [ AStart, Spare, Spare, Spare ], windows = [], dead = [ "a", "b", "c" ], ends = [], kills = False, saves = False, faults = 0, check = [ AllRestored, NoSpawnLost ] }
+    , { name = "restore2", wait = Blocks, hangs = False, roles = [ AStart, AStart, Spare, Spare ], windows = [], dead = [ "a", "b" ], ends = [], kills = False, saves = False, faults = 0, check = [ AllRestored, NoSpawnLost ] }
+    , { name = "stray", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, Lost, LastTab ], kills = False, saves = False, faults = 0, check = [ NoStrayLock ] }
+    , { name = "close2, giving up", wait = Polls 2, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, faults = 0, check = [ LastCloseKeeps ] }
+    , { name = "close3, giving up", wait = Polls 2, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, faults = 0, check = [ LastCloseKeeps ] }
+    , { name = "close2, a holder hung", wait = Loops { giveUpFair = True }, hangs = True, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, faults = 0, check = [ EveryEndExits ] }
+    , { name = "close2, a fault", wait = Blocks, hangs = False, roles = [ AWindow, AWindow ], windows = [ "a", "b" ], dead = [], ends = [ Button ], kills = False, saves = True, faults = 1, check = [] }
+    , { name = "close3, a fault", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AWindow ], windows = [ "a", "b", "c" ], dead = [], ends = [ Button, LastTab ], kills = False, saves = False, faults = 1, check = [] }
+    , { name = "mixed, a fault", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = False, saves = True, faults = 1, check = [] }
+    , { name = "mixedcrash, a fault", wait = Blocks, hangs = False, roles = [ AWindow, AStart, Spare ], windows = [ "a" ], dead = [ "b" ], ends = [ Button, Lost, LastTab ], kills = True, saves = False, faults = 1, check = [] }
+    , { name = "restore1, a fault", wait = Blocks, hangs = False, roles = [ AStart, Spare, Spare, Spare ], windows = [], dead = [ "a", "b", "c" ], ends = [], kills = False, saves = False, faults = 1, check = [] }
+    , { name = "restore2, a fault", wait = Blocks, hangs = False, roles = [ AStart, AStart, Spare, Spare ], windows = [], dead = [ "a", "b" ], ends = [], kills = False, saves = False, faults = 1, check = [] }
+    ]
+
+
+{-| Scenarios explored once and recorded in docs/tla.md TL14, too slow for
+the suite: `crash` and `stray` with a fault, 368,287 and 296,620 states,
+about a minute together on node. -}
+slow : Array Scenario
+slow =
+    [ { name = "crash, a fault", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, LastTab ], kills = True, saves = False, faults = 1, check = [] }
+    , { name = "stray, a fault", wait = Blocks, hangs = False, roles = [ AWindow, AWindow, AStart ], windows = [ "a", "b" ], dead = [], ends = [ Button, Lost, LastTab ], kills = False, saves = False, faults = 1, check = [] }
     ]
 
 
@@ -418,7 +491,7 @@ begin s =
                     )
                     { fs = saved, procs = [] }
     in
-    { fs = start.fs, procs = start.procs, spawnLost = False, hung = [], steps = [] }
+    { fs = start.fs, procs = start.procs, spawnLost = False, hung = [], faults = s.faults, steps = [] }
 
 
 busy : Doing -> Step Int Failed -> Proc -> Proc
@@ -446,6 +519,12 @@ open s n =
 
                     else
                         goes s i b n
+                            ++ (if n.faults > 0 && goes s i b n == [ Go i ] && canFail b.op then
+                                    [ Fail i ]
+
+                                else
+                                    []
+                               )
                             ++ (if s.hangs && p.turn /= Nothing then
                                     [ Hang i ]
 
@@ -623,15 +702,43 @@ act s c n =
                             else
                                 p.drawn
 
-                        broken =
-                            removedNotOwn i b.op n
+                        next =
+                            finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op) { n | fs = done.fs } |> setProc i { p | drawn = drawn })
                     in
-                    { node = finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op) { n | fs = done.fs } |> setProc i { p | drawn = drawn })
-                    , broken = broken
+                    { node = next
+                    , broken = removedNotOwn i b.op n |> orElse (\_ -> freshLeft i b.doing { op = b.op, failed = False } next)
                     }
 
                 Exiting ->
                     { node = said ("p" ++ String.fromInt i ++ " exits") (setProc i { p | phase = Over } { n | fs = released i n.fs }), broken = Nothing }
+
+                _ ->
+                    { node = n, broken = Nothing }
+
+        Fail i ->
+            let
+                p =
+                    procAt i n
+            in
+            when p.phase is
+                Busy b ->
+                    let
+                        done =
+                            failed i b.op n.fs
+
+                        drawn =
+                            if b.op == DrawId then
+                                p.drawn + 1
+
+                            else
+                                p.drawn
+
+                        next =
+                            finishStep i b.doing (M.next b.machine done.answer) (said ("p" ++ String.fromInt i ++ " " ++ opName b.op ++ ", which fails") { n | fs = done.fs, faults = n.faults - 1 } |> setProc i { p | drawn = drawn })
+                    in
+                    { node = next
+                    , broken = freshLeft i b.doing { op = b.op, failed = True } next
+                    }
 
                 _ ->
                     { node = n, broken = Nothing }
@@ -741,6 +848,12 @@ finishStep i doing st n =
                 { doing = AskingOthers } ->
                     withWindow i p (\w -> busy Deciding (M.save w tabs) p) n
 
+                { doing = Deciding, outcome = Forgotten } ->
+                    -- a window that forgot its files writes them no more, as
+                    -- the spec's FUnlink takes its id from it: a new window
+                    -- may draw the id from now (a collision, with faults)
+                    letOwnGo i { p | owns = False } n
+
                 { doing = Deciding } ->
                     letOwnGo i p n
 
@@ -818,6 +931,60 @@ removedNotOwn i op n =
 
         _ ->
             Nothing
+
+
+{-| A `fresh` that ended with no window leaves nothing of its own: no file
+open, and no lock file half made (`ID.lock.new`, its ids being
+`n<proc>-<k>`). Held under faults too; a removal of that file that fails is
+the one excuse, and a process killed never ends its `fresh` (TL16). -}
+freshLeft : Int -> Doing -> { op : Op Int, failed : Bool } -> Node -> Maybe String
+freshLeft i doing last n =
+    let
+        p =
+            procAt i n
+
+        stillMaking =
+            when p.phase is
+                Busy a ->
+                    a.doing == Making
+
+                _ ->
+                    False
+
+        excused =
+            when last.op is
+                Remove _ ->
+                    last.failed
+
+                _ ->
+                    False
+
+        prefix =
+            "n" ++ String.fromInt i ++ "-"
+
+        left =
+            Dict.keys n.fs.names |> Array.findFirst (\name -> String.startsWith prefix name && String.endsWith ".lock.new" name)
+
+        holding =
+            Dict.values n.fs.opens |> Array.any (\o -> o.proc == i)
+    in
+    if doing /= Making || stillMaking || p.window /= Nothing then
+        Nothing
+
+    else if holding then
+        Just ("p" ++ String.fromInt i ++ "'s fresh ended with no window and a file still open (FreshLeavesNothing)")
+
+    else
+        when left is
+            Just name ->
+                if excused then
+                    Nothing
+
+                else
+                    Just (name.value ++ " is left by a fresh that ended with no window (FreshLeavesNothing)")
+
+            Nothing ->
+                Nothing
 
 
 active : Proc -> Bool
@@ -1030,7 +1197,7 @@ explore limit s =
             , split = \node -> { kept = node, copy = node }
             , open = open s
             , step = step s
-            , key = \node -> inspect { fs = node.fs, procs = node.procs, spawnLost = node.spawnLost, hung = node.hung }
+            , key = \node -> inspect { fs = node.fs, procs = node.procs, spawnLost = node.spawnLost, hung = node.hung, faults = node.faults }
             , ended = \node -> settled node && Array.isEmpty (open s node)
             , steps = .steps
             }
