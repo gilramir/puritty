@@ -45,6 +45,7 @@ module Tmux.Command exposing
     , moveBeside
     , movePane
     , moveWindow
+    , newFloatingPane
     , newWindow
     , nextWindow
     , pasteBytes
@@ -820,6 +821,18 @@ popupShape =
     { name = "new-pane", parts = [ Flag "O", OptFlag "k", Value "t", Value "x", Value "y", Value "X", Value "Y", OptValue "c", Rest ], allowed = Caps.has "new-pane" "O" }
 
 
+{-| A floating pane over the active one's window, where tmux makes it:
+3.8's `new-pane`, as its own `prefix *` (puritty's TM177). -}
+newFloatingPane : String
+newFloatingPane =
+    render floatingPaneShape []
+
+
+floatingPaneShape : Shape
+floatingPaneShape =
+    { name = "new-pane", parts = [], allowed = Caps.known "new-pane" }
+
+
 newWindow : String
 newWindow =
     render (bare "new-window") []
@@ -1221,7 +1234,7 @@ catalog =
         ++ Array.map bare [ "new-window", "next-window", "previous-window" ]
         ++ Array.map targeted [ "select-window", "select-pane", "kill-pane", "kill-window", "kill-session", "detach-client", "suspend-client" ]
         ++ [ setOptionShape, unsetOptionShape, setHookShape, showHooksShape, setEnvironmentShape, bindKeyShape, unbindKeyShape, templatePasteShape, targeted "switch-client" ]
-        ++ [ markShape, unmarkShape, swapWindowShape, detachKillShape, deleteBufferShape, rootShape, resizeShape, moveShape, setPaneShape, setPaneFormatShape, setPaneUnexpandedShape, ifShellShape, popupShape ]
+        ++ [ markShape, unmarkShape, swapWindowShape, detachKillShape, deleteBufferShape, rootShape, resizeShape, moveShape, setPaneShape, setPaneFormatShape, setPaneUnexpandedShape, ifShellShape, popupShape, floatingPaneShape ]
         ++ [ captureTextShape, joinPaneShape, swapPaneShape, breakPaneShape, breakBesideShape, moveWindowShape, moveBesideShape, selectLayoutShape ]
 
 

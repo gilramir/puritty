@@ -1798,6 +1798,39 @@ onVersion version =
                         )
                         clicked
           }
+        , { name = "the tab bar's ◳ makes a floating pane on 3.8, and is not there before (TM177)"
+          , test =
+                \_ ->
+                    let
+                        seen =
+                            look (attached (start version))
+
+                        -- the ◳ on the screen, by its row and column
+                        at =
+                            seen.rows
+                                |> Array.indexedMap (\i r -> { row = i, parts = String.split "◳" r })
+                                |> Array.findFirst (\r -> Array.length r.parts > 1)
+                                |> Maybe.map (\found -> { row = found.value.row, col = String.count (Maybe.withDefault "" (Array.first found.value.parts)) })
+
+                        clicked =
+                            Maybe.map
+                                (\c ->
+                                    (TmuxMode.pointer { ms = 1000, held = 1, select = False, boundaries = [], pasteButton = 2 }
+                                        { action = 0, button = 1, mods = 0, x = c.col * 10 + 5, y = c.row * 20 + 5, width = 800, height = 500, cellWidth = 10, cellHeight = 20 }
+                                        seen.run.tmux
+                                    ).commands
+                                )
+                                at
+                    in
+                    Expect.equal
+                        (if version == "3.8" then
+                            Just [ "new-pane" ]
+
+                         else
+                            Nothing
+                        )
+                        clicked
+          }
         , { name = "a popup's -T title is given to its floating pane's box on 3.8 (TM82)"
           , test =
                 \_ ->

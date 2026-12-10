@@ -312,8 +312,10 @@ SUITES = [
         # notification taken to be shown, on each tmux (docs/tmux.md TM174);
         # 952: the restore explorer's scenarios with one fault, six (docs/
         # tla.md TL14); 958: copy mode's view held as output comes in, on
-        # each tmux (docs/tmux.md TM176)
-        958,
+        # each tmux (docs/tmux.md TM176); 965: the map's round × closes it,
+        # and the tab bar's ◳ makes a floating pane on 3.8 and is not there
+        # before, on each tmux (TM177)
+        965,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

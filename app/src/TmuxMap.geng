@@ -1175,7 +1175,11 @@ pointer size p m0 =
             }
 
     else if p.action == 0 && p.button == 1 then
-        if inside p.x p.y l.undo then
+        if inside p.x p.y l.close then
+            -- the round × at the top right, as Esc (TM177)
+            { map = m, outs = [ Shut ] }
+
+        else if inside p.x p.y l.undo then
             undone m
 
         else if inside p.x p.y l.findBox then
@@ -1341,6 +1345,7 @@ type alias Laid =
     , gaps : Array { rect : Rect, session : Int, at : Int, end : Bool }
     , findBox : Rect
     , undo : Rect
+    , close : Rect
     }
 
 
@@ -1505,6 +1510,7 @@ placed size m =
     , gaps = Array.map raised rows.gaps
     , findBox = { x = px 210, y = px 10, w = px 230, h = px 28 }
     , undo = { x = px 452, y = px 10, w = px 78, h = px 28 }
+    , close = { x = max (px 542) (w - px 42), y = px 10, w = px 28, h = px 28 }
     }
 
 
@@ -1862,6 +1868,40 @@ draw size m =
             else
                 { words = "Drag a pane or a window's name. Arrows choose, Enter goes there, Space picks up, / finds, Esc closes.", color = look.dim }
 
+        -- a × in a circle, not the window's own square one; red under the
+        -- pointer (TM177)
+        closeDrawn =
+            let
+                over =
+                    inside m.mouse.x m.mouse.y l.close
+            in
+            Bytes.flatten
+                [ framed
+                    { x = l.close.x
+                    , y = l.close.y
+                    , w = l.close.w
+                    , h = l.close.h
+                    , r = l.close.h // 2
+                    , color =
+                        if over then
+                            look.error
+
+                        else
+                            look.field
+                    , border =
+                        if over then
+                            look.error
+
+                        else
+                            look.fieldLine
+                    }
+                , write (l.close.x + (l.close.w - Text.width body "×") // 2)
+                    (middled l.close body)
+                    body
+                    look.strong
+                    "×"
+                ]
+
         find =
             SettingsGui.field
                 { box = l.findBox
@@ -1907,6 +1947,7 @@ draw size m =
                             look.strong
                         )
                         "Undo  u"
+                   , closeDrawn
                    , write (px 14) (l.h - px 15) small rail.color (fitted small (l.w - px 28) rail.words)
                    , ghost
                    ]

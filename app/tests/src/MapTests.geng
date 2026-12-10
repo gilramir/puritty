@@ -210,4 +210,15 @@ cases =
                 in
                 Expect.equal [] (Array.mapAndFlatten outside [ 0, 100, 212, 400 ])
       }
+    , { name = "a press on the round × at the top right closes the map, as Esc does, and one beside it does not (TM177)"
+      , test =
+            \_ ->
+                let
+                    -- 122 columns of 9 pixels: the × is 28 wide from
+                    -- 1098 - 42, at 10 down
+                    press x =
+                        (TmuxMap.pointer size { action = 0, button = 1, x = x, y = 24, ms = 0 } (mapOf new 38)).outs
+                in
+                Expect.equal { on = [ Shut ], beside = [] } { on = press 1070, beside = press 1040 }
+      }
     ]

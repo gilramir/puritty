@@ -170,6 +170,9 @@ attach again.
   click) goes to its pane and finds it there.
 - **The map**: **Ctrl+Shift+M**, or the `⊞` at the end of the tab bar,
   shows every session, window and pane ([below](#the-map)).
+- **A floating pane**: the `◳` beside the `+` opens one over the window,
+  as tmux's own `prefix *` does. tmux has floating panes from 3.8, so the
+  button is there only when the tmux you are attached to is 3.8 or later.
 - **Pasting** (the middle button, Shift+Insert, Ctrl+Shift+V) hands the
   text to tmux, which pastes it into the active pane as its own client
   would: bracketed when the program asked for bracketed paste, line ends
@@ -191,7 +194,8 @@ key_hints = false
 ## The map
 
 **Ctrl+Shift+M** (`[keys] map`) or the **⊞** button shows every session as a
-row, with its windows and their panes. Again, or Esc, closes it.
+row, with its windows and their panes. Again, Esc, or the round **×** at
+its top right closes it.
 
 ![The map of tmux's sessions: three rows, database, release and work, each with its windows and their panes, the program's name and a few lines of each; Claude Code's pane held at the left edge of the logs window's pane, which is lit blue, and the tmux command at the bottom](../images/tmux-map.png)
 

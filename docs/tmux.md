@@ -6173,3 +6173,34 @@ answers as:
 - `refresh-from-pane` takes a new copy without saying so. The view is
   then off by the rows pushed since copy mode began, until copy mode is
   left and entered again.
+
+## TM177 · A button for a floating pane, and a × that closes the map (2026-12-10)
+
+**Asked (Gilbert, 2026-12-10).** In `tmux -CC`, a button beside the `+` and
+the map's `⊞` that opens a floating pane. And the map had no way to close it
+by the pointer, only Esc. He asked for an × that can't be taken for the
+window's own, such as one in a circle.
+
+**The button.**
+- `◳` sits between `+` and `⊞` in puritty's look of the tab bar. A click
+  sends `new-pane` (`Command.newFloatingPane`), as 3.8's own `prefix *`
+  binding does. tmux places and sizes the pane itself.
+- It is shown only once the tmux's commands are known and include
+  `new-pane`, so only on 3.8 and later. Before that it would send a command
+  the server refuses.
+- The glyph is U+25F3, a square with a small one in its corner. Fira Code
+  has it; it has neither `⊞` nor `⧉`.
+- tmux's own look of the bar draws no buttons, so it gets none here either.
+
+**The ×.** The map draws a round button at its top right, 28 pixels across
+at 17-pixel cells: a circle in the field color, with an × in it. Under the
+pointer the circle turns the error red. A press on it closes the map as Esc
+does (`Shut`). It keeps clear of the find box and Undo on a narrow window:
+its left edge is never left of 542 pixels, scaled.
+
+**Checked:**
+- `MapTests`: a press on the × closes the map, and one 30 pixels to its
+  left does nothing.
+- `TmuxTests`, on each of the six tmuxes the fake answers as: on 3.8 the
+  bar shows `◳`, and a click on it sends `new-pane`. Before 3.8 it is not
+  there.

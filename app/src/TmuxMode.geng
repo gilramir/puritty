@@ -8379,11 +8379,14 @@ pointerHere how p s0 =
                     plain (runHeld { pane = s.active, mouse = Just { col = col, row = row } } "" "" binding s)
 
                 { drag = Nothing, tab = Just hit, menu = Nothing, status = _, mode = Nothing } ->
-                    -- a tab selects its window; `+` makes one; `⊞` is the
-                    -- map (TM161)
+                    -- a tab selects its window; `+` makes one; `◳` a
+                    -- floating pane (TM177); `⊞` is the map (TM161)
                     plain
                         (if hit.window == -2 then
                             mapOpened s
+
+                         else if hit.window == -3 then
+                            sent [ Command.newFloatingPane ] s
 
                          else
                             sent
@@ -9420,7 +9423,16 @@ puritySTabs cols row s =
                     }
                 )
                 s.tabs
-                ++ [ { window = -1, marks = "", text = " + " }, { window = -2, marks = "", text = " ⊞ " } ]
+                ++ [ { window = -1, marks = "", text = " + " } ]
+                -- a floating pane, where tmux has them (3.8's new-pane,
+                -- TM177)
+                ++ (if s.caps.known && Caps.known "new-pane" s.caps then
+                        [ { window = -3, marks = "", text = " ◳ " } ]
+
+                    else
+                        []
+                   )
+                ++ [ { window = -2, marks = "", text = " ⊞ " } ]
 
         laid =
             Array.foldl
