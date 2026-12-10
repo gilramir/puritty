@@ -2320,3 +2320,47 @@ What geng-lang could do so that this cannot be written again is in
   three runs: each quick turn lost the notice it found waiting. 87 cases
   pass.
 - The app suite passes 946 tests. puritty builds for Linux.
+
+## SC50 · P-384 host keys (2026-12-09)
+
+Gilbert, 2026-12-09: puritty must take a server whose host key is
+ECDSA P-384. Its host keys were SC2.1's v1 set, `ssh-ed25519`,
+`ecdsa-sha2-nistp256`, `rsa-sha2-512` and `rsa-sha2-256`: a server
+with only a P-384 key failed with "no host key algorithm both sides
+have". P-384 was already a user key (SC16), signed by PuTTY's
+`ssh_ecdsa_nistp384`; only verifying was missing.
+
+**What changed.**
+
+- `SshCrypto.signatureAlgorithms` has `ecdsa-sha2-nistp384`, after
+  `ecdsa-sha2-nistp256`, as OpenSSH orders them (SC2.1). The transport
+  offers that list, and `HostKeyAlgorithms` in `~/.ssh/config` is
+  matched against it, so both take P-384 with no change of their own.
+- `ssh_crypto.c`'s `keyalg_of` maps the name to PuTTY's
+  `ssh_ecdsa_nistp384`. `well_formed`, which every blob passes before
+  PuTTY's decoding sees it, checks a P-384 key and signature as it
+  checks P-256's, with the curve's lengths: `nistp384`, a 97-byte
+  uncompressed point, and r and s of at most 49 bytes.
+- `known_hosts` needed nothing: it takes a key's type from the key. Its
+  three `order` cases (`packages/ssh/tests/known-hosts.txt`), the default
+  offer with a host's known types first, have P-384 in it now, among the
+  types none of their hosts has.
+
+**Tested.**
+
+- `make-vectors.py` writes Wycheproof's
+  `ecdsa_secp384r1_sha384_test.json` as SSH blobs, as it does P-256's
+  (283 cases; 221 more that are not DER are left out, as for P-256),
+  and an OpenSSH `ssh-keygen -Y sign` signature by a P-384 key, good
+  and changed. The verify vectors went from 2,000 to 2,285. With the
+  name taken out of `keyalg_of`, 195 of them fail; with it, all pass,
+  on Linux and on Windows.
+- The robustness cases in `ssh-crypto-tests` pick from the whole list,
+  and make P-384-shaped keys for P-384.
+- Against OpenSSH's `sshd` on 127.0.0.1 with one host key, P-384:
+  `ssh-tests connect` offering only `ecdsa-sha2-nistp384`, and with the
+  default offer, both said "host key: ecdsa-sha2-nistp384, signature
+  good" and went on to authentication.
+
+`ecdsa-sha2-nistp521` is left as it was: PuTTY has it too, and it is
+the same change with 66-byte fields, if a server needs it.

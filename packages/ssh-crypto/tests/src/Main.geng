@@ -595,7 +595,7 @@ fuzzOne i =
             Bytes.fromUInt8s (Array.map UInt8.fromIntWrap [ 0, 0, Bitwise.and 255 (n // 256), Bitwise.and 255 n ])
 
         algorithm =
-            Array.get (pick 1 4) SshCrypto.signatureAlgorithms |> Maybe.withDefault "ssh-ed25519"
+            Array.get (pick 1 (Array.length SshCrypto.signatureAlgorithms)) SshCrypto.signatureAlgorithms |> Maybe.withDefault "ssh-ed25519"
 
         name =
             if pick 2 4 == 0 then
@@ -619,7 +619,11 @@ fuzzOne i =
                     Bytes.flatten [ str name, str (random 8 (near 9 32)) ]
 
                 2 ->
-                    Bytes.flatten [ str name, str (Bytes.fromString "nistp256"), str (random 10 (near 11 65)) ]
+                    if algorithm == "ecdsa-sha2-nistp384" then
+                        Bytes.flatten [ str name, str (Bytes.fromString "nistp384"), str (random 10 (near 11 97)) ]
+
+                    else
+                        Bytes.flatten [ str name, str (Bytes.fromString "nistp256"), str (random 10 (near 11 65)) ]
 
                 _ ->
                     Bytes.flatten [ str name, str (random 12 (pick 13 9)), str (random 14 (near 15 257)) ]

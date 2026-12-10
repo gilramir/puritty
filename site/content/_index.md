@@ -153,7 +153,8 @@ host can have its own colors, font and tab color.
 **puritty has an ssh client of its own.** It talks to the host directly,
 checks host keys against `known_hosts`, uses your keys and your ssh agent,
 asks for a passphrase or a password in the window, and goes through jump
-hosts.
+hosts. It takes host keys of Ed25519, ECDSA P-256 and P-384
+(`ecdsa-sha2-nistp384`), and RSA with SHA-2.
 
 - **On Windows** it's the default, with no OpenSSH and no console layer
   between you and the host. puritty opens on the host list, and uses the

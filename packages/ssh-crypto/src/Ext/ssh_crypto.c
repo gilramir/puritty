@@ -182,6 +182,7 @@ void *ssh_crypto_x25519Shared(void *secret, void *theirs) {
 static const ssh_keyalg *keyalg_of(ptrlen name) {
     if (ptrlen_eq_string(name, "ssh-ed25519")) return &ssh_ecdsa_ed25519;
     if (ptrlen_eq_string(name, "ecdsa-sha2-nistp256")) return &ssh_ecdsa_nistp256;
+    if (ptrlen_eq_string(name, "ecdsa-sha2-nistp384")) return &ssh_ecdsa_nistp384;
     if (ptrlen_eq_string(name, "rsa-sha2-256")) return &ssh_rsa_sha256;
     if (ptrlen_eq_string(name, "rsa-sha2-512")) return &ssh_rsa_sha512;
     return NULL;
@@ -252,16 +253,21 @@ static int well_formed(const ssh_keyalg *alg, ptrlen pub, ptrlen sig) {
                ptrlen_eq_string(key_type, "ssh-ed25519") && ptrlen_eq_string(sig_type, "ssh-ed25519") &&
                a.len == 32 && rs.len == 64;
     }
-    if (alg == &ssh_ecdsa_nistp256) {
+    if (alg == &ssh_ecdsa_nistp256 || alg == &ssh_ecdsa_nistp384) {
+        /* the curve's name, and its field's length in bytes: an uncompressed
+         * point is 4 then x and y, and r and s are mpints below the order,
+         * with a zero byte before a high bit set */
+        const char *name = alg->ssh_id, *curve_name = alg == &ssh_ecdsa_nistp256 ? "nistp256" : "nistp384";
+        size_t field = alg == &ssh_ecdsa_nistp256 ? 32 : 48;
         ptrlen curve = get_string(ps), point = get_string(ps), inner = get_string(ss);
         if (get_err(ps) || get_err(ss) || get_avail(ps) || get_avail(ss)) return 0;
-        if (!ptrlen_eq_string(key_type, "ecdsa-sha2-nistp256") || !ptrlen_eq_string(sig_type, "ecdsa-sha2-nistp256") ||
-            !ptrlen_eq_string(curve, "nistp256") || point.len != 65 || ((const uint8_t *) point.ptr)[0] != 4)
+        if (!ptrlen_eq_string(key_type, name) || !ptrlen_eq_string(sig_type, name) ||
+            !ptrlen_eq_string(curve, curve_name) || point.len != 1 + 2 * field || ((const uint8_t *) point.ptr)[0] != 4)
             return 0;
         BinarySource is[1];
         BinarySource_BARE_INIT_PL(is, inner);
         ptrlen r = get_string(is), s_ = get_string(is);
-        return !get_err(is) && !get_avail(is) && r.len >= 1 && r.len <= 33 && s_.len >= 1 && s_.len <= 33;
+        return !get_err(is) && !get_avail(is) && r.len >= 1 && r.len <= field + 1 && s_.len >= 1 && s_.len <= field + 1;
     }
     if (alg == &ssh_rsa_sha256 || alg == &ssh_rsa_sha512) {
         ptrlen e = get_string(ps), n = get_string(ps), s_ = get_string(ss);

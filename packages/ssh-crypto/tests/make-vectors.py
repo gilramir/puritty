@@ -156,19 +156,24 @@ for group in wycheproof("ed25519_test.json")["testGroups"]:
         sig = string(b"ssh-ed25519") + string(bytes.fromhex(t["sig"]))
         emit("verify", id=f"ed25519/{t['tcId']}", alg=b"ssh-ed25519", pub=blob, sig=sig, data=bytes.fromhex(t["msg"]), result=1 if t["result"] == "valid" else 0)
 
-for group in wycheproof("ecdsa_secp256r1_sha256_test.json")["testGroups"]:
-    point = bytes.fromhex(group["publicKey"]["uncompressed"])
-    blob = string(b"ecdsa-sha2-nistp256") + string(b"nistp256") + string(point)
-    for t in group["tests"]:
-        rs = der_ints(bytes.fromhex(t["sig"]))
-        if rs is None:
-            skipped["ecdsa not DER"] = skipped.get("ecdsa not DER", 0) + 1
-            continue
-        if t["result"] == "acceptable":
-            skipped["ecdsa acceptable"] = skipped.get("ecdsa acceptable", 0) + 1
-            continue
-        sig = string(b"ecdsa-sha2-nistp256") + string(mpint(rs[0]) + mpint(rs[1]))
-        emit("verify", id=f"p256/{t['tcId']}", alg=b"ecdsa-sha2-nistp256", pub=blob, sig=sig, data=bytes.fromhex(t["msg"]), result=1 if t["result"] == "valid" else 0)
+# Each curve with the hash SSH's name for it uses (RFC 5656 §6.2.1): P-256
+# with SHA-256, P-384 with SHA-384.
+for name, curve, tag in [("ecdsa_secp256r1_sha256_test.json", b"nistp256", "p256"),
+                         ("ecdsa_secp384r1_sha384_test.json", b"nistp384", "p384")]:
+    alg = b"ecdsa-sha2-" + curve
+    for group in wycheproof(name)["testGroups"]:
+        point = bytes.fromhex(group["publicKey"]["uncompressed"])
+        blob = string(alg) + string(curve) + string(point)
+        for t in group["tests"]:
+            rs = der_ints(bytes.fromhex(t["sig"]))
+            if rs is None:
+                skipped["ecdsa not DER"] = skipped.get("ecdsa not DER", 0) + 1
+                continue
+            if t["result"] == "acceptable":
+                skipped["ecdsa acceptable"] = skipped.get("ecdsa acceptable", 0) + 1
+                continue
+            sig = string(alg) + string(mpint(rs[0]) + mpint(rs[1]))
+            emit("verify", id=f"{tag}/{t['tcId']}", alg=alg, pub=blob, sig=sig, data=bytes.fromhex(t["msg"]), result=1 if t["result"] == "valid" else 0)
 
 for name, alg in [("rsa_signature_2048_sha256_test.json", b"rsa-sha2-256"), ("rsa_signature_3072_sha256_test.json", b"rsa-sha2-256"),
                   ("rsa_signature_4096_sha256_test.json", b"rsa-sha2-256"), ("rsa_signature_2048_sha512_test.json", b"rsa-sha2-512"),
@@ -193,11 +198,12 @@ emit("verify", alg=b"ssh-dss", pub=blob, sig=b"", data=b"x", result=0)
 work = Path(tempfile.mkdtemp(prefix="ssh-crypto-vectors-"))
 message = b"puritty ssh-crypto\n"
 (work / "message").write_bytes(message)
-for keytype, bits, sigalg in [("ed25519", None, b"ssh-ed25519"), ("ecdsa", "256", b"ecdsa-sha2-nistp256"), ("rsa", "3072", b"rsa-sha2-512")]:
-    key = work / f"id_{keytype}"
+for keytype, bits, sigalg in [("ed25519", None, b"ssh-ed25519"), ("ecdsa", "256", b"ecdsa-sha2-nistp256"),
+                              ("ecdsa", "384", b"ecdsa-sha2-nistp384"), ("rsa", "3072", b"rsa-sha2-512")]:
+    key = work / f"id_{keytype}{bits or ''}"
     subprocess.run(["ssh-keygen", "-q", "-t", keytype, *(["-b", bits] if bits else []), "-N", "", "-f", str(key)], check=True)
     subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", "file", str(work / "message")], check=True)
-    pub = base64.b64decode((work / f"id_{keytype}.pub").read_text().split()[1])
+    pub = base64.b64decode(key.with_name(key.name + ".pub").read_text().split()[1])
     armored = (work / "message.sig").read_text().splitlines()
     sshsig = base64.b64decode("".join(l for l in armored if not l.startswith("-----")))
     (work / "message.sig").unlink()
