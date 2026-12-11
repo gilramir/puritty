@@ -796,6 +796,65 @@ onVersion version =
                         , alternate = state (wheeled "\\033[?1049h")
                         }
           }
+        , { name = "a view scrolled back stays put round after round of the focus going, coming back by a click in the pane, and the wheel (TM178)"
+          , test =
+                \_ ->
+                    let
+                        report bytes run =
+                            let
+                                held =
+                                    run.held
+
+                                r =
+                                    TmuxMode.focusReport (Bytes.fromString bytes) run.tmux
+                            in
+                            { run | tmux = r.state, held = held ++ r.commands }
+
+                        release c ms run =
+                            let
+                                held =
+                                    run.held
+
+                                r =
+                                    TmuxMode.pointer { ms = ms, held = 0, select = False, boundaries = [], pasteButton = 3 }
+                                        { action = 1, button = 1, mods = 0, x = c.col * 10 + 5, y = c.row * 20 + 5, width = 800, height = 500, cellWidth = 10, cellHeight = 20 }
+                                        run.tmux
+                            in
+                            { run | tmux = r.state, held = held ++ r.commands }
+
+                        -- the top row after each step
+                        step f acc =
+                            let
+                                next =
+                                    look (settle (f acc.run))
+
+                                top =
+                                    row 0 next
+                            in
+                            { run = next.run, tops = acc.tops ++ [ top ] }
+
+                        -- the wheel up, the focus to another window and
+                        -- back, by a click in the pane
+                        round ms acc =
+                            acc
+                                |> step (clickAt 4 { col = 5, row = 5 } ms)
+                                |> step (report "\u{001B}[O")
+                                |> step (report "\u{001B}[I")
+                                |> step (clickAt 1 { col = 5, row = 8 } (ms + 1000))
+                                |> step (release { col = 5, row = 8 } (ms + 1050))
+
+                        asked =
+                            attached (start version)
+                                |> deliver (Bytes.fromString "%output %0 \\033[?1004h\u{000D}\n")
+                                |> settle
+
+                        trail =
+                            { run = asked, tops = [] } |> round 2000 |> round 4000 |> round 6000
+                    in
+                    Expect.equal
+                        [ "line 174", "line 174", "line 174", "line 174", "line 174", "line 171", "line 171", "line 171", "line 171", "line 171", "line 168", "line 168", "line 168", "line 168", "line 168" ]
+                        trail.tops
+          }
         , { name = "a focus report leaves a view scrolled back where it is, and is not sent to a pane in copy mode (TM178)"
           , test =
                 \_ ->

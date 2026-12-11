@@ -6234,3 +6234,28 @@ in leave the same top row. The report was sent. In copy mode nothing was
 sent and the pane stays in copy mode. With `TmuxMode.keys` put back in its
 place the test fails: the top row is the live screen's, and the report
 reached copy mode.
+
+**Reported again the same day: every other time.** Gilbert, on Windows:
+scroll back, click another program on the other monitor, and the view
+stays. Click back in puritty, and the view moves. Scroll back again, click
+the other program, and the view goes to the bottom. It happens every
+other round.
+
+His Windows build predates the fix: 62344d2 was not pushed yet, and the
+newest `puritty.exe` built here is from 2026-11-27. Replayed against the
+fake tmux on all six versions, through the old path (`TmuxMode.keys`), the
+view goes to the bottom at every focus change, both out and in. The view
+moving when he clicked back fits the report sent on the way in. What the
+replay does not give is "every other round". puritty sends a report only
+while it knows the pane's program asked for 1004. Under 3.6 it does not
+know of a request made before the attach until the program asks again
+(TM64). So a program that turns 1004 on and off would make the old path
+move the view only some of the time. That part is not measured. Through
+`focusReport` the view stays put whatever the program asks, so the fix
+covers it either way.
+
+**Checked:** a second `TmuxTests` case runs three rounds of the wheel, the
+focus out, the focus in, and a click and release in the pane. It holds the
+top row after each step (174 five times, then 171, then 168, as the wheel
+moves it). Through `TmuxMode.keys` it fails: the view drops to the live
+screen at each focus-out.
