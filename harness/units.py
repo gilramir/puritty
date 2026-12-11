@@ -501,7 +501,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-s", "--suite", action="append", choices=[s.name for s in SUITES], help="suite(s) to run")
     ap.add_argument("--no-windows", action="store_true", help="leave Windows out, on purpose")
-    ap.add_argument("--no-checks", action="store_true", help="leave geng checks out, on purpose")
+    ap.add_argument("--no-checks", action="store_true", help="leave geng report proofs out, on purpose")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each run's report")
     args = ap.parse_args()
 
@@ -555,7 +555,7 @@ def main() -> int:
         (WORK / "checks.log").write_text(text)
         totals = next((l.strip() for l in text.splitlines() if "checks hold" in l and "fallbacks never run" in l), "")
         against = next((l.strip() for l in text.splitlines() if "entries against" in l), "")
-        # a program that does not compile has no report, and geng checks
+        # a program that does not compile has no report, and geng report proofs
         # has said so with status 0: no report is a failure either way
         checks_ok = checked.returncode == 0 and against != ""
         print(f"[{'  ok  ' if checks_ok else ' FAIL '}] {'checks':<24} {totals}; {against} ({time.monotonic() - start_checks:.0f} s)")
@@ -592,7 +592,7 @@ def main() -> int:
     if args.no_windows:
         print("Windows was left out (--no-windows): this is not the whole gate.")
     if args.no_checks:
-        print("geng checks was left out (--no-checks): this is not the whole gate.")
+        print("geng report proofs was left out (--no-checks): this is not the whole gate.")
     return 1 if failed or not fmt_ok or not checks_ok or not commands_ok else 0
 
 
