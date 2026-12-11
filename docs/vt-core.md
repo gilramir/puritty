@@ -5533,3 +5533,27 @@ Found on the way: SG35's first form answered `Maybe String` for an unset
 choice's name, and the checks listed its `Nothing`, the languages' own
 case, as a fallback that runs. It is a type of its own,
 `Schema.UnsetName`.
+
+## VC86 · Fewer dead arrays kept, at more full collections (geng-lang Dnene149, 2026-12-10)
+
+geng-lang's runtime no longer gives Boehm a nursery chunk's fillers, nor
+what is past the bump pointer of the chunk being allocated in, as roots
+(geng-lang `m3-remset.md` §RS14, §RS15). The words a minor collection leaves
+under a filler had been holding whatever array was later allocated at the
+address they named. Nothing in the core changed.
+
+The thirteen throughput inputs count within 0.2% of their record, plain and
+profiled, and every time is within its budget. Three resize cases collect
+more often on a smaller heap:
+
+| case | peak, before → after | full collections | instructions |
+|---|---|---|---|
+| `resize/*/long-10000`, plain | 42.7 → 30.2 MB | 9 → 12 | 232.7 → 245.1 M |
+| `profiled/resize/default/short-100000` | 48.1 → 32.0 MB | 5 → 9 | 1,242.6 → 1,324.2 M |
+| `profiled/resize/*/long-10000` | | | 224.3 → 220.8 M |
+
+The "before" counts are today's build with the old runtime, from the same
+generated C and, for the profiled build, the same profile. The plain
+`long-10000` record was 226.8 M, 2.6% under today's old-runtime count; the
+rest of its 8.1% is the three collections. These five rows of
+`corpus/perf/baseline.tsv` are recorded again; the rest are as they were.
