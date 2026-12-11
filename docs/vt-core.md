@@ -5557,3 +5557,21 @@ generated C and, for the profiled build, the same profile. The plain
 `long-10000` record was 226.8 M, 2.6% under today's old-runtime count; the
 rest of its 8.1% is the three collections. These five rows of
 `corpus/perf/baseline.tsv` are recorded again; the rest are as they were.
+
+## VC87 · Full collections after a minor one (geng-lang Dnene151, 2026-12-11)
+
+geng-lang's runtime now runs Boehm's full collection after a minor
+collection rather than inside or before one, so that the dead young objects
+and the nursery's lists are not its roots (geng-lang `m3-remset.md` §RS18,
+§RS19). Nothing in the core changed.
+
+Twelve resize counts fell, and are recorded again: plain `long-10000` 12.5%,
+`short-10000` 7.8%, default `long-100000` 5.2% and `short-100000` 4.0%;
+profiled `short-10000` 10.5%, default `short-100000` 7.8%, `long-10000`
+4.9% and default `long-100000` 4.8%. The other resizes and the thirteen
+throughput inputs count within 0.4% of their record, and every time is
+within its budget. A full collection after a minor reads a nursery that
+holds only what the minor pinned, and marks less: the longest stop of
+`short-100000` went from 0.85 ms to 0.30, and of unlimited `gitlog` from
+1.03 ms to 0.45, measured from the same C built without a profile. Peaks
+are within 1 MB, but unlimited `gitlog`'s, 90.4 MB to 93.9 MB.
