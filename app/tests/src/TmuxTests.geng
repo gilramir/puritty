@@ -796,6 +796,63 @@ onVersion version =
                         , alternate = state (wheeled "\\033[?1049h")
                         }
           }
+        , { name = "a focus report leaves a view scrolled back where it is, and is not sent to a pane in copy mode (TM178)"
+          , test =
+                \_ ->
+                    let
+                        report bytes run =
+                            let
+                                held =
+                                    run.held
+
+                                r =
+                                    TmuxMode.focusReport (Bytes.fromString bytes) run.tmux
+                            in
+                            { run | tmux = r.state, held = held ++ r.commands }
+
+                        -- the pane's program asked for focus reports
+                        asked _ =
+                            attached (start version)
+                                |> deliver (Bytes.fromString "%output %0 \\033[?1004h\u{000D}\n")
+                                |> settle
+
+                        live =
+                            row 0 (look (asked {}))
+
+                        -- the wheel up over the pane, its view scrolled back
+                        scrolled =
+                            look (settle (clickAt 4 { col = 5, row = 5 } 2000 (asked {})))
+
+                        scrolledTop =
+                            row 0 scrolled
+
+                        -- the window left and come back to
+                        returned =
+                            look (settle (report "\u{001B}[I" (report "\u{001B}[O" scrolled.run)))
+
+                        returnedTop =
+                            row 0 returned
+
+                        -- bytes sent to the pane (`send-keys -H`, or before
+                        -- 3.0 by their names), not copy mode's commands (`-X`)
+                        reported run =
+                            Array.any (\l -> String.startsWith "send-keys" l && not (String.contains " -X " l)) run.world.heard
+
+                        copied =
+                            settle (report "\u{001B}[I" (report "\u{001B}[O" (inCopyMode 0 (asked {}))))
+
+                        copySent =
+                            reported copied
+                    in
+                    Expect.equal
+                        { moved = True, kept = scrolledTop, reported = True, copySent = False, copyMode = "copy-mode" }
+                        { moved = scrolledTop /= live
+                        , kept = returnedTop
+                        , reported = reported returned.run
+                        , copySent = copySent
+                        , copyMode = (FakeTmux.copyState 0 copied.world).mode
+                        }
+          }
         , { name = "the tree of sessions shows the session, its windows and attachment, and q closes it (TM32)"
           , test =
                 \_ ->

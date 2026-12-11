@@ -6204,3 +6204,33 @@ its left edge is never left of 542 pixels, scaled.
 - `TmuxTests`, on each of the six tmuxes the fake answers as: on 3.8 the
   bar shows `◳`, and a click on it sends `new-pane`. Before 3.8 it is not
   there.
+
+## TM178 · A view scrolled back stays put when the focus goes and comes back (2026-12-11)
+
+**Found (Gilbert, 2026-12-11, puritty on Windows).** In `tmux -CC`, a pane
+scrolled back with the wheel to copy some text. Alt+Tab to another program
+to paste it, Alt+Tab back, and the pane was at its live screen again.
+
+**Why.** A program that asks for focus reports (1004, as Claude Code and vim
+do) is sent `\e[I` and `\e[O` by puritty itself (TM64). The report went by
+`Main.send`, through `TmuxMode.keys`, as a paste or a key does. `keys`
+treats its bytes as typed, and typing brings the pane's view to the bottom
+(TM67). So losing the focus was enough to undo the scroll. The Alt key
+itself was not the cause: a key that makes no bytes sends nothing and
+moves nothing.
+
+The same path had a second fault. In copy mode, the report went to tmux as
+`send-keys` bytes, which copy mode takes as its own keys. tmux itself
+writes a focus report past the mode, straight to the pane.
+
+**The fix.** `TmuxMode.focusReport`, used by `Main.sendFocusReport`, sends
+the report's bytes and leaves the view where it is. It sends nothing to a
+pane in copy mode or another of tmux's modes. Such a program misses that
+one report. Without control mode the report goes to the pty as before.
+
+**Checked:** `TmuxTests`, on each of the six tmuxes the fake answers as.
+With 1004 asked for, the wheel scrolls the view back. A report out and one
+in leave the same top row. The report was sent. In copy mode nothing was
+sent and the pane stays in copy mode. With `TmuxMode.keys` put back in its
+place the test fails: the top row is the live screen's, and the report
+reached copy mode.
