@@ -996,6 +996,21 @@ send text m =
         sendPty text m
 
 
+{-| A focus report sent: under tmux control mode by `TmuxMode.focusReport`,
+which leaves a pane's view scrolled back where it is (docs/tmux.md TM178). -}
+sendFocusReport : Bytes -> (taken m : Model) -> Model
+sendFocusReport report m =
+    if TmuxMode.isOn m.session.tmux then
+        let
+            k =
+                TmuxMode.focusReport report m.session.tmux
+        in
+        sendCommands k.commands { m | session = { m.session | tmux = k.state } }
+
+    else
+        sendPty report m
+
+
 {-| A typed key sent: under tmux control mode through the client's key
 table, so that tmux's prefix and bindings work (docs/tmux.md TM23). -}
 sendKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Bytes -> Int -> (taken m : Model) -> Model
@@ -5177,7 +5192,7 @@ handleOne ms rest ev m =
              else
                 Task.succeed m
             )
-                |> Task.andThen (\next -> handle ms rest (send report { next | focus = { focused = on, blinkOn = True }, urgent = True, blinkAt = -1 }))
+                |> Task.andThen (\next -> handle ms rest (sendFocusReport report { next | focus = { focused = on, blinkOn = True }, urgent = True, blinkAt = -1 }))
 
         Window.Close ->
             -- asked first when a tab is busy (docs/tabs.md TB7)

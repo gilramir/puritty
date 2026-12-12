@@ -35,6 +35,7 @@ module TmuxMode exposing
     , isEnding
     , isOn
     , keys
+    , focusReport
     , linkAt
     , mapClosed
     , mapOpened
@@ -5731,6 +5732,21 @@ keys bytes s =
                     else
                         Dict.remove s.active s.back
             }
+
+
+{-| A focus report, `\e[I` or `\e[O`, to the active pane whose program
+asked for them (TM64): its bytes, and the view left where it is, since the
+report is not a key; a view scrolled back stays scrolled back when the
+window loses the focus and gets it again (TM178). Not to a pane in copy
+mode or another of tmux's modes, which would take `send-keys`' bytes as its
+own keys, where tmux writes a report past the mode. -}
+focusReport : Bytes -> (taken s : State) -> { state : State, commands : Array String }
+focusReport bytes s =
+    if s.active < 0 || Bytes.isEmpty bytes || Maybe.withDefault (meant Reason.NotYet "") (Dict.get s.active s.modes) /= "" then
+        { state = s, commands = [] }
+
+    else
+        sent (bytesTo s.caps s.active bytes) s
 
 
 {-| A paste, or a piece of one, to the active pane by tmux's own paste
