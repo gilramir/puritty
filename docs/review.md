@@ -99,6 +99,11 @@ to the agent"), and the agent's answer said.
 revisit later." The passphrase is remembered in Credential Manager
 alone.
 
+**Decided, 2026-12-12**: Gilbert, after weighing what passing it through
+Geng would risk (a private key in a heap that cannot be wiped, which can
+reach the page file or a crash dump): "let's do the passphrase in C".
+**Built**: `saved-secrets.md` PW12.
+
 ## RV5 · Which windows "Close all windows" brings back (2026-12-03)
 
 Found with `tla.md` TL3. TB10's rule, from Ptyxis and Windows Terminal, is

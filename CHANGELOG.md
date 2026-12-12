@@ -36,6 +36,10 @@ dated previews before and between them are not listed here.
 - New: a host whose only host key is ECDSA P-384
   (`ecdsa-sha2-nistp384`) can be reached; it used to fail with "no host
   key algorithm both sides have".
+- New: when the ssh agent or Pageant is running, the passphrase box can
+  add the unlocked key to it ("Add the key to the agent"). The key goes
+  to the agent from puritty's C code, never through its other memory, and
+  only to an agent run by you, the system or the administrators.
 
 **Restoring windows**
 

@@ -148,17 +148,20 @@ type Ask
     = TrustHostKey { host : String, algorithm : String, fingerprint : String, knownTypes : Array String }
     | HostKeyChanged { host : String, algorithm : String, fingerprint : String, lineNumbers : Array Int }
     | Password { prompt : String, account : String, keyKnown : Bool }
-    | Passphrase { file : String }
+    | Passphrase { file : String, agent : Bool }
     | Responses { name : String, instruction : String, prompts : Array { text : String, echo : Bool }, account : String, keyKnown : Bool }
 
 
 {-| The user's answer to the last [`Ask`](#Ask). `Trust`: connect, and
 remember the key if `remember` (for a changed key, in place of the old
-one, SC28). `Give` and `GiveAll`: what was typed.
-`Decline`: no, and the method or the connection is given up. -}
+one, SC28). `Give` and `GiveAll`: what was typed. `GiveAndAdd`: a
+passphrase, and the key it unlocks given to the agent the session found
+(a `Passphrase` whose `agent` is true; puritty `docs/saved-secrets.md`
+PW12). `Decline`: no, and the method or the connection is given up. -}
 type Answer
     = Trust { remember : Bool }
     | Give String
+    | GiveAndAdd String
     | GiveAll (Array String)
     | Decline
 
@@ -641,7 +644,7 @@ none left open when the session fails, and none when `agentOf` moves on
 past an agent that answered badly (the code review's ST12). An agent's
 requests are a few a login. -}
 type alias AgentLink =
-    { call : Bytes -> Task Os.Error.Error Bytes }
+    { call : Bytes -> Task Os.Error.Error Bytes, path : AgentPath }
 
 
 {-| The agent's keys, numbered from 1000, from the first of the agents
@@ -720,7 +723,8 @@ linkTo : Permissions -> AgentPath -> AgentLink
 linkTo permissions path =
     when path is
         LocalSocket socketPath ->
-            { call =
+            { path = path
+            , call =
                 \request ->
                     Net.connectLocal permissions.net (Path.fromString socketPath)
                         |> Task.andThen
@@ -733,7 +737,8 @@ linkTo permissions path =
             }
 
         Pipe pipePath ->
-            { call =
+            { path = path
+            , call =
                 \request ->
                     File.withHandle permissions.fs
                         (File.ForReadAndWrite File.ExpectExisting)
@@ -1515,10 +1520,10 @@ onRequest request st =
                                     Ok text ->
                                         when SshCrypto.keyFileInfo text is
                                             Just { encrypted = True } ->
-                                                tell (Asking (Passphrase { file = file.path })) { st | waiting = ForPassphrase { need = need, publicKey = identity.publicKey, path = file.path, tries = 0 } }
+                                                tell (Asking (Passphrase { file = file.path, agent = Maybe.isJust st.agent })) { st | waiting = ForPassphrase { need = need, publicKey = identity.publicKey, path = file.path, tries = 0 } }
 
                                             _ ->
-                                                meant Reason.NotSet signWith need text Bytes.empty st
+                                                meant Reason.NotSet signWith need text Bytes.empty Nothing st
 
                                     Err why ->
                                         meant Reason.FromOutside (tell (Status why) st |> Task.andThen (onAuth (Auth.unsigned need.id auth)))
@@ -1562,15 +1567,27 @@ keyFileAgain permissions path publicKey =
 
 {-| A signature by a key file's key: the file's text, read for this, given
 to C, which loads, uses and forgets the key; the text goes when this
-does. A wrong passphrase is asked for again, twice. -}
-signWith : { id : Int, algorithm : String, data : Bytes } -> Bytes -> Bytes -> State -> Task Os.Error.Error State
-signWith need text passphrase st =
+does. A wrong passphrase is asked for again, twice. With `toAgent` (the
+file's path), the key is also given to the session's agent once it is
+unlocked, by C, before it signs (puritty `docs/saved-secrets.md` PW12):
+what the agent says is told, and the login goes on either way. -}
+signWith : { id : Int, algorithm : String, data : Bytes } -> Bytes -> Bytes -> Maybe String -> State -> Task Os.Error.Error State
+signWith need text passphrase toAgent st =
     when st.auth is
         Nothing ->
             meant Reason.NotYet (Task.succeed st)
 
         Just auth ->
             SshCrypto.loadKey text passphrase
+                |> Task.andThen
+                    (\key ->
+                        added key toAgent st
+                            |> Task.andThen
+                                (\said ->
+                                    Array.foldl (\line acc -> acc |> Task.andThen (\_ -> tell (Status line) st |> Task.map (\_ -> {}))) (Task.succeed {}) said
+                                )
+                            |> Task.map (\_ -> key)
+                    )
                 |> Task.andThen
                     (\key ->
                         -- the key's numbers freed when the signature ends,
@@ -1588,7 +1605,7 @@ signWith need text passphrase st =
                             { problem = Just SshCrypto.WrongPassphrase, waiting = ForPassphrase w } ->
                                 if w.tries < 2 then
                                     tell (Status "a wrong passphrase") st
-                                        |> Task.andThen (tell (Asking (Passphrase { file = w.path })))
+                                        |> Task.andThen (tell (Asking (Passphrase { file = w.path, agent = Maybe.isJust st.agent })))
                                         |> Task.map (\s -> { s | waiting = ForPassphrase { w | tries = w.tries + 1 } })
 
                                 else
@@ -1597,6 +1614,49 @@ signWith need text passphrase st =
                             _ ->
                                 onAuth result.step { st | waiting = NotWaiting }
                     )
+
+
+{-| The unlocked key given to the session's agent when it is to be, and
+what is to be said of it. -}
+added : SshCrypto.Key -> Maybe String -> State -> Task x (Array String)
+added key toAgent st =
+    when { file = toAgent, agent = st.agent } is
+        { file = Just file, agent = Just link } ->
+            let
+                to =
+                    when link.path is
+                        LocalSocket path ->
+                            { pipe = False, path = path, comment = file }
+
+                        Pipe path ->
+                            { pipe = True, path = path, comment = file }
+            in
+            SshCrypto.addToAgent key to
+                |> Task.map (\_ -> [ "the key is in the agent now" ])
+                |> Task.onError (\problem -> Task.succeed [ "the agent did not take the key: " ++ agentProblemText problem ])
+
+        _ ->
+            -- not to be given, or no agent: nothing to say
+            Task.succeed []
+
+
+agentProblemText : SshCrypto.AgentProblem -> String
+agentProblemText problem =
+    when problem is
+        SshCrypto.Unreachable ->
+            "it could not be reached, or did not answer"
+
+        SshCrypto.Refused ->
+            "it refused it"
+
+        SshCrypto.KeyForgotten ->
+            "the key was already forgotten"
+
+        SshCrypto.NoMemoryForAgent ->
+            "there was no memory for it"
+
+        SshCrypto.Untrusted ->
+            "what answers there is another account's, so it was not sent the key"
 
 
 onAnswer : Answer -> State -> Task Os.Error.Error State
@@ -1645,22 +1705,32 @@ onAnswer answer st =
             onAuth (Auth.responses Nothing auth) cleared
 
         { waiting = ForPassphrase w, answer = Give passphrase, auth = Just auth } ->
-            keyFileAgain st.permissions w.path w.publicKey
-                |> Task.andThen
-                    (\read ->
-                        when read is
-                            Ok text ->
-                                signWith w.need text (Bytes.fromString passphrase) st
+            unlockWith w passphrase Nothing auth st cleared
 
-                            Err why ->
-                                meant Reason.FromOutside (tell (Status why) cleared |> Task.andThen (onAuth (Auth.unsigned w.need.id auth)))
-                    )
+        { waiting = ForPassphrase w, answer = GiveAndAdd passphrase, auth = Just auth } ->
+            unlockWith w passphrase (Just w.path) auth st cleared
 
         { waiting = ForPassphrase w, auth = Just auth } ->
             onAuth (Auth.unsigned w.need.id auth) cleared
 
         _ ->
             Task.succeed st
+
+
+{-| The key file read again and its key unlocked with the passphrase given,
+and given to the agent when `toAgent` says so. -}
+unlockWith : { need : { id : Int, algorithm : String, data : Bytes }, publicKey : Bytes, path : String, tries : Int } -> String -> Maybe String -> Auth.Auth -> State -> State -> Task Os.Error.Error State
+unlockWith w passphrase toAgent auth st cleared =
+    keyFileAgain st.permissions w.path w.publicKey
+        |> Task.andThen
+            (\read ->
+                when read is
+                    Ok text ->
+                        signWith w.need text (Bytes.fromString passphrase) toAgent st
+
+                    Err why ->
+                        meant Reason.FromOutside (tell (Status why) cleared |> Task.andThen (onAuth (Auth.unsigned w.need.id auth)))
+            )
 
 
 -- THE SESSION

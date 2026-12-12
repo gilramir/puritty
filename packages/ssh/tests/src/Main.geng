@@ -10,7 +10,7 @@ module Main exposing (main)
     ssh-tests connection
     ssh-tests login HOST PORT --user NAME [--identity FILE]... [--agent SOCKET] [--passphrase P] [--password P] [--responses A,B] [--rekey]
     ssh-tests session HOST PORT --user NAME [--identity FILE]... [--agent SOCKET] [--agent-pipe PIPE] [--known-hosts FILE] [--strict ask|yes|accept-new|no]
-        [--trust | --trust-once] [--passphrase P] [--password P] [--responses A,B] [--exec CMD] [--pty COLS,ROWS] [--stdin TEXT]
+        [--trust | --trust-once] [--passphrase P [--to-agent]] [--password P] [--responses A,B] [--exec CMD] [--pty COLS,ROWS] [--stdin TEXT]
         [--exec CMD | --shell] [--pty COLS,ROWS] [--not-utf8] [--env NAME=VALUE] [--stdin TEXT] [--resize COLS,ROWS] [--stdin2 TEXT] [--stdin-bytes N] [--eof] [--hex] [--keepalive]
 
 `connect` makes the exchange with the server, asks for the `ssh-userauth`
@@ -3405,8 +3405,32 @@ watchOn args sources w notice0 =
                             Session.Password _ ->
                                 say "asked for a password" |> Task.andThen (\_ -> answer (option "--password" args |> Maybe.map Session.Give |> Maybe.withDefault Session.Decline))
 
-                            Session.Passphrase _ ->
-                                say "asked for a passphrase" |> Task.andThen (\_ -> answer (option "--passphrase" args |> Maybe.map Session.Give |> Maybe.withDefault Session.Decline))
+                            Session.Passphrase p ->
+                                -- `--to-agent`: the key given to the agent too,
+                                -- when the session found one (PW12)
+                                say
+                                    ("asked for a passphrase"
+                                        ++ (if p.agent then
+                                                ", an agent there"
+
+                                            else
+                                                ""
+                                           )
+                                    )
+                                    |> Task.andThen
+                                        (\_ ->
+                                            answer
+                                                (option "--passphrase" args
+                                                    |> Maybe.map
+                                                        (if Array.member "--to-agent" args then
+                                                            Session.GiveAndAdd
+
+                                                         else
+                                                            Session.Give
+                                                        )
+                                                    |> Maybe.withDefault Session.Decline
+                                                )
+                                        )
 
                             Session.Responses _ ->
                                 say "asked to answer prompts" |> Task.andThen (\_ -> answer (option "--responses" args |> Maybe.map (\a -> Session.GiveAll (String.split "," a)) |> Maybe.withDefault Session.Decline))

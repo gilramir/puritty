@@ -250,6 +250,9 @@ pseudo console between the host and the terminal. It checks host keys
 against `~/.ssh/known_hosts` and asks before trusting a new one, uses your
 keys and the Windows ssh agent or Pageant, asks for a passphrase or a
 password in the window, and goes through jump hosts as `ProxyJump` does.
+When it asks for a key's passphrase and an agent is running, the box has
+a checkbox "Add the key to the agent": ticked, the unlocked key is given
+to the agent, and the next connection needs no passphrase.
 On Linux puritty runs OpenSSH, unless a host says `client = "built-in"`.
 
 puritty's own client refuses a server that lets you in without checking

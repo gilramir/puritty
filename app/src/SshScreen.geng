@@ -1,4 +1,4 @@
-module SshScreen exposing (Asking, Keyed(..), Screen, asTerm, changedLines, cleanText, commandFailed, dialog, edit, endsSession, key, noticed, printable, questionOf, reconnecting)
+module SshScreen exposing (Asking, Check(..), Keyed(..), Screen, asTerm, changedLines, checks, cleanText, commandFailed, dialog, edit, endsSession, key, noticed, printable, questionOf, reconnecting, toggle)
 
 {-| puritty's own screen for an ssh session (docs/ssh-client.md SC23,
 SC29, docs/saved-secrets.md PW8-PW11): what the session's notices make of
@@ -38,10 +38,57 @@ type alias Screen =
 
 {-| The question asked and what has been typed for it: the answers given
 to the prompts before it, whether the box offers to remember it, whether
-it is to be, whether the keys are on the checkbox, and whether a
-remembered answer was refused. -}
+it is to be, whether a passphrase's key is to be given to the agent
+(`toAgent`, PW12), where the keys are (`focus`: 0 the field, n the nth of
+the box's checkboxes, `checks`), and whether a remembered answer was
+refused. -}
 type alias Asking =
-    { ask : Session.Ask, typed : String, given : Array String, offer : Bool, remember : Bool, onCheck : Bool, refused : Bool }
+    { ask : Session.Ask, typed : String, given : Array String, offer : Bool, remember : Bool, toAgent : Bool, focus : Int, refused : Bool }
+
+
+{-| A checkbox the question's box may have: "Remember" (PW8), and for a
+passphrase when the session found an agent, "Add the key to the agent"
+(PW12). -}
+type Check
+    = RememberCheck
+    | AgentCheck
+
+
+{-| The question's checkboxes, in the box's order. -}
+checks : Asking -> Array Check
+checks asking =
+    (if asking.offer then
+        [ RememberCheck ]
+
+     else
+        []
+    )
+        ++ (when asking.ask is
+                Session.Passphrase p ->
+                    if p.agent then
+                        [ AgentCheck ]
+
+                    else
+                        []
+
+                _ ->
+                    []
+           )
+
+
+{-| The question with the checkbox at `i` (from 0) ticked or unticked,
+and the keys on it. -}
+toggle : Int -> Asking -> Asking
+toggle i asking =
+    when Array.get i (checks asking) is
+        Just RememberCheck ->
+            { asking | remember = not asking.remember, focus = i + 1 }
+
+        Just AgentCheck ->
+            { asking | toAgent = not asking.toAgent, focus = i + 1 }
+
+        Nothing ->
+            meant Reason.OutOfRange asking
 
 
 {-| A question of the session, as `Remembered` takes it. -}
@@ -96,7 +143,7 @@ noticed told term screen =
             { screen | lines = Array.takeLast 200 (screen.lines ++ Array.map (\l -> "| " ++ cleanText l) (String.lines (String.trimRight text))) }
 
         Session.Asking ask ->
-            { screen | asking = Just { ask = ask, typed = "", given = [], offer = False, remember = False, onCheck = False, refused = False } }
+            { screen | asking = Just { ask = ask, typed = "", given = [], offer = False, remember = False, toAgent = False, focus = 0, refused = False } }
 
         Session.Started ->
             { screen | started = True }
@@ -223,30 +270,39 @@ dialog screen =
             )
 
 
-{-| A question's box with "Remember" (`docs/saved-secrets.md` PW8, PW10),
-where the question may be remembered: its checkbox, which a click ticks,
-or Tab to it and Space, and a note when a remembered answer was
-refused. -}
+{-| A question's box with its checkboxes (`checks`): "Remember"
+(`docs/saved-secrets.md` PW8, PW10), where the question may be
+remembered, with a note when a remembered answer was refused, and "Add
+the key to the agent" (PW12). A click ticks one, or Tab to it and Space. -}
 remembering : Asking -> Dialog.Dialog -> Dialog.Dialog
 remembering asking d =
-    if asking.offer then
-        { d
-            | lines =
-                (if asking.refused then
-                    [ "The remembered one was refused." ]
+    let
+        boxes =
+            Array.indexedMap
+                (\i c ->
+                    when c is
+                        RememberCheck ->
+                            { label = "Remember it in Windows' Credential Manager", checked = asking.remember, focused = asking.focus == i + 1 }
 
-                 else if not (Remembered.givenAlone (questionOf asking.ask)) && asking.typed /= "" then
-                    [ "The host's key is not the one known, so the remembered one is filled in, and sent only if you press Enter." ]
-
-                 else
-                    []
+                        AgentCheck ->
+                            { label = "Add the key to the agent", checked = asking.toAgent, focused = asking.focus == i + 1 }
                 )
-                    ++ d.lines
-            , check = Just { label = "Remember it in Windows' Credential Manager", checked = asking.remember, focused = asking.onCheck }
-        }
+                (checks asking)
+    in
+    { d
+        | lines =
+            (if asking.offer && asking.refused then
+                [ "The remembered one was refused." ]
 
-    else
-        d
+             else if asking.offer && not (Remembered.givenAlone (questionOf asking.ask)) && asking.typed /= "" then
+                [ "The host's key is not the one known, so the remembered one is filled in, and sent only if you press Enter." ]
+
+             else
+                []
+            )
+                ++ d.lines
+        , checks = boxes
+    }
 
 
 questionDialog : Screen -> Maybe Dialog.Dialog
@@ -260,7 +316,7 @@ questionDialog screen =
                         , lines = changedLines k
                         , field = Nothing
                         , swatches = []
-                        , check = Nothing
+                        , checks = []
                         , buttons = []
                         , hint = "Esc: don't connect (safe)    O: trust once    A: trust, in place of the old key"
                         }
@@ -278,13 +334,13 @@ questionDialog screen =
                                    )
                         , field = Nothing
                         , swatches = []
-                        , check = Nothing
+                        , checks = []
                         , buttons = []
                         , hint = "A: trust and remember    O: trust once    Esc: don't connect"
                         }
 
                 Session.Password p ->
-                    Just { title = cleanText p.prompt, lines = [], field = Just { typed = asking.typed, hidden = True, caret = String.count asking.typed }, swatches = [], check = Nothing, hint = "Enter: log in    Esc: do not use a password", buttons = [] }
+                    Just { title = cleanText p.prompt, lines = [], field = Just { typed = asking.typed, hidden = True, caret = String.count asking.typed }, swatches = [], checks = [], hint = "Enter: log in    Esc: do not use a password", buttons = [] }
 
                 Session.Passphrase p ->
                     let
@@ -295,7 +351,7 @@ questionDialog screen =
                         name =
                             lastPiece "\\" (lastPiece "/" file)
                     in
-                    Just { title = "The passphrase for " ++ name, lines = [ file ], field = Just { typed = asking.typed, hidden = True, caret = String.count asking.typed }, swatches = [], check = Nothing, hint = "Enter: unlock the key    Esc: skip this key", buttons = [] }
+                    Just { title = "The passphrase for " ++ name, lines = [ file ], field = Just { typed = asking.typed, hidden = True, caret = String.count asking.typed }, swatches = [], checks = [], hint = "Enter: unlock the key    Esc: skip this key", buttons = [] }
 
                 Session.Responses r ->
                     when Array.get (Array.length asking.given) r.prompts is
@@ -317,7 +373,7 @@ questionDialog screen =
                                         ++ [ cleanText prompt.text ]
                                 , field = Just { typed = asking.typed, hidden = not prompt.echo, caret = String.count asking.typed }
                                 , swatches = []
-                                , check = Nothing
+                                , checks = []
                                 , buttons = []
                                 , hint = "Enter: answer    Esc: do not answer"
                                 }
@@ -342,7 +398,7 @@ questionDialog screen =
                                             Array.map cleanText (String.lines r.instruction)
                                     , field = Nothing
                                     , swatches = []
-                                    , check = Nothing
+                                    , checks = []
                                     , buttons = []
                                     , hint = "Enter: go on    Esc: do not answer"
                                     }
@@ -352,7 +408,7 @@ questionDialog screen =
             meant Reason.NotOpen
                 when screen.failed is
                     Just why ->
-                        Just { title = "The session could not go on", lines = String.lines why, field = Nothing, swatches = [], check = Nothing, hint = "Enter: close    R: connect again", buttons = [] }
+                        Just { title = "The session could not go on", lines = String.lines why, field = Nothing, swatches = [], checks = [], hint = "Enter: close    R: connect again", buttons = [] }
 
                     Nothing ->
                         meant Reason.NotOpen Nothing
@@ -499,13 +555,13 @@ key offered k screen =
                     if escape then
                         answered Session.Decline "the prompts are not answered"
 
-                    else if tab && asking.offer then
-                        -- Tab moves between the field and the checkbox (PW10)
-                        askingNow { asking | onCheck = not asking.onCheck }
+                    else if tab && not (Array.isEmpty (checks asking)) then
+                        -- Tab moves from the field through the checkboxes (PW10)
+                        askingNow { asking | focus = modBy (Array.length (checks asking) + 1) (asking.focus + 1) }
 
-                    else if asking.onCheck && k.sym == 0x20 then
+                    else if asking.focus > 0 && k.sym == 0x20 then
                         -- Space ticks the checkbox it is on
-                        askingNow { asking | remember = not asking.remember }
+                        askingNow (toggle (asking.focus - 1) asking)
 
                     else if enter then
                         let
@@ -526,15 +582,20 @@ key offered k screen =
                         answered Session.Decline "not given"
 
                     else if enter then
-                        answeredKeeping asking.typed (Session.Give asking.typed) "given"
+                        if asking.toAgent && Array.member AgentCheck (checks asking) then
+                            -- the key given to the agent too (PW12)
+                            answeredKeeping asking.typed (Session.GiveAndAdd asking.typed) "given, and the key to the agent"
 
-                    else if tab && asking.offer then
-                        -- Tab moves between the field and the checkbox (PW10)
-                        askingNow { asking | onCheck = not asking.onCheck }
+                        else
+                            answeredKeeping asking.typed (Session.Give asking.typed) "given"
 
-                    else if asking.onCheck && k.sym == 0x20 then
+                    else if tab && not (Array.isEmpty (checks asking)) then
+                        -- Tab moves from the field through the checkboxes (PW10)
+                        askingNow { asking | focus = modBy (Array.length (checks asking) + 1) (asking.focus + 1) }
+
+                    else if asking.focus > 0 && k.sym == 0x20 then
                         -- Space ticks the checkbox it is on
-                        askingNow { asking | remember = not asking.remember }
+                        askingNow (toggle (asking.focus - 1) asking)
 
                     else
                         typing
@@ -566,8 +627,8 @@ edit : (String -> String) -> Screen -> Maybe Screen
 edit f screen =
     when screen.asking is
         Just asking ->
-            if asking.onCheck then
-                -- the checkbox has the keys: nothing typed
+            if asking.focus > 0 then
+                -- a checkbox has the keys: nothing typed
                 Nothing
 
             else

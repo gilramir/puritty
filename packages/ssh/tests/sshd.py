@@ -148,6 +148,10 @@ SESSION_DRIVER_CASES = [
     # the agent's key, through the session: a connection to the agent a
     # request, each closed before the next opens (the code review's ST12)
     ("driver-agent", "known", ["--agent", "{agent}"]),
+    # a key unlocked by its passphrase and given to the agent as well
+    # (puritty docs/saved-secrets.md PW12, review RV4): written by C, the
+    # agent holding it after, under the file's path
+    ("driver-passphrase-to-agent", "known", ["--identity", "{ecdsa521}", "--passphrase", "hunter2", "--agent", "{agent}", "--to-agent"]),
     # first contact with a server that takes an RSA key as rsa-sha2-256
     # alone: its server-sig-algs comes while the host key is asked about,
     # and is kept for the login (the code review's SC14)
@@ -460,6 +464,12 @@ def main():
                               "--exec", "echo hi; exit 4", *(o.format(**keys, agent=agent.path if agent else "") for o in options)])
             if agent:
                 got += agent.report()
+            if "--to-agent" in options:
+                listed = subprocess.run(["ssh-add", "-l"], env=dict(os.environ, SSH_AUTH_SOCK=str(agent.real)),
+                                        capture_output=True, text=True).stdout
+                # the test keys' comment is the machine's user@host
+                listed = listed.replace(f"{getpass.getuser()}@{socket.gethostname()}", "USER@HOST")
+                got += "the agent holds:\n" + "".join("  " + line + "\n" for line in sorted(listed.splitlines()))
             if start == "unreadable":
                 os.chmod(kh, 0o600)
             got += "known_hosts holds the key: " + ("yes" if " ".join(server_pub) in kh.read_text(errors="replace") else "no") + "\n"

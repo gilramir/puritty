@@ -283,3 +283,52 @@ keyboard-interactive one, each under a known and an unknown key, and a
 passphrase). The box itself is `Main`'s, which the node tests do not
 build (as ST27 records for `Sending`), and the local sshd has no password
 for its user, so the path from `Session` to the box is read, not run.
+
+## PW12 · A key given to the agent, by C (2026-12-12)
+
+Review RV4, decided: when the session found an agent (OpenSSH's socket or
+Windows pipe, or Pageant's), the passphrase box has a second checkbox,
+"Add the key to the agent", under "Remember" where that is offered. Tab
+goes from the field through the checkboxes and back; Space or a click
+ticks one. Enter with it ticked answers `Session.GiveAndAdd`.
+
+The key never becomes Geng bytes (SC16, SC36). `Session.signWith` loads
+the key in C as before; then `SshCrypto.addToAgent` hands C the key's
+handle, the agent's path and a comment (the key file's path), and C
+builds `SSH2_AGENTC_ADD_IDENTITY` (17) in a `strbuf_new_nm` buffer, which
+PuTTY wipes when freed, and writes it to the agent itself on a thread of
+its own, 10 s at most (`ssh_crypto_keys.c`, "ADDING TO AN AGENT"). Only
+then is the key used to sign. The agent's answer is a status line, "the
+key is in the agent now" or why not, and the login goes on either way.
+
+What C checks before the key goes out, as `Session.linkTo` checks for a
+signing request (the code review's W5), since a name another account
+took first would be handed a private key:
+
+- **Windows**: the pipe's owner (`GetSecurityInfo`) must be this user,
+  the token's owner, LocalSystem or Administrators, as
+  `geng_os_file_owner` decides; the pipe is opened at
+  `SECURITY_IDENTIFICATION` so the server cannot act as the user, and its
+  UTF-8 name is opened by `CreateFileW` (Pageant's holds the user name).
+- **Linux**: the socket's peer (`SO_PEERCRED`) must be this user or root.
+
+Anything else is `SshCrypto.Untrusted`, and nothing is written.
+
+Tested:
+
+- `sshd.py`'s `driver-passphrase-to-agent`: the passphrase-protected P-521
+  key unlocked with `--to-agent` against an `ssh-agent` of the case's own,
+  which lists it after under the file's path; 88 of 88 cases pass. The
+  three replays were recorded again first: they had failed since SC50 put
+  P-384 in the host key offer (the client's first packet changed; the
+  replays were not rerun then).
+- the app suite (natively): the box's two checkboxes, Tab through both,
+  Space ticking the agent's, Enter answering `GiveAndAdd`, and no second
+  checkbox with no agent; 992 tests.
+- Windows: `harness/windows/agents/openssh-agent.py --to-agent` on
+  beelink1. Windows' own agent, a LocalSystem service, empty at first,
+  was given the P-521 key ("the key is in the agent now"), the login ran
+  `exit 7`, and `ssh-add -l` listed `521 ... ecdsa521 (ECDSA)`; the key
+  removed and the service disabled after.
+- The refusal of another account's agent is read, not run: neither
+  machine has a second account to run one.

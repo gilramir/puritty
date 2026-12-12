@@ -132,6 +132,9 @@ answerText answer =
         Session.Give s ->
             "give " ++ s
 
+        Session.GiveAndAdd s ->
+            "give " ++ s ++ ", and to the agent"
+
         Session.GiveAll all ->
             "give all " ++ String.join "," all
 
@@ -280,6 +283,47 @@ sshScreen =
                             _ ->
                                 []
                     , said = outcome given
+                    }
+            )
+        , pure "a passphrase with an agent found: a second checkbox, Tab through both, Space ticks the agent's, and Enter gives the key to it (PW12)"
+            (\_ ->
+                let
+                    kept =
+                        { target = "puritty:key", user = "" }
+
+                    pp =
+                        asked (Session.Passphrase { file = "/home/me/.ssh/id_ed25519", agent = True })
+
+                    offering =
+                        { pp | asking = Maybe.map (\a -> { a | offer = True, typed = "pp" }) pp.asking }
+
+                    tabbed s =
+                        changedTo s (SshScreen.key (\_ -> Just kept) (press 0xFF09 "") s)
+
+                    onAgent =
+                        tabbed (tabbed offering)
+
+                    ticked =
+                        changedTo onAgent (SshScreen.key (\_ -> Just kept) (press 0x20 " ") onAgent)
+
+                    labels s =
+                        SshScreen.dialog s |> Maybe.map (\d -> Array.map (\c -> { label = c.label, checked = c.checked, focused = c.focused }) d.checks) |> Maybe.withDefault []
+                in
+                Expect.equal
+                    { boxes =
+                        [ { label = "Remember it in Windows' Credential Manager", checked = False, focused = False }
+                        , { label = "Add the key to the agent", checked = True, focused = True }
+                        ]
+                    , back = Just 0
+                    , noAgent = []
+                    , said = "answer give pp, and to the agent: given, and the key to the agent"
+                    , unticked = "answer give pp: given"
+                    }
+                    { boxes = labels ticked
+                    , back = Maybe.map .focus (tabbed ticked).asking
+                    , noAgent = labels (asked (Session.Passphrase { file = "/home/me/.ssh/id_ed25519", agent = False }))
+                    , said = outcome (SshScreen.key (\_ -> Just kept) enterKey ticked)
+                    , unticked = outcome (SshScreen.key (\_ -> Just kept) enterKey onAgent)
                     }
             )
         , pure "with no question: after a failure R connects again and Enter closes; Escape closes whenever; else nothing"

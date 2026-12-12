@@ -14,9 +14,24 @@
  * through a post, and the window keeps drawing meanwhile. The thread is
  * handed malloc'd copies of what it needs and holds no Geng value. */
 
+#ifndef _WIN32
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* an agent's socket or pipe (ADDING TO AN AGENT) */
+#ifdef _WIN32
+#include <windows.h>
+#include <aclapi.h>
+#else
+#include <errno.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 #include "ssh_crypto_config.h"
 #include "putty/ssh.h"
@@ -483,4 +498,256 @@ geng_cancel ssh_crypto_sign(void *handle, void *algorithm, void *data, geng_wait
  * canceled. */
 geng_cancel ssh_crypto_signOnce(void *handle, void *algorithm, void *data, geng_wait *wait) {
     return sign_with(handle, algorithm, data, 1, wait);
+}
+
+
+/* ADDING TO AN AGENT */
+
+/* The key given to an SSH agent (docs/saved-secrets.md PW12, review RV4):
+ * OpenSSH's agent or Pageant, by a Unix-domain socket or a named pipe.
+ * `SSH2_AGENTC_ADD_IDENTITY` carries the key's private numbers, so the
+ * message is made here, from the key, and written here: it never becomes
+ * Geng bytes, as SC12 question 7 holds every decrypted private key. It is
+ * made on the program's thread, in a strbuf that does not move and is
+ * cleared when freed, and the thread does the I/O alone, under a time
+ * limit, so that an agent that never answers fails the task and does not
+ * hold the login. The message is what PuTTY's own client sends
+ * (pageant.c, `pageant_add_ssh2_key`): the type, the key in OpenSSH's
+ * form, a comment. */
+
+
+/* What adding fails with: `SshCrypto.AgentProblem`'s constructors. */
+enum { AGENT_UNREACHABLE = 1, AGENT_REFUSED, AGENT_FORGOTTEN, AGENT_NO_MEMORY, AGENT_UNTRUSTED };
+
+enum { AGENT_LIMIT_MS = 10000, ADD_IDENTITY = 17, AGENT_SUCCESS = 6 };
+
+typedef struct {
+    geng_post *post;
+    int canceled;
+    int pipe;
+    char *path;
+    strbuf *message; /* framed, the private numbers in it */
+    int problem;
+} adding;
+
+#ifdef _WIN32
+static void *token_info(HANDLE token, TOKEN_INFORMATION_CLASS class) {
+    DWORD size = 0;
+    GetTokenInformation(token, class, NULL, 0, &size);
+    void *info = size == 0 ? NULL : malloc(size);
+    if (info != NULL && !GetTokenInformation(token, class, info, size, &size)) {
+        free(info);
+        info = NULL;
+    }
+    return info;
+}
+
+/* Whether the pipe's server is this user's, the system's or the
+ * administrators', as `Os.File.owner` asks before a request goes to an
+ * agent (the code review's W5, geng-lang m3-os.md OS40): a name anyone may
+ * take first must not be handed a private key. */
+static int pipe_trusted(HANDLE h) {
+    PSID owner = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL, &sd) != ERROR_SUCCESS)
+        return 0;
+    HANDLE token = NULL;
+    int trusted = 0;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        TOKEN_USER *user = token_info(token, TokenUser);
+        TOKEN_OWNER *made = user == NULL ? NULL : token_info(token, TokenOwner);
+        if (made != NULL && owner != NULL && IsValidSid(owner))
+            trusted = EqualSid(owner, user->User.Sid) || EqualSid(owner, made->Owner) ||
+                      IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid);
+        free(made);
+        free(user);
+        CloseHandle(token);
+    }
+    LocalFree(sd);
+    return trusted;
+}
+
+/* The agent's answer's first five bytes (its length and its type), within
+ * the limit: 0, or a problem. The pipe's name is UTF-8, as Geng gives it
+ * (Pageant's holds the user's name). */
+static int agent_exchange(adding *a) {
+    int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a->path, -1, NULL, 0);
+    if (wide <= 0) return AGENT_UNREACHABLE;
+    wchar_t *name = malloc((size_t) wide * sizeof *name);
+    if (name == NULL) return AGENT_NO_MEMORY;
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a->path, -1, name, wide);
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int tries = 0; tries < 2 && h == INVALID_HANDLE_VALUE; tries++) {
+        h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(name, 2000);
+    }
+    free(name);
+    if (h == INVALID_HANDLE_VALUE) return AGENT_UNREACHABLE;
+    if (!pipe_trusted(h)) {
+        CloseHandle(h);
+        return AGENT_UNTRUSTED;
+    }
+    size_t at = 0;
+    while (at < a->message->len) {
+        DWORD wrote = 0;
+        if (!WriteFile(h, a->message->u + at, (DWORD) (a->message->len - at), &wrote, NULL) || wrote == 0) {
+            CloseHandle(h);
+            return AGENT_UNREACHABLE;
+        }
+        at += wrote;
+    }
+    unsigned char reply[5];
+    size_t got = 0;
+    ULONGLONG until = GetTickCount64() + AGENT_LIMIT_MS;
+    while (got < sizeof reply) {
+        DWORD ready = 0;
+        if (!PeekNamedPipe(h, NULL, 0, NULL, &ready, NULL)) break;
+        if (ready == 0) {
+            if (GetTickCount64() >= until) break;
+            Sleep(10);
+            continue;
+        }
+        DWORD n = 0;
+        if (!ReadFile(h, reply + got, (DWORD) (sizeof reply - got), &n, NULL) || n == 0) break;
+        got += n;
+    }
+    CloseHandle(h);
+    if (got < sizeof reply) return AGENT_UNREACHABLE;
+    return reply[4] == AGENT_SUCCESS ? 0 : AGENT_REFUSED;
+}
+#else
+static int agent_exchange(adding *a) {
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    size_t n = strlen(a->path);
+    if (n >= sizeof addr.sun_path) return AGENT_UNREACHABLE;
+    memcpy(addr.sun_path, a->path, n);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return AGENT_UNREACHABLE;
+    if (connect(fd, (struct sockaddr *) &addr, sizeof addr) != 0) {
+        close(fd);
+        return AGENT_UNREACHABLE;
+    }
+    /* the socket's other end this user's or root's: another account's,
+     * at a path it was given, is not handed a private key */
+    struct ucred peer;
+    socklen_t peer_len = sizeof peer;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0 || (peer.uid != getuid() && peer.uid != 0)) {
+        close(fd);
+        return AGENT_UNTRUSTED;
+    }
+    size_t at = 0;
+    while (at < a->message->len) {
+        ssize_t w = send(fd, a->message->u + at, a->message->len - at, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) {
+            close(fd);
+            return AGENT_UNREACHABLE;
+        }
+        at += (size_t) w;
+    }
+    unsigned char reply[5];
+    size_t got = 0;
+    int left = AGENT_LIMIT_MS;
+    while (got < sizeof reply && left > 0) {
+        struct pollfd p = {fd, POLLIN, 0};
+        int r = poll(&p, 1, 100);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) break;
+        if (r == 0) {
+            left -= 100;
+            continue;
+        }
+        ssize_t k = recv(fd, reply + got, sizeof reply - got, 0);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) break;
+        got += (size_t) k;
+    }
+    close(fd);
+    if (got < sizeof reply) return AGENT_UNREACHABLE;
+    return reply[4] == AGENT_SUCCESS ? 0 : AGENT_REFUSED;
+}
+#endif
+
+static void adding_free(adding *a) {
+    strbuf_free(a->message); /* cleared as it is freed */
+    free(a->path);
+    free(a);
+}
+
+static void *add_run(void *arg) {
+    adding *a = arg;
+    a->problem = agent_exchange(a);
+    /* the private numbers cleared as soon as they are sent */
+    strbuf_free(a->message);
+    a->message = strbuf_new_nm();
+    geng_post *post = a->post;
+    if (!geng_post_send(post, a)) geng_crash("ssh-crypto: an agent's answer could not be handed back");
+    geng_post_done(post);
+    return NULL;
+}
+
+static void added(void *env, void *message) {
+    adding *a = message;
+    geng_post_close(a->post);
+    int canceled = a->canceled, problem = a->problem;
+    adding_free(a);
+    if (canceled) return;
+    if (problem == 0) {
+        geng_succeed(env, geng_slot_U(0));
+    } else {
+        fail(env, problem);
+    }
+}
+
+static void add_dropped(void *message) { adding_free(message); }
+
+static geng_task *add_stop(void *env) {
+    adding *a = env;
+    a->canceled = 1;
+    return NULL;
+}
+
+/* The key given to the agent at `path`, a named pipe when `pipe` is 1 and
+ * a Unix-domain socket otherwise, with `comment`. */
+geng_cancel ssh_crypto_addToAgent(void *handle, int32_t pipe, void *path, void *comment, geng_wait *wait) {
+    key_box *box = ((key_handle *) handle)->box;
+    if (box == NULL || box->forgotten || box->key == NULL) {
+        fail(wait, AGENT_FORGOTTEN);
+        return (geng_cancel) {0};
+    }
+    ptrlen p = pl(path), c = pl(comment);
+    adding *a = calloc(1, sizeof *a);
+    char *z = malloc(p.len + 1);
+    if (a == NULL || z == NULL) {
+        free(a);
+        free(z);
+        fail(wait, AGENT_NO_MEMORY);
+        return (geng_cancel) {0};
+    }
+    memcpy(z, p.ptr, p.len);
+    z[p.len] = '\0';
+    a->path = z;
+    a->pipe = pipe;
+    strbuf *payload = strbuf_new_nm();
+    put_byte(payload, ADD_IDENTITY);
+    put_stringz(payload, ssh_key_ssh_id(box->key));
+    ssh_key_openssh_blob(box->key, BinarySink_UPCAST(payload));
+    put_stringpl(payload, c);
+    a->message = strbuf_new_nm();
+    put_uint32(a->message, payload->len);
+    put_datapl(a->message, ptrlen_from_strbuf(payload));
+    strbuf_free(payload);
+    a->post = geng_post_open(added, add_dropped, wait);
+    if (a->post == NULL || geng_thread_start(add_run, a) != 0) {
+        if (a->post != NULL) {
+            geng_post_close(a->post);
+            geng_post_done(a->post);
+        }
+        adding_free(a);
+        fail(wait, AGENT_NO_MEMORY);
+        return (geng_cancel) {0};
+    }
+    return (geng_cancel) {add_stop, a};
 }

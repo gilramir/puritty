@@ -1,10 +1,12 @@
 module SshCrypto exposing
-    ( Cipher(..)
+    ( AgentProblem(..)
+    , Cipher(..)
     , Hash(..)
     , Key
     , KeyProblem(..)
     , Keyed
     , Mac(..)
+    , addToAgent
     , blockSize
     , equal
     , forget
@@ -35,7 +37,7 @@ Nothing here draws random bytes: a private value is the caller's, from
 packet cipher is keyed again for each packet from the sequence number and
 how many packets the keys have sealed or opened.
 
-@docs Key, KeyProblem, keyFileInfo, loadKey, publicKeyOf, sign, signOnce, forget, Hash, hash, Mac, hmac, equal, x25519Public, x25519Shared, signatureAlgorithms, verify, Cipher, Keyed, tagLength, blockSize, seal, openLength, open
+@docs Key, KeyProblem, keyFileInfo, loadKey, publicKeyOf, sign, signOnce, forget, AgentProblem, addToAgent, Hash, hash, Mac, hmac, equal, x25519Public, x25519Shared, signatureAlgorithms, verify, Cipher, Keyed, tagLength, blockSize, seal, openLength, open
 
 -}
 
@@ -358,6 +360,58 @@ forget (Key handle) =
     forgetKeyExtern handle
 
 
+{-| Why an agent did not take a key: it could not be reached, or did not
+answer within 10 s (`Unreachable`); it answered no (`Refused`); the key
+was forgotten; there was no memory; or what answered at the path is
+another account's, not this user's, the system's or the administrators'
+(`Untrusted`), and was not sent the key.
+-}
+type AgentProblem
+    = Unreachable
+    | Refused
+    | KeyForgotten
+    | NoMemoryForAgent
+    | Untrusted
+
+
+{-| The key given to an SSH agent, OpenSSH's or Pageant, as `ssh-add`
+gives it, with `comment`: `pipe` a Windows named pipe's path, else a
+Unix-domain socket's. The message carries the key's private numbers, so it
+is made and written in C, and never becomes Geng bytes (`ssh-client.md`
+SC12 question 7, puritty `docs/saved-secrets.md` PW12). An agent that does
+not answer within 10 s fails it.
+-}
+addToAgent : Key -> { pipe : Bool, path : String, comment : String } -> Task AgentProblem {}
+addToAgent (Key handle) to =
+    addToAgentExtern handle
+        (if to.pipe then
+            1
+
+         else
+            0
+        )
+        (Bytes.fromString to.path)
+        (Bytes.fromString to.comment)
+        |> Task.mapError
+            (\code ->
+                when code is
+                    1 ->
+                        Unreachable
+
+                    2 ->
+                        Refused
+
+                    3 ->
+                        KeyForgotten
+
+                    5 ->
+                        Untrusted
+
+                    _ ->
+                        NoMemoryForAgent
+            )
+
+
 -- EXTERNS
 
 
@@ -427,3 +481,7 @@ signOnceExtern : Extern.Handle -> Bytes -> Bytes -> Task Int Bytes
 
 @extern(c, "ssh_crypto_forgetKey")
 forgetKeyExtern : Extern.Handle -> Task x {}
+
+
+@extern(c, "ssh_crypto_addToAgent")
+addToAgentExtern : Extern.Handle -> Int -> Bytes -> Bytes -> Task Int {}

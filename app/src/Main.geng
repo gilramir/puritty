@@ -7123,7 +7123,7 @@ draw ms m =
                                 else
                                     Nothing
                             , swatches = []
-                            , check = Nothing
+                            , checks = []
                             , buttons = []
                             , hint = p.hint
                             }
@@ -8563,7 +8563,7 @@ colorBox m =
                 meant Reason.NotSet [ "A color for this tab in the bar." ]
     , field = Nothing
     , swatches = Array.map swatch (colorChoices m)
-    , check = Nothing
+    , checks = []
     , buttons = []
     , hint =
         if info.hostName /= Nothing then
@@ -8672,7 +8672,7 @@ renameBox r =
     , lines = [ "An empty name gives the program's own title back." ]
     , field = Just { typed = r.typed, hidden = False, caret = String.count r.typed }
     , swatches = []
-    , check = Nothing
+    , checks = []
     , buttons = []
     , hint = "Enter: rename    Esc: cancel"
     }
@@ -8832,7 +8832,7 @@ startFailedBox why =
     , lines = wordLines 60 why
     , field = Nothing
     , swatches = []
-    , check = Nothing
+    , checks = []
     , buttons = [ { label = "OK", primary = True } ]
     , hint = "Enter or Esc: close this"
     }
@@ -8893,32 +8893,28 @@ rememberOffered : Model -> Bool
 rememberOffered m =
     when m.session.ssh |> Maybe.andThen .asking is
         Just asking ->
-            asking.offer
+            not (Array.isEmpty (SshScreen.checks asking))
 
         Nothing ->
             meant Reason.NotOpen False
 
 
-{-| A press while the ssh question offers to remember (PW10): on the
-checkbox or its label, ticked or not, and the keys to it; anywhere else,
-the keys back to the field. -}
+{-| A press while the ssh question's box has checkboxes (PW10, PW12): on
+one or its label, ticked or not, and the keys to it; anywhere else, the
+keys back to the field. -}
 rememberPress : Window.PointerEvent -> (taken m : Model) -> Model
 rememberPress p m =
     when m.session.ssh is
         Just screen ->
             when screen.asking is
                 Just asking ->
-                    let
-                        onIt =
-                            SshScreen.dialog screen
-                                |> Maybe.map (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y })
-                                |> Maybe.withDefault (meant Reason.NotOpen False)
-                    in
-                    if onIt then
-                        { m | session = { m.session | ssh = Just { screen | asking = Just { asking | remember = not asking.remember, onCheck = True } } }, urgent = True }
+                    when SshScreen.dialog screen |> Maybe.andThen (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y }) is
+                        Just i ->
+                            { m | session = { m.session | ssh = Just { screen | asking = Just (SshScreen.toggle i asking) } }, urgent = True }
 
-                    else
-                        { m | session = { m.session | ssh = Just { screen | asking = Just { asking | onCheck = False } } }, urgent = True }
+                        Nothing ->
+                            -- elsewhere: the keys back to the field
+                            meant Reason.NotOpen { m | session = { m.session | ssh = Just { screen | asking = Just { asking | focus = 0 } } }, urgent = True }
 
                 Nothing ->
                     meant Reason.NotOpen m
@@ -8942,7 +8938,7 @@ closeBox c =
                    ]
         , field = Nothing
         , swatches = []
-        , check = Nothing
+        , checks = []
         , buttons = closeButtons
         , hint = "Enter, or close it again: close it    Esc: keep it"
         }
@@ -8952,7 +8948,7 @@ closeBox c =
         , lines = [ c.why, "Closing the tab ends it." ]
         , field = Nothing
         , swatches = []
-        , check = Nothing
+        , checks = []
         , buttons = closeButtons
         , hint = "Enter: close it    Esc: keep it"
         }
@@ -8991,7 +8987,7 @@ entryBox check =
         ]
     , field = Nothing
     , swatches = []
-    , check = Just { label = "Always start it from now on, in every tab, without asking", checked = check.always, focused = check.focused }
+    , checks = [ { label = "Always start it from now on, in every tab, without asking", checked = check.always, focused = check.focused } ]
     , buttons = [ { label = "Start", primary = True }, { label = "Show as text", primary = False } ]
     , hint = "Enter: start it    Esc: show the output as text"
     }
@@ -9048,7 +9044,7 @@ entryPress p ms m =
         Nothing ->
             -- a press off the buttons, or not the first button
             meant Reason.OutOfRange
-                (if p.button == 1 && Dialog.checkAt (overlaySize m) box { x = p.x, y = p.y } then
+                (if p.button == 1 && Dialog.checkAt (overlaySize m) box { x = p.x, y = p.y } == Just 0 then
                     Task.succeed { m | session = { m.session | entryCheck = { check | always = not check.always } }, urgent = True }
 
                  else

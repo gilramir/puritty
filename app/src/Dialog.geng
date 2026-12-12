@@ -25,7 +25,7 @@ type alias Dialog =
     , lines : Array String
     , field : Maybe { typed : String, hidden : Bool, caret : Int }
     , swatches : Array Swatch
-    , check : Maybe Check
+    , checks : Array Check
     , hint : String
     , buttons : Array Button
     }
@@ -136,21 +136,16 @@ layout size d =
             else
                 px 8 + swatch
 
-        -- the checkbox's row, under the field
+        -- the checkboxes' rows, under the field, one under another
         checkH =
-            when d.check is
-                Just _ ->
-                    px 26
-
-                Nothing ->
-                    meant Reason.NotSet 0
+            px 26
 
         checkRow =
-            if checkH > 0 then
-                px 10 + checkH
+            if Array.isEmpty d.checks then
+                0
 
             else
-                0
+                px 10 + Array.length d.checks * checkH
 
         -- the last row: the hint, and the buttons at its right
         buttonH =
@@ -306,23 +301,27 @@ buttonAt size d p =
         Nothing
 
 
-{-| Whether a point is on the checkbox or its label, which a click ticks,
-as in any dialog. -}
-checkAt : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Dialog -> { x : Int, y : Int } -> Bool
+{-| The checkbox a point is on, or on its label, which a click ticks, as
+in any dialog: its place among the box's, from 0. -}
+checkAt : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Dialog -> { x : Int, y : Int } -> Maybe Int
 checkAt size d p =
-    when d.check is
-        Just c ->
+    let
+        l =
+            layout size d
+    in
+    Array.findFirst
+        (\c ->
             let
-                l =
-                    layout size d
+                top =
+                    l.checkY + c.index * l.checkH
 
                 right =
-                    l.bx + l.pad + l.px 18 + l.px 10 + Text.width l.body c.label + l.px 6
+                    l.bx + l.pad + l.px 18 + l.px 10 + Text.width l.body c.value.label + l.px 6
             in
-            p.y >= l.checkY && p.y < l.checkY + l.checkH && p.x >= l.bx + l.pad - l.px 4 && p.x < right
-
-        Nothing ->
-            meant Reason.NotSet False
+            p.y >= top && p.y < top + l.checkH && p.x >= l.bx + l.pad - l.px 4 && p.x < right
+        )
+        (Array.indexedMap (\i c -> { index = i, value = c }) d.checks)
+        |> Maybe.map (\found -> found.value.index)
 
 
 {-| The swatch under a point, by its place in the row. -}
@@ -411,14 +410,9 @@ draw size d =
                 )
                 d.swatches
 
-        -- the field has the keys unless the checkbox has
+        -- the field has the keys unless a checkbox has
         fieldFocused =
-            when d.check is
-                Just c ->
-                    not c.focused
-
-                Nothing ->
-                    meant Reason.NotSet True
+            not (Array.any .focused d.checks)
 
         -- the one field the settings window and the picker draw (the code
         -- review's PS13), a secret's as dots
@@ -448,8 +442,8 @@ draw size d =
                 d.field
 
         checkRecords =
-            when d.check is
-                Just c ->
+            Array.indexedMap
+                (\i c ->
                     let
                         side =
                             px 18
@@ -457,29 +451,32 @@ draw size d =
                         x =
                             bx + pad
 
+                        top =
+                            l.checkY + i * l.checkH
+
                         y =
-                            l.checkY + (l.checkH - side) // 2
+                            top + (l.checkH - side) // 2
                     in
-                    [ if c.focused then
-                        framed { x = x - px 3, y = y - px 3, w = side + px 6, h = side + px 6, r = px 6, color = look.bg, border = look.accent }
+                    Bytes.flatten
+                        [ if c.focused then
+                            framed { x = x - px 3, y = y - px 3, w = side + px 6, h = side + px 6, r = px 6, color = look.bg, border = look.accent }
 
-                      else
-                        Bytes.empty
-                    , if c.checked then
-                        framed { x = x, y = y, w = side, h = side, r = px 4, color = look.accent, border = look.accent }
+                          else
+                            Bytes.empty
+                        , if c.checked then
+                            framed { x = x, y = y, w = side, h = side, r = px 4, color = look.accent, border = look.accent }
 
-                      else
-                        framed { x = x, y = y, w = side, h = side, r = px 4, color = look.field, border = look.fieldLine }
-                    , if c.checked then
-                        text { x = x + (side - Text.width body "✓") // 2, y = y + side // 2 + body // 3, size = body, color = contrast look.accent, text = "✓" }
+                          else
+                            framed { x = x, y = y, w = side, h = side, r = px 4, color = look.field, border = look.fieldLine }
+                        , if c.checked then
+                            text { x = x + (side - Text.width body "✓") // 2, y = y + side // 2 + body // 3, size = body, color = contrast look.accent, text = "✓" }
 
-                      else
-                        Bytes.empty
-                    , text { x = x + side + px 10, y = l.checkY + l.checkH // 2 + body // 3, size = body, color = look.text, text = fit body (inner - side - px 10) c.label }
-                    ]
-
-                Nothing ->
-                    meant Reason.NotSet []
+                          else
+                            Bytes.empty
+                        , text { x = x + side + px 10, y = top + l.checkH // 2 + body // 3, size = body, color = look.text, text = fit body (inner - side - px 10) c.label }
+                        ]
+                )
+                d.checks
 
         hintY =
             if Array.isEmpty d.buttons then
