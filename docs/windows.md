@@ -1581,3 +1581,21 @@ background (the kitty-scrolled case shows it on every side). Not decided
 here; see the session's question.
 
 **Gates:** the pixel gate 52 of 56 on beelink1, 56 of 56 on Linux.
+
+## WS41 · Scaled images stay different: Windows' own pins (2026-12-12)
+
+Gilbert, 2026-12-12, shown WS40's four cases side by side: leave them
+different. A scaled image is drawn with the nearest pixel on Windows and
+with RENDER's bilinear filter on X11, as IM13 built them.
+
+`corpus/pixels/windows/` holds Windows' own pin for a case it draws
+differently by design, held only with `--windows`. `--update --windows`
+writes one for each case whose picture differs from the shared pin, takes
+away one that no longer differs, and never writes a shared pin (before,
+it refused to run). Four pins, the four image cases of WS40, each looked
+at: four sharp squares where X11 blends.
+
+**Gates:** the pixel gate 56 of 56 on beelink1 and on Linux.
+
+X11's darkened border on a scaled image (WS40) is a defect apart from
+the choice, left for Gilbert as `review.md` RV9.

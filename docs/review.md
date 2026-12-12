@@ -153,3 +153,18 @@ it); or capture the pane once more when its output after a continue goes
 quiet, which mends it at the cost of a second capture after each pause;
 or drop what follows a continue up to the first line end, which loses
 real text when there is no sequence to drop.
+
+## RV9 · A scaled image's border darkened on X11 (2026-12-12)
+
+Found with `windows.md` WS40. X11 draws a scaled image through a RENDER
+transform with the bilinear filter (`images.md` IM13), and the picture's
+repeat is RENDER's default, none: a sample past the image's edge is
+transparent, so the outer ring of a grown image is blended toward the
+background (the `image-kitty-*` pins show a dark band on every side).
+Windows (nearest pixel) has none. Gilbert chose to keep the two filters
+(WS41); this is apart from that choice.
+
+**To fix it:** set the picture's repeat to pad (`XRenderChangePicture`,
+`CPRepeat`, `RepeatPad`), so that the edge pixels are taken past it, as
+GL's clamp-to-edge does. The four image pins on Linux change, each to be
+looked at. An hour with the pins.

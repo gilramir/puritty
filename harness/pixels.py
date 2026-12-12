@@ -68,6 +68,11 @@ usage (from puritty's devbox, after harness/pixels/build.sh):
     harness/pixels.py --windows beelink1
                                    draw them on Windows
 
+A case Windows draws differently by design has its own pin in
+corpus/pixels/windows/, held only with `--windows`; `--update --windows`
+writes one for each case whose picture differs from the shared pin, and
+takes away one that no longer differs, never writing a shared pin.
+
 A case that differs leaves NAME.got.png and NAME.diff.png (the differing
 pixels red, the rest dimmed) in .harness-work/pixels/, and NAME.once.png
 when it is its frames that differ from it drawn in one.
@@ -424,8 +429,6 @@ def main():
     if a.windows:
         if not DRIVER_EXE.exists():
             sys.exit("pixels.py: build harness/pixels/core-pixels.exe first (harness/pixels/build-windows.sh)")
-        if a.update:
-            sys.exit("pixels.py: the pins are Linux's; --update does not take Windows' pictures")
         WORK.mkdir(parents=True, exist_ok=True)
         drawn = draw_windows(cases, a.windows, a.faces)
         xvfb = None
@@ -477,7 +480,10 @@ def main():
                           f" (col,row: {shown})")
                     continue
             pin = PINS / f"{name}.png"
-            if a.update:
+            # Windows' own pin, where it draws differently by design (a
+            # scaled image: nearest pixel there, bilinear on X11, WS41)
+            win_pin = PINS / "windows" / f"{name}.png"
+            if a.update and not a.windows:
                 write_png(pin, w, h, got)
                 passed += 1
                 continue
@@ -495,6 +501,18 @@ def main():
                 x0, y0 = (w % cw) // 2, (h % ch) // 2
                 got = b"".join(got[((y0 + y) * w + x0) * 3:((y0 + y) * w + x0 + pw) * 3] for y in range(ph))
                 w, h = pw, ph
+            if a.windows and a.update:
+                # a Windows pin only where Windows differs from the shared one
+                if got == want and (pw, ph) == (w, h):
+                    win_pin.unlink(missing_ok=True)
+                else:
+                    win_pin.parent.mkdir(exist_ok=True)
+                    write_png(win_pin, w, h, got)
+                    print(f"wrote {win_pin.relative_to(ROOT)}")
+                passed += 1
+                continue
+            if a.windows and win_pin.exists():
+                pw, ph, want = read_png(win_pin)
             if (pw, ph) != (w, h):
                 failed.append(name)
                 write_png(WORK / f"{name}.got.png", w, h, got)
