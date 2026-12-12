@@ -420,3 +420,15 @@ gate passed 21 of 21 runs (1,238 s); `puppet.py --all`, against an
 3.8, 24 of them (3.7 with 47 of 47 steps, its broken `break-pane` left
 out); `puppet-trials.py` on RL6's six releases (`-v` once for each)
 passed 138 of 138 trials.
+
+The first `scripts/prerelease.sh --sign 0.5.0` stopped at signing:
+SimplySign Desktop was running on beelink1 but not logged in ("No
+certificates were found"). Gilbert then logged in, pushed, and said
+"continue the deployment". From `fc1c8161` it built all six targets with
+their ten smoke runs, each ending by itself, and the two `.deb`s
+installed with apt. puritty.exe was signed before the zip and the MSI
+were made, and the MSI after, each checked against the file sent; WiX
+gave only ICE61 and ICE69. The release was made with `gh release create`
+without `--draft`, its notes the CHANGELOG's 0.5.0 section, and is
+GitHub's latest, with ten files, each of the nine `SHA256SUMS` lists,
+downloaded back, matching it.
