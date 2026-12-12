@@ -54,9 +54,10 @@ and PURITTY_FALLBACK the order MONOSPACE and REGIONS give fontconfig, with
 DejaVu Sans, which fontconfig takes next for what DejaVu Sans Mono lacks,
 then the scripts' own faces. The window draws from memory, so no desktop
 is needed: the ssh session's own window station serves. Windows will not
-make a window as narrow as the smallest cases' screens, so a picture wider
-or taller than its pin is held to it cut to the pin's size, the rest being
-margin.
+make a window as narrow as the smallest cases' screens (137 pixels on
+beelink1), so a picture wider or taller than its pin is held to it cut to
+the pin's size, the rest being margin: from where docs/renderer.md R21
+puts the cells, half of what is past the last whole cell that fits.
 
 usage (from puritty's devbox, after harness/pixels/build.sh):
     harness/pixels.py              every case
@@ -372,15 +373,20 @@ def draw_windows(cases, host, faces):
         runs = [(case.stem, ",".join(map(str, breaks)))]
         if breaks:
             runs.append((case.stem + ".once", ""))
+        over = []
+        if s["focus"] == "over":
+            # the records drawn over the cells, an eleventh field
+            (stage / f"{case.stem}.ui").write_bytes(s["over"])
+            over = [case.stem + ".ui"]
         for out, b in runs:
             lines.append("\t".join([case.stem + ".bin", out + ".ppm", str(s["cols"]), str(s["rows"]), s["font"],
-                                    str(s["points"]), s["lang"], b, s["focus"], s["ui_font"]]))
+                                    str(s["points"]), s["lang"], b, s["focus"], s["ui_font"]] + over))
     (stage / "runs.tsv").write_text("\n".join(lines) + "\n")
     ssh = ["ssh", "-o", "BatchMode=yes", host]
     have = subprocess.run(ssh + [f"powershell -NoProfile -Command \"if (Test-Path {REMOTE}\\fonts\\DejaVuSansMono.ttf) {{ 'yes' }}\""],
                           capture_output=True, text=True).stdout.strip()
     subprocess.run(ssh + [f"powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path {REMOTE}\\fonts | Out-Null;"
-                          f" Remove-Item {REMOTE}\\*.ppm,{REMOTE}\\*.bin -ErrorAction SilentlyContinue\""], check=True)
+                          f" Remove-Item {REMOTE}\\*.ppm,{REMOTE}\\*.bin,{REMOTE}\\*.ui -ErrorAction SilentlyContinue\""], check=True)
     if have != "yes":
         files = [str(f) for d in font_dirs() for f in Path(d).rglob("*") if f.suffix in (".ttf", ".otf", ".ttc")]
         subprocess.run(["scp", "-q", *files, f"{host}:{REMOTE}/fonts/"], check=True)
@@ -482,7 +488,12 @@ def main():
                 continue
             pw, ph, want = read_png(pin)
             if a.windows and w >= pw and h >= ph and (w, h) != (pw, ph):
-                got = b"".join(got[y * w * 3:(y * w + pw) * 3] for y in range(ph))
+                # the cells sit where R21 puts them: what is past the last
+                # whole cell that fits is shared, the odd pixel after, so
+                # the pin is cut from (spare_x / 2, spare_y / 2)
+                cw, ch = pw // s["cols"], ph // s["rows"]
+                x0, y0 = (w % cw) // 2, (h % ch) // 2
+                got = b"".join(got[((y0 + y) * w + x0) * 3:((y0 + y) * w + x0 + pw) * 3] for y in range(ph))
                 w, h = pw, ph
             if (pw, ph) != (w, h):
                 failed.append(name)

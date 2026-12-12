@@ -111,8 +111,8 @@ and over `ssh -X`. Measured over `ssh -X`:
 | `htop` updating | about 8–10 KB a second |
 
 On a Wayland desktop, such as GNOME or KDE Plasma, puritty runs through
-Xwayland, as X11 programs do there. A native Wayland window and GPU drawing
-for local use are on the [roadmap](@/roadmap.md).
+Xwayland, as X11 programs do there. A native Wayland window is on the
+[roadmap](@/roadmap.md).
 """
 
 [[extra.features]]

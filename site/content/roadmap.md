@@ -70,8 +70,6 @@ Not in a fixed order:
 - **A scrollbar.**
 - **A native Wayland window**, in place of running through Xwayland on a
   Wayland desktop.
-- **GPU drawing** for local use, with OpenGL ES; the X11 renderer stays
-  for remote X11 and machines with no GPU.
 - **Tabs**: dragging to reorder them, and typing into several at once.
 - **1.0.0**, with the first alpha of [Geng](https://geng-lang.org), the
   language puritty is written in.

@@ -1545,3 +1545,39 @@ good.
 
 **Not tested**: where the Start menu's puritty starts: its shortcut names no starting
 folder, as the zip's exe opened from Explorer has none.
+
+## WS40 · The pixel gate on Windows: 52 of 56, the rest a choice (2026-12-12)
+
+Gilbert, 2026-12-12: look into the Windows pixel gate, which had passed
+39 of 55 since at least R22 (2026-11-24), the same 16 cases failing by
+the same counts every run, never looked into.
+
+**Eleven were the gate's own cut.** Windows will not make a window
+narrower than 137 pixels (beelink1), so a small case's picture comes back
+wider than its pin, and the gate cut the pin's size from the left edge.
+Since R21 (2026-11-19) the window shares what is past the last whole
+cell between the two sides, so the cells start `(137 mod cell width) / 2`
+pixels in: one pixel for the 9-pixel cells of cursor-*, wide-edges and
+the Fira cases, two for han-bitmap's 6. Shifted by that, each of the
+eleven pictures equals its pin, every pixel. WS18's 36 cases passed
+before R21, which fits. `pixels.py` now cuts from where R21 puts the
+cells.
+
+**One was never drawn.** `ui-over-cells` (SC23's box over the screen,
+2026-11-11) takes a file of records after the case's settings. The Linux
+path wrote it; the Windows path never sent it, and `core-pixels.exe`
+said "cannot read the records". `runs.tsv` now carries it as an eleventh
+field and `run.ps1` passes it. It passes.
+
+**Four are a known difference, left for Gilbert:** `image-iterm-basic`,
+`image-kitty-over-text-redrawn`, `image-kitty-scaled-and-cropped`,
+`image-kitty-scrolled`. Each scales an image, which X11 draws with
+RENDER's bilinear filter and Windows with the nearest pixel (IM13), so a
+2 by 2 image grown to cells is four soft-edged blends on Linux and four
+squares on Windows. The pins are X11's. X11's filter also samples past
+the image's edge, where RENDER's default repeat is none and the pixels
+transparent, so a scaled image's border pixels are darkened toward the
+background (the kitty-scrolled case shows it on every side). Not decided
+here; see the session's question.
+
+**Gates:** the pixel gate 52 of 56 on beelink1, 56 of 56 on Linux.

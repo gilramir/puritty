@@ -319,3 +319,20 @@ draw, so GP6's "in the perf gate" is not where it is held. The case
 file's X14 case expected the platform asked twice; since the security
 review's P3 asks about a code point no font has once more, it is three,
 and the case now counts only the second cluster's question.
+
+## GP9 · Deferred: off the roadmap for now (2026-12-12)
+
+Gilbert, 2026-12-12: "puritty is really fast, so I'm not sure the GPU is a
+win"; he is thinking of removing the GPU renderer from the roadmap, or at
+least delaying it. It is delayed: GP6's question 1 is answered "not now",
+and questions 3 to 6 wait with it. GP7's steps are not started.
+
+What GP2 and GP3 measured agrees. The renderer would save about 2 of
+6.8 ms of CPU a frame at 4K, and make no input that reads bytes faster;
+only screens where every cell has its own colors (22 a second at 4K with
+XRender) would gain much. GP4's cliff, the part that hurt, was the glyph
+cache and is fixed with no GPU (GP8). It comes back if a measurement
+shows a need: a per-cell-color program Gilbert uses being slow, smooth
+scrolling, or the Wayland window wanting it.
+
+The site's roadmap no longer lists it under "Next".
