@@ -27,6 +27,7 @@ module TmuxMode exposing
     , findOpened
     , findShown
     , findStepped
+    , focusReport
     , givingUp
     , hintGone
     , hintShown
@@ -35,7 +36,6 @@ module TmuxMode exposing
     , isEnding
     , isOn
     , keys
-    , focusReport
     , linkAt
     , mapClosed
     , mapOpened
@@ -6198,7 +6198,7 @@ keyByTable : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifte
 keyByTable k bytes ms s =
     when settlingSince s.settling is
         Nothing ->
-            meant Reason.NotOpen keyRouted k bytes ms s
+            meant Reason.NotOpen keyRouted (ctrlLetGo ms s k) bytes ms s
 
         Just at ->
             if ms - at < settleMost then
@@ -6232,6 +6232,50 @@ sendHeld s =
         )
         { state = { s | heldKeys = [] }, commands = [] }
         s.heldKeys
+
+
+{-| Ctrl on a character that has no control character (`;`, `,`, `=`,
+`1`) is dropped when the table the key is looked up in binds the character
+and not its `C-` name: a terminal without extended keys gives tmux the
+plain character for it, and Ctrl still held as the key after the prefix
+goes down, typed quickly, ran nothing (TM179). Shift, Alt or Super with it,
+or a `C-` name bound there, leaves the key as it is. -}
+ctrlLetGo : Int -> State -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes }
+ctrlLetGo ms s k =
+    let
+        plain =
+            when Char.fromCode k.unshifted is
+                Just c ->
+                    String.fromChar c
+
+                Nothing ->
+                    meant Reason.FromOutside ""
+
+        -- xterm's control characters for Ctrl on a character: the
+        -- letters, Space, `@[\]^_?/` and the digits 2 to 8
+        hasControl =
+            (k.unshifted >= 0x41 && k.unshifted <= 0x5A)
+                || (k.unshifted >= 0x61 && k.unshifted <= 0x7A)
+                || String.contains plain "@[\\]^_?/2345678"
+
+        modeTable =
+            Maybe.withDefault (meant Reason.NotYet "") (Dict.get s.active s.modes)
+
+        table =
+            if Bindings.tableAt ms s.keys == "root" && modeTable /= "" then
+                modeTable
+
+            else
+                Bindings.tableAt ms s.keys
+
+        bound name =
+            Dict.get (table ++ " " ++ KeyNames.listedAs s.version name) s.keys.bindings /= Nothing
+    in
+    if Bitwise.and k.mods 15 == 2 && namedKey k.sym == Nothing && k.unshifted > 0x20 && k.unshifted < 0x7F && not hasControl && bound plain && not (bound ("C-" ++ plain)) then
+        { k | mods = Bitwise.and k.mods (Bitwise.complement 2), text = Bytes.fromString plain }
+
+    else
+        k
 
 
 {-| A typed key: by the tables (TM24), a binding whose prompt puritty can

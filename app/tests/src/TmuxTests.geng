@@ -427,6 +427,34 @@ onVersion version =
                         , ctrlBack = ran (sent { mods = 2, sym = 0xFF08, unshifted = 0xFF08, text = Bytes.fromString "\u{0008}" })
                         }
           }
+        , { name = "after the prefix, Ctrl+; with Ctrl still held runs prefix ;'s binding as ; does, answered or typed at once, since tmux binds no C-; and a terminal without extended keys gives it ;; a C-; bound in the prefix table still gets C-; (TM179)"
+          , test =
+                \_ ->
+                    let
+                        semi mods =
+                            { mods = mods, sym = 0x3B, unshifted = 0x3B, text = Bytes.fromString ";" }
+
+                        -- the prefix answered before the key, or not
+                        after k world =
+                            (press k (settle (ctrl "b" (attached world)))).held
+
+                        atOnce k world =
+                            (press k (ctrl "b" (attached world))).held
+
+                        made =
+                            start version
+
+                        bound =
+                            { made | extraKeys = [ "bind-key    -T prefix       " ++ KeyNames.listedAs (FakeTmux.tenths version) "C-;" ++ "                     display-message hit" ] }
+                    in
+                    Expect.equal
+                        { plainSends = True, answered = True, typedAtOnce = True, boundStays = True }
+                        { plainSends = Array.length (after (semi 0) made) > Array.length (settle (ctrl "b" (attached made))).held
+                        , answered = after (semi 2) made == after (semi 0) made
+                        , typedAtOnce = atOnce (semi 2) made == atOnce (semi 0) made
+                        , boundStays = after (semi 2) bound /= after (semi 0) bound
+                        }
+          }
         , { name = "attaching asks for nothing the fake does not know, and draws the pane"
           , test =
                 \_ ->

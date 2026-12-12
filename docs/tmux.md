@@ -6259,3 +6259,33 @@ focus out, the focus in, and a click and release in the pane. It holds the
 top row after each step (174 five times, then 171, then 168, as the wheel
 moves it). Through `TmuxMode.keys` it fails: the view drops to the live
 screen at each focus-out.
+
+## TM179 · Ctrl still held on the key after the prefix (2026-12-11)
+
+*Gilbert, on Windows through an Omnissa Horizon VDI session:* under
+`tmux -CC` he moves between two panes with `prefix ;`. Typed quickly, it
+does nothing.
+
+**Why.** Typed quickly, Ctrl is still down when `;` goes down. puritty
+named the key `C-;` (`TmuxKeys.keyName`: Ctrl on a character is `C-` and
+the character) and sent it by that name. tmux has no `C-;` binding in the
+prefix table, so it dropped the key and went back to the root table.
+Measured on tmux 3.8 with a control client: `send-keys -K C-b`, then
+`send-keys -K ';'` changes the active pane, and `send-keys -K 'C-;'`
+leaves it. A terminal without extended keys has no control character for
+Ctrl+`;` and gives tmux a plain `;`, as xterm does, so there the same
+fingers work. The VDI only makes the overlap more likely.
+
+**Now.** `TmuxMode.ctrlLetGo` drops Ctrl from a key on a character with no
+control character (not a letter, Space, `@[\]^_?/` or a digit 2 to 8) when
+the table the key is looked up in binds the plain character and not its
+`C-` name. It runs where a key is routed (`keyByTable`), so a key held
+while a binding settles (TM109) is looked at against the table it is
+replayed in. Shift, Alt or Super with it leaves the key alone, and so does
+a `C-;` bound in that table, which still gets `C-;`.
+
+**Checked:** a `TmuxTests` case on all six versions. After the prefix,
+answered or not yet answered, Ctrl+`;` sends what `;` sends, and `;`
+sends something. With `C-;` bound in the prefix table, Ctrl+`;` sends
+something else. Without `ctrlLetGo`, both of the first two comparisons
+fail on every version. App suite: 983 passed. fmt clean.
