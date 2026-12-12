@@ -733,6 +733,48 @@ onVersion version =
                         -- before 3.2 tmux never pauses
                         Expect.pass
           }
+        , { name = "a sequence a pause cut, its end taken for text after the continue, is mended when the pane goes quiet (RV8, TK19.6)"
+          , test =
+                \_ ->
+                    let
+                        lastRow seen =
+                            seen.rows
+                                |> Array.keepIf (\r -> String.contains "line 200" r)
+                                |> Array.map String.trim
+
+                        -- the title's start read, the pause, and its end
+                        -- read after the continue: drawn as text
+                        cut =
+                            attached (start version)
+                                |> deliver (Bytes.fromString "%output %0 \\033]0;my-tit\u{000D}\n")
+                                |> settle
+                                |> deliver (Bytes.fromString "%pause %0\u{000D}\n")
+                                |> settle
+                                |> deliver (Bytes.fromString "%output %0 le\\007\u{000D}\n")
+                                |> settle
+                                |> look
+
+                        cutRows =
+                            lastRow cut
+
+                        early =
+                            look (driftTick 100 cut.run).run
+
+                        earlyRows =
+                            lastRow early
+
+                        quiet =
+                            look (driftTick 1000 early.run).run
+                    in
+                    if FakeTmux.tenths version >= 32 then
+                        Expect.equal
+                            { cut = [ "line 200le" ], early = [ "line 200le" ], quiet = [ "line 200" ] }
+                            { cut = cutRows, early = earlyRows, quiet = lastRow quiet }
+
+                    else
+                        -- before 3.2 tmux never pauses
+                        Expect.pass
+          }
         , { name = "a pane drawn otherwise than tmux has it at two checks is told in the log once, and again when it ends (TM173)"
           , test =
                 \_ ->

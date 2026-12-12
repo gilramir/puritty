@@ -318,8 +318,10 @@ SUITES = [
         # through the focus going and coming, twice, and prefix ; typed
         # with Ctrl held, on each tmux (TM178, TM179, which left the count
         # at 965); 985: Delete on a PuTTY session hides it, Ctrl+Z lists it
-        # again, and a file's hidden names (docs/settings-gui.md SG39)
-        985,
+        # again, and a file's hidden names (docs/settings-gui.md SG39);
+        # 991: a sequence a pause cut mended once the pane is quiet, on each
+        # tmux (docs/tmux-checks.md TK19.6)
+        991,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

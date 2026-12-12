@@ -1173,3 +1173,38 @@ tmux having `B` at the continue and puritty `A`.
 
 So a pane paused over and over is continued and drawn every time, as far
 as the fake's tmux is tmux. Gilbert's freeze is not this either.
+
+### TK19.6 · Built: a pane captured again when quiet after a continue (2026-12-12)
+
+Gilbert, 2026-12-12, given RV8's three ways again: take the second, a
+capture once more when the pane's output goes quiet after a continue.
+
+**What it mends.** A pause can cut a sequence: tmux took `ESC ] 0;my-tit`,
+paused, and continued before `le BEL`. puritty rebuilds the pane from a
+capture at the continue and reads on from there, so `le` comes with no
+start and is drawn as text. tmux's screen has no `le`, since tmux read
+the whole sequence. Before, it stayed until the program drew that row
+again; a prompt may never.
+
+**How** (`TmuxMode`): a `Pause` sets `afterPause[pane]` to the clock as
+the continue goes out, and every `%output` of that pane sets it again.
+When a pane in it has had no output for `settleMs` (150 ms), `tick` asks
+`recapture` for it, the continue's own three questions (its info, the
+saved lines, the screen), and takes it out. `dueAt` wakes the loop then.
+A pane that goes is forgotten with the rest of its state. A capture is
+tmux's screen at one moment and the output after it follows in order, as
+at the continue, so nothing between is lost. The cost is one capture more
+for each pause, and tmux pauses a pane only when puritty has fallen
+behind on it.
+
+**Tested** (`TmuxTests`, on each tmux): the title's start read, a pause,
+its end read after the continue: the row is `line 200le` at once and
+100 ms after, and `line 200` once a tick finds it quiet. With
+`settleMs` made a thousand seconds it fails on every tmux that pauses
+(3.2 and later); before 3.2 tmux never pauses and the case passes as it
+stands. The app suite 991.
+
+Not in the explorer: its scenarios end with tmux and puritty compared
+once the run is over, with no clock (TK19.4 cut its envelope where a
+pause leaves nothing to draw, for that reason). A clocked tick in the
+explorer would be its own step.

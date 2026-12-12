@@ -139,6 +139,9 @@ Decided 2026-12-04: a window that gives up its turn keeps its tabs. Built,
 Decided 2026-12-04: left as it is. A pause is rare, and the program's next
 redraw of the row mends it.
 
+**Decided again 2026-12-12:** the second way, built as
+`docs/tmux-checks.md` TK19.6.
+
 `docs/tmux-checks.md` TK19.4. After a `%pause`, tmux sends a pane's output
 again from wherever the pane is at the continue, and puritty rebuilds the
 pane from a capture taken at that moment. If the program was partway

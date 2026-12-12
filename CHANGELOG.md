@@ -17,6 +17,10 @@ dated previews before and between them are not listed here.
   into a pane in copy mode.
 - Fixed: `prefix ;` typed quickly, with Ctrl still held, changes panes;
   it used to be dropped.
+- Fixed: after tmux pauses a pane that puritty fell behind on, a
+  fragment of an escape sequence the pause cut (`le` of a window title)
+  could be drawn as text until the program redrew that row. The pane is
+  now fetched once more from tmux when its output goes quiet.
 - New: a ◳ in the tab bar makes a floating pane (tmux 3.8 and later).
 - New: the map of sessions has a round × that closes it.
 

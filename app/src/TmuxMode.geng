@@ -221,6 +221,11 @@ type alias State =
     , drifts : Dict Int TmuxDrift.Seen
     , driftNotes : Array String
     , outputAt : Dict Int Int
+    -- the panes continued after a pause, each with when its output was
+    -- last read: captured once more when it has been quiet for
+    -- `settleMs`, which mends the end of a sequence the pause cut and the
+    -- continue took for text (docs/tmux-checks.md TK19.6, review RV8)
+    , afterPause : Dict Int Int
     -- the tab bar at the window's top, or at its bottom where tmux's
     -- status line was (`[tmux] tabs`, TM22)
     , barTop : Bool
@@ -674,6 +679,7 @@ idle _ =
     , drifts = Dict.empty
     , driftNotes = []
     , outputAt = Dict.empty
+    , afterPause = Dict.empty
     , barTop = False
     , barTopConfig = False
     , keys = Bindings.follow
@@ -4041,7 +4047,18 @@ notice n acc =
 
                 Nothing ->
                     meant Reason.NotOpen
-                        (outputOutside o.pane o.bytes { acc | state = st })
+                        (let
+                            -- a pane continued after a pause: its quiet
+                            -- starts again (RV8)
+                            settled =
+                                if Dict.member o.pane st.afterPause then
+                                    { st | afterPause = Dict.set o.pane st.clock st.afterPause }
+
+                                else
+                                    st
+                         in
+                         outputOutside o.pane o.bytes { acc | state = settled }
+                        )
 
         LayoutChange l ->
             if l.window == st.window || st.window < 0 then
@@ -4105,7 +4122,7 @@ notice n acc =
             -- start of one, is dropped with it: tmux goes on from where the
             -- pane is at the continue (docs/tmux-checks.md TK19.1)
             askLine ([ { command = Command.continuePane pane, expect = ForNothing } ] ++ recapture pane)
-                { acc | state = { st | scans = Dict.remove pane st.scans, entryHeld = Dict.remove pane st.entryHeld } }
+                { acc | state = { st | scans = Dict.remove pane st.scans, entryHeld = Dict.remove pane st.entryHeld, afterPause = Dict.set pane st.clock st.afterPause } }
 
         Exit reason ->
             -- control mode ends here, however it was ended: nothing asked
@@ -5809,6 +5826,15 @@ hintTimed bytes ms r =
 hintMs : Int
 hintMs =
     1000
+
+
+{-| How long a pane continued after a pause must be quiet before it is
+captured once more (RV8): long enough that a program's burst has ended,
+short enough that a fragment drawn after the continue is gone before it
+is read. -}
+settleMs : Int
+settleMs =
+    150
 
 
 {-| The drift check on or off (`[debug] drift`, TM173). -}
@@ -10815,33 +10841,41 @@ dueAt s =
         <|
             Clock.soonest s.hintAt <|
                 Clock.soonest
-                    (Clock.soonest
-                        (if mouseOptionsDone s then
-                            -- at once: the mouse's options unset (TB15)
-                            s.clock
+                    (if s.on then
+                        Dict.foldl (\_ at soonest -> Clock.soonest (Clock.after at settleMs) soonest) -1 s.afterPause
 
-                         else
-                            s.pollAt
-                        )
-                        (if s.strayUntil == -2 then
-                            -- at once: the wait starts from the next tick's time
-                            s.clock
-
-                         else
-                            s.strayUntil
-                        )
+                     else
+                        -1
                     )
-                    (when s.numbers is
-                        Just n ->
-                            if clockDue >= 0 then
-                                Clock.earlier n.until clockDue
+                <|
+                    Clock.soonest
+                        (Clock.soonest
+                            (if mouseOptionsDone s then
+                                -- at once: the mouse's options unset (TB15)
+                                s.clock
 
-                            else
-                                n.until
+                             else
+                                s.pollAt
+                            )
+                            (if s.strayUntil == -2 then
+                                -- at once: the wait starts from the next tick's time
+                                s.clock
 
-                        Nothing ->
-                            meant Reason.NotOpen clockDue
-                    )
+                             else
+                                s.strayUntil
+                            )
+                        )
+                        (when s.numbers is
+                            Just n ->
+                                if clockDue >= 0 then
+                                    Clock.earlier n.until clockDue
+
+                                else
+                                    n.until
+
+                            Nothing ->
+                                meant Reason.NotOpen clockDue
+                        )
 
 
 {-| The loop's time now, given before a read, a pointer's event or a
@@ -10868,6 +10902,15 @@ tick ms s0 =
 
     else if s0.hintAt >= 0 && Clock.reached s0.hintAt ms then
         hintDue ms { s0 | clock = ms }
+
+    else if s0.on && s0.starting == Nothing && Dict.any (\_ at -> Clock.reached (Clock.after at settleMs) ms) s0.afterPause then
+        -- the panes continued after a pause and quiet since: captured once
+        -- more (RV8)
+        let
+            quiet =
+                Dict.keepIf (\_ at -> Clock.reached (Clock.after at settleMs) ms) s0.afterPause |> Dict.keys
+        in
+        sendAsking (Array.mapAndFlatten recapture quiet) { s0 | afterPause = Dict.keepIf (\pane _ -> not (Array.member pane quiet)) s0.afterPause, clock = ms }
 
     else
         ticked ms s0
@@ -13597,6 +13640,7 @@ forgetPanes gone s =
                     s.agentPanes
             , ids = stay.ids
             , panes = stay.panes
+            , afterPause = Dict.keepIf kept s.afterPause
             , info = Dict.keepIf kept s.info
             , nested = Dict.keepIf kept s.nested
             , entryHeld = Dict.keepIf kept s.entryHeld
