@@ -398,3 +398,25 @@ against the file sent; WiX gave only ICE61 and ICE69. The release was made
 with `gh release create` without `--draft` and is GitHub's latest, with
 ten files, and each of the nine it lists, downloaded back, matched
 `SHA256SUMS`.
+
+## RL19 · 0.5.0 (2026-12-12)
+
+Gilbert, 2026-12-12: "go ahead and build and release puritty 0.5.0;
+update the new CHANGELOG too". 0.5.0 adds a key to the ssh agent from the
+passphrase box, by C (`saved-secrets.md` PW12), a volume for the bell and
+key sounds (`sounds.md` SN12), and hiding PuTTY's sessions from the host
+list (`settings-gui.md` SG39). Under `tmux -CC`, copy mode and a
+scrolled-back pane hold still (TM176, TM178), `prefix ;` typed quickly
+changes panes, a pane continued after a pause is captured again
+(`tmux-checks.md` TK19.6), and a floating pane is made from the tab bar.
+Saved windows are restored more safely (`tla.md` TL13–TL16), and the
+client takes P-384 host keys (SC50). `CHANGELOG.md`'s Unreleased section
+is under 0.5.0's heading, `purittyVersion` says `0.5.0`, and the site's
+front page and roadmap say so. The checks are RL12's.
+
+Measured, 2026-12-12, from `e01755b` with the version bumped: the unit
+gate passed 21 of 21 runs (1,238 s); `puppet.py --all`, against an
+`app/puritty-noble` built from it, passed every tmux release from 2.7 to
+3.8, 24 of them (3.7 with 47 of 47 steps, its broken `break-pane` left
+out); `puppet-trials.py` on RL6's six releases (`-v` once for each)
+passed 138 of 138 trials.

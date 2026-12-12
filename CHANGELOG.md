@@ -5,7 +5,12 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
-## Unreleased
+## 0.5.0 — 2026-12-12
+
+Adds a key to the ssh agent from the passphrase box, a volume for the
+bell and key sounds, and hiding PuTTY's sessions from the host list.
+Copy mode and scrolled-back panes under `tmux -CC` hold still, and
+saved windows are restored more safely.
 
 **tmux integration (`tmux -CC`)**
 

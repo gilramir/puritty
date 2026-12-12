@@ -2,7 +2,7 @@
 title = "Roadmap"
 +++
 
-puritty is at 0.4.1: its author's daily terminal, with builds for
+puritty is at 0.5.0: its author's daily terminal, with builds for
 Windows, RHEL 8, 9 and 10, Ubuntu 24.04 (and Linux Mint), and Debian 13. This is where it
 stands, and what comes next.
 
@@ -41,12 +41,14 @@ stands, and what comes next.
   that copy for you.
 - **The settings window** and the folder picker, in English, Korean and Thai, with every change taken
   by every open window at once: fonts, color schemes, your own keys,
-  bells and key sounds.
+  bells and key sounds and their volume.
 - **Hosts**: a host list with quick connect, hosts kept in the settings and
-  read from `~/.ssh/config` and PuTTY's saved sessions, and your recent
+  read from `~/.ssh/config` and PuTTY's saved sessions (any of which you
+  can hide), and your recent
   connections in the menus and Windows' taskbar.
 - **Windows**: the same terminal, with the ssh client built in, jump hosts,
-  keys and agents, a changed host key asked about, and passwords and
+  keys and agents (a key unlocked by its passphrase can be added to the
+  agent), a changed host key asked about, and passwords and
   passphrases remembered in Windows' Credential Manager when you ask.
 - **The diagnostic log**, to see what a program sent when something looks
   wrong.
