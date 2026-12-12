@@ -416,14 +416,43 @@ putty =
                     Expect.equal { said = [ "put inner", "put bastion", "connect inner" ], jump = Just "bastion" }
                         { said = said r.effects, jump = Hosts.named "inner" r.model.config |> .jump }
           }
-        , { name = "Delete on one says it is PuTTY's, and removes nothing"
+        , { name = "Delete on one hides it in puritty's settings, and PuTTY's copy is not touched (SG39)"
           , test =
                 \_ ->
                     let
                         r =
                             typed (onInner ++ [ press 0xFFFF ])
                     in
-                    Expect.equal { said = [], foot = "inner is PuTTY's; it is removed in PuTTY" } { said = said r.effects, foot = foot r.model }
+                    Expect.equal
+                        { said = [ "connections.hidden_putty_sessions = inner" ], foot = "inner is hidden from the list · Ctrl+Z puts it back; PuTTY keeps it", listed = [ "bastion" ] }
+                        { said = said r.effects, foot = foot r.model, listed = SettingsWindow.hostRows r.model |> Array.keepIf (\h -> h.putty /= Nothing) |> Array.map .name }
+          }
+        , { name = "Ctrl+Z after Delete lists it again"
+          , test =
+                \_ ->
+                    let
+                        r =
+                            typed (onInner ++ [ press 0xFFFF, ctrl 'z' ])
+                    in
+                    Expect.equal
+                        { said = [ "connections.hidden_putty_sessions = inner", "connections.hidden_putty_sessions = " ], listed = [ "bastion", "inner" ] }
+                        { said = said r.effects, listed = SettingsWindow.hostRows r.model |> Array.keepIf (\h -> h.putty /= Nothing) |> Array.map .name }
+          }
+        , { name = "a session the file names in hidden_putty_sessions is not listed, a name with a space too"
+          , test =
+                \_ ->
+                    let
+                        file =
+                            "[connections]\nhidden_putty_sessions = [\"inner\", \"my box\"]\n"
+
+                        hidden =
+                            SettingsWindow.init { config = decoded file, system = "en", path = "config.toml", reports = [], cols = 100, rows = 24, fonts = [], aliases = [], putty = sessions ++ Putty.hosts [ session "my box" [ "HostName=m" ] ], launcher = False }
+                    in
+                    Expect.equal { listed = [ "bastion", "build-box" ], reported = [], text = "inner \"my box\"" }
+                        { listed = SettingsWindow.hostRows hidden |> Array.keepIf (\h -> h.putty /= Nothing) |> Array.map .name
+                        , reported = reported file
+                        , text = Schema.toText (Schema.Words hidden.config.hiddenPuttySessions)
+                        }
           }
         , { name = "Right saves it and opens its form"
           , test =
@@ -1057,6 +1086,9 @@ another s =
 
         Schema.Command ->
             Schema.Words [ "vim", "-O", "a b.txt" ]
+
+        Schema.Names ->
+            Schema.Words [ "old box", "test" ]
 
         Schema.Launch ->
             Schema.Text "hosts"

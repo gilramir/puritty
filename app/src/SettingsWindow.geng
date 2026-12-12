@@ -479,7 +479,7 @@ hostRows m =
 
         puttys =
             m.putty
-                |> Array.keepIf (\p -> not (Array.any (\h -> h.name == p.name) m.config.hosts) && not (Array.member p.name m.aliases))
+                |> Array.keepIf (\p -> not (Array.any (\h -> h.name == p.name) m.config.hosts) && not (Array.member p.name m.aliases) && not (Array.member p.name m.config.hiddenPuttySessions))
                 |> Array.map (\p -> { name = p.name, detail = Words.plain (whereOf p), from = Words.message "message.hostFromPutty", own = False, recent = Nothing, putty = Just p })
 
         recent =
@@ -1336,7 +1336,20 @@ rowsKey k m =
                                             hostsChanged (Array.keepIf (\o -> o.name /= h.name) m.config.hosts) [ DeleteHost h.name ] (Words.message "message.hostRemoved" |> Words.with "name" h.name) m
 
                                          else if h.putty /= Nothing then
-                                            done { m | message = Just (Words.message "message.fromPutty" |> Words.with "name" h.name) }
+                                            -- hidden in puritty; PuTTY's own copy is never changed (SG39)
+                                            when Schema.find [ "connections", "hidden_putty_sessions" ] is
+                                                Just setting ->
+                                                    let
+                                                        hid =
+                                                            set setting (Words (Array.pushLast h.name m.config.hiddenPuttySessions)) m
+
+                                                        left =
+                                                            hid.model
+                                                    in
+                                                    { hid | model = keepInView { left | row = min left.row (rowCount left - 1), message = Just (Words.message "message.puttyHidden" |> Words.with "name" h.name) } }
+
+                                                Nothing ->
+                                                    meant Reason.NotKnown done m
 
                                          else
                                             done { m | message = Just (Words.message "message.fromSshConfig" |> Words.with "name" h.name) }
@@ -2121,7 +2134,15 @@ typedSetting t m =
                                 else
                                     []
                         in
-                        { model = { m | config = s.set v m.config, typing = Just { t | problem = Nothing }, message = Nothing }, effects = writes }
+                        -- a typed volume is heard at once (docs/sounds.md SN12)
+                        { model = { m | config = s.set v m.config, typing = Just { t | problem = Nothing }, message = Nothing }
+                        , effects =
+                            if Array.isEmpty writes then
+                                writes
+
+                            else
+                                writes ++ heard s v
+                        }
 
                     Err why ->
                         meant Reason.FromOutside done { m | typing = Just { t | problem = Just why }, message = Just why }

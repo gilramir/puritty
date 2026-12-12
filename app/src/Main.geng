@@ -1431,7 +1431,7 @@ bellRung m =
     else
         when Config.bellSound rung.config.soundBell is
             Just id ->
-                Window.sound id
+                Window.sound { id = id, volume = rung.config.soundVolume }
                     |> Task.map
                         (\taken ->
                             logLine "bell"
@@ -1536,7 +1536,7 @@ statusNoticed m =
                     (\_ ->
                         when Config.bellSound noted.config.soundBell is
                             Just id ->
-                                Window.sound id |> Task.map (\_ -> {})
+                                Window.sound { id = id, volume = noted.config.soundVolume } |> Task.map (\_ -> {})
 
                             Nothing ->
                                 meant Reason.NotSet Task.succeed {}
@@ -5276,7 +5276,7 @@ handleOne ms rest ev m =
                                         |> Task.andThen
                                             (\_ ->
                                                 if m.config.soundKeys then
-                                                    Window.sound 0 |> Task.map (\_ -> {})
+                                                    Window.sound { id = 0, volume = m.config.soundVolume } |> Task.map (\_ -> {})
 
                                                 else
                                                     Task.succeed {}
@@ -6432,7 +6432,7 @@ key ms rest k m =
         clicked =
             (when Notices.keySound m.config.soundKeys k (not (Bytes.isEmpty bytes)) is
                 Just id ->
-                    Window.sound id |> Task.map (\_ -> {})
+                    Window.sound { id = id, volume = m.config.soundVolume } |> Task.map (\_ -> {})
 
                 Nothing ->
                     -- key sounds off (`[sound] keys`), or a key that sends

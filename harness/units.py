@@ -314,8 +314,12 @@ SUITES = [
         # tla.md TL14); 958: copy mode's view held as output comes in, on
         # each tmux (docs/tmux.md TM176); 965: the map's round × closes it,
         # and the tab bar's ◳ makes a floating pane on 3.8 and is not there
-        # before, on each tmux (TM177)
-        965,
+        # before, on each tmux (TM177); 983: a pane scrolled back kept so
+        # through the focus going and coming, twice, and prefix ; typed
+        # with Ctrl held, on each tmux (TM178, TM179, which left the count
+        # at 965); 985: Delete on a PuTTY session hides it, Ctrl+Z lists it
+        # again, and a file's hidden names (docs/settings-gui.md SG39)
+        985,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

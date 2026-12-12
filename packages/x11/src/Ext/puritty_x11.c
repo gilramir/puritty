@@ -1578,7 +1578,7 @@ geng_cancel puritty_x11_zoom(int32_t points, geng_wait *wait) {
     return (geng_cancel) {0};
 }
 
-int puritty_sound_play(int id);
+int puritty_sound_play(int id, int volume);
 
 /* Maximized (docs/window-state.md WP8): `want` -1 asks, 0 or 1 sets.
  * Before the window is open it is how the window will open; after, a
@@ -1630,17 +1630,21 @@ geng_cancel puritty_x11_maximized(int32_t want, geng_wait *wait) {
 }
 
 /* A sound (docs/sounds.md SN6): -1 the X server's own bell (`system`),
- * else one of puritty's, played by puritty_sound.c without waiting. */
-geng_cancel puritty_x11_sound(int32_t id, geng_wait *wait) {
+ * else one of puritty's, played by puritty_sound.c without waiting, at a
+ * volume from 0 to 100 (SN12). The X bell's volume is the server's own
+ * setting, so only 0 changes it: nothing rings. */
+geng_cancel puritty_x11_sound(int32_t id, int32_t volume, geng_wait *wait) {
     int taken = 0;
     if (id < 0) {
-        if (conn != NULL) {
+        if (volume <= 0) {
+            taken = 1;
+        } else if (conn != NULL) {
             xcb_bell(conn, 0);
             xcb_flush(conn);
             taken = 1;
         }
     } else {
-        taken = puritty_sound_play(id);
+        taken = puritty_sound_play(id, volume);
     }
     geng_succeed(wait, geng_slot_I4(taken));
     return (geng_cancel) {0};

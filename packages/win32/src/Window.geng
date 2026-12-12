@@ -170,16 +170,17 @@ maximizedExtern : Int -> Task x Int
 
 {-| Plays a sound (`docs/sounds.md` SN6), without waiting for it: -1
 the system's own bell, 0 and 1 the key sounds (a key, Enter), 2 to 6 the
-bells (Apple II, IBM PC, Atari ST, BBC Micro, X11). A sound that cannot
-play, or a bell while a bell plays, is dropped. Answers whether the
+bells (Apple II, IBM PC, Atari ST, BBC Micro, X11), at a volume from 0 to
+100 (SN12), which the system's bell takes only as 0, silence. A sound that
+cannot play, or a bell while a bell plays, is dropped. Answers whether the
 platform took it. -}
-sound : Int -> Task x Bool
-sound id =
-    soundExtern id |> Task.map (\taken -> taken /= 0)
+sound : { id : Int, volume : Int } -> Task x Bool
+sound s =
+    soundExtern s.id s.volume |> Task.map (\taken -> taken /= 0)
 
 
 @extern(c, "puritty_win32_sound")
-soundExtern : Int -> Task x Int
+soundExtern : Int -> Int -> Task x Int
 
 
 {-| Writes the window as it is on the screen, as a PPM, to a file: the

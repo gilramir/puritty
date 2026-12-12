@@ -59,6 +59,8 @@ bell = "none"               # what Ctrl-G (BEL) sounds like: "none",
                             # classic computer's: "apple2", "ibm-pc",
                             # "atari-st", "bbc-micro", "x11"
 keys = false                # a click for each key typed, another for Enter
+volume = 100                # 0 (silent) to 100; 50 is about half as loud.
+                            # The "system" bell keeps the desktop's volume
 
 [colors]
 foreground = "#c5c8c6"
@@ -216,6 +218,11 @@ and font where you changed them from PuTTY's. From then on it is yours to
 change; PuTTY's copy is left as it was. Sessions that are not ssh
 (telnet, serial) are not listed. PuTTY's key files (`.ppk`) are not read
 yet: if you log in with one, keep it in Pageant, which puritty uses.
+
+To take a PuTTY session out of the list, choose it and press Delete. It is
+hidden in puritty only; PuTTY keeps it. Ctrl+Z undoes it at once, and
+`[connections] hidden_putty_sessions` (on the Program page, "PuTTY
+sessions not listed") holds the names hidden, to bring one back later.
 
 The host list's **Local shell** opens a shell on this computer instead of
 a host (on Windows, PowerShell). It offers the connections you made last first (eight, or as

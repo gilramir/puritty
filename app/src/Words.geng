@@ -173,6 +173,7 @@ type alias Words =
     , newHostDescription : String
     , systemDefault : String
     , systemShell : String
+    , noneListed : String
     , defaults : String
     , ofSixteen : String
     , on : String
@@ -212,6 +213,7 @@ words lang =
     , newHostDescription = say lang (message "window.newHostDescription")
     , systemDefault = say lang (message "window.systemDefault")
     , systemShell = say lang (message "window.systemShell")
+    , noneListed = say lang (message "window.noneListed")
     , defaults = say lang (message "window.defaults")
     , ofSixteen = say lang (message "window.ofSixteen")
     , on = say lang (message "window.on")
@@ -258,6 +260,7 @@ english =
         , { key = "window.newHostDescription", text = "A connection kept in the settings, named as you type." }
         , { key = "window.systemDefault", text = "The system's" }
         , { key = "window.systemShell", text = "The system's shell" }
+        , { key = "window.noneListed", text = "None" }
         , { key = "window.defaults", text = "The defaults" }
         , { key = "window.ofSixteen", text = "of 16" }
         , { key = "window.on", text = "On" }
@@ -295,7 +298,7 @@ english =
         , { key = "message.openedLocal", text = "Opened a local shell in a new window" }
         , { key = "message.fromSshConfig", text = "{{name}} is ~/.ssh/config's; it is changed there" }
         , { key = "message.hostFromPutty", text = "from PuTTY" }
-        , { key = "message.fromPutty", text = "{{name}} is PuTTY's; it is removed in PuTTY" }
+        , { key = "message.puttyHidden", text = "{{name}} is hidden from the list · Ctrl+Z puts it back; PuTTY keeps it" }
         , { key = "message.hostFromPuttySaved", text = "{{name}} is a host of the settings now, from PuTTY's session" }
         , { key = "message.removeFromList", text = "To remove the host, go back to the list and press Delete there" }
         , { key = "message.hostNeedsAddress", text = "A host must say where to connect" }
@@ -425,6 +428,7 @@ korean =
         , { key = "window.newHostDescription", text = "입력하는 이름으로 설정에 연결을 저장합니다." }
         , { key = "window.systemDefault", text = "시스템 기본값" }
         , { key = "window.systemShell", text = "시스템 셸" }
+        , { key = "window.noneListed", text = "없음" }
         , { key = "window.defaults", text = "기본값" }
         , { key = "window.ofSixteen", text = "/ 16" }
         , { key = "window.on", text = "켬" }
@@ -525,6 +529,7 @@ korean =
         , { key = "setting.program.command.label", text = "명령" }
         , { key = "setting.start.label", text = "puritty가 여는 것" }
         , { key = "setting.connections.recent.label", text = "최근 연결" }
+        , { key = "setting.connections.hidden_putty_sessions.label", text = "목록에서 숨긴 PuTTY 세션" }
         , { key = "setting.connections.remember_secrets.label", text = "암호 기억" }
         , { key = "setting.notifications.desktop.label", text = "데스크톱 알림" }
         , { key = "setting.terminal.charset.label", text = "문자 집합" }
@@ -539,6 +544,7 @@ korean =
         , { key = "setting.tabs.bar.label", text = "탭 막대" }
         , { key = "setting.sound.bell.label", text = "벨" }
         , { key = "setting.sound.keys.label", text = "키 소리" }
+        , { key = "setting.sound.volume.label", text = "음량" }
         , { key = "setting.tabs.look.label", text = "탭 막대 모양" }
         , { key = "setting.tabs.middle_click_closes.label", text = "가운데 클릭으로 탭 닫기" }
         , { key = "setting.tabs.ask_before_closing.label", text = "사용 중인 탭을 닫기 전에 묻기" }
@@ -595,6 +601,7 @@ korean =
         , { key = "setting.program.command.description", text = "실행할 프로그램과 인수. 비워 두면 시스템 셸을 실행합니다." }
         , { key = "setting.notifications.desktop.description", text = "프로그램이 데스크톱 알림을 요청할 수 있습니다(예: Claude Code가 입력을 기다릴 때). 끄면 알림을 표시하지 않습니다." }
         , { key = "setting.connections.remember_secrets.description", text = "암호나 키의 암호 문구를 묻는 상자가 Windows 자격 증명 관리자에 기억할지 물을지(ask), 묻지 않을지(never). 확인란을 선택하지 않으면 아무것도 기억하지 않습니다. Windows 전용." }
+        , { key = "setting.connections.hidden_putty_sessions.description", text = "호스트 목록에 보이지 않는 PuTTY 저장 세션의 이름. 호스트 목록에서 세션에 Delete를 누르면 여기에 더해집니다. PuTTY의 세션 자체는 바꾸지 않습니다." }
         , { key = "setting.connections.recent.description", text = "호스트 목록이 맨 앞에 보여 줄 최근 연결의 수: 저장한 호스트나 빠른 연결에 입력한 것. 0이면 남기지 않습니다. 이 파일이 아니라 창의 저장된 탭 옆에 남깁니다." }
         , { key = "setting.start.description", text = "아무것도 붙이지 않은 `puritty`가 여는 것: \"shell\"은 로컬 셸, \"hosts\"는 호스트 목록, \"host:이름\"은 그 호스트. 기본값은 Windows에서 호스트 목록, Linux에서 셸." }
         , { key = "setting.terminal.charset.description", text = "프로그램이 읽고 쓰는 문자 집합. 지정하지 않으면 로캘을 따릅니다." }
@@ -604,6 +611,7 @@ korean =
         , { key = "setting.tmux.tabs.description", text = "tmux -CC에서 tmux 창의 탭 막대를 놓을 곳: tmux의 상태 줄이 있던 아래, 또는 위." }
         , { key = "setting.tabs.bar.description", text = "puritty 탭 막대를 언제 보여 줄지: 탭이 둘 이상일 때, 또는 항상." }
         , { key = "setting.sound.bell.description", text = "프로그램의 벨(Ctrl-G) 소리: 없음, 데스크톱의 기본 경고음, 또는 옛 컴퓨터의 소리: Apple II, IBM PC, Atari ST, BBC Micro, X의 기본 벨." }
+        , { key = "setting.sound.volume.description", text = "벨과 키 소리의 크기. 0(소리 없음)부터 100(녹음된 그대로)까지이며, 50은 절반 정도의 크기로 들립니다. 시스템 벨은 시스템의 음량을 따르고, 0일 때만 울리지 않습니다." }
         , { key = "setting.sound.keys.description", text = "키를 누를 때마다 딸깍 소리를 냅니다. Enter는 다른 소리입니다." }
         , { key = "setting.tabs.look.description", text = "puritty의 둥근 탭(현재 탭은 호박색), 또는 대부분의 터미널처럼 네모난 탭(현재 탭은 밝게)." }
         , { key = "setting.tabs.ask_before_closing.description", text = "탭의 셸에서 프로그램이 실행 중이거나 ssh 세션이 열려 있으면 닫기 전에 묻습니다. 아무것도 실행하지 않는 셸은 바로 닫습니다." }
@@ -658,7 +666,7 @@ korean =
         , { key = "message.openedLocal", text = "새 창에서 로컬 셸을 열었습니다" }
         , { key = "message.fromSshConfig", text = "{{name}}은(는) ~/.ssh/config의 호스트입니다. 그 파일에서 바꾸세요" }
         , { key = "message.hostFromPutty", text = "PuTTY의 세션" }
-        , { key = "message.fromPutty", text = "{{name}}은(는) PuTTY의 세션입니다. PuTTY에서 지우세요" }
+        , { key = "message.puttyHidden", text = "{{name}}을(를) 목록에서 숨겼습니다 · Ctrl+Z로 되돌릴 수 있습니다. PuTTY에는 그대로 있습니다" }
         , { key = "message.hostFromPuttySaved", text = "PuTTY의 세션 {{name}}이(가) 이제 설정의 호스트입니다" }
         , { key = "message.removeFromList", text = "호스트를 지우려면 목록으로 돌아가 Delete를 누르세요" }
         , { key = "message.hostNeedsAddress", text = "호스트에는 연결할 곳이 있어야 합니다" }

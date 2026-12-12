@@ -2234,18 +2234,65 @@ geng_cancel puritty_win32_maximized(int32_t want, geng_wait *wait) {
     return (geng_cancel) {0};
 }
 
+/* A sound's WAV file at a volume below 100 (SN12): a copy whose samples
+ * are scaled by the percent squared, so that 50 sounds about half as loud,
+ * made again when the volume changes. PlaySound reads the memory while it
+ * plays, so a copy is rewritten only after PlaySound(NULL) has stopped
+ * whatever plays. NULL when there is no memory for it. */
+static unsigned char *quiet_wav[PURITTY_SOUND_COUNT];
+static int quiet_volume[PURITTY_SOUND_COUNT];
+
+static const unsigned char *wav_at(int id, int volume) {
+    const unsigned char *w = puritty_sounds[id].wav;
+    size_t size = puritty_sounds[id].size;
+    if (volume >= 100) return w;
+    if (quiet_wav[id] != NULL && quiet_volume[id] == volume) return quiet_wav[id];
+    if (quiet_wav[id] == NULL) {
+        quiet_wav[id] = malloc(size);
+        if (quiet_wav[id] == NULL) return NULL;
+    } else {
+        PlaySoundA(NULL, NULL, 0);
+    }
+    unsigned char *q = quiet_wav[id];
+    memcpy(q, w, size);
+    quiet_volume[id] = volume;
+    const int32_t gain = volume * volume; /* of 10000 */
+    size_t at = 12;
+    while (at + 8 <= size) {
+        size_t chunk = (size_t) w[at + 4] | (size_t) w[at + 5] << 8 | (size_t) w[at + 6] << 16 | (size_t) w[at + 7] << 24;
+        if (memcmp(w + at, "data", 4) == 0) {
+            size_t length = chunk <= size - at - 8 ? chunk : size - at - 8;
+            unsigned char *d = q + at + 8;
+            for (size_t i = 0; i + 1 < length; i += 2) {
+                int16_t v = (int16_t) (d[i] | d[i + 1] << 8);
+                int16_t s = (int16_t) ((int32_t) v * gain / 10000);
+                d[i] = (unsigned char) (s & 0xFF);
+                d[i + 1] = (unsigned char) ((s >> 8) & 0xFF);
+            }
+            break;
+        }
+        at += 8 + chunk + (chunk & 1);
+    }
+    return q;
+}
+
 /* A sound (docs/sounds.md SN6): -1 Windows' own bell (`MessageBeep`,
  * `system`), else one of puritty's WAV files, played from memory without
- * waiting. PlaySound plays one sound at a time: a key's replaces what
- * plays; a bell asked for while a sound plays is dropped (SND_NOSTOP),
- * since bells come in floods. */
-geng_cancel puritty_win32_sound(int32_t id, geng_wait *wait) {
+ * waiting, at a volume from 0 to 100 (SN12; Windows' own bell takes only
+ * 0, which rings nothing). PlaySound plays one sound at a time: a key's
+ * replaces what plays; a bell asked for while a sound plays is dropped
+ * (SND_NOSTOP), since bells come in floods. At volume 0 nothing plays,
+ * and the answer is 1, the silence asked for. */
+geng_cancel puritty_win32_sound(int32_t id, int32_t volume, geng_wait *wait) {
     int taken = 0;
-    if (id < 0) {
+    if (volume <= 0) {
+        taken = 1;
+    } else if (id < 0) {
         taken = MessageBeep(MB_OK) != 0;
     } else if (id < PURITTY_SOUND_COUNT) {
         DWORD flags = SND_MEMORY | SND_ASYNC | SND_NODEFAULT | (id >= PURITTY_SOUND_FIRST_BELL ? SND_NOSTOP : 0);
-        taken = PlaySoundA((LPCSTR) puritty_sounds[id].wav, NULL, flags) != 0;
+        const unsigned char *wav = wav_at(id, volume > 100 ? 100 : volume);
+        taken = wav != NULL && PlaySoundA((LPCSTR) wav, NULL, flags) != 0;
     }
     geng_succeed(wait, geng_slot_I4(taken));
     return (geng_cancel) {0};

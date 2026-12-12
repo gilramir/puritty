@@ -1200,3 +1200,32 @@ Settings gate 21 of 21. Looked at on Xvfb as in SG36: a description's
 lines now run to the width and end between words inside a phrase
 (หากต้องการเพิ่ม / ฟอนต์ของคุณเอง), where SG36's ended at the phrase's space
 before it, and no mark is drawn.
+
+## SG39 · Delete on a PuTTY session hides it (2026-12-12)
+
+Gilbert, 2026-12-12, testing on beelink1: one of his PuTTY sessions is a
+bad entry, and the host list gave no way to remove it. Delete on a PuTTY
+row said "inner is PuTTY's; it is removed in PuTTY" and did nothing,
+since SG21 only reads PuTTY's store. That leaves a user who has moved off
+PuTTY needing PuTTY to tidy puritty's list.
+
+**Decided** (Gilbert, asked between hiding it in puritty, deleting it from
+PuTTY, or a choice each time): hide it in puritty. PuTTY's registry key
+or session file is never written.
+
+- **`[connections] hidden_putty_sessions`**, a list of names (a new kind,
+  `Schema.Names`: a TOML array of strings, typed in the window as
+  `Command` is, a name with a space in quotes). The host list leaves out a
+  session it names. Its default is empty, shown as "None".
+- **Delete** on a PuTTY row adds the name and says "inner is hidden from
+  the list · Ctrl+Z puts it back; PuTTY keeps it". It is a setting's
+  write, so Ctrl+Z is the ordinary undo, and the setting on the Program
+  page brings back any of them later.
+- A session that is already a host of the file, or named by
+  `~/.ssh/config`, was never listed as PuTTY's, so nothing changes there.
+
+Tested (the app suite, 985): Delete on a session writes the setting with
+its name and lists the others; Ctrl+Z writes it empty and lists it again;
+a file naming two sessions, one with a space, lists neither, reports
+nothing, and gives the names back as the window's text. `scripts/checks.sh`
+holds Main with the change.

@@ -710,7 +710,7 @@ effect e s =
                     )
 
         SettingsWindow.Hear w ->
-            hear w |> Task.map (\_ -> s)
+            hear s.window.config w |> Task.map (\_ -> s)
 
         SettingsWindow.OpenLocal ->
             -- the local shell (SG15): this window's session in the host
@@ -754,19 +754,34 @@ whenLauncher recent s =
 {-| A sound setting's value played as it is chosen (`docs/sounds.md` SN7):
 the bell named, the desktop's own for `system` and nothing for `none`; a
 key's click when key sounds are turned on. -}
-hear : { setting : Schema.Setting, value : Schema.Value } -> Task x {}
-hear w =
+hear : Config.Config -> { setting : Schema.Setting, value : Schema.Value } -> Task x {}
+hear config w =
     when { key = w.setting.key, value = w.value } is
         { key = [ "sound", "bell" ], value = Schema.Text name } ->
             when Config.bellSound name is
                 Just id ->
-                    Window.sound id |> Task.map (\_ -> {})
+                    Window.sound { id = id, volume = config.soundVolume } |> Task.map (\_ -> {})
 
                 Nothing ->
                     meant Reason.NotSet Task.succeed {}
 
         { key = [ "sound", "keys" ], value = Schema.Flag True } ->
-            Window.sound 0 |> Task.map (\_ -> {})
+            Window.sound { id = 0, volume = config.soundVolume } |> Task.map (\_ -> {})
+
+        { key = [ "sound", "volume" ], value = Schema.Whole volume } ->
+            -- the bell at the volume typed, or a key's click when no bell is chosen (SN12)
+            when Config.bellSound config.soundBell is
+                Just id ->
+                    Window.sound { id = id, volume = volume } |> Task.map (\_ -> {})
+
+                Nothing ->
+                    meant Reason.NotSet
+                        (if config.soundKeys then
+                            Window.sound { id = 0, volume = volume } |> Task.map (\_ -> {})
+
+                         else
+                            Task.succeed {}
+                        )
 
         _ ->
             Task.succeed {}

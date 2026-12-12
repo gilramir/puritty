@@ -49,6 +49,7 @@ static void (*pa_free)(void *);
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t asked = PTHREAD_COND_INITIALIZER;
 static int wanted = -1;  /* the sound asked for and not yet begun */
+static int wanted_volume = 100; /* its volume, 0 to 100 (SN12) */
 static int playing = -1; /* the sound being played */
 static int started;
 /* no audio: the library is not there (for good), or the server would not
@@ -119,6 +120,7 @@ static void *player(void *arg) {
         while (wanted < 0) pthread_cond_wait(&asked, &lock);
         if (stream == NULL) continue;
         int id = wanted;
+        int volume = wanted_volume;
         wanted = -1;
         playing = id;
         pthread_mutex_unlock(&lock);
@@ -127,9 +129,22 @@ static void *player(void *arg) {
         /* 10 ms at a time, so that a new key's sound cuts in */
         const size_t piece = 44100 * 2 / 100;
         int error = 0;
+        /* a piece scaled to the volume: the setting's percent squared, so
+         * that 50 sounds about half as loud (SN12) */
+        int16_t quiet[44100 / 100];
+        const int32_t gain = volume * volume; /* of 10000 */
         while (length > 0) {
             size_t n = length < piece ? length : piece;
-            if (pa_write(stream, at, n, &error) < 0) {
+            const void *out = at;
+            if (gain < 10000) {
+                size_t count = n / 2;
+                for (size_t i = 0; i < count; i++) {
+                    int16_t v = (int16_t) (at[2 * i] | at[2 * i + 1] << 8);
+                    quiet[i] = (int16_t) ((int32_t) v * gain / 10000);
+                }
+                out = quiet;
+            }
+            if (pa_write(stream, out, n, &error) < 0) {
                 /* the server went away: this stream is dead, and the next
                  * sound opens another */
                 pa_free(stream);
@@ -151,11 +166,14 @@ static void *player(void *arg) {
     }
 }
 
-/* Plays a sound (`puritty_sounds`' index), or drops it: a bell while a bell
- * plays or waits, or anything when there is no audio. Answers 1 when it
- * is to be played. */
-int puritty_sound_play(int id) {
+/* Plays a sound (`puritty_sounds`' index) at a volume from 0 to 100, or
+ * drops it: a bell while a bell plays or waits, or anything when there is
+ * no audio. Answers 1 when it is to be played; at volume 0 nothing is,
+ * and the answer is 1, the silence asked for. */
+int puritty_sound_play(int id, int volume) {
     if (id < 0 || id >= PURITTY_SOUND_COUNT) return 0;
+    if (volume <= 0) return 1;
+    if (volume > 100) volume = 100;
     int taken = 0;
     pthread_mutex_lock(&lock);
     int bell = id >= PURITTY_SOUND_FIRST_BELL;
@@ -163,6 +181,7 @@ int puritty_sound_play(int id) {
     if (broken && !gone && now_s() >= retry_at) broken = 0;
     if (!broken && !(bell && busy_with_bell)) {
         wanted = id;
+        wanted_volume = volume;
         if (!started) {
             started = 1;
             if (geng_thread_start(player, NULL) != 0) {

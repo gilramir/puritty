@@ -373,3 +373,48 @@ counts its terminal's bells as heard (TB17), and its tmux starts afresh.
 then the tmux tab shown again with Ctrl+Alt+PageDown, the bells counted
 by the log's `rang:` lines. Before, none while hidden and one on the
 switch; now one while hidden and none on the switch.
+
+## SN11 · Heard on Windows (2026-12-12)
+
+Gilbert, 2026-12-12, on beelink1: the Windows bell works. SN6 had the
+build logging `rang: apple2, played` there, but no one at the machine
+had heard it; now someone has. Left of SN6's list: the volume setting
+and ETX.
+
+## SN12 · A volume (2026-12-12)
+
+Gilbert asked for a volume setting after trying the bells (SN6's "not
+yet"), and again on 2026-12-12 among the deferred gaps.
+
+**`[sound] volume`**, 0 to 100, default 100, on the Sound page, for the
+bell and the key sounds alike. A sample is scaled by the percent
+*squared* (gain = v²/10000), so that 50 sounds about half as loud
+(−12 dB; perceived loudness halves near −10 dB): a linear scale leaves
+everything above 30 sounding much the same. At 0 nothing plays, and
+`Window.sound` answers that it was taken, so the log says `played`, the
+silence asked for, not a failure. The system's bell (`bell = "system"`,
+X's `xcb_bell` and Windows' `MessageBeep`) keeps the desktop's own
+volume; only 0 changes it, to silence.
+
+**How.** `Window.sound` takes `{ id, volume }`, so every caller passes the
+config's volume and the C keeps no state of it.
+
+- **Linux** (`puritty_sound.c`): the request carries its volume to the
+  player thread, which scales each 10 ms piece into a buffer on its stack
+  before `pa_simple_write`; at 100 the WAV's own samples are written, as
+  before.
+- **Windows** (`puritty_win32.c`): `PlaySound` reads the memory it is given
+  while it plays, so each sound has a scaled copy of its WAV, made at the
+  first use below 100 and rewritten when the volume changes, after
+  `PlaySound(NULL)` has stopped whatever played. Seven copies at most,
+  kept for the program's life.
+
+**Heard while chosen** (SN7): typing a volume in the settings window
+plays the chosen bell at it, or a key's click when the bell is `none`
+and key sounds are on, as each value is taken.
+
+**Checked**, as SN6 was, through a null sink (`module-null-sink`,
+recorded from its monitor with `parecord`, nothing heard here): puritty on
+Xvfb with `bell = "apple2"`, a program ringing once. The peak sample is
+12,075 at 100, 3,050 at 50 (a quarter is 3,019; the rest is the sink's
+resampling), and the recording silent at 0. Not yet heard on beelink1.

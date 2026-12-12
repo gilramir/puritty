@@ -84,6 +84,7 @@ type Kind
     | OneOf (Array String)
     | FontFamily
     | Command
+    | Names
     | Launch
     | HostName
     | Address
@@ -660,6 +661,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "connections", "hidden_putty_sessions" ]
+      , kind = Names
+      , optional = False
+      , label = "PuTTY sessions not listed"
+      , description = "PuTTY's saved sessions the host list leaves out, by name. Delete on one in the host list adds it here; PuTTY's own copy is never changed."
+      , words = [ "putty", "session", "hide", "hidden", "remove", "delete", "hosts", "ssh" ]
+      , page = Program
+      , applies = AtOnce
+      , get = \c -> Words c.hiddenPuttySessions
+      , set =
+            \v c ->
+                when v is
+                    Words w ->
+                        { c | hiddenPuttySessions = w }
+
+                    _ ->
+                        c
+      }
     , { key = [ "terminal", "charset" ]
       , kind = OneOf [ "utf-8", "euc-kr", "cp949" ]
       , optional = True
@@ -868,6 +887,24 @@ settings =
                 when v is
                     Flag b ->
                         { c | soundKeys = b }
+
+                    _ ->
+                        c
+      }
+    , { key = [ "sound", "volume" ]
+      , kind = WholeIn { low = 0, high = 100, unit = "%" }
+      , optional = False
+      , label = "Volume"
+      , description = "How loud the bell and the key sounds are, from 0 (silent) to 100 (as recorded). 50 sounds about half as loud. The system's own bell keeps the system's volume; only 0 silences it."
+      , words = [ "volume", "loud", "quiet", "bell", "sound", "audio", "level" ]
+      , page = SoundPage
+      , applies = AtOnce
+      , get = \c -> Whole c.soundVolume
+      , set =
+            \v c ->
+                when v is
+                    Whole n ->
+                        { c | soundVolume = n }
 
                     _ ->
                         c
@@ -1733,6 +1770,15 @@ read integerHere kind value =
                 _ ->
                     Err "not a list of strings, the program and its arguments"
 
+        Names ->
+            when value is
+                Toml.Table.ArrayValue items ->
+                    Array.foldl (\item acc -> Result.map2 Array.pushLast (string item) acc) (Ok []) items
+                        |> Result.map Words
+
+                _ ->
+                    Err "not a list of names, each a string"
+
         Launch ->
             string value |> Result.andThen (inEnglish launch) |> Result.map Text
 
@@ -2250,6 +2296,9 @@ fromText s text0 =
             Command ->
                 words text |> Result.map Words
 
+            Names ->
+                words text |> Result.map Words
+
             Launch ->
                 launch text |> Result.map Text
 
@@ -2521,6 +2570,7 @@ example =
                                   # list offers first; 0 for none
     remember_secrets = "ask"      # offer to remember a password in Windows'
                                   # Credential Manager, or "never"
+    hidden_putty_sessions = []    # PuTTY's sessions the host list leaves out
 
     [notifications]
     desktop = true                # programs' desktop notifications shown
@@ -2608,6 +2658,7 @@ example =
     bell = "none"                 # or "system", "apple2", "ibm-pc", "atari-st",
                                   # "bbc-micro", "x11": Ctrl-G's sound
     keys = false                  # a click for each key typed
+    volume = 100                  # 0 (silent) to 100, the bell's and the keys'
 
     [keys]                        # "" for none, so the program has the key
     new_tab = "Ctrl+Shift+T"

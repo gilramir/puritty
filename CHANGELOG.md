@@ -20,6 +20,13 @@ dated previews before and between them are not listed here.
 - New: a ◳ in the tab bar makes a floating pane (tmux 3.8 and later).
 - New: the map of sessions has a round × that closes it.
 
+**The host list**
+
+- New: Delete on one of PuTTY's sessions hides it from the list
+  (`[connections] hidden_putty_sessions`); PuTTY's own copy is not
+  changed, and Ctrl+Z brings it back. It used to say to remove it in
+  PuTTY.
+
 **The ssh client**
 
 - New: a host whose only host key is ECDSA P-384
@@ -33,6 +40,11 @@ dated previews before and between them are not listed here.
 - Fixed: a window being forgotten can't be claimed by a puritty starting
   at the same moment, and a window that fails to start removes its lock
   file.
+
+**Sounds**
+
+- New: `[sound] volume`, 0 to 100, for the bell and the key sounds. The
+  settings window plays the bell at the volume as you type it.
 
 **Everything else**
 
