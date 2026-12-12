@@ -232,7 +232,9 @@ echo
 echo "== built in $out:"
 ls -l "$out"
 echo
-echo "Write what is new into $out/notes.md, then, when the upload is wanted:"
+echo "Write what is new into $out/notes.md;"
+if [ -n "$release" ]; then echo "move CHANGELOG.md's Unreleased section under a heading for $tag;"; fi
+echo "then, when the upload is wanted:"
 echo "  gh release create $tag --draft $(if [ -z "$release" ]; then echo "--prerelease "; fi)--target $full \\"
 echo "    --title \"puritty $tag\" --notes-file $out/notes.md $out/*.zip $out/*.msi $out/*.tar.gz $out/*.deb $out/SHA256SUMS"
 case " $targets " in
