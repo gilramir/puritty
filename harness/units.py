@@ -320,8 +320,9 @@ SUITES = [
         # at 965); 985: Delete on a PuTTY session hides it, Ctrl+Z lists it
         # again, and a file's hidden names (docs/settings-gui.md SG39);
         # 992: a sequence a pause cut mended once the pane is quiet, on each
-        # tmux (docs/tmux-checks.md TK19.6)
-        992,
+        # tmux (docs/tmux-checks.md TK19.6); 998: prefix Right after a
+        # quick prefix Left moves the focus back, on each tmux (TM180)
+        998,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),
