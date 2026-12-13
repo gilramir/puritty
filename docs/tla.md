@@ -673,3 +673,46 @@ suite's tests was still 946: TL14's six fault scenarios and TM176's test
 on each of six tmux versions make it 958. `harness/units.py -s app` ran all 958
 on node, Linux and Windows and every one passed; the count was the only
 fault it found.
+
+## TL17 · The session's output, from the server to the window (2026-12-12)
+
+`harness/tla/Outflow.tla`, three scenarios (`MC_out*`). It models the
+path behind SC35, SC49, SC51 and SC52 (`docs/ssh-client.md`). The server
+sends packets 1..N while it has window. The link carries them in order
+and may be reset, which drops what is on it. The session reads them and
+tells the window, a notice a packet or grouped as `Ssh.Outflow` groups
+them. The window's loop takes a notice a turn, shows it and says
+`Taken`, which gives the server its window back. Packet `Reply` stands
+for tmux's answer to a click.
+
+Each scenario's "built" is the code before one of the fixes (`Era`), and
+"fixed" is the code as it is now:
+
+| scenario | built | TLC, built | TLC, fixed |
+|---|---|---|---|
+| `outflood`: three packets ahead of the reply, window 4, pieces of 2 | 0.5.0, a notice a packet | `ReplyPrompt` | ok, 217 states |
+| `outrace`: the loop's race against the read | before SC49, `Taken` said as a second task, which the race could kill | `InOrder` | ok, 53 states |
+| `outreset`: the link reset at any point | SC51 alone | `NoLossOnFail` | ok, 333 states |
+
+What should hold: `InOrder` (what is shown is 1, 2, 3 … with no gap or
+repeat), `NoLossOnFail` (once the end is read, every packet the session
+read is shown), `Bounded` (no more inside puritty than the window),
+`ReplyPrompt` (the reply is shown within `MaxTurns` of the window's turns
+of its being read), and `AllShown` (the window reads the end, every
+actor fair but the reset).
+
+**What TLC found.** It found each of the three bugs in its era, as a
+shortest trace. `outreset`'s: three packets sent; the session reads 1,
+tells it, and holds 2; the link is reset; the failed read ends the
+session with 2 in `held`, gone; the window shows 1, then reads the end.
+The bound in `ReplyPrompt` is 1 + ⌈(Reply − 1) / Chunk⌉: the first packet
+goes alone, then the backlog in pieces. It is tight: with `MaxTurns` one
+lower, the fixed code breaks it too, in `outflood` and `outreset`. A
+larger instance, eight packets in a window of six with a reset, holds in
+2,262 states.
+
+**What it leaves out.** The server gets its window back at once on
+`Taken`. The code gives it back once half the window is taken
+(`Connection.consume`), and the explorer (SC53) has that rule. Each
+packet is one unit. A failed write in the middle of a session's turn is
+not modelled; SC52 says why it is left.
