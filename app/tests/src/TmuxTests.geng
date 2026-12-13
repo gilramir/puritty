@@ -455,6 +455,64 @@ onVersion version =
                         , boundStays = after (semi 2) bound /= after (semi 0) bound
                         }
           }
+        , { name = "prefix Left, then prefix Right inside repeat-time: the second prefix, which no repeating binding takes, puts the client back in prefix as tmux does, and Right runs prefix Right's binding as it does long after (TM180)"
+          , test =
+                \_ ->
+                    let
+                        arrow sym seq =
+                            press { mods = 0, sym = sym, unshifted = sym, text = Bytes.fromString ("\u{001B}[" ++ seq) }
+
+                        left =
+                            arrow 0xFF51 "D"
+
+                        right =
+                            arrow 0xFF53 "C"
+
+                        -- what Right makes puritty send, all before it answered
+                        rightAfter run =
+                            (right (settle run)).held
+
+                        made =
+                            start version
+
+                        -- from 3.4 tmux runs `prefix Left`'s binding from
+                        -- `send-keys -K` and writes its block, flags 0;
+                        -- keys typed before it are held (TM109). It is
+                        -- numbered as tmux numbers its blocks, one after another
+                        bindingRan run =
+                            if FakeTmux.tenths version >= 34 then
+                                let
+                                    w =
+                                        run.world
+
+                                    n =
+                                        String.fromInt w.number
+                                in
+                                settle (deliver (Bytes.fromString ("%begin 1700000000 " ++ n ++ " 0\u{000D}\n%end 1700000000 " ++ n ++ " 0\u{000D}\n")) { run | world = { w | number = w.number + 1 } })
+
+                            else
+                                run
+
+                        -- a run of its own for each: a run is used up as it goes on
+                        leftTyped {} =
+                            settle (left (settle (ctrl "b" (attached made))))
+
+                        -- 30 ms a key: the second prefix well inside the
+                        -- 500 ms, typed after the binding's block came or
+                        -- before, held and sent when it comes
+                        blockFirst =
+                            rightAfter (ctrl "b" (bindingRan (leftTyped {})))
+
+                        prefixFirst =
+                            rightAfter (bindingRan (ctrl "b" (leftTyped {})))
+
+                        alone =
+                            rightAfter (ctrl "b" (attached made))
+                    in
+                    Expect.equal
+                        { sends = True, blockFirst = True, prefixFirst = True }
+                        { sends = not (Array.isEmpty alone), blockFirst = blockFirst == alone, prefixFirst = prefixFirst == alone }
+          }
         , { name = "attaching asks for nothing the fake does not know, and draws the pane"
           , test =
                 \_ ->

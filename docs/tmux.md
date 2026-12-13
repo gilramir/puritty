@@ -6289,3 +6289,37 @@ answered or not yet answered, Ctrl+`;` sends what `;` sends, and `;`
 sends something. With `C-;` bound in the prefix table, Ctrl+`;` sends
 something else. Without `ctrlLetGo`, both of the first two comparisons
 fail on every version. App suite: 983 passed. fmt clean.
+
+## TM180 · The prefix again inside `repeat-time` (2026-12-12)
+
+*Gilbert, on 0.5.0:* under `tmux -CC`, `prefix Left` then `prefix Right`
+typed quickly does not move the focus back; waiting a moment between them
+does.
+
+**Why.** tmux binds the arrows after the prefix with `-r`, so after
+`prefix Left` the client stays in the prefix table for `repeat-time`
+(500 ms), and puritty's `Bindings.route` follows it there. The prefix typed
+again inside that time found `prefix C-b` (`send-prefix`), which does not
+repeat; puritty dropped it, looked the key up in `root`, found nothing, and
+put the client in `root`. tmux, given the key by `send-keys -K`, does what
+`server-client.c` does: a key with no repeating binding while repeating
+sends the client back to `root` and looks it up again from
+`table_changed`, where the prefix is checked first, and the client is in
+the prefix table. puritty, thinking it in `root` with nothing bound, sent
+`Right` straight to the pane (`nobodyBinds`, TM50); before 3.4, where
+puritty runs the binding itself, it did not run `prefix Right`'s. Past the 500 ms the
+prefix is the prefix again, which is why waiting worked.
+
+**Now.** `route` goes back to `root` as tmux does: when the table has no
+binding for the key, outside `root` or while repeating, or has one that
+does not repeat while repeating. There the prefix is looked for first,
+then a binding in `root`. So a root binding without `-r` typed inside
+`repeat-time` runs as well, where it used to go to the pane.
+
+**Checked:** a `TmuxTests` case on all six versions. `Right` after a
+quick `prefix Left`, prefix, sends what it sends after a lone prefix. From
+3.4 the `prefix Left` binding's block (flags 0) is given in both orders:
+before the second prefix, and after it, while the prefix is held behind
+the binding (TM109) and replayed with the time it was typed. Without the
+fix, both comparisons fail on every version. App suite: 998 passed; the
+tmux package's: 171 passed. fmt clean.

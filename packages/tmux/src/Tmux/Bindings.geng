@@ -104,57 +104,74 @@ route name ms modeTable s =
                 let
                     inTable =
                         Dict.get (current ++ " " ++ key) s.bindings
-                            |> Maybe.andThen
-                                (\b ->
-                                    if repeating && not b.repeat then
-                                        Nothing
 
-                                    else
-                                        Just b
-                                )
+                    -- tmux goes back to root and looks the key up again
+                    -- there, the prefix first (`goto table_changed`), when
+                    -- the table has no binding for it, or has one that does
+                    -- not repeat while repeating: the prefix typed again
+                    -- inside `repeat-time` after `prefix Left` puts the
+                    -- client back in prefix (TM180)
+                    backToRoot =
+                        when inTable is
+                            Just b ->
+                                repeating && not b.repeat
+
+                            Nothing ->
+                                current /= "root" || repeating
+
+                    inRoot =
+                        Dict.get ("root " ++ key) s.bindings |> Maybe.map (\b -> { binding = b, table = "root" })
 
                     found =
                         when inTable is
                             Just b ->
-                                Just { binding = b, table = current }
+                                if backToRoot then
+                                    inRoot
+
+                                else
+                                    Just { binding = b, table = current }
 
                             Nothing ->
                                 meant Reason.NotKnown
-                                    if current /= "root" then
-                                        Dict.get ("root " ++ key) s.bindings |> Maybe.map (\b -> { binding = b, table = "root" })
+                                    if backToRoot then
+                                        inRoot
 
                                     else
                                         Nothing
                 in
-                when found is
-                    Just f ->
-                        when held f.binding.command is
-                            Just why ->
-                                { send = False
-                                , reset = current /= "root"
-                                , table = "root"
-                                , repeatUntil = -1
-                                , said = "puritty: " ++ key ++ " is " ++ why
-                                , held = f.binding.command
-                                , ran = ""
-                                }
+                if backToRoot && Array.member key s.prefixes then
+                    { plain | table = "prefix" }
 
-                            Nothing ->
-                                meant Reason.NotKnown
-                                    when switchedTo f.binding.command is
-                                        Just table ->
-                                            { plain | table = table, ran = f.binding.command }
+                else
+                    when found is
+                        Just f ->
+                            when held f.binding.command is
+                                Just why ->
+                                    { send = False
+                                    , reset = current /= "root"
+                                    , table = "root"
+                                    , repeatUntil = -1
+                                    , said = "puritty: " ++ key ++ " is " ++ why
+                                    , held = f.binding.command
+                                    , ran = ""
+                                    }
 
-                                        Nothing ->
-                                            meant Reason.NotKnown
-                                                if f.binding.repeat then
-                                                    { plain | table = f.table, repeatUntil = modBy clockPeriod (ms + s.repeatMs), ran = f.binding.command }
+                                Nothing ->
+                                    meant Reason.NotKnown
+                                        when switchedTo f.binding.command is
+                                            Just table ->
+                                                { plain | table = table, ran = f.binding.command }
 
-                                                else
-                                                    { plain | ran = f.binding.command }
+                                            Nothing ->
+                                                meant Reason.NotKnown
+                                                    if f.binding.repeat then
+                                                        { plain | table = f.table, repeatUntil = modBy clockPeriod (ms + s.repeatMs), ran = f.binding.command }
 
-                    Nothing ->
-                        meant Reason.NotKnown plain
+                                                    else
+                                                        { plain | ran = f.binding.command }
+
+                        Nothing ->
+                            meant Reason.NotKnown plain
 
 
 {-| The table the client is in at `ms`: the one it was put in, or `root`

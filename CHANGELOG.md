@@ -5,6 +5,14 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
+## Unreleased
+
+**tmux integration (`tmux -CC`)**
+
+- Fixed: `prefix ←` then `prefix →`, typed quickly, moves the focus
+  left and then right. The second key used to be typed into the pane,
+  unless you waited half a second between them.
+
 ## 0.5.0 — 2026-12-12
 
 Built from commit `fc1c8161`. Adds a key to the ssh agent from the passphrase box, a volume for the
