@@ -327,11 +327,19 @@ type alias State =
     -- link is paced for quiet (FT17); `keysAt` until the code review's SC9
     , typedAt : Int64
     , quiet : Bool
+    -- the program's output told the window and not yet `Taken`, and what
+    -- came meanwhile, held to go as one `Output` (SC51)
+    , outstanding : Int
+    , held : Array Bytes
     }
 
 
 {-| A notice to the window; a jump host's status lines and its failure
-carry its name first. -}
+carry its name first. The program's output goes at once only when the
+window has taken all it was told; until then it is held, and goes with
+whatever else came, as one `Output` of at most `outputChunk` bytes, once
+the window says `Taken` (SC51). Any other notice but a side channel's
+has the held output before it, so the order is kept. -}
 tell : Notice -> State -> Task x State
 tell notice st =
     let
@@ -346,7 +354,73 @@ tell notice st =
                 other ->
                     other
     in
-    Source.emit st.notices labeled |> Task.map (\_ -> st)
+    when labeled is
+        Output bytes ->
+            release { st | held = Array.pushLast bytes st.held }
+
+        Side _ ->
+            Source.emit st.notices labeled |> Task.map (\_ -> st)
+
+        _ ->
+            flushHeld st |> Task.andThen (\s -> Source.emit s.notices labeled |> Task.map (\_ -> s))
+
+
+{-| About the most of the held output one `Output` carries: whole
+pieces are taken until they reach it, and a piece is one packet's data,
+at most 32 KiB. A window that takes it in one turn is not held up by it
+for long (SC51). -}
+outputChunk : Int
+outputChunk =
+    65536
+
+
+{-| The held output, its first pieces up to `outputChunk`, told if the
+window has taken all it was told before. -}
+release : State -> Task x State
+release st =
+    if st.outstanding > 0 || Array.isEmpty st.held then
+        Task.succeed st
+
+    else
+        let
+            took =
+                Array.foldl
+                    (\piece acc ->
+                        if acc.length < outputChunk then
+                            { acc | taken = Array.pushLast piece acc.taken, length = acc.length + Bytes.length piece }
+
+                        else
+                            { acc | rest = Array.pushLast piece acc.rest }
+                    )
+                    { taken = [], rest = [], length = 0 }
+                    st.held
+
+            bytes =
+                when took.taken is
+                    [ one ] ->
+                        one
+
+                    _ ->
+                        Bytes.flatten took.taken
+        in
+        Source.emit st.notices (Output bytes)
+            |> Task.map (\_ -> { st | held = took.rest, outstanding = took.length })
+
+
+{-| All the held output told now, whatever the window has taken: before
+another notice, and when the session ends. -}
+flushHeld : State -> Task x State
+flushHeld st =
+    if Array.isEmpty st.held then
+        Task.succeed st
+
+    else
+        let
+            bytes =
+                Bytes.flatten st.held
+        in
+        Source.emit st.notices (Output bytes)
+            |> Task.map (\_ -> { st | held = [], outstanding = st.outstanding + Bytes.length bytes })
 
 
 {-| The session, from connecting to the end, through `jumps` in order when
@@ -388,7 +462,8 @@ through permissions jumps target notices inputs given =
                             session permissions target Terminal "" link notices
                                 |> Task.andThen (loop (Source.next inputs |> Task.map FromWindow))
                                 |> closedOnError link
-                                |> Task.andThen (\st -> st.link.close)
+                                -- what was held goes before `Ended` (SC51)
+                                |> Task.andThen (\st -> flushHeld st |> Task.andThen (\_ -> st.link.close))
                         )
 
         Just hop ->
@@ -582,6 +657,8 @@ session permissions options role label link notices =
                                                         , done = False
                                                         , typedAt = Int64.fromInt 0
                                                         , quiet = False
+                                                        , outstanding = 0
+                                                        , held = []
                                                         }
                                                 )
                                     )
@@ -1023,7 +1100,8 @@ onInput input st =
                     meant Reason.NotYet Task.succeed { st | options = resized size st.options }
 
         { input = Taken n } ->
-            withConnection (Connection.taken n) st
+            withConnection (Connection.taken n) { st | outstanding = max 0 (st.outstanding - n) }
+                |> Task.andThen release
 
         { input = Hangup } ->
             onTransport (Transport.disconnect 11 "the window closed" st.transport) { st | done = True }

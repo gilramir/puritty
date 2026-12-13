@@ -12,6 +12,11 @@ dated previews before and between them are not listed here.
 - Fixed: `prefix ←` then `prefix →`, typed quickly, moves the focus
   left and then right. The second key used to be typed into the pane,
   unless you waited half a second between them.
+- Fixed: on a slow display, such as a remote desktop with no GPU, a
+  click on another window's tab while a pane prints quickly (a
+  `tar xvf`) shows that window at once, with puritty's own ssh client.
+  It used to wait behind everything the pane had printed, often for
+  many seconds, while puritty drew it a line at a time.
 
 ## 0.5.0 — 2026-12-12
 

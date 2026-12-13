@@ -3324,9 +3324,12 @@ watchAlone args sources w =
                         watchOn args sources w notice
 
                     Nothing ->
-                        say ("held: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came")
+                        -- the first output told, the rest held by the
+                        -- session for want of `Taken` (SC51); held, it goes
+                        -- before `Ended`, and is counted there
+                        say ("held: " ++ String.fromInt (Array.length w.output) ++ " notice of output came")
                             |> Task.andThen (\_ -> Source.emit sources.inputs Session.Hangup)
-                            |> Task.andThen (\_ -> watch args sources { w | output = [] })
+                            |> Task.andThen (\_ -> watch args sources w)
             )
 
 
@@ -3461,6 +3464,17 @@ watchOn args sources w notice0 =
                         )
                             |> Task.andThen
                                 (\_ ->
+                                    -- `--frame-ms`: a window that draws a frame of
+                                    -- that long after each read (SC51)
+                                    when option "--frame-ms" args |> Maybe.andThen String.toInt is
+                                        Just ms ->
+                                            Process.sleep (toFloat ms)
+
+                                        Nothing ->
+                                            Task.succeed {}
+                                )
+                            |> Task.andThen
+                                (\_ ->
                                     if Array.member "--echo" args then
                                         -- what the command writes goes back as keys, at
                                         -- once (a latency measurement, docs/sftp.md FT12)
@@ -3473,6 +3487,25 @@ watchOn args sources w notice0 =
                     Just (Session.Exited status) ->
                         (if Array.member "--raced" args || Array.member "--raced-old" args then
                             say ("raced: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came")
+
+                         else if option "--frame-ms" args /= Nothing then
+                            -- grouped, a notice carries more than a packet's
+                            -- most, 32 KiB, on average; one a packet, less
+                            let
+                                bytes =
+                                    Array.foldl (\b n -> n + Bytes.length b) 0 w.output
+                            in
+                            say
+                                ("grouped: "
+                                    ++ String.fromInt bytes
+                                    ++ " bytes came, "
+                                    ++ (if Array.length w.output * 32768 < bytes then
+                                            "more than 32 KiB a notice"
+
+                                        else
+                                            "at most 32 KiB a notice (" ++ String.fromInt (Array.length w.output) ++ " notices)"
+                                       )
+                                )
 
                          else
                             Task.succeed {}
@@ -3553,10 +3586,19 @@ watchOn args sources w notice0 =
                         say ("failed: " ++ why) |> Task.andThen (\_ -> next)
 
                     Just Session.Ended ->
-                        Dict.foldl
-                            (\ref side acc -> Array.foldl (\l a -> a |> Task.andThen (\_ -> say ("side " ++ String.fromInt ref ++ ": " ++ l))) acc side.lines)
-                            (Task.succeed {})
-                            w.sides
+                        (if Array.member "--hold-output" args then
+                            say ("held: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came in all")
+
+                         else
+                            Task.succeed {}
+                        )
+                            |> Task.andThen
+                                (\_ ->
+                                    Dict.foldl
+                                        (\ref side acc -> Array.foldl (\l a -> a |> Task.andThen (\_ -> say ("side " ++ String.fromInt ref ++ ": " ++ l))) acc side.lines)
+                                        (Task.succeed {})
+                                        w.sides
+                                )
                             |> Task.andThen (\_ -> say "ended")
             )
 

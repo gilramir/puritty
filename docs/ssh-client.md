@@ -2364,3 +2364,62 @@ have". P-384 was already a user key (SC16), signed by PuTTY's
 
 `ecdsa-sha2-nistp521` is left as it was: PuTTY has it too, and it is
 the same change with 66-byte fields, if a server needs it.
+
+## SC51 · The session's output goes to the window in chunks it can take (2026-12-12)
+
+Gilbert, 2026-12-12, at work over VDI with puritty 0.5.0 on Windows,
+the built-in client and `tmux -CC`: while a `tar zxvf` printed in one
+pane, a click on another tmux window's tab did nothing for many seconds.
+The file names scrolled past steadily the whole time.
+
+**What the log showed.** Clicks on @0's tab at 16:35:52.418, :57.806,
+16:36:01.960 and :10.483 each sent `select-window`. tmux's
+`session-window-changed` was read at 16:36:17.614, 25 s after the
+first. Every other switch that day was answered within 6 ms. During those
+25 s the pane's output was read at only 4 to 40 KB/s, one ~140-byte
+`%output` every 23 to 25 ms. Right after the click, 40 of them were
+read within 5 ms, then it was back to one every ~24 ms. So the bytes
+were already inside puritty, waiting for the window's loop, and the
+loop was taking one at a time.
+
+**Why.** The session tells the window each channel-data packet as an
+`Output` of its own, and sshd sends about a packet per line tmux writes.
+The window's loop takes one notice a turn (`Backend.ssh`'s read, SC49),
+and after the turn draws a frame once `frameMs` has passed (TM90). On a
+display where a frame takes about 16 ms or more, as on a VDI desktop
+with no GPU, every packet had a frame of its own. The pane drained at
+about one line a frame, and the 2 MiB window (SC35) let minutes of
+output wait ahead of tmux's answer to the click. A pseudo terminal never
+did this: its read returns everything waiting at once.
+
+**What changed.** `Session.tell` gives the window the program's output
+at once only when the window has taken all it was told before
+(`outstanding`, counted down by `Taken`). Until then the output is held,
+and when `Taken` comes, everything held goes as one `Output`, whole
+packets up to `outputChunk` (64 KiB). So the window takes everything
+that came while it drew. A turn holds at most about 96 KiB, and a click
+waits about a frame. A notice other than output (an exit, a failure,
+the end) takes the held output before it, so the order holds. A side
+channel's doesn't, as its order against the session's output never
+mattered. When the session ends, what is held goes before `Ended`. The
+window says `Taken` for every `Output` it reads, shown tab or not
+(`Main.feed`), so nothing is held for want of it. The server's window
+is still given back only for what is taken (SC35), so the session holds
+at most 2 MiB.
+
+**Not covered.** A session that fails with an error (a reset link, say)
+ends without its state, so output still held then is lost, where before
+it was waiting in the window's queue. It is at most what came while the
+window drew its last frame, more only when the window was far behind.
+Under `-CC` the panes are captured again when the session reconnects.
+
+**Tested.**
+
+- `sshd.py` has `flow-grouped`: 8 MB read by a window that sleeps 10 ms
+  after each notice, as if it drew a frame a read. It got the 8,000,005
+  bytes in notices of more than 32 KiB on average, which one notice a
+  packet cannot give. With the old `Session.geng` it got 272 notices,
+  at most 32 KiB each, and fails.
+- `flow-held` (no `Taken` at all) now gets one notice of output, and the
+  rest, 2,097,152 bytes in all as before, when the session ends. 89
+  cases pass.

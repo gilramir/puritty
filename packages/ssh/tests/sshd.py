@@ -187,7 +187,8 @@ SIDE_CASES = [
 
 # the session's channel window (docs/ssh-client.md SC35): name, client
 # options. 8 MB of newlines then "done": taken as it comes, the whole of it;
-# taken by no one (`--hold-output`), no more than the 2 MiB window.
+# taken by no one (`--hold-output`), one notice of it, and no more than the
+# 2 MiB window in all, the rest held until the session ends (SC51).
 FLOW_COMMAND = "head -c 8000000 /dev/zero | tr '\\0' '\\n'; echo done"
 FLOW_CASES = [
     ("flow-taken", []),
@@ -195,6 +196,10 @@ FLOW_CASES = [
     # each read raced as puritty's window races it, the window given back
     # once the read has won: every byte (SC49)
     ("flow-raced", ["--raced"]),
+    # a reader that takes 10 ms after each notice, as a window drawing a
+    # frame a read: what came meanwhile goes as one, more than a packet's
+    # 32 KiB a notice on average (SC51)
+    ("flow-grouped", ["--frame-ms", "10"]),
 ]
 
 
