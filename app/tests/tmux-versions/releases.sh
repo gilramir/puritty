@@ -37,8 +37,10 @@ done
 for v in $versions; do
     (
         out=$root/corpus/tmux/$v
-        rm -rf "$out"
+        # what the dumps here write, written again; the key names'
+        # files are packages/tmux/tests/record-keynames.py's, and kept
         mkdir -p "$out"
+        find "$out" -mindepth 1 ! -name listed-keys.txt ! -name unknown-keys.txt -delete
         podman run --rm -v "$cache:/cache" -v "$root/app/tests:/tests:ro" -v "$out:/out" puritty-tmux-versions sh -c "
             set -e
             if [ ! -x /cache/build/$v/bin/tmux ]; then

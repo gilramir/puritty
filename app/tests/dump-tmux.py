@@ -196,7 +196,7 @@ def dump(tmux, out, name):
     sys.path.insert(0, str(HERE))
     record = __import__("record-tmux")
     try:
-        _, steps, _, _ = record.recorded(tmux)
+        _, steps, _, _, _ = record.recorded(tmux)
         write(out, "answers.txt", [state + "\t" + q + "\n" + "".join("    " + l + "\n" for l in lines).rstrip("\n")
                                    for state, q, lines in steps])
     except Exception as e:  # an old tmux may not answer a question at all

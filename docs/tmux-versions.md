@@ -300,3 +300,32 @@ from 3.6; 3.7 writes a pane's flags as `pane_flags` and a floating pane in
 italics. puritty asks each tmux for its own, and in tmux's look draws the
 rows each real tmux draws (recorded with the menus).
 
+
+## TV11 · `releases.sh` dumps every file again (2026-12-13)
+
+Rebuilding the tmux releases for 0.5.1's puppet runs (`releasing.md`
+RL20) rewrote `corpus/tmux/VERSION` with each `answers.txt` one line,
+`%failed too many values to unpack (expected 4)`, and with
+`listed-keys.txt` and `unknown-keys.txt` gone. TM119 had seen the same
+and put the files back. Two faults, both fixed:
+
+- `record-tmux.py`'s `recorded` has answered five values since TV10
+  (4edd314, its `options`), and `dump-tmux.py` still took four. The error
+  was caught and written as the file.
+- `releases.sh` emptied each version's folder before dumping, which
+  removed the key names' files, `packages/tmux/tests/record-keynames.py`'s
+  (`tmux.md` TM170, TM171). It now removes the rest and keeps those.
+
+Every release's `answers.txt` is dumped again, and is puritty's
+questions as they are now. Since the last one (2026-11-14) puritty quotes
+the pane it asks about (`-t '%0'`), asks a pane for more, and its test
+states take `mode-keys` as vi (TM100). Nothing reads these files: they
+are what each tmux answers.
+
+Two dumps are not the same from one run to the next, and were left as
+they were in git. Tmux 3.1 to 3.2 gives `window_cell_height` and
+`window_cell_width` as whatever was in memory (`formats.txt`,
+`formats-all.txt`). And a window made in another session may or may not
+be renamed by `automatic-rename` before the next step, so
+`%unlinked-window-renamed @5 tmux` comes in some runs and not others
+(`notices.txt`).
