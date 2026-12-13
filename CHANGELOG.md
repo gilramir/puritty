@@ -5,7 +5,11 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
-## Unreleased
+## 0.5.1 — 2026-12-13
+
+A fix release for `tmux -CC`: a click on another window's tab no longer
+waits behind a pane's fast output on a slow display, and `prefix ←` then
+`prefix →`, typed quickly, both move the focus.
 
 **tmux integration (`tmux -CC`)**
 

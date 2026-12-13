@@ -432,3 +432,34 @@ gave only ICE61 and ICE69. The release was made with `gh release create`
 without `--draft`, its notes the CHANGELOG's 0.5.0 section, and is
 GitHub's latest, with ten files, each of the nine `SHA256SUMS` lists,
 downloaded back, matching it.
+
+## RL20 · 0.5.1 (2026-12-13)
+
+Gilbert, 2026-12-13: "i actually want to issue a 0.5.1 release of
+puritty for this", the tab click under `tmux -CC` that waited behind a
+pane's fast output on his VDI desktop (`ssh-client.md` SC51), which he
+will test from the released MSI. 0.5.1 is a fix release. The session's
+output goes to the window in pieces it can take (SC51), output held when
+the link fails is told before the failure (SC52), and `prefix ←` then
+`prefix →` typed quickly both move the focus (TM180). The rest is tests:
+TLA+ models of the session's output and of its channels (`tla.md` TL17,
+TL18) and explorers for each (SC53, SC54). `CHANGELOG.md`'s Unreleased
+section is under 0.5.1's heading, `purittyVersion` says `0.5.1`, and the
+site's front page and roadmap say so. The checks are RL12's.
+
+Measured, 2026-12-13, from `343fc88` with the version bumped: the unit
+gate passed 20 of 21 runs and the 21st, app's on Linux, when run again
+from puritty's devbox, which `app/tests/native/run.sh` needs for
+FreeType's pkg-config file; `puppet.py --all`, against an
+`app/puritty-noble` built from it, passed every tmux release from 2.7 to
+3.8, 24 of them (3.7 with its broken `break-pane` left out), in 1,466 s;
+`puppet-trials.py` on RL6's six releases passed 138 of 138 trials in
+2,288 s.
+
+The tmux builds the puppet runs had been reduced to five on this machine
+(`~/.cache/puritty/tmux/build`), so the first `puppet.py --all` stopped
+at 2.8 and the trials found no 3.2. `app/tests/tmux-versions/releases.sh`
+built the rest, each tarball held to `sources.tsv`. It also wrote the
+`corpus/tmux` dumps again, which differed from those in git (the key
+lists another script writes removed, some answers changed); they were put
+back from git, and that difference is not looked into here.
