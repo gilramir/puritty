@@ -23,6 +23,7 @@ import getpass
 import os
 import shutil
 import socket
+import struct
 import threading
 import subprocess
 import sys
@@ -190,16 +191,22 @@ SIDE_CASES = [
 # taken by no one (`--hold-output`), one notice of it, and no more than the
 # 2 MiB window in all, the rest held until the session ends (SC51).
 FLOW_COMMAND = "head -c 8000000 /dev/zero | tr '\\0' '\\n'; echo done"
+# The last field, when not None, puts a proxy between the client and sshd
+# that resets the connection (a TCP RST) once it has passed that many of
+# the server's bytes.
 FLOW_CASES = [
-    ("flow-taken", []),
-    ("flow-held", ["--hold-output"]),
+    ("flow-taken", [], None),
+    ("flow-held", ["--hold-output"], None),
     # each read raced as puritty's window races it, the window given back
     # once the read has won: every byte (SC49)
-    ("flow-raced", ["--raced"]),
+    ("flow-raced", ["--raced"], None),
     # a reader that takes 10 ms after each notice, as a window drawing a
     # frame a read: what came meanwhile goes as one, more than a packet's
     # 32 KiB a notice on average (SC51)
-    ("flow-grouped", ["--frame-ms", "10"]),
+    ("flow-grouped", ["--frame-ms", "10"], None),
+    # the link reset while output is held: the held output is told before
+    # the failure, a second notice of output (SC52)
+    ("flow-reset", ["--hold-output"], 1000000),
 ]
 
 
@@ -372,6 +379,54 @@ class Server:
         self.log.close()
 
 
+class ResetProxy:
+    """One connection passed through to `port`, reset (SO_LINGER 0, then
+    close, which sends an RST) once `after` of the server's bytes have
+    gone to the client."""
+
+    def __init__(self, port, after):
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, args=(port, after), daemon=True).start()
+
+    def serve(self, port, after):
+        try:
+            client, _ = self.listener.accept()
+        except OSError:
+            return
+        server = socket.create_connection(("127.0.0.1", port))
+
+        def up():
+            try:
+                while data := client.recv(65536):
+                    server.sendall(data)
+            except OSError:
+                pass
+
+        upward = threading.Thread(target=up, daemon=True)
+        upward.start()
+        passed = 0
+        try:
+            while passed < after and (data := server.recv(min(65536, after - passed))):
+                client.sendall(data)
+                passed += len(data)
+        except OSError:
+            pass
+        # the thread reading the client woken first (SHUT_RD sends
+        # nothing): a socket still in its recv is not released by close,
+        # and no RST would go
+        client.shutdown(socket.SHUT_RD)
+        upward.join(5)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        client.close()
+        server.close()
+
+    def stop(self):
+        self.listener.close()
+
+
 def run_client(args, timeout=30):
     out = subprocess.run([str(CLIENT), *args], capture_output=True, text=True, timeout=timeout)
     return out.stdout + (f"[exit {out.returncode}]\n" if out.returncode else "")
@@ -522,16 +577,22 @@ def main():
             print(f"FAIL {name}\n  want {pin.read_text() if pin.exists() else '(no pin)'}\n  got  {got}")
         else:
             print(f"ok   {name}")
-    for name, options in FLOW_CASES:
+    for name, options, reset in FLOW_CASES:
         server = Server([])
+        proxy = ResetProxy(server.port, reset) if reset is not None else None
+        port = proxy.port if proxy else server.port
         kh = WORK / f"known_hosts.{name}"
-        kh.write_text(f"[127.0.0.1]:{server.port} {' '.join(server_pub)}\n")
+        kh.write_text(f"[127.0.0.1]:{port} {' '.join(server_pub)}\n")
         try:
-            got = run_client(["session", "127.0.0.1", str(server.port), "--user", getpass.getuser(), "--known-hosts", str(kh),
+            got = run_client(["session", "127.0.0.1", str(port), "--user", getpass.getuser(), "--known-hosts", str(kh),
                               "--identity", keys["ed"], "--exec", FLOW_COMMAND, *options])
         finally:
+            if proxy:
+                proxy.stop()
             server.stop()
-        got = got.replace(str(server.port), "PORT").replace(f"as {getpass.getuser()}", "as USER")
+        got = got.replace(str(port), "PORT").replace(f"as {getpass.getuser()}", "as USER")
+        # where a reset lands, and so what came before it, varies by run
+        got = re.sub(r"held: \d+ bytes came in all", "held: N bytes came in all", got) if reset is not None else got
         pin = PINS / f"{name}.txt"
         if a.update:
             pin.write_text(got)

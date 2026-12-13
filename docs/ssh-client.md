@@ -2407,11 +2407,9 @@ window says `Taken` for every `Output` it reads, shown tab or not
 is still given back only for what is taken (SC35), so the session holds
 at most 2 MiB.
 
-**Not covered.** A session that fails with an error (a reset link, say)
-ends without its state, so output still held then is lost, where before
-it was waiting in the window's queue. It is at most what came while the
-window drew its last frame, more only when the window was far behind.
-Under `-CC` the panes are captured again when the session reconnects.
+**Not covered** then, and done in SC52: a session that fails with an
+error (a reset link, say) ended without its state, so output still held
+then was lost, where before it was waiting in the window's queue.
 
 **Tested.**
 
@@ -2423,3 +2421,38 @@ Under `-CC` the panes are captured again when the session reconnects.
 - `flow-held` (no `Taken` at all) now gets one notice of output, and the
   rest, 2,097,152 bytes in all as before, when the session ends. 89
   cases pass.
+
+## SC52 · Output held when the link fails is told before the failure (2026-12-12)
+
+SC51 left a gap. The output the session holds lives only in its loop's
+state (`held`). A turn that fails with an OS error ended the loop and
+lost the state. `closedOnError` passes the error on, `through`'s
+`flushHeld` runs only on success, and `run`'s `Task.onError` says
+`Failed` with no state to flush from. A clean close, a keepalive timeout
+and an exit all go through `ending` or `tell`, which flush. Only an error
+lost the output.
+
+**What changed.** A link that dies nearly always shows it as a failed
+read at the top of a turn, before the turn has done anything. The read in
+`loopAt`'s race now turns its failure into a turn of its own,
+`LinkFailed`, which flushes `held` with the state as it is, then fails as
+before. The read's answer still comes straight from the reader, and a
+failed read has taken nothing, so a race that drops it loses nothing
+(SC49). A write that fails partway through a turn still loses what is
+held. Flushing there from the turn's first state could tell the window
+bytes the turn had already told it, and a repeat is worse than a gap.
+
+**Tested.** `sshd.py` has `flow-reset`: a proxy between the client and
+sshd passes 1,000,000 of the server's bytes, then resets the connection
+(`SO_LINGER` 0, after waking its own reader, as a socket still in a
+`recv` is not released by `close`). The window takes nothing
+(`--hold-output`), so everything after the first notice is held. It got
+2 notices of output before `Failed: read …: Connection reset by peer`.
+With SC51's session it got 1, and only 24,576 of the ~980,000 bytes
+ever came. 90 cases pass, three runs in a row.
+
+**Found on the way, not fixed:** `side-two`, two exec channels beside
+the session, now and then loses a side channel's output. It says
+`side 2: output: ; exit status 1` for `echo b; exit 1`. It does so
+before SC51 too: 1 of 60 runs with 98a3f9b's session, 2 of 60 with this
+one.

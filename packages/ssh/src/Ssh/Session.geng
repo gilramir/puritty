@@ -919,6 +919,7 @@ hex8 n =
 
 type Turn
     = FromServer Bytes
+    | LinkFailed Os.Error.Error
     | FromWindow (Maybe Input)
     | FromInner (Maybe Bytes)
     | Tick
@@ -988,7 +989,10 @@ loopAt turnAt other st =
             else
                 []
     in
-    Task.race (st.link.read |> Task.map FromServer) ([ other ] ++ timer ++ pumping ++ unheard)
+    -- a read that fails is a turn of its own, so the output held then is
+    -- told before the failure ends the session (SC52); the read's answer
+    -- still comes straight from the reader (SC49)
+    Task.race (st.link.read |> Task.map FromServer |> Task.onError (\e -> Task.succeed (LinkFailed e))) ([ other ] ++ timer ++ pumping ++ unheard)
         |> Task.andThen
             (\turn ->
                 when turn is
@@ -999,6 +1003,9 @@ loopAt turnAt other st =
                         else
                             Time.monotonic
                                 |> Task.andThen (\heard -> onTransport (Transport.receive chunk st.transport) { st | heardAt = Time.inMilliseconds heard })
+
+                    LinkFailed e ->
+                        flushHeld st |> Task.andThen (\_ -> Task.fail e)
 
                     FromWindow (Just input) ->
                         onInput input st

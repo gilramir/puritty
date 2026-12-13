@@ -3583,7 +3583,15 @@ watchOn args sources w notice0 =
                             watch args sources after
 
                     Just (Session.Failed why) ->
-                        say ("failed: " ++ why) |> Task.andThen (\_ -> next)
+                        (if Array.member "--hold-output" args then
+                            -- what of the output came before the failure (SC52)
+                            say ("held: " ++ String.fromInt (Array.length w.output) ++ " notices of output before the failure")
+
+                         else
+                            Task.succeed {}
+                        )
+                            |> Task.andThen (\_ -> say ("failed: " ++ why))
+                            |> Task.andThen (\_ -> next)
 
                     Just Session.Ended ->
                         (if Array.member "--hold-output" args then
