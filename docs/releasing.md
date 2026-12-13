@@ -463,3 +463,19 @@ built the rest, each tarball held to `sources.tsv`. It also wrote the
 `corpus/tmux` dumps again, which differed from those in git (the key
 lists another script writes removed, some answers changed); they were put
 back from git, and that difference is not looked into here.
+
+Gilbert then pushed, and said "go ahead and build and release 0.5.1".
+The first `scripts/prerelease.sh --sign 0.5.1` stopped at signing, as
+0.5.0's had: SimplySign Desktop on beelink1 was no longer logged in, its
+session having lapsed during the puppet's runs. Gilbert logged in again.
+A run after that stopped at once on the first run's `dist/0.5.1`, which
+held only its stage and was removed. From `215b6ad` the next built all
+six targets with their ten smoke runs, each ending by itself, and the
+two `.deb`s installed with apt, in 1,692 s. puritty.exe was signed
+before the zip and the MSI were made, and the MSI after, each checked
+against the file sent; WiX gave only ICE61 and ICE69. `notes.md`'s
+"What's in it" is the CHANGELOG's 0.5.1 section. The first `gh release
+create` was refused (HTTP 403, a token without access to releases);
+Gilbert fixed the token. The release was made without `--draft` and is
+GitHub's latest, with ten files, each of the nine `SHA256SUMS` lists,
+downloaded back, matching it.
