@@ -1,0 +1,114 @@
+module Ssh.Outflow exposing
+    ( Outflow
+    , Told
+    , came
+    , describe
+    , flush
+    , new
+    , taken
+    )
+
+{-| The session's output on its way to the window (puritty
+`docs/ssh-client.md` SC51): told at once when the window has taken all it
+was told before, else held, and told with whatever else came as one piece
+of whole packets up to `chunk` bytes once the window says it has taken
+what it had. So a window that is slow to take, drawing a frame a read,
+takes everything that came meanwhile in one read, not a packet a read.
+
+A step machine with no effects of its own: `Ssh.Session` tells the window
+what each step answers, and puritty's tests explore it in every order
+(`docs/ssh-client.md` SC53).
+-}
+
+import Bytes exposing (Bytes)
+
+
+{-| The output held, the bytes told the window and not yet taken, and the
+most one piece carries, about: whole packets are taken until they reach
+it. -}
+type Outflow
+    = Outflow { chunk : Int, outstanding : Int, held : Array Bytes }
+
+
+{-| What a step answers: the outflow after it, and a piece to tell the
+window, if one goes now. -}
+type alias Told =
+    { outflow : Outflow, tell : Maybe Bytes }
+
+
+{-| Nothing held or told yet; pieces of about `chunk` bytes. -}
+new : Int -> Outflow
+new chunk =
+    Outflow { chunk = max 1 chunk, outstanding = 0, held = [] }
+
+
+{-| Output came: held, and told at once if the window has taken all it was
+told. -}
+came : Bytes -> Outflow -> Told
+came bytes (Outflow o) =
+    release { o | held = Array.pushLast bytes o.held }
+
+
+{-| `n` of the bytes told taken by the window: what is held told, once it
+has taken all of them. -}
+taken : Int -> Outflow -> Told
+taken n (Outflow o) =
+    release { o | outstanding = max 0 (o.outstanding - n) }
+
+
+{-| Everything held told now, whatever the window has taken: before
+another notice, and when the session ends or its link fails (SC52). -}
+flush : Outflow -> Told
+flush (Outflow o) =
+    if Array.isEmpty o.held then
+        { outflow = Outflow o, tell = Nothing }
+
+    else
+        let
+            bytes =
+                Bytes.flatten o.held
+        in
+        { outflow = Outflow { o | held = [], outstanding = o.outstanding + Bytes.length bytes }
+        , tell = Just bytes
+        }
+
+
+{-| The held output's first packets, up to `chunk`, told if the window
+has taken all it was told before. -}
+release : { chunk : Int, outstanding : Int, held : Array Bytes } -> Told
+release o =
+    if o.outstanding > 0 || Array.isEmpty o.held then
+        { outflow = Outflow o, tell = Nothing }
+
+    else
+        let
+            took =
+                Array.foldl
+                    (\piece acc ->
+                        if acc.length < o.chunk then
+                            { acc | taken = Array.pushLast piece acc.taken, length = acc.length + Bytes.length piece }
+
+                        else
+                            { acc | rest = Array.pushLast piece acc.rest }
+                    )
+                    { taken = [], rest = [], length = 0 }
+                    o.held
+
+            bytes =
+                when took.taken is
+                    [ one ] ->
+                        one
+
+                    _ ->
+                        Bytes.flatten took.taken
+        in
+        { outflow = Outflow { o | held = took.rest, outstanding = took.length }
+        , tell = Just bytes
+        }
+
+
+{-| The whole state, for an explorer's key: what is outstanding and the
+held packets' lengths. -}
+describe : Outflow -> String
+describe (Outflow o) =
+    String.fromInt o.outstanding ++ " out, held " ++ String.join "," (Array.map (\b -> String.fromInt (Bytes.length b)) o.held)

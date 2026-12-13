@@ -1,0 +1,436 @@
+module OutflowExplorer exposing (asBefore, violations)
+
+{-| The session's output in every order (puritty `docs/ssh-client.md`
+SC53, the TLA+ model `harness/tla/Outflow.tla`, `docs/tla.md` TL17):
+`Ssh.Outflow`, as `Ssh.Session` runs it, between a server, its link and a
+window made here, explored with `Geng.Explore`.
+
+The server sends packets 1..N, a byte each, while it has window, and gets
+it back as `Ssh.Connection` gives it: once what was taken reaches half the
+window. The link carries them in order, and may be reset once, which drops
+what is on it. The session reads them, tells the window what its outflow
+answers, takes the window's `Taken` in turn, and at the end flushes what is
+held: at the program's end, and when its read fails (SC52). The window
+takes a notice a turn, shows it and says `Taken`.
+
+After every step: what is shown is 1, 2, 3 … in order; once the end is
+read, every packet the session read is shown; no more is inside puritty
+than the window lets the server send; and the reply, a packet that stands
+for tmux's answer to a click, is shown within 1 + ⌈(Reply − 1) / Chunk⌉ of
+the window's turns of its being read. And at last the window reads the end
+(`Explore.eventually`), every actor but the reset fair.
+
+`asBefore` runs the same scenarios as the code was before: a notice a
+packet (0.5.0), and SC51 alone, whose failed read lost what was held. Each
+must break its rule, so that the rules are seen to catch what they are for.
+-}
+
+import Bytes exposing (Bytes)
+import Geng.Explore as Explore
+import Ssh.Outflow as Outflow
+import Ssh.Wire as Wire
+import UInt8
+
+
+{-| The code explored: as it is, a notice a packet (0.5.0), or held
+output not flushed when the read fails (SC51 alone). -}
+type Way
+    = Now
+    | PerPacket
+    | NoFlush
+
+
+type alias Scenario =
+    { name : String, packets : Int, window : Int, reply : Int, chunk : Int, resets : Int, way : Way }
+
+
+type Notice
+    = NOut Bytes
+    | NEnd
+
+
+type alias Node =
+    { sc : Scenario
+    , sent : Int
+    , credit : Int
+    , consumed : Int
+    , net : Array Int
+    , linkUp : Bool
+    , resets : Int
+    , received : Int
+    , outflow : Outflow.Outflow
+    , inq : Array Int
+    , sdone : Bool
+    , q : Array Notice
+    , shown : Array Int
+    , wend : Bool
+    , waited : Int
+    , steps : Array String
+    }
+
+
+type Pick
+    = Send
+    | Reset
+    | Read
+    | Taken
+    | End
+    | Fail
+    | Turn
+
+
+pickName : Pick -> String
+pickName p =
+    when p is
+        Send ->
+            "the server sends"
+
+        Reset ->
+            "the link is reset"
+
+        Read ->
+            "the session reads a packet"
+
+        Taken ->
+            "the session hears Taken"
+
+        End ->
+            "the session ends"
+
+        Fail ->
+            "the session's read fails"
+
+        Turn ->
+            "the window takes a notice"
+
+
+open : Node -> Array Pick
+open n =
+    Array.keepIf
+        (\p ->
+            when p is
+                Send ->
+                    n.linkUp && n.sent < n.sc.packets && n.credit > 0
+
+                Reset ->
+                    n.resets > 0 && n.linkUp && not n.sdone
+
+                Read ->
+                    n.linkUp && not (Array.isEmpty n.net) && not n.sdone
+
+                Taken ->
+                    not (Array.isEmpty n.inq) && not n.sdone
+
+                End ->
+                    n.linkUp && not n.sdone && n.sent == n.sc.packets && Array.isEmpty n.net
+
+                Fail ->
+                    not n.linkUp && not n.sdone
+
+                Turn ->
+                    not (Array.isEmpty n.q) && not n.wend
+        )
+        [ Send, Reset, Read, Taken, End, Fail, Turn ]
+
+
+{-| A piece the outflow tells, if any, put on the window's queue. -}
+told : Outflow.Told -> Node -> Node
+told t n =
+    { n
+        | outflow = t.outflow
+        , q =
+            when t.tell is
+                Just b ->
+                    Array.pushLast (NOut b) n.q
+
+                Nothing ->
+                    n.q
+    }
+
+
+packetsOf : Bytes -> Array Int
+packetsOf b =
+    Array.initialize (Bytes.length b) 0 (\i -> Bytes.get i b |> Maybe.map UInt8.toInt |> Maybe.withDefault -1)
+
+
+{-| The reply read by the session and not yet shown. -}
+inside : Node -> Bool
+inside n =
+    n.received >= n.sc.reply && Array.length n.shown < n.sc.reply
+
+
+act : Pick -> Node -> Node
+act p n0 =
+    let
+        n =
+            { n0 | steps = Array.pushLast (pickName p) n0.steps }
+    in
+    when p is
+        Send ->
+            { n | net = Array.pushLast (n.sent + 1) n.net, sent = n.sent + 1, credit = n.credit - 1 }
+
+        Reset ->
+            { n | linkUp = False, net = [], resets = n.resets - 1 }
+
+        Read ->
+            when Array.popFirst n.net is
+                Just r ->
+                    let
+                        packet =
+                            Wire.writeByte r.first
+
+                        read =
+                            { n | net = r.rest, received = n.received + 1 }
+                    in
+                    when n.sc.way is
+                        PerPacket ->
+                            { read | q = Array.pushLast (NOut packet) read.q }
+
+                        _ ->
+                            told (Outflow.came packet read.outflow) read
+
+                Nothing ->
+                    n
+
+        Taken ->
+            when Array.popFirst n.inq is
+                Just r ->
+                    let
+                        -- Connection.consume: given back once half the
+                        -- window is taken
+                        used =
+                            n.consumed + r.first
+
+                        given =
+                            if used >= n.sc.window // 2 then
+                                { n | inq = r.rest, credit = n.credit + used, consumed = 0 }
+
+                            else
+                                { n | inq = r.rest, consumed = used }
+                    in
+                    when n.sc.way is
+                        PerPacket ->
+                            given
+
+                        _ ->
+                            told (Outflow.taken r.first given.outflow) given
+
+                Nothing ->
+                    n
+
+        End ->
+            let
+                flushed =
+                    told (Outflow.flush n.outflow) n
+            in
+            { flushed | q = Array.pushLast NEnd flushed.q, sdone = True }
+
+        Fail ->
+            let
+                flushed =
+                    when n.sc.way is
+                        Now ->
+                            told (Outflow.flush n.outflow) n
+
+                        _ ->
+                            n
+            in
+            { flushed | q = Array.pushLast NEnd flushed.q, sdone = True }
+
+        Turn ->
+            when Array.popFirst n.q is
+                Just r ->
+                    let
+                        turned =
+                            { n
+                                | q = r.rest
+                                , waited =
+                                    if inside n then
+                                        n.waited + 1
+
+                                    else
+                                        n.waited
+                            }
+                    in
+                    when r.first is
+                        NOut b ->
+                            { turned | shown = turned.shown ++ packetsOf b, inq = Array.pushLast (Bytes.length b) turned.inq }
+
+                        NEnd ->
+                            { turned | wend = True }
+
+                Nothing ->
+                    n
+
+
+replyBound : Scenario -> Int
+replyBound sc =
+    1 + (sc.reply - 1 + sc.chunk - 1) // sc.chunk
+
+
+check : Node -> Maybe String
+check n =
+    let
+        count =
+            Array.length n.shown
+    in
+    if n.shown /= Array.initialize count 1 identity then
+        Just ("InOrder: shown " ++ String.join "," (Array.map String.fromInt n.shown))
+
+    else if n.wend && count /= n.received then
+        Just ("NoLossOnEnd: the end read with " ++ String.fromInt count ++ " of the " ++ String.fromInt n.received ++ " packets read shown")
+
+    else if Array.length n.net + n.received - count > n.sc.window then
+        Just ("Bounded: " ++ String.fromInt (Array.length n.net + n.received - count) ++ " packets inside, past the window of " ++ String.fromInt n.sc.window)
+
+    else if n.waited > replyBound n.sc then
+        Just ("ReplyPrompt: the reply waited " ++ String.fromInt n.waited ++ " of the window's turns, past " ++ String.fromInt (replyBound n.sc))
+
+    else
+        Nothing
+
+
+step : Pick -> Node -> Explore.Stepped Node
+step p n =
+    let
+        done =
+            act p n
+    in
+    { node = done, broken = check done }
+
+
+key : Node -> String
+key n =
+    Outflow.describe n.outflow
+        ++ " "
+        ++ inspect
+            { sent = n.sent
+            , credit = n.credit
+            , consumed = n.consumed
+            , net = n.net
+            , linkUp = n.linkUp
+            , resets = n.resets
+            , received = n.received
+            , inq = n.inq
+            , sdone = n.sdone
+            , q =
+                Array.map
+                    (\x ->
+                        when x is
+                            NOut b ->
+                                packetsOf b
+
+                            NEnd ->
+                                [ 0 ]
+                    )
+                    n.q
+            , shown = n.shown
+            , wend = n.wend
+            , waited = n.waited
+            }
+
+
+begin : Scenario -> Explore.Stepped Node
+begin sc =
+    let
+        node =
+            { sc = sc
+            , sent = 0
+            , credit = sc.window
+            , consumed = 0
+            , net = []
+            , linkUp = True
+            , resets = sc.resets
+            , received = 0
+            , outflow = Outflow.new sc.chunk
+            , inq = []
+            , sdone = False
+            , q = []
+            , shown = []
+            , wend = False
+            , waited = 0
+            , steps = []
+            }
+    in
+    { node = node, broken = check node }
+
+
+explore : Scenario -> Explore.Found
+explore sc =
+    Explore.eventually
+        { machine =
+            { limit = 200000
+            , split = \n -> { kept = n, copy = n }
+            , open = open
+            , step = step
+            , key = key
+            , ended = .wend
+            , steps = .steps
+            }
+        , owed =
+            \n ->
+                if n.wend then
+                    []
+
+                else
+                    [ "the window reads the end" ]
+        , fairness =
+            \p ->
+                when p is
+                    Send ->
+                        { weak = Just "server", strong = Nothing }
+
+                    Reset ->
+                        Explore.unfair
+
+                    Turn ->
+                        { weak = Just "window", strong = Nothing }
+
+                    _ ->
+                        { weak = Just "session", strong = Nothing }
+        }
+        (begin sc)
+
+
+{-| A pane flooding as the click is answered: three packets ahead of the
+reply in a window of four, pieces of two; the same with the link reset at
+any point; and pieces that take the whole window. -}
+scenarios : Way -> Array Scenario
+scenarios way =
+    [ { name = "a flood ahead of the reply", packets = 6, window = 4, reply = 4, chunk = 2, resets = 0, way = way }
+    , { name = "the link reset while output is held", packets = 5, window = 4, reply = 3, chunk = 2, resets = 1, way = way }
+    , { name = "pieces as large as the window", packets = 6, window = 4, reply = 4, chunk = 8, resets = 1, way = way }
+    ]
+
+
+{-| Each scenario that broke a rule, as the code is: what, and the steps
+to it; and how many states each had. -}
+violations : {} -> { broken : Array String, states : Array Int }
+violations {} =
+    let
+        found =
+            Array.map (\sc -> { sc = sc, found = explore sc }) (scenarios Now)
+    in
+    { broken =
+        Array.mapAndKeepJust
+            (\f -> f.found.broken |> Maybe.map (\b -> f.sc.name ++ ": " ++ b.what ++ ", after:\n    " ++ String.join "\n    " b.steps))
+            found
+    , states = Array.map (\f -> f.found.states) found
+    }
+
+
+{-| The rule each scenario breaks as the code was before, by name: a
+notice a packet (0.5.0), then SC51 alone; "ok" for one that breaks
+none. -}
+asBefore : {} -> Array String
+asBefore {} =
+    Array.map
+        (\sc ->
+            when (explore sc).broken is
+                Just b ->
+                    String.split ":" b.what |> Array.first |> Maybe.withDefault b.what
+
+                Nothing ->
+                    "ok"
+        )
+        (scenarios PerPacket ++ scenarios NoFlush)

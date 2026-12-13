@@ -44,6 +44,7 @@ import Os.Net as Net
 import Os.Path as Path
 import Os.Process as OsProcess
 import Os.Random
+import OutflowExplorer
 import Process
 import SftpDrive
 import ShellDrive
@@ -205,7 +206,25 @@ connectionSuite =
     in
     suiteOf "Connection"
         (windowCases
-            ++ [ caseTest "confirmed"
+            ++ [ caseTest "the session's output to the window, in every order, with the link reset (SC53)"
+                    (\_ ->
+                        when (OutflowExplorer.violations {}).broken is
+                            [] ->
+                                Nothing
+
+                            found ->
+                                Just (String.join "\n" found)
+                    )
+               , caseTest "the session's output as it was before, a notice a packet and SC51 alone, breaks its rules (SC53)"
+                    (\_ ->
+                        when OutflowExplorer.asBefore {} is
+                            [ "ReplyPrompt", "ReplyPrompt", "ReplyPrompt", "ok", "NoLossOnEnd", "NoLossOnEnd" ] ->
+                                Nothing
+
+                            got ->
+                                Just ("broke " ++ String.join ", " got)
+                    )
+               , caseTest "confirmed"
                     (\_ ->
                         if Array.member Connection.Started opened.events then
                             Nothing

@@ -55,6 +55,7 @@ import Ssh.Base64 as Base64
 import Ssh.Config as Config
 import Ssh.Connection as Connection
 import Ssh.KnownHosts as KnownHosts
+import Ssh.Outflow as Outflow
 import Ssh.Reason as Reason
 import Ssh.Transport as Transport
 import SshCrypto
@@ -329,8 +330,7 @@ type alias State =
     , quiet : Bool
     -- the program's output told the window and not yet `Taken`, and what
     -- came meanwhile, held to go as one `Output` (SC51)
-    , outstanding : Int
-    , held : Array Bytes
+    , outflow : Outflow.Outflow
     }
 
 
@@ -356,7 +356,7 @@ tell notice st =
     in
     when labeled is
         Output bytes ->
-            release { st | held = Array.pushLast bytes st.held }
+            outflowed (Outflow.came bytes st.outflow) st
 
         Side _ ->
             Source.emit st.notices labeled |> Task.map (\_ -> st)
@@ -374,53 +374,28 @@ outputChunk =
     65536
 
 
-{-| The held output, its first pieces up to `outputChunk`, told if the
-window has taken all it was told before. -}
-release : State -> Task x State
-release st =
-    if st.outstanding > 0 || Array.isEmpty st.held then
-        Task.succeed st
+{-| An outflow's step kept, and its piece told the window if it has one. -}
+outflowed : Outflow.Told -> State -> Task x State
+outflowed step st =
+    let
+        kept =
+            { st | outflow = step.outflow }
+    in
+    when step.tell is
+        Just bytes ->
+            Source.emit st.notices (Output bytes) |> Task.map (\_ -> kept)
 
-    else
-        let
-            took =
-                Array.foldl
-                    (\piece acc ->
-                        if acc.length < outputChunk then
-                            { acc | taken = Array.pushLast piece acc.taken, length = acc.length + Bytes.length piece }
-
-                        else
-                            { acc | rest = Array.pushLast piece acc.rest }
-                    )
-                    { taken = [], rest = [], length = 0 }
-                    st.held
-
-            bytes =
-                when took.taken is
-                    [ one ] ->
-                        one
-
-                    _ ->
-                        Bytes.flatten took.taken
-        in
-        Source.emit st.notices (Output bytes)
-            |> Task.map (\_ -> { st | held = took.rest, outstanding = took.length })
+        Nothing ->
+            -- held, or nothing to tell: it goes once the window has taken
+            -- what it had (SC51)
+            meant Reason.NotYet (Task.succeed kept)
 
 
 {-| All the held output told now, whatever the window has taken: before
-another notice, and when the session ends. -}
+another notice, and when the session ends or its link fails (SC52). -}
 flushHeld : State -> Task x State
 flushHeld st =
-    if Array.isEmpty st.held then
-        Task.succeed st
-
-    else
-        let
-            bytes =
-                Bytes.flatten st.held
-        in
-        Source.emit st.notices (Output bytes)
-            |> Task.map (\_ -> { st | held = [], outstanding = st.outstanding + Bytes.length bytes })
+    outflowed (Outflow.flush st.outflow) st
 
 
 {-| The session, from connecting to the end, through `jumps` in order when
@@ -657,8 +632,7 @@ session permissions options role label link notices =
                                                         , done = False
                                                         , typedAt = Int64.fromInt 0
                                                         , quiet = False
-                                                        , outstanding = 0
-                                                        , held = []
+                                                        , outflow = Outflow.new outputChunk
                                                         }
                                                 )
                                     )
@@ -1107,8 +1081,8 @@ onInput input st =
                     meant Reason.NotYet Task.succeed { st | options = resized size st.options }
 
         { input = Taken n } ->
-            withConnection (Connection.taken n) { st | outstanding = max 0 (st.outstanding - n) }
-                |> Task.andThen release
+            withConnection (Connection.taken n) st
+                |> Task.andThen (\s -> outflowed (Outflow.taken n s.outflow) s)
 
         { input = Hangup } ->
             onTransport (Transport.disconnect 11 "the window closed" st.transport) { st | done = True }

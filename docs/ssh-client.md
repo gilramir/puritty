@@ -2456,3 +2456,50 @@ the session, now and then loses a side channel's output. It says
 `side 2: output: ; exit status 1` for `echo b; exit 1`. It does so
 before SC51 too: 1 of 60 runs with 98a3f9b's session, 2 of 60 with this
 one.
+
+## SC53 · The session's output explored in every order (2026-12-12)
+
+SC49, SC51 and SC52 were three bugs in one short path: the server's
+window, the session, the notices, the window's race and its `Taken`.
+Gilbert asked for that path to be model-checked in TLA+ (`docs/tla.md`
+TL17) and explored, as `Ssh.Transfer` is (`docs/sftp.md` FT66).
+
+**What changed.** The hold-and-release of SC51 moved out of
+`Ssh.Session` into `Ssh.Outflow`, a step machine with no effects: `new`
+(the piece size), `came` (output came), `taken` (the window took `n`),
+`flush` (before another notice, at the end, when the link fails), each
+answering the outflow after it and a piece to tell the window, if one goes
+now. The session keeps one (`outflow`, pieces of `outputChunk`) and tells
+what it answers. It does what it did before: 90 of 90 `sshd.py` cases.
+
+**The explorer.** `packages/ssh/tests/src/OutflowExplorer.geng` runs
+`Ssh.Outflow` between a server, its link and a window made in the test.
+The server sends packets 1..N, a byte each, while it has window, and gets
+it back as `Connection.consume` gives it, once what was taken reaches
+half the window. The link may be reset once, dropping what is on it. The
+session reads, hears `Taken`, ends or fails as the session does. The
+window takes a notice a turn and says `Taken`. The rules are TL17's:
+what is shown is 1, 2, 3 … in order; once the end is read, every packet
+read is shown; no more is inside puritty than the window lets the server
+send; the reply is shown within 1 + ⌈(Reply − 1) / Chunk⌉ of the window's
+turns of its being read. And with `Explore.eventually`, every actor fair
+but the reset, the window reads the end.
+
+Three scenarios: a flood of three packets ahead of the reply in a window
+of four, pieces of two (341 states); the same with the link reset at any
+point (546); pieces that take the whole window, reset too (849). The
+connection suite runs it in 13 ms.
+
+**That the rules catch what they are for.** The same scenarios run as the
+code was before. A notice a packet (0.5.0) breaks `ReplyPrompt` in all
+three. SC51 alone breaks `NoLossOnEnd` in the two with a reset, and
+nothing in the one without. With `Outflow.taken` changed so it never
+lowers what is outstanding, the search reports "the window reads the end"
+owed where the steps end, after the window's first `Taken`: the stall a
+missed `Taken` would be.
+
+**What it leaves out.** The window here is the `Connection` rule with
+small numbers, not `Connection` itself, whose window is fixed at 2 MiB
+and its packets at 32 KiB. The window's race is the one SC49 made safe,
+with nothing lost. TL17's model has the old read too, and finds SC49's
+loss.
