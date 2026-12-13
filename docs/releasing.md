@@ -479,3 +479,9 @@ create` was refused (HTTP 403, a token without access to releases);
 Gilbert fixed the token. The release was made without `--draft` and is
 GitHub's latest, with ten files, each of the nine `SHA256SUMS` lists,
 downloaded back, matching it.
+
+Gilbert, 2026-12-13, after the release: "with this tarball I checked the
+puritty fix for handling keystroke while a long "tar zxvf" output stream
+is scrolling by, and the fix works". On his VDI desktop, the case SC51
+began with, a key typed during `tar zxvf`'s output is no longer held
+behind it.
