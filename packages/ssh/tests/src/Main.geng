@@ -48,6 +48,8 @@ import OutflowExplorer
 import Process
 import SftpDrive
 import ShellDrive
+import SideExplorer
+import SideLines
 import Source exposing (Source)
 import Ssh.Agent as Agent
 import Ssh.Auth as Auth
@@ -219,6 +221,24 @@ connectionSuite =
                     (\_ ->
                         when OutflowExplorer.asBefore {} is
                             [ "ReplyPrompt", "ReplyPrompt", "ReplyPrompt", "ok", "NoLossOnEnd", "NoLossOnEnd" ] ->
+                                Nothing
+
+                            got ->
+                                Just ("broke " ++ String.join ", " got)
+                    )
+               , caseTest "a session's channels in every order, the exit status before data (SC54)"
+                    (\_ ->
+                        when SideExplorer.violations {} is
+                            { broken = [] } ->
+                                Nothing
+
+                            found ->
+                                Just (String.join "\n" found.broken ++ " states " ++ String.join "," (Array.map String.fromInt found.states))
+                    )
+               , caseTest "a channel's output said at its exit status, as before SC54, breaks AllSaid"
+                    (\_ ->
+                        when SideExplorer.asBefore {} is
+                            [ "AllSaid", "AllSaid", "AllSaid" ] ->
                                 Nothing
 
                             got ->
@@ -3130,7 +3150,7 @@ sessionMode r target =
                                                 |> Task.andThen (\env -> uploadOverSession r.fs (Array.dropFirst (found.index + 1) env.argsAsBytes) sources)
 
                                         Nothing ->
-                                            watch r.args sources { output = [], sides = Dict.empty, open = 0, opened = 0, fs = r.fs, turn = 0 }
+                                            watch r.args sources { output = [], exited = Nothing, sides = Dict.empty, open = 0, opened = 0, fs = r.fs, turn = 0 }
                         )
             )
 
@@ -3262,7 +3282,7 @@ options; the output shown at the end. The side channels' lines
 and said at the end, in order, so that how their events interleave with
 the session's does not move the pins. -}
 type alias Watch =
-    { output : Array Bytes, sides : Dict.Dict Int { lines : Array String, output : Array Bytes }, open : Int, opened : Int, fs : File.Permission, turn : Int }
+    { output : Array Bytes, exited : Maybe Int, sides : Dict.Dict Int SideLines.Lines, open : Int, opened : Int, fs : File.Permission, turn : Int }
 
 
 watch : Array String -> { notices : Source Session.Notice, inputs : Source Session.Input } -> Watch -> Task Never {}
@@ -3504,83 +3524,15 @@ watchOn args sources w notice0 =
                                 )
 
                     Just (Session.Exited status) ->
-                        (if Array.member "--raced" args || Array.member "--raced-old" args then
-                            say ("raced: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came")
-
-                         else if option "--frame-ms" args /= Nothing then
-                            -- grouped, a notice carries more than a packet's
-                            -- most, 32 KiB, on average; one a packet, less
-                            let
-                                bytes =
-                                    Array.foldl (\b n -> n + Bytes.length b) 0 w.output
-                            in
-                            say
-                                ("grouped: "
-                                    ++ String.fromInt bytes
-                                    ++ " bytes came, "
-                                    ++ (if Array.length w.output * 32768 < bytes then
-                                            "more than 32 KiB a notice"
-
-                                        else
-                                            "at most 32 KiB a notice (" ++ String.fromInt (Array.length w.output) ++ " notices)"
-                                       )
-                                )
-
-                         else
-                            Task.succeed {}
-                        )
-                            |> Task.andThen
-                                (\_ -> say ("output: " ++ String.replace "\r" "" (String.trim (Bytes.toStringLossy (Bytes.flatten w.output))))
-                                )
-                            |> Task.andThen (\_ -> say ("exit status " ++ String.fromInt status))
-                            |> Task.andThen (\_ -> watch args sources { w | output = [] })
+                        -- said at the end (SC54)
+                        watch args sources { w | exited = Just status }
 
                     Just (Session.Side side) ->
                         let
-                            was =
-                                Dict.get side.ref w.sides |> Maybe.withDefault { lines = [], output = [] }
-
-                            line text =
-                                { was | lines = Array.pushLast text was.lines }
-
-                            shown =
-                                if Array.member "--hex" args then
-                                    String.fromInt (Bytes.length (Bytes.flatten was.output)) ++ " bytes"
-
-                                else
-                                    String.replace "\r" "" (String.trim (Bytes.toStringLossy (Bytes.flatten was.output)))
-
                             now =
-                                when side.event is
-                                    Connection.Output bytes ->
-                                        { was | output = Array.pushLast bytes was.output }
-
-                                    Connection.ErrorOutput bytes ->
-                                        { was | output = Array.pushLast bytes was.output }
-
-                                    Connection.Started ->
-                                        line "started"
-
-                                    Connection.Refused why ->
-                                        line ("refused: " ++ why)
-
-                                    Connection.SubsystemRefused why ->
-                                        line ("refused: " ++ why)
-
-                                    Connection.Exited status ->
-                                        line ("output: " ++ shown ++ "; exit status " ++ String.fromInt status)
-
-                                    Connection.Killed k ->
-                                        line ("killed by " ++ k.signal)
-
-                                    Connection.Ended ->
-                                        line "ended"
-
-                                    Connection.KeepaliveUnanswered _ ->
-                                        was
-
-                                    Connection.Sent _ ->
-                                        was
+                                SideLines.heard { way = SideLines.AtEnd, hex = Array.member "--hex" args }
+                                    side.event
+                                    (Dict.get side.ref w.sides |> Maybe.withDefault SideLines.empty)
 
                             stillOpen =
                                 if side.event == Connection.Ended then
@@ -3613,12 +3565,21 @@ watchOn args sources w notice0 =
                             |> Task.andThen (\_ -> next)
 
                     Just Session.Ended ->
-                        (if Array.member "--hold-output" args then
-                            say ("held: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came in all")
+                        (when w.exited is
+                            Just status ->
+                                exitSaid args w status
 
-                         else
-                            Task.succeed {}
+                            Nothing ->
+                                Task.succeed {}
                         )
+                            |> Task.andThen
+                                (\_ ->
+                                    if Array.member "--hold-output" args then
+                                        say ("held: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came in all")
+
+                                    else
+                                        Task.succeed {}
+                                )
                             |> Task.andThen
                                 (\_ ->
                                     Dict.foldl
@@ -3628,6 +3589,41 @@ watchOn args sources w notice0 =
                                 )
                             |> Task.andThen (\_ -> say "ended")
             )
+
+
+{-| The session's program's output and exit status, said at its end: a
+server may send the status before the last of the output (SC54). With
+`--raced` and `--frame-ms`, how it came. -}
+exitSaid : Array String -> Watch -> Int -> Task Never {}
+exitSaid args w status =
+    (if Array.member "--raced" args || Array.member "--raced-old" args then
+        say ("raced: " ++ String.fromInt (Array.foldl (\b n -> n + Bytes.length b) 0 w.output) ++ " bytes came")
+
+     else if option "--frame-ms" args /= Nothing then
+        -- grouped, a notice carries more than a packet's
+        -- most, 32 KiB, on average; one a packet, less
+        let
+            bytes =
+                Array.foldl (\b n -> n + Bytes.length b) 0 w.output
+        in
+        say
+            ("grouped: "
+                ++ String.fromInt bytes
+                ++ " bytes came, "
+                ++ (if Array.length w.output * 32768 < bytes then
+                        "more than 32 KiB a notice"
+
+                    else
+                        "at most 32 KiB a notice (" ++ String.fromInt (Array.length w.output) ++ " notices)"
+                   )
+            )
+
+     else
+        Task.succeed {}
+    )
+        |> Task.andThen
+            (\_ -> say ("output: " ++ SideLines.outputOf False w.output))
+        |> Task.andThen (\_ -> say ("exit status " ++ String.fromInt status))
 
 
 {-| The side channels the options ask for, opened once the session has

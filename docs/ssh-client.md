@@ -2451,11 +2451,11 @@ sshd passes 1,000,000 of the server's bytes, then resets the connection
 With SC51's session it got 1, and only 24,576 of the ~980,000 bytes
 ever came. 90 cases pass, three runs in a row.
 
-**Found on the way, not fixed:** `side-two`, two exec channels beside
-the session, now and then loses a side channel's output. It says
+**Found on the way:** `side-two`, two exec channels beside the session,
+now and then loses a side channel's output. It says
 `side 2: output: ; exit status 1` for `echo b; exit 1`. It does so
 before SC51 too: 1 of 60 runs with 98a3f9b's session, 2 of 60 with this
-one.
+one. SC54 found why, and fixed it.
 
 ## SC53 · The session's output explored in every order (2026-12-12)
 
@@ -2503,3 +2503,57 @@ small numbers, not `Connection` itself, whose window is fixed at 2 MiB
 and its packets at 32 KiB. The window's race is the one SC49 made safe,
 with nothing lost. TL17's model has the old read too, and finds SC49's
 loss.
+
+## SC54 · A channel's output read at its end, not at its exit status (2026-12-13)
+
+SC52 found `side-two` losing a side channel's output now and then:
+`side 2: output: ; exit status 1` for `echo b; exit 1`. Gilbert asked for
+it to be model-checked and explored as SC53 did the session's output.
+
+**Why.** Nothing was lost. ssh-tests, with a line that says each event
+after it came, showed the `b` arriving after the channel's
+`exit-status`, in 1 run of 60. RFC 4254 §6.10 asks only that the
+status come before the close. OpenSSH's sshd sends it when it reaps the
+command, and the command's last output may still be in its pipe then.
+`Ssh.Connection` and `Ssh.Session` tell the data that comes after the
+status as they tell any. ssh-tests' driver said a channel's output at its
+`Exited`, so what came after was never said. The session's own channel
+had the same race in the driver, though it never showed.
+
+puritty's own readers were right all along: `PicturePaste.told`,
+`ShellTransfer.onEvent` and `SshScreen.noticed` each keep the status and
+act at `Ended`.
+
+**What changed.** Only the tests. `packages/ssh/tests/src/SideLines.geng`
+is what ssh-tests says of a channel, as a pure function of its events.
+It keeps the exit status and says the output with it at `Ended`.
+The driver's side channels use it, and the session's output, its exit
+status and `--raced` and `--frame-ms`'s counts are said at the session's
+`Ended` too. No pin moved: 90 of 90 `sshd.py` cases, and `side-two` 100
+of 100 runs on its own.
+
+**The TLA+ model.** `harness/tla/SideOutput.tla` (`docs/tla.md` TL18):
+the server sends each channel's start, data, EOF and close, its
+`exit-status` at any point between, on one link. What reads a channel
+says its output at the status (built) or at the end (fixed). `sidetwo`,
+side-two's shape, breaks `AllSaid` as built, in three steps: the start,
+the status, the data. `sidelate`, the status only after the EOF, holds
+either way, which is what ssh-tests had taken for granted.
+
+**The explorer.** `packages/ssh/tests/src/SideExplorer.geng` runs the
+real `Connection.received` on the server's packets in every order, and
+`SideLines` on what it tells. After every step, for each channel:
+`Started` first, the data in order, nothing after `Ended`; once it has
+ended, all the data the server sent told (`NoLoss`); once its output is
+said, all the data the server sent in it (`AllSaid`). And with
+`Explore.eventually`, every channel ends. Three scenarios: the session and
+two side channels, a byte each (1,323 states); a side channel of two
+packets (99); the same with the client closing it at any point, the
+server sending until it hears that (50,559). As before SC54, the output
+said at the status, all three break `AllSaid`. With `Connection` changed
+to drop data that comes once the client has closed, the third breaks
+`NoLoss`, after eight steps.
+
+**What it leaves out.** `Session.onSideEvent`, which maps a channel's
+number to its `ref`, is a task and is not explored. Its order is
+`Connection`'s, event for event.

@@ -424,8 +424,9 @@ SUITES = [
         # 30 since the code review's ssh findings (e48a865 to 02ed576), which
         # added tests without moving this count; 32 since the security
         # review's F1 and F2 (SC47); 34 since SC53: the session's output
-        # explored in every order, and as it was before
-        34,
+        # explored in every order, and as it was before; 36 since SC54: a
+        # session's channels explored, the exit status before data
+        36,
         [
             Run("linux", ["packages/ssh/tests/build.sh"], ["./ssh-tests", "connection"], cwd="packages/ssh/tests"),
             Run(

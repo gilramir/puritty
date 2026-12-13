@@ -1,0 +1,520 @@
+module SideExplorer exposing (asBefore, violations)
+
+{-| A session's channels in every order the server may send them (puritty
+`docs/ssh-client.md` SC54, the TLA+ model `harness/tla/SideOutput.tla`,
+`docs/tla.md` TL18): `Ssh.Connection`, fed the server's packets, and what
+ssh-tests says of each channel (`SideLines`), explored with
+`Geng.Explore`.
+
+The session's channel and side channels beside it are open. On each, the
+server starts the command, sends its data, a byte a packet, then its EOF
+and its close; its `exit-status` comes at any point after the start and
+before the close, as RFC 4254 §6.10 allows and OpenSSH's sshd does. The
+packets go on one link, in order, and the client reads them in turn (at
+once, where it closes nothing). The client may close a side channel at any point, once; the server, when it
+hears that, sends no more data and closes.
+
+After every step, for each channel: its events are `Started` first, its
+data in order and none of it lost, and nothing after `Ended`; the data it
+told is all the server sent, once it has ended; and what is said of its
+output, once said, is all the server sent. And at last every channel ends
+(`Explore.eventually`), the server and the client fair, the client's close
+not.
+
+`asBefore` runs the same scenarios with the output said at the exit
+status, as ssh-tests did before SC54: each where the status may come
+before data must break the last rule.
+-}
+
+import Bytes exposing (Bytes)
+import Geng.Explore as Explore
+import SideLines
+import Ssh.Connection as Connection
+import Ssh.Wire as Wire
+import UInt8
+
+
+type alias Scenario =
+    { name : String
+    , data : Array Int -- a channel's data packets: the session's, then each side's
+    , closes : Int -- how many side channels the client may close
+    , way : SideLines.Way
+    }
+
+
+{-| The server's side of a channel: started, how much data sent, the
+status, EOF and close sent, our close heard. -}
+type alias Server =
+    { started : Bool, sent : Int, exited : Bool, eof : Bool, closed : Bool, heard : Bool }
+
+
+{-| The client's side of a channel: what `Connection` told of it, the
+data told, whether it closed it, and what ssh-tests would say. -}
+type alias Client =
+    { events : Array String, told : Array Int, closing : Bool, ended : Bool, lines : SideLines.Lines }
+
+
+type alias Node =
+    { sc : Scenario
+    , connection : Connection.Connection
+    , servers : Array Server
+    , clients : Array Client
+    , link : Array { channel : Int, payload : Bytes, label : String }
+    , closes : Int
+    , steps : Array String
+    }
+
+
+type Kind
+    = Start
+    | Data
+    | Exit
+    | Eof
+    | Close
+    | Hear
+    | Deliver
+    | ClientClose
+
+
+type alias Pick =
+    { kind : Kind, channel : Int }
+
+
+pickName : Pick -> String
+pickName p =
+    let
+        on =
+            " on channel " ++ String.fromInt p.channel
+    in
+    when p.kind is
+        Start ->
+            "the server starts the command" ++ on
+
+        Data ->
+            "the server sends data" ++ on
+
+        Exit ->
+            "the server sends the exit status" ++ on
+
+        Eof ->
+            "the server sends EOF" ++ on
+
+        Close ->
+            "the server closes" ++ on
+
+        Hear ->
+            "the server hears the client's close" ++ on
+
+        Deliver ->
+            "the client reads the link's next packet"
+
+        ClientClose ->
+            "the client closes" ++ on
+
+
+serverAt : Int -> Node -> Server
+serverAt c n =
+    Array.get c n.servers |> Maybe.withDefault { started = True, sent = 0, exited = True, eof = True, closed = True, heard = True }
+
+
+clientAt : Int -> Node -> Client
+clientAt c n =
+    Array.get c n.clients |> Maybe.withDefault { events = [], told = [], closing = False, ended = True, lines = SideLines.empty }
+
+
+dataOf : Int -> Node -> Int
+dataOf c n =
+    Array.get c n.sc.data |> Maybe.withDefault 0
+
+
+open : Node -> Array Pick
+open n =
+    let
+        channels =
+            Array.range 0 (Array.length n.servers - 1)
+
+        serverPicks c =
+            let
+                s =
+                    serverAt c n
+
+                cl =
+                    clientAt c n
+
+                going =
+                    s.started && not s.closed
+            in
+            Array.keepIf
+                (\p ->
+                    when p.kind is
+                        Start ->
+                            not s.started
+
+                        Data ->
+                            going && not s.heard && not s.eof && s.sent < dataOf c n
+
+                        Exit ->
+                            going && not s.heard && not s.exited
+
+                        Eof ->
+                            going && not s.heard && not s.eof && s.sent == dataOf c n
+
+                        Close ->
+                            going && (s.heard || (s.eof && s.exited))
+
+                        Hear ->
+                            cl.closing && not s.heard && not s.closed
+
+                        ClientClose ->
+                            c > 0 && n.closes > 0 && not cl.closing && not cl.ended && Array.member "started" cl.events
+
+                        Deliver ->
+                            False
+                )
+                (Array.map (\k -> { kind = k, channel = c }) [ Start, Data, Exit, Eof, Close, Hear, ClientClose ])
+    in
+    (if Array.isEmpty n.link then
+        []
+
+     else
+        [ { kind = Deliver, channel = -1 } ]
+    )
+        ++ Array.mapAndFlatten serverPicks channels
+
+
+packet : Int -> Array Bytes -> Bytes
+packet number fields =
+    Bytes.flatten (Array.pushFirst (Wire.writeByte number) fields)
+
+
+{-| The byte that stands for channel `c`'s `i`th data packet. -}
+byteOf : Int -> Int -> Int
+byteOf c i =
+    16 * c + i
+
+
+{-| A packet the server sends on channel `c`, on the link; read at once
+where the client closes nothing, since the link only keeps the order in
+which it was sent, and nothing the client does could come between. -}
+sendOn : Int -> String -> Bytes -> Node -> Node
+sendOn c label payload n =
+    if n.sc.closes == 0 then
+        stepped (Connection.received payload n.connection) n
+
+    else
+        { n | link = Array.pushLast { channel = c, payload = payload, label = label } n.link }
+
+
+setServer : Int -> (Server -> Server) -> Node -> Node
+setServer c f n =
+    { n | servers = Array.set c (f (serverAt c n)) n.servers }
+
+
+setClient : Int -> (Client -> Client) -> Node -> Node
+setClient c f n =
+    { n | clients = Array.set c (f (clientAt c n)) n.clients }
+
+
+eventName : Connection.Event -> String
+eventName e =
+    when e is
+        Connection.Started ->
+            "started"
+
+        Connection.Output b ->
+            "output " ++ String.join "," (Array.map String.fromInt (bytesOf b))
+
+        Connection.ErrorOutput _ ->
+            "error output"
+
+        Connection.Exited s ->
+            "exited " ++ String.fromInt s
+
+        Connection.Killed _ ->
+            "killed"
+
+        Connection.Refused _ ->
+            "refused"
+
+        Connection.SubsystemRefused _ ->
+            "refused"
+
+        Connection.Ended ->
+            "ended"
+
+        Connection.KeepaliveUnanswered _ ->
+            "keepalive"
+
+        Connection.Sent _ ->
+            "sent"
+
+
+bytesOf : Bytes -> Array Int
+bytesOf b =
+    Array.initialize (Bytes.length b) 0 (\i -> Bytes.get i b |> Maybe.map UInt8.toInt |> Maybe.withDefault -1)
+
+
+{-| An event `Connection` told on channel `c`, kept, and heard by
+`SideLines`. -}
+heard : Int -> Connection.Event -> Node -> Node
+heard c e n =
+    setClient c
+        (\cl ->
+            { cl
+                | events = Array.pushLast (eventName e) cl.events
+                , told =
+                    when e is
+                        Connection.Output b ->
+                            cl.told ++ bytesOf b
+
+                        _ ->
+                            cl.told
+                , ended = cl.ended || e == Connection.Ended
+                , lines = SideLines.heard { way = n.sc.way, hex = False } e cl.lines
+            }
+        )
+        n
+
+
+stepped : Connection.Step -> Node -> Node
+stepped st n =
+    Array.foldl (\e acc -> heard e.channel e.event acc) (Array.foldl (heard 0) { n | connection = st.connection } st.events) st.side
+
+
+act : Pick -> Node -> Node
+act p n0 =
+    let
+        n =
+            { n0 | steps = Array.pushLast (pickName p) n0.steps }
+
+        c =
+            p.channel
+
+        s =
+            serverAt c n
+    in
+    when p.kind is
+        Start ->
+            n |> setServer c (\x -> { x | started = True }) |> sendOn c "success" (packet 99 [ Wire.writeUint32 c ])
+
+        Data ->
+            n
+                |> setServer c (\x -> { x | sent = x.sent + 1 })
+                |> sendOn c "data" (packet 94 [ Wire.writeUint32 c, Wire.writeString (Wire.writeByte (byteOf c (s.sent + 1))) ])
+
+        Exit ->
+            n
+                |> setServer c (\x -> { x | exited = True })
+                |> sendOn c "exit-status" (packet 98 [ Wire.writeUint32 c, Wire.writeText "exit-status", Wire.writeBool False, Wire.writeUint32 c ])
+
+        Eof ->
+            n |> setServer c (\x -> { x | eof = True }) |> sendOn c "eof" (packet 96 [ Wire.writeUint32 c ])
+
+        Close ->
+            n |> setServer c (\x -> { x | closed = True }) |> sendOn c "close" (packet 97 [ Wire.writeUint32 c ])
+
+        Hear ->
+            n |> setServer c (\x -> { x | heard = True })
+
+        Deliver ->
+            when Array.popFirst n.link is
+                Just r ->
+                    stepped (Connection.received r.first.payload n.connection) { n | link = r.rest }
+
+                Nothing ->
+                    n
+
+        ClientClose ->
+            stepped (Connection.closeSide c n.connection) { n | closes = n.closes - 1 }
+                |> setClient c (\x -> { x | closing = True })
+
+
+{-| What is wrong with channel `c`'s events, if anything: `started` first,
+its data in order, nothing after `ended`. -}
+orderOf : Int -> Client -> Server -> Maybe String
+orderOf c cl s =
+    let
+        named =
+            "channel " ++ String.fromInt c ++ ": "
+
+        afterEnd =
+            when Array.findFirst (\e -> e == "ended") cl.events is
+                Just found ->
+                    found.index < Array.length cl.events - 1
+
+                Nothing ->
+                    False
+    in
+    if Array.first cl.events /= Nothing && Array.first cl.events /= Just "started" then
+        Just ("StartedFirst: " ++ named ++ String.join "; " cl.events)
+
+    else if cl.told /= Array.initialize (Array.length cl.told) 1 (byteOf c) then
+        Just ("InOrder: " ++ named ++ "told " ++ String.join "," (Array.map String.fromInt cl.told))
+
+    else if afterEnd then
+        Just ("EndLast: " ++ named ++ String.join "; " cl.events)
+
+    else if cl.ended && Array.length cl.told /= s.sent then
+        Just ("NoLoss: " ++ named ++ "ended with " ++ String.fromInt (Array.length cl.told) ++ " of the " ++ String.fromInt s.sent ++ " packets sent told")
+
+    else
+        let
+            said =
+                Array.findFirst (String.startsWith "output: ") cl.lines.lines |> Maybe.map .value
+
+            all =
+                "output: " ++ SideLines.outputOf False (Array.map (\i -> Wire.writeByte (byteOf c i)) (Array.range 1 s.sent))
+        in
+        when said is
+            Just line ->
+                if String.startsWith (all ++ ";") line then
+                    Nothing
+
+                else
+                    Just ("AllSaid: " ++ named ++ "said \"" ++ line ++ "\" of " ++ String.fromInt s.sent ++ " packets sent")
+
+            Nothing ->
+                Nothing
+
+
+check : Node -> Maybe String
+check n =
+    Array.range 0 (Array.length n.servers - 1)
+        |> Array.mapAndKeepJust (\c -> orderOf c (clientAt c n) (serverAt c n))
+        |> Array.first
+
+
+step : Pick -> Node -> Explore.Stepped Node
+step p n =
+    let
+        done =
+            act p n
+    in
+    { node = done, broken = check done }
+
+
+key : Node -> String
+key n =
+    inspect
+        { servers = n.servers
+        , clients = Array.map (\cl -> { events = cl.events, closing = cl.closing, lines = cl.lines.lines, output = Array.map bytesOf cl.lines.output, status = cl.lines.status }) n.clients
+        , link = Array.map (\l -> { channel = l.channel, label = l.label }) n.link
+        , closes = n.closes
+        }
+
+
+{-| The session's channel and the side channels, opened and confirmed by
+the server (its numbers 100, 101 …): the client's requests in flight. -}
+begin : Scenario -> Explore.Stepped Node
+begin sc =
+    let
+        session =
+            Connection.open { terminal = Nothing, env = [], command = Just (Bytes.fromString "main") }
+
+        confirm c conn =
+            Connection.received (packet 91 [ Wire.writeUint32 c, Wire.writeUint32 (100 + c), Wire.writeUint32 1048576, Wire.writeUint32 32768 ]) conn
+
+        sides =
+            Array.foldl
+                (\_ conn ->
+                    let
+                        opened =
+                            Connection.openExec (Bytes.fromString "side") conn
+                    in
+                    (confirm opened.channel opened.step.connection).connection
+                )
+                (confirm 0 session.connection).connection
+                (Array.dropFirst 1 sc.data)
+
+        node =
+            { sc = sc
+            , connection = sides
+            , servers = Array.map (\_ -> { started = False, sent = 0, exited = False, eof = False, closed = False, heard = False }) sc.data
+            , clients = Array.map (\_ -> { events = [], told = [], closing = False, ended = False, lines = SideLines.empty }) sc.data
+            , link = []
+            , closes = sc.closes
+            , steps = []
+            }
+    in
+    { node = node, broken = check node }
+
+
+explore : Scenario -> Explore.Found
+explore sc =
+    Explore.eventually
+        { machine =
+            { limit = 400000
+            , split = \n -> { kept = n, copy = n }
+            , open = open
+            , step = step
+            , key = key
+            , ended = \n -> Array.all .ended n.clients
+            , steps = .steps
+            }
+        , owed =
+            \n ->
+                Array.indexedMap
+                    (\c cl ->
+                        if cl.ended then
+                            ""
+
+                        else
+                            "channel " ++ String.fromInt c ++ " ends"
+                    )
+                    n.clients
+                    |> Array.keepIf (\o -> o /= "")
+        , fairness =
+            \p ->
+                when p.kind is
+                    ClientClose ->
+                        Explore.unfair
+
+                    Deliver ->
+                        { weak = Just "client", strong = Nothing }
+
+                    _ ->
+                        { weak = Just "server", strong = Nothing }
+        }
+        (begin sc)
+
+
+{-| side-two's shape: the session's channel and two beside it; one side
+channel with more data; and a side channel the client may close. -}
+scenarios : SideLines.Way -> Array Scenario
+scenarios way =
+    [ { name = "the session and two side channels", data = [ 1, 1, 1 ], closes = 0, way = way }
+    , { name = "a side channel's data in two packets", data = [ 0, 2 ], closes = 0, way = way }
+    , { name = "a side channel the client closes", data = [ 0, 2 ], closes = 1, way = way }
+    ]
+
+
+{-| Each scenario that broke a rule, as the code is: what, and the steps
+to it; and how many states each had. -}
+violations : {} -> { broken : Array String, states : Array Int }
+violations {} =
+    let
+        found =
+            Array.map (\sc -> { sc = sc, found = explore sc }) (scenarios SideLines.AtEnd)
+    in
+    { broken =
+        Array.mapAndKeepJust
+            (\f -> f.found.broken |> Maybe.map (\b -> f.sc.name ++ ": " ++ b.what ++ ", after:\n    " ++ String.join "\n    " b.steps))
+            found
+    , states = Array.map (\f -> f.found.states) found
+    }
+
+
+{-| The rule each scenario breaks with the output said at the exit
+status, as ssh-tests said it before SC54, by name. -}
+asBefore : {} -> Array String
+asBefore {} =
+    Array.map
+        (\sc ->
+            when (explore sc).broken is
+                Just b ->
+                    String.split ":" b.what |> Array.first |> Maybe.withDefault b.what
+
+                Nothing ->
+                    "ok"
+        )
+        (scenarios SideLines.AtExit)

@@ -716,3 +716,39 @@ larger instance, eight packets in a window of six with a reset, holds in
 (`Connection.consume`), and the explorer (SC53) has that rule. Each
 packet is one unit. A failed write in the middle of a session's turn is
 not modelled; SC52 says why it is left.
+
+## TL18 · A session's channels, from the server to what reads them (2026-12-13)
+
+`harness/tla/SideOutput.tla`, three scenarios (`MC_side*`). It models the
+path behind SC54 (`docs/ssh-client.md`). On each channel the server
+starts the command, sends K data packets, then its EOF and its close.
+Its `exit-status` comes at any point after the start and before the close,
+or, with `ExitLate`, only after the EOF. The packets of every channel go
+on one link, in order. The client may close a side channel. The server
+hears that later, sends no more data and closes. What reads a channel
+says its output with its status: at the status as built (ssh-tests
+before SC54), at the channel's end as fixed.
+
+| scenario | TLC, built | TLC, fixed |
+|---|---|---|
+| `sidelate`: the session and two side channels, a packet each, the status after the EOF | ok, 216 states | ok, 216 states |
+| `sidetwo`: the same, the status at any point | `AllSaid` | ok, 512 states |
+| `sideclose`: a side channel of two packets the client may close | `AllSaid` | ok, 381,012 states |
+
+What should hold: `InOrder` (each channel's data told in the order it
+was sent), `NoLoss` (once a channel has ended, all its data was told),
+`EndLast` (nothing comes on a channel after its end), `AllSaid` (the
+output, once said, is all the server sent on the channel), and `AllEnd`
+(every channel ends, the server and the client's reads fair).
+
+**What TLC found.** `sidetwo`'s shortest trace: the server starts the
+session's command, sends its status, then its data; the output was said
+at the status, empty. `sidelate` holds as built: read at the status is
+enough only while the status comes last, which OpenSSH does not promise.
+
+**What it leaves out.** Where the client closes nothing, a packet is
+read as it is sent: the link keeps the order in which it was sent, and
+nothing the client does could come between. Windows, packet sizes and
+`Connection`'s own bookkeeping are the explorer's (SC54), which runs the
+real `Connection`.
+

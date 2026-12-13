@@ -1,0 +1,91 @@
+module SideLines exposing (Lines, Way(..), empty, heard, outputOf)
+
+{-| What ssh-tests says of a channel, its events kept until the end
+(puritty `docs/ssh-client.md` SC54): that it started or was refused, its
+output and its exit status, and that it ended.
+
+A server may send a channel's `exit-status` before the last of its data:
+RFC 4254 §6.10 asks only that it come before the close, and OpenSSH's
+sshd sends it as soon as it reaps the command, while its output may still
+be in the pipe. So the output is read at `Ended`, after which a server
+sends nothing more on the channel; read at `Exited`, as before SC54, the
+bytes that came after the status were never said (`AtExit`, kept for
+`SideExplorer.asBefore`).
+-}
+
+import Bytes exposing (Bytes)
+import Ssh.Connection as Connection
+
+
+{-| When the output is read: at the channel's end, or, as before SC54, at
+its exit status. -}
+type Way
+    = AtEnd
+    | AtExit
+
+
+type alias Lines =
+    { lines : Array String, output : Array Bytes, status : Maybe Int }
+
+
+empty : Lines
+empty =
+    { lines = [], output = [], status = Nothing }
+
+
+{-| The output as said: its byte count with `hex`, else its text, trimmed,
+without carriage returns. -}
+outputOf : Bool -> Array Bytes -> String
+outputOf hex output =
+    if hex then
+        String.fromInt (Bytes.length (Bytes.flatten output)) ++ " bytes"
+
+    else
+        String.replace "\r" "" (String.trim (Bytes.toStringLossy (Bytes.flatten output)))
+
+
+heard : { way : Way, hex : Bool } -> Connection.Event -> Lines -> Lines
+heard how event was =
+    let
+        line text l =
+            { l | lines = Array.pushLast text l.lines }
+
+        exitLine l status =
+            line ("output: " ++ outputOf how.hex l.output ++ "; exit status " ++ String.fromInt status) l
+    in
+    when event is
+        Connection.Output bytes ->
+            { was | output = Array.pushLast bytes was.output }
+
+        Connection.ErrorOutput bytes ->
+            { was | output = Array.pushLast bytes was.output }
+
+        Connection.Started ->
+            line "started" was
+
+        Connection.Refused why ->
+            line ("refused: " ++ why) was
+
+        Connection.SubsystemRefused why ->
+            line ("refused: " ++ why) was
+
+        Connection.Exited status ->
+            when how.way is
+                AtEnd ->
+                    { was | status = Just status }
+
+                AtExit ->
+                    exitLine was status
+
+        Connection.Killed k ->
+            line ("killed by " ++ k.signal) was
+
+        Connection.Ended ->
+            -- a channel refused, or killed, has no status to say
+            line "ended" (Maybe.map (exitLine was) was.status |> Maybe.withDefault was)
+
+        Connection.KeepaliveUnanswered _ ->
+            was
+
+        Connection.Sent _ ->
+            was
