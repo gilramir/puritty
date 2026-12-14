@@ -64,6 +64,7 @@ module TmuxMode exposing
     , setBackground
     , setBar
     , setCell
+    , setCtrlOverlap
     , setDrift
     , setEmbedder
     , setHints
@@ -352,6 +353,12 @@ type alias State =
     , paneWindows : Dict Int Int
     , agentsStale : Bool
     , hints : Bool
+    -- how long after the prefix Ctrl still held from it is let go of
+    -- (`[tmux] ctrl_overlap_ms`, 0 never), and the time the key that put
+    -- the client in a table other than root was typed, -1 when it is in
+    -- root or repeating (TM181)
+    , ctrlOverlapMs : Int
+    , tableFrom : Int
     , hintAt : Int
     , hint : Maybe { table : String, rows : Array TmuxHint.Row }
     , hintRows : Dict String (Array TmuxHint.Row)
@@ -733,6 +740,8 @@ idle _ =
     , paneWindows = Dict.empty
     , agentsStale = False
     , hints = True
+    , ctrlOverlapMs = 0
+    , tableFrom = -1
     , hintAt = -1
     , hint = Nothing
     , hintRows = Dict.empty
@@ -6005,6 +6014,13 @@ setHints on s =
     }
 
 
+{-| How long after the prefix a key with Ctrl still held from it is let
+go of, in ms (`[tmux] ctrl_overlap_ms`, TM181); 0 never. -}
+setCtrlOverlap : Int -> (taken s : State) -> State
+setCtrlOverlap ms s =
+    { s | ctrlOverlapMs = ms }
+
+
 hintGone : (taken s : State) -> State
 hintGone s =
     { s | hint = Nothing, hintAt = -1 }
@@ -6224,7 +6240,7 @@ keyByTable : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifte
 keyByTable k bytes ms s =
     when settlingSince s.settling is
         Nothing ->
-            meant Reason.NotOpen keyRouted (ctrlLetGo ms s k) bytes ms s
+            meant Reason.NotOpen tableTimed ms (keyRouted (ctrlLetGo ms s k) bytes ms s)
 
         Just at ->
             if ms - at < settleMost then
@@ -6260,12 +6276,38 @@ sendHeld s =
         s.heldKeys
 
 
+{-| The time of the key that left the client in a table other than root
+and not repeating there, kept for `ctrlLetGo` (TM181); -1 otherwise. -}
+tableTimed : Int -> (taken r : { state : State, commands : Array String }) -> { state : State, commands : Array String }
+tableTimed ms r =
+    let
+        st =
+            r.state
+
+        from =
+            if Bindings.tableAt ms st.keys /= "root" && st.keys.repeatUntil < 0 then
+                ms
+
+            else
+                -1
+    in
+    { state = { st | tableFrom = from }, commands = r.commands }
+
+
 {-| Ctrl on a character that has no control character (`;`, `,`, `=`,
 `1`) is dropped when the table the key is looked up in binds the character
 and not its `C-` name: a terminal without extended keys gives tmux the
 plain character for it, and Ctrl still held as the key after the prefix
 goes down, typed quickly, ran nothing (TM179). Shift, Alt or Super with it,
-or a `C-` name bound there, leaves the key as it is. -}
+or a `C-` name bound there, leaves the key as it is.
+
+With `[tmux] ctrl_overlap_ms` set, Ctrl is dropped too from any character,
+one with a control character (`[`, a letter) as well, typed within that
+time of the key that put the client in a table other than root (the
+prefix), when that table binds the character and neither its `C-` name nor
+the name tmux gives its control character (`Escape` for `C-[`): Ctrl
+released a moment after the character went down, which Windows reports as
+Ctrl+[ and tmux, given `C-[`, drops (TM181). -}
 ctrlLetGo : Int -> State -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes }
 ctrlLetGo ms s k =
     let
@@ -6296,8 +6338,68 @@ ctrlLetGo ms s k =
 
         bound name =
             Dict.get (table ++ " " ++ KeyNames.listedAs s.version name) s.keys.bindings /= Nothing
+
+        -- the name tmux gives Ctrl on the character, besides its `C-` one
+        otherName =
+            when plain is
+                "[" ->
+                    "Escape"
+
+                "?" ->
+                    "BSpace"
+
+                "@" ->
+                    "C-Space"
+
+                "i" ->
+                    "Tab"
+
+                "m" ->
+                    "Enter"
+
+                "2" ->
+                    "C-Space"
+
+                "3" ->
+                    "Escape"
+
+                "4" ->
+                    "C-\\"
+
+                "5" ->
+                    "C-]"
+
+                "6" ->
+                    "C-^"
+
+                "7" ->
+                    "C-_"
+
+                "8" ->
+                    "BSpace"
+
+                _ ->
+                    ""
+
+        -- typed within `ctrl_overlap_ms` of the prefix, or of a key that
+        -- put the client in another table (TM181); the prefix itself,
+        -- typed again, keeps its Ctrl
+        overlapping =
+            s.ctrlOverlapMs > 0
+                && s.tableFrom >= 0
+                && Bindings.tableAt ms s.keys /= "root"
+                && s.keys.repeatUntil < 0
+                && (let
+                        d =
+                            Clock.since s.tableFrom ms
+                    in
+                    d >= 0 && d <= s.ctrlOverlapMs
+                   )
+
+        ctrlOnly =
+            Bitwise.and k.mods 15 == 2 && namedKey k.sym == Nothing && k.unshifted > 0x20 && k.unshifted < 0x7F
     in
-    if Bitwise.and k.mods 15 == 2 && namedKey k.sym == Nothing && k.unshifted > 0x20 && k.unshifted < 0x7F && not hasControl && bound plain && not (bound ("C-" ++ plain)) then
+    if ctrlOnly && bound plain && not (bound ("C-" ++ plain)) && (not hasControl || (overlapping && (otherName == "" || not (bound otherName)) && not (Array.member (KeyNames.listedAs s.version ("C-" ++ plain)) s.keys.prefixes))) then
         { k | mods = Bitwise.and k.mods (Bitwise.complement 2), text = Bytes.fromString plain }
 
     else

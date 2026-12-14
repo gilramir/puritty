@@ -5,6 +5,16 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
+## Unreleased
+
+**tmux integration (`tmux -CC`)**
+
+- New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key
+  typed that soon after the prefix with Ctrl still down from it goes
+  without the Ctrl when only the plain key is bound there, so `prefix [`
+  typed quickly enters copy mode instead of sending `prefix Ctrl+[`,
+  which does nothing.
+
 ## 0.5.1 — 2026-12-13
 
 A fix release for `tmux -CC`: a click on another window's tab no longer

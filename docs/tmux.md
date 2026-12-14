@@ -6323,3 +6323,44 @@ before the second prefix, and after it, while the prefix is held behind
 the binding (TM109) and replayed with the time it was typed. Without the
 fix, both comparisons fail on every version. App suite: 998 passed; the
 tmux package's: 171 passed. fmt clean.
+
+## TM181 · Ctrl let go of after the prefix, by a setting (2026-12-14)
+
+*Gilbert, on 0.5.1 through his VDI:* under `tmux -CC`, `prefix [` typed
+quickly sometimes does not enter copy mode.
+
+**Why.** His diagnostic log of 2026-12-14 (prefix `C-a`) has nine
+`prefix [` that did nothing, each a `Ctrl+[` 100 to 197 ms after `Ctrl+A`,
+sent as `send-keys -K 'C-['`; each that worked was a plain `[`, 238 ms or
+more after it. puritty reads the modifiers from `GetKeyboardState` at the
+key's message (`packages/win32`'s `key_message`), in step with the queue,
+so Windows had Ctrl down when `[` went down. A `[Console]::ReadKey` loop
+in Windows Terminal, no puritty in it, showed the same: one `Oem4` with
+`Control` (KeyChar 27) of about 26 `Ctrl+A [`, 81 ms after the `A`; and
+again on a Windows machine with no VDI. He is sure he let go of Ctrl
+first; the release still came after `[`'s press. TM179 drops such a Ctrl
+only from a character with no control character, as a terminal would give
+tmux the plain character; `Ctrl+[` is ESC there too, which tmux reads as
+Escape and has no binding for after the prefix, so this is no bug of
+puritty's, and dropping it by default would not be what a terminal does.
+
+**Now.** `[tmux] ctrl_overlap_ms` (0, off, by default; 0 to 1000).
+`TmuxMode.tableTimed` keeps the time of the key that left the client in a
+table other than root and not repeating (`tableFrom`), and `ctrlLetGo`
+drops Ctrl from a Ctrl-only key on any character, a letter or `[` too,
+typed within that many ms of it, while the client is still in that table,
+when the table binds the plain character and neither its `C-` name nor
+the name tmux gives its control character (`Escape` for `[`, `BSpace` for
+`?` and `8`, `C-Space` for `@` and `2`, `Tab` for `i`, `Enter` for `m`,
+and `C-\`, `C-]`, `C-^`, `C-_` for `4` to `7`). A key unbound in a table
+other than root does nothing there, so only a key that did nothing
+changes. Root and the modes' tables are left alone: an unbound `C-[` in
+root goes to the pane as ESC. Shift, Alt or Super held with it leave it
+as it is, so `prefix %` typed with Ctrl still down is not covered; so
+does a prefix key, typed again.
+
+**Checked:** a `TmuxTests` case on all six versions, with the setting at
+200: `Ctrl+[` 30 ms after the prefix sends what `[` sends; at 0, or 330 ms
+after the prefix, or with `prefix Escape` bound, it does not; `Ctrl+O`,
+bound, does not send what `o` does. With the time check taken out, it
+fails on every version. App suite: 1004 passed. fmt clean.

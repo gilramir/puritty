@@ -837,6 +837,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "tmux", "ctrl_overlap_ms" ]
+      , kind = WholeIn { low = 0, high = 1000, unit = "ms" }
+      , optional = False
+      , label = "Ctrl let go after tmux's prefix"
+      , description = "Under tmux -CC, a key typed this soon after the prefix with Ctrl still down from it goes without Ctrl, when tmux binds the plain key after the prefix and not the Ctrl one: prefix [ typed quickly is prefix [, not prefix Ctrl+[. 0: Ctrl is always sent as typed."
+      , words = [ "tmux", "prefix", "ctrl", "control", "overlap", "fast", "quickly" ]
+      , page = WindowPage
+      , applies = AtOnce
+      , get = \c -> Whole c.tmuxCtrlOverlapMs
+      , set =
+            \v c ->
+                when v is
+                    Whole n ->
+                        { c | tmuxCtrlOverlapMs = n }
+
+                    _ ->
+                        c
+      }
     , { key = [ "tabs", "bar" ]
       , kind = OneOf [ "auto", "always" ]
       , optional = False
@@ -2645,6 +2663,8 @@ example =
                                   # start itself asked about, or started
     key_hints = true              # the keys after tmux's prefix shown when
                                   # none comes for a second
+    ctrl_overlap_ms = 0           # e.g. 200: Ctrl still down from the
+                                  # prefix let go of on the next key
 
     [tabs]
     bar = "auto"                  # or "always": the bar of puritty's own

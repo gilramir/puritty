@@ -455,6 +455,70 @@ onVersion version =
                         , boundStays = after (semi 2) bound /= after (semi 0) bound
                         }
           }
+        , { name = "with [tmux] ctrl_overlap_ms, Ctrl+[ typed within it of the prefix runs prefix ['s binding as [ does, since tmux binds no C-[ or Escape there; not past it, not with the setting 0, not with Escape bound there; prefix C-o, bound, stays C-o (TM181)"
+          , test =
+                \_ ->
+                    let
+                        key mods sym control =
+                            { mods = mods, sym = sym, unshifted = sym, text = Bytes.fromString control }
+
+                        bracket mods =
+                            key mods
+                                0x5B
+                                (if mods == 2 then
+                                    "\u{001B}"
+
+                                 else
+                                    "["
+                                )
+
+                        letterO mods =
+                            key mods
+                                0x6F
+                                (if mods == 2 then
+                                    "\u{000F}"
+
+                                 else
+                                    "o"
+                                )
+
+                        made =
+                            start version
+
+                        escapeBound =
+                            { made | extraKeys = [ "bind-key    -T prefix       Escape                     display-message hit" ] }
+
+                        -- the prefix answered, then the key `wait` ms
+                        -- after it (each press moves the clock 30 ms)
+                        after overlap wait k world =
+                            let
+                                begun =
+                                    attached world
+
+                                set =
+                                    { begun | tmux = TmuxMode.setCtrlOverlap overlap begun.tmux }
+
+                                prefixed =
+                                    settle (ctrl "b" set)
+
+                                waited =
+                                    { prefixed | ms = prefixed.ms + wait }
+                            in
+                            (press k waited).held
+
+                        plain =
+                            after 200 0 (bracket 0) made
+                    in
+                    Expect.equal
+                        { plainSends = True, within = True, off = True, past = True, escape = True, ctrlO = True }
+                        { plainSends = not (Array.isEmpty plain)
+                        , within = after 200 0 (bracket 2) made == plain
+                        , off = after 0 0 (bracket 2) made /= plain
+                        , past = after 200 300 (bracket 2) made /= plain
+                        , escape = after 200 0 (bracket 2) escapeBound /= after 200 0 (bracket 0) escapeBound
+                        , ctrlO = after 200 0 (letterO 2) made /= after 200 0 (letterO 0) made
+                        }
+          }
         , { name = "prefix Left, then prefix Right inside repeat-time: the second prefix, which no repeating binding takes, puts the client back in prefix as tmux does, and Right runs prefix Right's binding as it does long after (TM180)"
           , test =
                 \_ ->

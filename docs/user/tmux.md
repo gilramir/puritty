@@ -117,6 +117,26 @@ at the right of the tab bar until the next key.
 `prefix Ctrl+Z` (suspend) does nothing and says why in the tab bar: tmux
 would take no more keys from puritty afterwards.
 
+### Ctrl still down after the prefix
+
+Typed quickly, `prefix [` can reach puritty as `prefix Ctrl+[`: Ctrl,
+let go of a moment after `[` went down, is still down for Windows (or X)
+when `[` arrives, even when you are sure you let go of it first. tmux has
+nothing bound to `Ctrl+[` (which is Escape) after the prefix, so the key
+does nothing. Set
+
+```toml
+[tmux]
+ctrl_overlap_ms = 200
+```
+
+and a key typed within 200 ms of the prefix goes without its Ctrl, when
+tmux binds the plain key after the prefix and binds neither the Ctrl one
+nor its other name (Escape for Ctrl+[). Your own `prefix Ctrl+O` and the
+like still work, since they are bound. 0, the default, sends Ctrl as it
+was typed. Keys such as `;` and `,`, which have no Ctrl character of their
+own, already go without Ctrl after the prefix whatever this is set to.
+
 puritty reads your key bindings and prefix when it attaches, and again
 after a command it sends for you that may change them: one from
 `prefix :`, or a binding such as `prefix r` that runs `source-file`. It
@@ -317,6 +337,7 @@ Either look can be chosen in the settings window while puritty runs.
 |---|---|---|
 | `tabs` | `"bottom"` (the default) or `"top"` | where the tab bar of tmux's windows goes |
 | `look` | `"puritty"` (the default) or `"tmux"` | how tmux's prompts, views, menus and status line look |
+| `ctrl_overlap_ms` | 0 (the default) to 1000 | how long after the prefix Ctrl still down from it is let go of ([above](#ctrl-still-down-after-the-prefix)) |
 
 ## Where puritty differs from tmux's own client
 
