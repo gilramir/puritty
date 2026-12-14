@@ -86,6 +86,28 @@ puritty sees the new font the next time the settings window opens.
 
 ---
 
+## Three stars with the middle one raised
+
+With Fira Code, `***` (as in make's `make[1]: *** [all] Error 2`) is drawn
+with its middle star higher than the other two. That is the font, not
+puritty: Fira Code joins `***` into one sign, a ligature, and draws it that
+way, as other terminals and editors that show its ligatures do. The stars
+are still three characters; copying them gives `***`.
+
+To see three level stars, turn ligatures off: **Ligatures** on the settings
+window's Text & language page, or in the file:
+
+```toml
+[font]
+ligatures = false
+```
+
+That turns off every ligature the font has, `!=` and `->` too. A font with
+no ligatures, such as DejaVu Sans Mono or Cascadia Mono, always draws them
+level.
+
+---
+
 ## Symbols drawn as boxes
 
 If a program's symbols show as empty boxes (Claude Code's `⏵⏵` before "auto
