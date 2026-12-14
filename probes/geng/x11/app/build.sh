@@ -7,7 +7,7 @@
 set -e
 cd "$(dirname "$0")"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_PKG_CONFIG=$(command -v pkg-config) \

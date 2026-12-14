@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
 ../../../packages/x11/build-imdkit.sh >/dev/null
 I=$(realpath ../../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 rm -f tests
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \

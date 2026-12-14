@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends
 if [ "$1" = "--windows" ]; then
   shift

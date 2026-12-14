@@ -10,7 +10,7 @@ R=${GENG_LANG:-/home/gram/prj/geng-lang}
 # xcb-imdkit with puritty's patches (V44), linked by its own name
 ../../packages/x11/build-imdkit.sh
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_PKG_CONFIG=$(command -v pkg-config) \

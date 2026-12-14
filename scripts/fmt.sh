@@ -9,7 +9,7 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 check=
 if [ "$1" = "--check" ]; then
     check=--check

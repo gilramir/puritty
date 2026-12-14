@@ -18,7 +18,7 @@ podman image exists "puritty-build-$name" || podman build -q -t "puritty-build-$
 [ -f "$here/../../vendor/distro/$name/lib/libharfbuzz.a" ] || "$here/build-libs.sh" "$name"
 cd "$here/../linux"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 out=${PURITTY_DISTRO_OUT:-$here/../puritty-$name}
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 PURITTY_DISTRO=$name \

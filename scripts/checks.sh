@@ -13,7 +13,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT/app/linux"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_DEP_ERRORS=1 \

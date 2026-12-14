@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 PATH=$R/.devbox/nix/profile/default/bin:$PATH
 export PATH
 GENG_BIN=$C/geng GENG_STD=$R/std \

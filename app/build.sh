@@ -24,7 +24,7 @@ P=${P:+$P/libpulse-simple.so.0}
 # review's X27, renderer.md R34).
 H="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fstack-clash-protection"
 HL="-Wl,-z,relro,-z,now"
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_PKG_CONFIG=$(command -v pkg-config) \

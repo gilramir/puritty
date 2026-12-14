@@ -39,7 +39,7 @@ def walks():
     its lines."""
     tests = os.path.join(puritty, "app", "tests")
     r = os.environ.get("GENG_LANG", "/home/gram/prj/geng-lang")
-    c = os.path.join(r, "vendor/gren-lang/compiler")
+    c = os.path.join(r, "compiler")
     env = dict(os.environ)
     env["PATH"] = os.path.join(r, ".devbox/nix/profile/default/bin") + ":" + env["PATH"]
     env["GENG_BIN"] = os.path.join(c, "geng")

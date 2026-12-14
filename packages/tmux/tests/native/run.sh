@@ -8,7 +8,7 @@
 set -e
 cd "$(dirname "$0")"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/vendor/gren-lang/compiler
+C=$R/compiler
 if [ "$1" = "--windows" ]; then
   # tests.exe for Windows, cross-compiled by geng-lang's toolchain; run it there
   shift
