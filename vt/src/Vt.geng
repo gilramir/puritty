@@ -45,6 +45,7 @@ module Vt exposing
     , takeHeard
     , takeNotices
     , takeReplies
+    , urlAt
     , viewAt
     , viewPainted
     , withCellSize
@@ -118,6 +119,7 @@ import Vt.Status as Status
 import Vt.Style exposing (Clusters, Styles, cellPoints, intern, internCluster, plainAttrs, styleOf)
 import Vt.Term exposing (Back, Composed, Page, Screen, Store, isAlt, newScreen, reply)
 import Vt.Term as State
+import Vt.Url as Url
 import Vt.Width as Width
 
 
@@ -2400,6 +2402,32 @@ dump t =
             Array.map (\r -> "reply " ++ escapeReply r) t.replies
     in
     String.join "\n" (Array.flatten [ head, Array.flatten histLines, Array.flatten screenLines, Kitty.dumpLines t, replyLines ]) ++ "\n"
+
+
+{-| The web address written in the text at `p` in the view `back` rows
+scrolled back (puritty `docs/claude-code.md` CL13): the run of characters
+around the cell that holds no blank or other `Vt.Url.boundaries`, across a
+row that wraps, and in it the address the cell is part of (`Vt.Url.around`).
+An OSC 8 link is `linkAt`'s. -}
+urlAt : Int -> Point -> Term -> Maybe String
+urlAt back0 p t =
+    let
+        back =
+            clamp 0 (scrollbackRows t) back0
+
+        at =
+            { row = rowsPushed t + clamp 0 (max 0 (t.rows - 1)) p.row - back
+            , col = clamp 0 (max 0 (t.cols - 1)) p.col
+            }
+    in
+    wordAt Url.boundaries at t
+        |> Maybe.andThen
+            (\w ->
+                -- the click's place in the run: the characters from the
+                -- run's start through its cell, a wide one counted once (a
+                -- run of blanks holds no address)
+                Url.around (selectionText w.start w.end t) (String.count (selectionText w.start at t) - 1)
+            )
 
 
 {-| The folder the shell last said it is in, by OSC 7 (`file://HOST/PATH`,

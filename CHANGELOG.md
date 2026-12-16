@@ -7,6 +7,17 @@ dated previews before and between them are not listed here.
 
 ## Unreleased
 
+**Links**
+
+- New: a web address written in the text, `http://` or `https://`, opens
+  with Ctrl+click as programs' own links do (Ctrl+Shift+click where a
+  program has the mouse), in tmux panes too. The period or bracket after
+  it is left off. On by default; `[links] find = false` turns it off.
+- New: `[links] open_https`, `open_http`, `open_mailto` and `open_file`
+  open that kind of link with a program of your choosing, such as a
+  browser that isn't your default: `open_https = ["firefox", "--new-tab",
+  "{url}"]`. The link is one argument of its own, never read by a shell.
+
 **tmux integration (`tmux -CC`)**
 
 - New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key

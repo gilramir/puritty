@@ -493,6 +493,57 @@ remembered =
                             ]
                         )
           }
+        , { name = "a link opens with the program the settings name for its scheme, the link where {url} is or after the arguments; the desktop's with none (CL13)"
+          , test =
+                \_ ->
+                    let
+                        openers =
+                            { http = [ "lynx" ], https = [ "firefox", "--new-tab", "{url}" ], mailto = [], file = [ "" ] }
+
+                        shown uri =
+                            Links.program openers uri |> Maybe.map (\p -> Array.pushFirst p.name p.args) |> Maybe.withDefault [ "desktop" ]
+                    in
+                    Expect.equal
+                        [ [ "firefox", "--new-tab", "https://a.example/x?q=1 2;rm -rf ~" ]
+                        , [ "firefox", "--new-tab", "HTTPS://A.example" ]
+                        , [ "lynx", "http://a.example" ]
+                        , [ "desktop" ]
+                        , [ "desktop" ]
+                        , [ "desktop" ]
+                        ]
+                        [ shown "https://a.example/x?q=1 2;rm -rf ~"
+                        , shown "HTTPS://A.example"
+                        , shown "http://a.example"
+                        , shown "mailto:me@example.com"
+                        , shown "file:///home/me/notes.txt"
+                        , shown "vscode://open?file=/x"
+                        ]
+          }
+        , { name = "{url} is put wherever it is in an argument, each time; a link with {url} in it is not read again"
+          , test =
+                \_ ->
+                    Expect.equal (Just { name = "open", args = [ "--url=https://a.example/{url}", "https://a.example/{url}" ] })
+                        (Links.program { http = [], https = [ "open", "--url={url}", "{url}" ], mailto = [], file = [] } "https://a.example/{url}")
+          }
+        , { name = "[links]: web addresses found by default and not with find = false; each scheme's program read as a list, and a string reported (CL13)"
+          , test =
+                \_ ->
+                    Expect.equal
+                        { default = True
+                        , off = False
+                        , https = [ "firefox", "--new-tab", "{url}" ]
+                        , http = []
+                        , example = []
+                        , wrong = [ "2: links.open_http: not a list of strings, the program and its arguments; [] is used" ]
+                        }
+                        { default = (decoded "").findLinks
+                        , off = (decoded "[links]\nfind = false\n").findLinks
+                        , https = (decoded "[links]\nopen_https = [\"firefox\", \"--new-tab\", \"{url}\"]\n").openHttps
+                        , http = (decoded "[links]\nopen_https = [\"firefox\"]\n").openHttp
+                        , example = (decoded Schema.example).openHttps
+                        , wrong = reported "[links]\nopen_http = \"firefox\"\n"
+                        }
+          }
         , { name = "a file link is shown first and opened by a second Ctrl+click on it within the note's time; a web link at once (review W1)"
           , test =
                 \_ ->

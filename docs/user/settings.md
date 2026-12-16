@@ -85,6 +85,12 @@ copy_to_clipboard = true    # a selection goes to the clipboard too;
 [mouse]
 paste_button = "middle"     # or "right"
 
+[links]
+find = true                 # web addresses in the text open with Ctrl+click
+open_https = ["firefox", "--new-tab", "{url}"]
+                            # a program for a scheme's links; [] for the
+                            # desktop's (open_http, open_mailto, open_file)
+
 [clipboard]
 osc52_read = "deny"         # or "allow"
 

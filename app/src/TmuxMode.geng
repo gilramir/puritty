@@ -8326,9 +8326,10 @@ pointer how p s =
 
 
 {-| The OSC 8 link under the pointer, in the topmost pane there (puritty
-`docs/claude-code.md` CL9): its URI. -}
-linkAt : Window.PointerEvent -> State -> Maybe String
-linkAt p s =
+`docs/claude-code.md` CL9), or with `find` the web address written in the
+pane's text there (CL13): its URI. -}
+linkAt : { find : Bool } -> Window.PointerEvent -> State -> Maybe String
+linkAt how p s =
     when s.layout is
         Just cell ->
             let
@@ -8350,7 +8351,19 @@ linkAt p s =
                     in
                     when Array.findFirst (\i -> i == f.value.id) s.ids is
                         Just found ->
-                            Vt.linkAt back place (Builder.getProven found.index s.panes)
+                            let
+                                t =
+                                    Builder.getProven found.index s.panes
+                            in
+                            Vt.linkAt back place t
+                                |> Maybe.orElseLazy
+                                    (\_ ->
+                                        if how.find then
+                                            Vt.urlAt back place t
+
+                                        else
+                                            Nothing
+                                    )
 
                         Nothing ->
                             meant Reason.Gone Nothing

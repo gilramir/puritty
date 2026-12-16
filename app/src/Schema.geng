@@ -765,6 +765,96 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "links", "find" ]
+      , kind = OnOff
+      , optional = False
+      , label = "Open web addresses in the text"
+      , description = "A web address written in the text, http:// or https://, opens with Ctrl+click as a program's own link does; with Ctrl+Shift+click where the program takes the mouse."
+      , words = [ "link", "url", "address", "web", "click", "browser", "open" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Flag c.findLinks
+      , set =
+            \v c ->
+                when v is
+                    Flag b ->
+                        { c | findLinks = b }
+
+                    _ ->
+                        c
+      }
+    , { key = [ "links", "open_http" ]
+      , kind = Command
+      , optional = False
+      , label = "Program for http links"
+      , description = "The program an http:// link opens with, and its arguments, {url} where the link goes (after them when no argument has it); the desktop's own when empty."
+      , words = [ "link", "url", "browser", "http", "program", "open" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Words c.openHttp
+      , set =
+            \v c ->
+                when v is
+                    Words w ->
+                        { c | openHttp = w }
+
+                    _ ->
+                        c
+      }
+    , { key = [ "links", "open_https" ]
+      , kind = Command
+      , optional = False
+      , label = "Program for https links"
+      , description = "The program an https:// link opens with, and its arguments, {url} where the link goes (after them when no argument has it); the desktop's own when empty."
+      , words = [ "link", "url", "browser", "https", "program", "open" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Words c.openHttps
+      , set =
+            \v c ->
+                when v is
+                    Words w ->
+                        { c | openHttps = w }
+
+                    _ ->
+                        c
+      }
+    , { key = [ "links", "open_mailto" ]
+      , kind = Command
+      , optional = False
+      , label = "Program for mail links"
+      , description = "The program a mailto: link opens with, and its arguments, {url} where the link goes (after them when no argument has it); the desktop's own when empty."
+      , words = [ "link", "mail", "email", "mailto", "program", "open" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Words c.openMailto
+      , set =
+            \v c ->
+                when v is
+                    Words w ->
+                        { c | openMailto = w }
+
+                    _ ->
+                        c
+      }
+    , { key = [ "links", "open_file" ]
+      , kind = Command
+      , optional = False
+      , label = "Program for file links"
+      , description = "The program a file:// link on this computer opens with, and its arguments, {url} where the link goes (after them when no argument has it); the desktop's own when empty."
+      , words = [ "link", "file", "program", "open" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Words c.openFile
+      , set =
+            \v c ->
+                when v is
+                    Words w ->
+                        { c | openFile = w }
+
+                    _ ->
+                        c
+      }
     , { key = [ "tmux", "tabs" ]
       , kind = OneOf [ "bottom", "top" ]
       , optional = False
@@ -2653,6 +2743,14 @@ example =
     [mouse]
     paste_button = "middle"       # or "right": the button that pastes the
                                   # selection (docs/user/copy-and-paste.md)
+
+    [links]
+    find = true                   # web addresses in the text open with
+                                  # Ctrl+click, as programs' own links do
+    open_http = []                # the program a link opens with, its
+    open_https = []               # arguments and {url} where the link goes,
+    open_mailto = []              # e.g. ["firefox", "--new-tab", "{url}"];
+    open_file = []                # [] for the desktop's own
 
     [tmux]
     tabs = "bottom"               # or "top": where the tab bar of tmux's

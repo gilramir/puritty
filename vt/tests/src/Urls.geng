@@ -1,0 +1,133 @@
+module Urls exposing (suite)
+
+{-| Web addresses written in the text, which a Ctrl+click opens (puritty
+`docs/claude-code.md` CL13): where one starts and ends in a run of text
+(`Vt.Url.around`), and the run a click on the screen reads (`Vt.urlAt`). -}
+
+import Expect
+import Support exposing (feed, term)
+import Test
+import Vt
+import Vt.Url
+
+
+{-| The address found at each place in `text`, "-" for none. -}
+each : String -> Array Int -> Array String
+each text places =
+    Array.map (\i -> Vt.Url.around text i |> Maybe.withDefault "-") places
+
+
+at : Int -> Int -> Vt.Term -> String
+at row col t =
+    Vt.urlAt 0 { row = row, col = col } t |> Maybe.withDefault "-"
+
+
+suite : Test.Suite
+suite =
+    Support.run "Urls"
+        [ { name = "an address is found from its scheme to the run's end, and only on it"
+          , test =
+                \_ ->
+                    Expect.equal [ "-", "https://example.com/a?b=1#c", "https://example.com/a?b=1#c", "https://example.com/a?b=1#c" ]
+                        (each "see:https://example.com/a?b=1#c" [ 2, 4, 12, 30 ])
+          }
+        , { name = "http and https in any case; another scheme, or a scheme run into a word, is no address"
+          , test =
+                \_ ->
+                    Expect.equal [ "HTTP://A.example", "Https://a.example", "-", "-", "-" ]
+                        [ Vt.Url.around "HTTP://A.example" 0
+                            |> Maybe.withDefault "-"
+                        , Vt.Url.around "Https://a.example" 3 |> Maybe.withDefault "-"
+                        , Vt.Url.around "ftp://a.example" 0 |> Maybe.withDefault "-"
+                        , Vt.Url.around "xhttps://a.example" 3 |> Maybe.withDefault "-"
+                        , Vt.Url.around "git+https://a.example" 6 |> Maybe.withDefault "-"
+                        ]
+          }
+        , { name = "the punctuation after an address is not part of it"
+          , test =
+                \_ ->
+                    Expect.equal [ "https://a.example/x", "https://a.example/x", "https://a.example/x", "https://a.example/x", "https://a.example/x" ]
+                        [ Vt.Url.around "https://a.example/x." 0 |> Maybe.withDefault "-"
+                        , Vt.Url.around "https://a.example/x)." 0 |> Maybe.withDefault "-"
+                        , Vt.Url.around "'https://a.example/x'," 1 |> Maybe.withDefault "-"
+                        , Vt.Url.around "**https://a.example/x**" 2 |> Maybe.withDefault "-"
+                        , Vt.Url.around "[x](https://a.example/x)" 4 |> Maybe.withDefault "-"
+                        ]
+          }
+        , { name = "a bracket the address opens is kept"
+          , test =
+                \_ ->
+                    Expect.equal [ "https://en.wikipedia.org/wiki/Geng_(language)", "https://a.example/[1]" ]
+                        [ Vt.Url.around "(https://en.wikipedia.org/wiki/Geng_(language))." 3 |> Maybe.withDefault "-"
+                        , Vt.Url.around "https://a.example/[1]" 0 |> Maybe.withDefault "-"
+                        ]
+          }
+        , { name = "a click on the punctuation trimmed off, or on a scheme with nothing after it, finds none"
+          , test =
+                \_ ->
+                    Expect.equal [ "-", "-", "-" ]
+                        [ Vt.Url.around "https://a.example/x." 20 |> Maybe.withDefault "-"
+                        , Vt.Url.around "https://" 2 |> Maybe.withDefault "-"
+                        , Vt.Url.around "https://." 2 |> Maybe.withDefault "-"
+                        ]
+          }
+        , { name = "two addresses run together are two"
+          , test =
+                \_ ->
+                    Expect.equal [ "https://a.example", "http://b.example" ]
+                        (each "https://a.example,http://b.example" [ 3, 20 ])
+          }
+        , { name = "an address is not found in a non-ASCII run before it, and keeps the non-ASCII in it"
+          , test =
+                \_ ->
+                    Expect.equal [ "-", "https://例え.jp/パス" ]
+                        (each "見て:https://例え.jp/パス" [ 1, 5 ])
+          }
+        , { name = "a click finds the address in the screen's text, and none on a blank or on other words"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            feed "go to https://example.com/a. now" (term 40 3)
+                    in
+                    Expect.equal [ "-", "-", "https://example.com/a", "https://example.com/a", "-", "-" ]
+                        [ at 0 0 t, at 0 5 t, at 0 6 t, at 0 26 t, at 0 27 t, at 0 30 t ]
+          }
+        , { name = "an address the terminal wrapped is read whole from either row"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            feed "x https://example.com/long/path" (term 12 4)
+                    in
+                    Expect.equal [ "https://example.com/long/path", "https://example.com/long/path" ] [ at 0 3 t, at 2 2 t ]
+          }
+        , { name = "a line a program ended is the address's end, as a pane's border is"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            feed "https://a.example/one\r\ntwo\r\nhttps://b.example│x" (term 30 4)
+                    in
+                    Expect.equal [ "https://a.example/one", "-", "https://b.example" ] [ at 0 0 t, at 1 0 t, at 2 5 t ]
+          }
+        , { name = "wide characters count once, so a click after them finds the address"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            feed "見て:https://例え.jp/" (term 40 3)
+                    in
+                    Expect.equal [ "-", "https://例え.jp/", "https://例え.jp/" ] [ at 0 1 t, at 0 5 t, at 0 14 t ]
+          }
+        , { name = "an address in the scrollback is found where it is shown"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            term 30 3
+                                |> feed "https://old.example\r\n1\r\n2\r\n3"
+                    in
+                    Expect.equal [ "https://old.example", "-" ] [ Vt.urlAt 1 { row = 0, col = 3 } t |> Maybe.withDefault "-", at 0 3 t ]
+          }
+        ]

@@ -1,4 +1,4 @@
-module Links exposing (Click(..), click, openable, shared)
+module Links exposing (Click(..), Openers, Program, click, openable, program, shared)
 
 {-| Which OSC 8 links puritty opens when one is Ctrl+clicked (puritty
 `docs/claude-code.md` CL9): a web page (`http`, `https`) or a mail
@@ -97,6 +97,62 @@ click how uri =
 
             Nothing ->
                 meant Reason.NotSet ShowFirst
+
+
+{-| The programs the settings say links open with, by scheme (`[links]
+open_http`, `open_https`, `open_mailto` and `open_file`, puritty
+`docs/claude-code.md` CL13): each the program and its arguments, empty for
+the desktop's own opener. -}
+type alias Openers =
+    { http : Array String, https : Array String, mailto : Array String, file : Array String }
+
+
+{-| A program to start, and its arguments. -}
+type alias Program =
+    { name : String, args : Array String }
+
+
+{-| The program a link opens with when the settings name one for its
+scheme: the first word, and the rest with each `{url}` made the link, or
+the link after them when none has `{url}`. Nothing when they name none, so
+that the desktop opens it (`Open.link`). The link is always an argument of
+its own, never a shell's text, and whether it is opened at all is
+`openable`'s to say, whatever program is named. -}
+program : Openers -> String -> Maybe Program
+program openers uri =
+    let
+        lower =
+            String.toLower uri
+
+        chosen =
+            if String.startsWith "https:" lower then
+                openers.https
+
+            else if String.startsWith "http:" lower then
+                openers.http
+
+            else if String.startsWith "mailto:" lower then
+                openers.mailto
+
+            else if String.startsWith "file:" lower then
+                openers.file
+
+            else
+                []
+    in
+    when Array.popFirst chosen is
+        Just named ->
+            if named.first == "" then
+                Nothing
+
+            else if Array.any (String.contains "{url}") named.rest then
+                Just { name = named.first, args = Array.map (String.replace "{url}" uri) named.rest }
+
+            else
+                Just { name = named.first, args = Array.pushLast uri named.rest }
+
+        Nothing ->
+            meant Reason.NotSet Nothing
 
 
 {-| A path that begins with two separators, `\\` or `//` in any mix: on

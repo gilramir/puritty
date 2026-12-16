@@ -1,22 +1,41 @@
 module Open exposing (link)
 
 {-| A link opened as the desktop opens one (puritty `docs/claude-code.md`
-CL9), on Windows: the shell's "open" (`Window.openLink`). `app/linux`
-starts `xdg-open`. -}
+CL9), on Windows: the shell's "open" (`Window.openLink`); or with the
+program the settings name for its scheme (`Links.program`, CL13), started
+with the link one of its arguments, quoted as the C runtime reads them and
+never through `cmd.exe`. `app/linux` starts `xdg-open`. -}
 
+import Links
+import Os.Error
 import Os.Process as Process
+import Reason
 import Task exposing (Task)
 import Window
 
 
-link : Maybe Process.Permission -> String -> Task x (Result String {})
-link _ uri =
-    Window.openLink uri
-        |> Task.map
-            (\opened ->
-                if opened then
-                    Ok {}
+link : Maybe Process.Permission -> Maybe Links.Program -> String -> Task x (Result String {})
+link cp chosen uri =
+    when chosen is
+        Just p ->
+            when cp is
+                Just permission ->
+                    Process.spawn permission p.name p.args (Process.defaultSpawnOptions Process.Ignored)
+                        |> Task.map (\_ -> Ok {})
+                        |> Task.onError (\e -> Task.succeed (Err (p.name ++ ": " ++ Os.Error.toString e)))
 
-                else
-                    Err "the shell would not open it"
-            )
+                Nothing ->
+                    meant Reason.NotSet Task.succeed (Err "no permission to start programs")
+
+        Nothing ->
+            meant Reason.NotSet
+                (Window.openLink uri
+                    |> Task.map
+                        (\opened ->
+                            if opened then
+                                Ok {}
+
+                            else
+                                Err "the shell would not open it"
+                        )
+                )

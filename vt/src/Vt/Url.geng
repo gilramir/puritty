@@ -1,0 +1,144 @@
+module Vt.Url exposing (around, boundaries)
+
+{-| The web addresses written in a terminal's text, which a Ctrl+click opens
+as it does an OSC 8 link (puritty `docs/claude-code.md` CL13): `http://` or
+`https://` and what follows, up to a blank or a character an address never
+holds unescaped, less the punctuation a sentence puts after one.
+
+@docs boundaries, around
+-}
+
+import Array
+import Bitwise
+import String exposing (String)
+import Vt.Reason as Reason
+
+
+{-| The characters that end the run of text an address is looked for in, as
+code points: blanks; those RFC 3986 leaves out of an address, which a URL
+writes escaped (`"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`, `}`); and the
+lines a program draws between panes and boxes (`│`, `┃`, `║`), so that a
+pane tmux draws beside the address is not part of it. -}
+boundaries : Array Int
+boundaries =
+    [ 0x20, 0x09, 0xA0, 0x3000, 0x22, 0x3C, 0x3E, 0x5C, 0x5E, 0x60, 0x7B, 0x7C, 0x7D, 0x2502, 0x2503, 0x2551 ]
+
+
+{-| The address in `text` that the code point at `at` is part of, if any.
+`text` is a run of characters with no boundary in it, as `Vt.urlAt` reads
+one around a click. An address starts at `http://` or `https://`, in any
+case, where no letter, digit, `+`, `-` or `.` is just before it (`xhttp://`
+is a word, not an address), and runs to the next address or the end of the
+text. Then it is trimmed: a `.`, `,`, `;`, `:`, `!`, `?`, `'` or `*` at its
+end, which a sentence or Markdown puts there, and a `)` or `]` at its end
+with no opening one in the address to close, as in
+`(see https://example.com/a)`, which keeps the `)` of
+`https://en.wikipedia.org/wiki/Geng_(language)`. What is left must have
+something after the `//`.
+
+    around "see https://example.com/a." 6 == Just "https://example.com/a"
+
+    around "see https://example.com/a." 1 == Nothing
+
+-}
+around : String -> Int -> Maybe String
+around text at =
+    let
+        lower =
+            String.map asciiLower text
+
+        starts =
+            (String.indices "http://" lower ++ String.indices "https://" lower)
+                |> Array.keepIf (\s -> startsAWord lower s)
+                |> Array.sort
+
+        before =
+            Array.keepIf (\s -> s <= at) starts
+    in
+    when Array.last before is
+        Nothing ->
+            -- no address starts at or before the click
+            meant Reason.NoMore Nothing
+
+        Just start ->
+            let
+                end =
+                    Array.findFirst (\s -> s > start) starts
+                        |> Maybe.map .value
+                        |> Maybe.withDefault (meant Reason.NoMore (String.count text))
+
+                url =
+                    trim (String.slice start end text)
+
+                scheme =
+                    if String.startsWith "https" (String.map asciiLower url) then
+                        8
+
+                    else
+                        7
+            in
+            if String.count url > scheme && at < start + String.count url then
+                Just url
+
+            else
+                Nothing
+
+
+{-| Whether an address may start at `s`: at the text's start, or after a
+character that does not run into a scheme's name. -}
+startsAWord : String -> Int -> Bool
+startsAWord lower s =
+    if s == 0 then
+        True
+
+    else
+        not (String.any schemeChar (String.slice (s - 1) s lower))
+
+
+schemeChar : Char -> Bool
+schemeChar c =
+    Char.isAlphaNum c || c == '+' || c == '-' || c == '.'
+
+
+asciiLower : Char -> Char
+asciiLower c =
+    if c >= 'A' && c <= 'Z' then
+        -- a letter A to Z with bit 32 set is its lower case
+        when Char.fromCode (Bitwise.or (Char.toCode c) 32) is
+            Just lower ->
+                lower
+
+            Nothing ->
+                meant Reason.OutOfRange c
+
+    else
+        c
+
+
+{-| An address less what ends a sentence after it, as long as there is
+some. -}
+trim : String -> String
+trim url =
+    let
+        last =
+            String.slice (String.count url - 1) (String.count url) url
+
+        unopened open close =
+            last == close && count close url > count open url
+    in
+    if url == "" then
+        url
+
+    else if String.contains last ".,;:!?'*" then
+        trim (String.dropLast 1 url)
+
+    else if unopened "(" ")" || unopened "[" "]" then
+        trim (String.dropLast 1 url)
+
+    else
+        url
+
+
+count : String -> String -> Int
+count sub s =
+    Array.length (String.indices sub s)

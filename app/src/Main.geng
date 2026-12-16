@@ -5729,7 +5729,15 @@ owned ms rest m =
                         meant Reason.NoMore handle ms rest m
 
 
-{-| An OSC 8 link Ctrl+clicked, opened as the desktop opens one (Open: xdg-open,
+{-| The programs the settings say links open with, by scheme (CL13). -}
+openers : Config -> Links.Openers
+openers c =
+    { http = c.openHttp, https = c.openHttps, mailto = c.openMailto, file = c.openFile }
+
+
+{-| An OSC 8 link, or a web address in the text (CL13), Ctrl+clicked, opened
+as the desktop opens one, or with the program the settings name for its
+scheme (Open: xdg-open,
 the shell's "open"), if it is a web, mail or local file link (`Links`);
 what happened said in the log (docs/claude-code.md CL9). -}
 linkOpened : (taken m : Model) -> Task x Model
@@ -5754,7 +5762,7 @@ linkOpened m =
                     )
 
             else if Links.openable { remote = isRemoteTab cleared } uri then
-                Open.link (Maybe.map .cp m.settingsWindow) uri
+                Open.link (Maybe.map .cp m.settingsWindow) (Links.program (openers cleared.config) uri) uri
                     |> Task.map
                         (\opened ->
                             when opened is
@@ -6135,7 +6143,8 @@ pointer ms p m =
         taken =
             Bitwise.and p.mods 1 /= 0 && not wheel && (p.action /= 2 || held /= 0)
 
-        -- Ctrl and the left button on an OSC 8 link opens it (CL9): with
+        -- Ctrl and the left button on an OSC 8 link opens it (CL9), or on
+        -- a web address in the text under `[links] find` (CL13): with
         -- Shift too where the program takes the mouse, whose own a plain
         -- Ctrl+click then is
         linkPress =
@@ -6146,14 +6155,24 @@ pointer ms p m =
                 Nothing
 
             else if TmuxMode.isOn m.session.tmux then
-                TmuxMode.linkAt p m.session.tmux
+                TmuxMode.linkAt { find = m.config.findLinks } p m.session.tmux
 
             else if modes.tracking == Mouse.none || Bitwise.and p.mods 1 /= 0 then
-                Vt.linkAt (viewBack m)
-                    { row = clamp 0 (m.session.term.rows - 1) (p.y // max 1 p.cellHeight)
-                    , col = clamp 0 (m.session.term.cols - 1) (p.x // max 1 p.cellWidth)
-                    }
-                    m.session.term
+                let
+                    place =
+                        { row = clamp 0 (m.session.term.rows - 1) (p.y // max 1 p.cellHeight)
+                        , col = clamp 0 (m.session.term.cols - 1) (p.x // max 1 p.cellWidth)
+                        }
+                in
+                Vt.linkAt (viewBack m) place m.session.term
+                    |> Maybe.orElseLazy
+                        (\_ ->
+                            if m.config.findLinks then
+                                Vt.urlAt (viewBack m) place m.session.term
+
+                            else
+                                Nothing
+                        )
 
             else
                 Nothing

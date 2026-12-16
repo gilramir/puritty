@@ -118,8 +118,9 @@ SUITES = [
     # Inflate.stored (a8e7276); 250 since the notifications kept past
     # core's takeLast (Dnene77 in geng-lang); 252 since the security
     # review's P4: placements and images counted; 253 since sftp.md FT66
-    # and geng-lang m4-model-check.md §MK9: Vt.copy written apart
-    Suite("vt", 253, runs_of("vt/tests")),
+    # and geng-lang m4-model-check.md §MK9: Vt.copy written apart; 265
+    # since docs/claude-code.md CL13: web addresses found in the text
+    Suite("vt", 265, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys
@@ -321,8 +322,11 @@ SUITES = [
         # again, and a file's hidden names (docs/settings-gui.md SG39);
         # 992: a sequence a pause cut mended once the pane is quiet, on each
         # tmux (docs/tmux-checks.md TK19.6); 998: prefix Right after a
-        # quick prefix Left moves the focus back, on each tmux (TM180)
-        998,
+        # quick prefix Left moves the focus back, on each tmux (TM180);
+        # 1004: Ctrl let go of after the prefix, on each tmux (TM181, which
+        # left the count at 998); 1007: a link's program by its scheme, {url}
+        # in its arguments, and [links] read (docs/claude-code.md CL13)
+        1007,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

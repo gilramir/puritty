@@ -300,7 +300,51 @@ mode.
 
 ---
 
-## 6. Quick reference
+## 6. Opening links
+
+**Ctrl+click** a web address to open it in your browser. puritty finds
+any `http://` or `https://` address written in the text, and opens the
+links programs make themselves (OSC 8, as `ls --hyperlink` and Claude Code
+make them) the same way. Where a program has the mouse, as in the table
+above, hold Shift too: **Ctrl+Shift+click**.
+
+An address ends at a space, a quote, `<`, `>` or a pane's border. A `.`,
+`,`, `)` or similar right after it is left off, so a sentence's period
+or the bracket around a Markdown link is not opened with it, though a
+bracket the address opens itself, as Wikipedia's do, is kept. An address
+puritty wrapped at the window's edge is read across the break; one a
+program broke onto a second line itself (nvim, a pane in plain tmux) is
+read to the line's end only.
+
+To leave the text's addresses alone and open only programs' own links:
+
+```toml
+[links]
+find = false
+```
+
+Links open with your desktop's default (`xdg-open` on Linux, the shell's
+choice on Windows). To open a kind of link with another program, give the
+program and its arguments for its scheme, with `{url}` where the link
+goes; without `{url}` the link is added after the arguments:
+
+```toml
+[links]
+open_https = ["firefox", "--new-tab", "{url}"]
+open_http = ["firefox", "--new-tab", "{url}"]
+open_mailto = ["thunderbird", "-compose", "{url}"]
+open_file = ["code"]
+```
+
+The link is always one argument on its own, never read by a shell, so
+an address with spaces or `;` in it cannot become a command. Which links
+open at all does not change: web and mail links, and files on this
+computer from a local tab, after a second Ctrl+click for a file or a
+mail link that carries more than an address.
+
+---
+
+## 7. Quick reference
 
 | action | how |
 |---|---|
@@ -311,3 +355,5 @@ mode.
 | paste the selection | middle button (or right, `[mouse] paste_button`), or Shift+Insert |
 | paste a screenshot to a program on the host | Ctrl+Shift+V with a picture on the clipboard: the file's name is pasted, after you say yes (`[clipboard] paste_images`, `paste_folder`) |
 | let programs read the clipboard | `[clipboard] osc52_read = "allow"` (off by default) |
+| open a link or a web address | Ctrl+click; Ctrl+Shift+click when a program has the mouse |
+| open web links in another browser | `[links] open_https = ["firefox", "{url}"]`, and `open_http` |

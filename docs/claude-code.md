@@ -419,3 +419,66 @@ spec already. Windows shows the text in a balloon, which reads no markup.
 **Tested** (the app suite, 629, on node, Linux and Windows): `a <b>bold</b> & <a
 href="x">link</a>` is given as `a &lt;b&gt;bold&lt;/b&gt; &amp; &lt;a
 href="x"&gt;link&lt;/a&gt;`. Before, the body went as it came.
+
+## CL13 · Web addresses in the text, and a program per scheme (2026-12-16)
+
+Gilbert, 2026-12-16: a URL on the screen should be clickable, on by
+default and configurable; `http` and `https`; the system's opener by
+default, with an override per scheme, to run a browser that is not the
+default. His choices: **Ctrl+click**, as an OSC 8 link opens (CL9), since
+a plain click selects; and the overrides apply to OSC 8 links too, since
+what he chooses is the program, not the kind of link.
+
+- **Found at the click, not by scanning the screen.** A Ctrl+click that is
+  on no OSC 8 link asks `Vt.urlAt back point`: the run of characters
+  around the cell with no blank and no character RFC 3986 leaves out of an
+  address (`"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`, `}`), nor a pane's
+  border (`│`, `┃`, `║`), read as a double-click reads a word
+  (`wordAt`, across a row the terminal wrapped, up to 100 rows each way),
+  and in it the address the cell is part of (`Vt.Url.around`): from the
+  last `http://` or `https://`, in any case, at or before the cell, where
+  no letter, digit, `+`, `-` or `.` is just before it, to the next address
+  or the run's end; less a trailing `.`, `,`, `;`, `:`, `!`, `?`, `'` or
+  `*`, and a `)` or `]` with no opening one in the address; with something
+  left after the `//`, and the cell inside it. Output costs nothing, and
+  `TmuxMode.linkAt` asks each pane's terminal the same way. A line a
+  program broke itself (nvim, plain tmux's panes) is not joined: nothing
+  marks that break.
+- **`[links] find`**, on by default, applied at once.
+- **`[links] open_http`, `open_https`, `open_mailto`, `open_file`**: a
+  program and its arguments, `{url}` in any of them made the link, the
+  link after them when none has it; empty for the desktop's (`xdg-open`,
+  `ShellExecuteW`). `Links.program` picks it; `Open.link` starts it with
+  `Os.Process.spawn`, the link one argument of its own, on Windows quoted
+  by the C runtime's rules and never through `cmd.exe` (std's
+  `geng_os_process.c` refuses a batch file). What is opened at all is
+  still `Links.openable`'s: a program named for a scheme does not make a
+  `javascript:` link, another host's file or a share openable, and a file
+  link or a mail link with a query is still shown first (`Links.click`).
+- No scheme beyond `http` and `https` is found in the text: `mailto:` is
+  seldom written bare, and a `file:` path in a program's text is what
+  CL9's review guards against.
+
+**Tested**: the vt suite (265, twelve new): an address found from its
+scheme and only on it; `http` and `https` in any case, and not `ftp:`,
+`xhttps:` or `git+https:`; the punctuation, quotes and Markdown around one
+left off, the bracket of `Geng_(language)` kept; two run together are two;
+non-ASCII in and before one; and on the screen, a click on a blank, on
+other words and on the trimmed period finding none, an address the
+terminal wrapped read whole from either row, a line a program ended and a
+pane's `│` ending one, wide characters before one, and one found in the
+scrollback. With the bracket rule taken out, two fail. The app suite
+(1007, three new): each scheme's program, `{url}` put in place or the link
+appended, a link with `;`, spaces and `{url}` in it still one argument,
+the desktop's for `mailto:`, a `file:` program of `""` and an unknown
+scheme; `[links]` read, `find` on by default, and a string for a program
+reported. Every suite passes on node, Linux and Windows
+(`harness/units.py`).
+**Checked** on Xvfb with a stand-in `xdg-open` and a stand-in browser that
+record what they are given, a program printing an 80-column address and
+`see https://example.com/x. now`: Ctrl+click on each opened it with
+`xdg-open`, the period left off; on `see` and on the period, nothing.
+With `open_https = [browser, "--new-tab", "{url}"]` the browser was given
+`--new-tab` and the address; with `find = false` nothing opened. The
+Windows build compiles; not tried there, where it would open a browser on
+Gilbert's desktop.
