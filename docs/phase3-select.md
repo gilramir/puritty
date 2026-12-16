@@ -1412,3 +1412,47 @@ with XFixes on Xvfb. Over the rename box and the folder picker the old
 build showed the text pointer (hotspot 9,11), the same image as over the
 terminal, and fails 0 of 2. The new build shows the arrow (hotspot 4,1)
 and passes 2 of 2.
+
+
+## 34. "Copied" and "Copy blocked" over the screen (2026-12-16)
+
+*Gilbert, 2026-12-16:* `feature-plan.md` §7's flash, for OSC 52 writes
+and the ones refused.
+
+When a program's write (§16) is put on the clipboard or PRIMARY
+(`clipboardRequests`), the window shows **Copied** in a rounded badge in
+the middle of the screen for `CopyFlash.shownMs`, 900 ms; when a write
+from the tab shown is dropped (`ClipQueue.admitted`: `osc52_write =
+"deny"`, or the window without focus), **Copy blocked**, in the error
+color. A hidden tab's dropped write shows nothing: the flash would be
+about a program the user is not looking at. Copies the user makes
+(a selection, Ctrl+Shift+C) and OSC 52 reads show nothing.
+`[clipboard] copy_flash = false` turns it off. The words are in English,
+Korean and Thai.
+
+The badge (`Dialog.badge`) is drawn last, over every other layer, and
+counts as something over the cells, so each frame while it is up draws
+every cell (§23's **Drawing**), and so does the one it goes in. The
+timer is the window's (`nextAt`, `CopyFlash.due`). The renderer's
+interface records have no transparency, so the badge is shown and taken
+away, not faded as ChromeOS's is.
+
+**Not under `tmux -CC`.** tmux passes a pane program's OSC 52 to a
+control client inside `%output` (measured with tmux 3.4: `printf
+'\033]52;c;aGVsbG8=\a'` in a pane arrived as `%output %0 \033]52;c;…`
+and `%paste-buffer-changed buffer0`), and each pane's core parses it, but
+`TmuxMode` never takes a pane's requests (`Vt.takeClipboard`), so they
+neither reach the clipboard nor flash, and they stay in the pane's core.
+
+**Tested** (the app's `clipboard` suite): the flash made, replaced and
+not made for each case above; gone when its time comes, across the
+clock's start; `copy_flash` decoded, in the example and reported when
+not a boolean; the badge centered and inside a 12-column window.
+
+
+**Checked in a real window** (Xvfb, the Linux build): a program in the
+tab sends `OSC 52 ; c ; aGVsbG8=`. By default the clipboard holds
+`hello` and the middle of the window has the badge's accent border just
+after, none 2 s later; with `osc52_write = "deny"` the clipboard keeps
+what it had and the badge is red; with `copy_flash = false` neither shows,
+with or without the deny.

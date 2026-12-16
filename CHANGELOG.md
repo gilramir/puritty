@@ -18,6 +18,13 @@ dated previews before and between them are not listed here.
   browser that isn't your default: `open_https = ["firefox", "--new-tab",
   "{url}"]`. The link is one argument of its own, never read by a shell.
 
+**Clipboard**
+
+- New: **Copied** shows in the middle of the window for a moment when a
+  program copies to your clipboard (OSC 52, as tmux and nvim do over
+  ssh), and **Copy blocked** when puritty refuses one. `[clipboard]
+  copy_flash = false` turns it off.
+
 **tmux integration (`tmux -CC`)**
 
 - New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key

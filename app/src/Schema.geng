@@ -1317,6 +1317,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "clipboard", "copy_flash" ]
+      , kind = OnOff
+      , optional = False
+      , label = "Show when a program copies"
+      , description = "\"Copied\" in the middle of the screen for a moment when a program copies to the clipboard with OSC 52, as tmux and nvim do over ssh, and \"Copy blocked\" when puritty refuses one."
+      , words = [ "osc 52", "clipboard", "copy", "flash", "badge" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Flag c.copyFlash
+      , set =
+            \v c ->
+                when v is
+                    Flag b ->
+                        { c | copyFlash = b }
+
+                    _ ->
+                        c
+      }
     ]
 
 
@@ -2805,6 +2823,8 @@ example =
                                   # clipboard with OSC 52 (the same guide)
     osc52_write = "allow"         # or "deny": whether a program may copy to
                                   # it, from the tab shown in a focused window
+    copy_flash = true             # "Copied" for a moment when a program
+                                  # copies to it, "Copy blocked" when refused
     paste_images = "ask"          # a picture on the clipboard pasted as a
                                   # file's name, the file put where the
                                   # tab's program runs: "ask" first,

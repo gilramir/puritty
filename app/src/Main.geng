@@ -50,6 +50,7 @@ import Clock
 import ClosedTabs
 import Config exposing (Config)
 import Console
+import CopyFlash
 import Diag
 import DiagEvents exposing (eventLine, sshLine)
 import Dialog
@@ -150,6 +151,8 @@ type alias Model =
     , picture : PicturePaste.State
     , drops : Dropping.State
     , note : Maybe Note
+    -- "Copied" or "Copy blocked" over the screen for a moment (§34)
+    , flash : Maybe CopyFlash.Flash
     , uploads : Int
     , title : String
     , closed : Bool
@@ -676,6 +679,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                             , folders = started.folders
                             }
                      , note = Nothing
+                     , flash = Nothing
                      , uploads = 0
                      , title = ""
                      , closed = False
@@ -973,6 +977,7 @@ nextAt m =
         , closedDue m
         , Diag.due m.diag
         , noteDue m
+        , CopyFlash.due m.flash
         , pickerDue m
         , filesDue m
         ]
@@ -1863,7 +1868,7 @@ race m0 =
 
                                             Due ->
                                                 tmuxDue remote ms m
-                                                    |> Task.andThen (\t -> reloadIfDue ms (expireNote ms (expireClosed ms (blink ms (filesTick ms (pickerTick ms t))))))
+                                                    |> Task.andThen (\t -> reloadIfDue ms (expireFlash ms (expireNote ms (expireClosed ms (blink ms (filesTick ms (pickerTick ms t)))))))
                                                     |> Task.andThen (saveIfDue ms)
                                                     |> Task.andThen (\next -> step ms next)
 
@@ -3039,8 +3044,11 @@ fedTerm said decoder pushedBefore ms m =
         -- to be pasted into a shell (the security review's P14). Dropped
         -- when made, since a tab not shown keeps its requests until it is
         -- (MB6). Read before the terminal is taken from the model.
+        shown =
+            isShownTab m
+
         writes =
-            m.config.osc52Write && isShownTab m && m.focus.focused
+            m.config.osc52Write && shown && m.focus.focused
 
         replied =
             Vt.takeReplies m.session.term
@@ -3060,6 +3068,15 @@ fedTerm said decoder pushedBefore ms m =
 
         held =
             heldBy taken.term m.session.tmux
+
+        -- "Copy blocked" for a moment, when a write from the tab shown
+        -- was dropped (§34)
+        flash =
+            if taken.dropped then
+                CopyFlash.blocked { on = m.config.copyFlash, shown = shown } ms m.flash
+
+            else
+                m.flash
 
         -- a selection's highlight goes when its rows are written over
         selection =
@@ -3112,6 +3129,8 @@ fedTerm said decoder pushedBefore ms m =
 
                     else
                         m.pending
+                , flash = flash
+                , urgent = m.urgent || flash /= m.flash
             }
         )
         taken.replies
@@ -3289,6 +3308,24 @@ expireNote ms m =
 
         Nothing ->
             meant Reason.NotOpen m
+
+
+{-| The copy flash gone when its time has come (§34). -}
+expireFlash : Int -> (taken m : Model) -> Model
+expireFlash ms m =
+    if m.flash == Nothing then
+        m
+
+    else
+        let
+            left =
+                CopyFlash.expired ms m.flash
+        in
+        if left == Nothing then
+            { m | flash = Nothing, urgent = True }
+
+        else
+            m
 
 
 noteDue : Model -> Int
@@ -5806,15 +5843,20 @@ clipboardRequests m =
             in
             when c.text is
                 Just text ->
+                    let
+                        -- "Copied" over the screen for a moment (§34)
+                        flashed =
+                            { rest | flash = CopyFlash.copied rest.config.copyFlash rest.turnMs rest.flash, urgent = True }
+                    in
                     Window.select which text
                         |> Task.andThen
                             (\_ ->
                                 clipboardRequests
                                     (if c.selection == 0 then
-                                        { rest | session = { rest.session | selection = Nothing }, urgent = True }
+                                        { flashed | session = { flashed.session | selection = Nothing } }
 
                                      else
-                                        rest
+                                        flashed
                                     )
                             )
 
@@ -7232,6 +7274,22 @@ draw ms m =
                 Nothing ->
                     meant Reason.NotOpen Bytes.empty
 
+        -- "Copied" or "Copy blocked" for a moment, over everything (§34)
+        flashDrawn =
+            when m.flash is
+                Just fl ->
+                    Dialog.badge overlay
+                        (when fl.kind is
+                            CopyFlash.Copied ->
+                                { text = Words.say (speaking m) (Words.message "window.copied"), failed = False }
+
+                            CopyFlash.Blocked ->
+                                { text = Words.say (speaking m) (Words.message "window.copyBlocked"), failed = True }
+                        )
+
+                Nothing ->
+                    meant Reason.NotOpen Bytes.empty
+
         -- the keys after tmux's prefix (TM162), under whatever is up
         hintDrawn =
             if boxed || ownUp || filesShown m || Maybe.isJust m.menu || Maybe.isJust m.session.search then
@@ -7264,7 +7322,7 @@ draw ms m =
         -- every cell drawn while anything is over them, and in the frame
         -- the last of it goes: a scroll's copy would carry it along
         over =
-            boxed || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn)
+            boxed || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
 
         shadow0 =
             if over || m.overlaid then
@@ -7409,7 +7467,7 @@ draw ms m =
                             View.frameWith m.look m.focus preedit highlight m.session.term shadow0
     in
     -- the layers over the terminal that are up, in the order they are drawn
-    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver))
+    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->

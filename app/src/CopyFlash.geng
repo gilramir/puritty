@@ -1,0 +1,84 @@
+module CopyFlash exposing (Flash, Kind(..), blocked, copied, due, expired, shownMs)
+
+{-| The "Copied" flash (`docs/feature-plan.md` §7, `docs/phase3-select.md`
+§34): a badge over the screen for a moment when a program's OSC 52 write
+reaches the clipboard, as ChromeOS's Terminal shows one, and "Copy
+blocked" when puritty drops one (`osc52_write = "deny"`, or a window
+without focus). Copying in tmux over ssh then says at once whether it
+got through. `[clipboard] copy_flash = false` turns it off.
+
+@docs Flash, Kind, shownMs, copied, blocked, expired, due
+
+-}
+
+import Clock
+import Reason
+
+
+type Kind
+    = Copied
+    | Blocked
+
+
+{-| A flash up, and the clock's time it goes. -}
+type alias Flash =
+    { kind : Kind
+    , until : Int
+    }
+
+
+{-| How long a flash stays up: long enough to read one word, short
+enough not to be in the way. -}
+shownMs : Int
+shownMs =
+    900
+
+
+{-| A program's write made to the clipboard at `now`: "Copied", when the
+setting is on. A flash already up starts again. -}
+copied : Bool -> Int -> Maybe Flash -> Maybe Flash
+copied on now up =
+    if on then
+        Just { kind = Copied, until = Clock.after now shownMs }
+
+    else
+        up
+
+
+{-| A program's write dropped at `now`: "Copy blocked", when the setting
+is on and the write came from the tab shown (`shown`). A tab in the
+background is not looked at, and its flash would be about another tab's
+program. -}
+blocked : { on : Bool, shown : Bool } -> Int -> Maybe Flash -> Maybe Flash
+blocked how now up =
+    if how.on && how.shown then
+        Just { kind = Blocked, until = Clock.after now shownMs }
+
+    else
+        up
+
+
+{-| The flash gone once its time has come. -}
+expired : Int -> Maybe Flash -> Maybe Flash
+expired now up =
+    when up is
+        Just f ->
+            if Clock.reached f.until now then
+                Nothing
+
+            else
+                up
+
+        Nothing ->
+            meant Reason.NotOpen up
+
+
+{-| When the flash goes, or -1 for none up. -}
+due : Maybe Flash -> Int
+due up =
+    when up is
+        Just f ->
+            f.until
+
+        Nothing ->
+            meant Reason.NotOpen -1

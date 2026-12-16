@@ -326,7 +326,8 @@ SUITES = [
         # 1004: Ctrl let go of after the prefix, on each tmux (TM181, which
         # left the count at 998); 1007: a link's program by its scheme, {url}
         # in its arguments, and [links] read (docs/claude-code.md CL13)
-        1007,
+        # 1011: the copy flash, its timing, copy_flash and the badge (§34)
+        1011,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

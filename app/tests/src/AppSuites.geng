@@ -17,6 +17,7 @@ import ClipQueue
 import Clock
 import ClosedTabs
 import Config
+import CopyFlash
 import Diag
 import Dialog
 import Dict
@@ -38,6 +39,7 @@ import Josa
 import LastWindow
 import Links
 import MapTests
+import Math
 import Menu
 import Notices
 import NotifyText
@@ -162,6 +164,89 @@ clips =
                     Expect.equal
                         [ { selection = 1, text = Just "a" }, { selection = 1, text = Nothing }, { selection = 1, text = Just "b" } ]
                         (shown (ClipQueue.queued [] [ write 1 "a", read, write 1 "b" ]))
+          }
+        , { name = "a program's copy flashes \"Copied\", a dropped one from the tab shown \"Copy blocked\"; neither with copy_flash off, and a hidden tab's drop says nothing (§34)"
+          , test =
+                \_ ->
+                    let
+                        up =
+                            Just { kind = CopyFlash.Copied, until = 50 }
+                    in
+                    Expect.equal
+                        [ Just { kind = CopyFlash.Copied, until = 1000 + CopyFlash.shownMs }
+                        , Nothing
+                        , Just { kind = CopyFlash.Blocked, until = 1000 + CopyFlash.shownMs }
+                        , Nothing
+                        , Nothing
+                        , Just { kind = CopyFlash.Blocked, until = 1000 + CopyFlash.shownMs }
+                        , up
+                        ]
+                        [ CopyFlash.copied True 1000 Nothing
+                        , CopyFlash.copied False 1000 Nothing
+                        , CopyFlash.blocked { on = True, shown = True } 1000 Nothing
+                        , CopyFlash.blocked { on = False, shown = True } 1000 Nothing
+                        , CopyFlash.blocked { on = True, shown = False } 1000 Nothing
+                        , CopyFlash.blocked { on = True, shown = True } 1000 up
+                        , CopyFlash.blocked { on = True, shown = False } 1000 up
+                        ]
+          }
+        , { name = "the flash goes when its time comes, across the clock's start too; none up is due at no time"
+          , test =
+                \_ ->
+                    let
+                        late =
+                            Clock.period - 100
+
+                        up =
+                            CopyFlash.copied True late Nothing
+
+                        until =
+                            Clock.after late CopyFlash.shownMs
+                    in
+                    Expect.equal
+                        { before = True, at = False, due = until, none = -1, wrapped = until < late }
+                        { before = CopyFlash.expired (Clock.after until -1) up /= Nothing
+                        , at = CopyFlash.expired until up /= Nothing
+                        , due = CopyFlash.due up
+                        , none = CopyFlash.due Nothing
+                        , wrapped = True
+                        }
+          }
+        , { name = "[clipboard] copy_flash: on by default and in the example, off with false, a string reported"
+          , test =
+                \_ ->
+                    Expect.equal
+                        { default = True, off = False, example = True, wrong = [ "2: clipboard.copy_flash: not true or false; true is used" ] }
+                        { default = (decoded "").copyFlash
+                        , off = (decoded "[clipboard]\ncopy_flash = false\n").copyFlash
+                        , example = (decoded Schema.example).copyFlash
+                        , wrong = reported "[clipboard]\ncopy_flash = \"no\"\n"
+                        }
+          }
+        , { name = "the flash's badge sits in the middle of the window, inside it on a narrow one"
+          , test =
+                \_ ->
+                    let
+                        place cols =
+                            let
+                                b =
+                                    Dialog.badge { cols = cols, rows = 24, cellWidth = 9, cellHeight = 17 } { text = "Copy blocked", failed = True }
+
+                                byte i =
+                                    Bytes.get i b |> Maybe.map UInt8.toInt |> Maybe.withDefault 0
+
+                                at i =
+                                    256 * byte i + byte (i + 1)
+
+                                x =
+                                    at 1
+
+                                w =
+                                    at 5
+                            in
+                            { centered = Math.abs ((x + w // 2) - cols * 9 // 2) <= 1, inside = x >= 0 && x + w <= cols * 9, middle = Math.abs ((at 3 + at 7 // 2) - 24 * 17 // 2) <= 1 }
+                    in
+                    Expect.equal [ { centered = True, inside = True, middle = True }, { centered = True, inside = True, middle = True } ] [ place 80, place 12 ]
           }
         ]
 

@@ -93,6 +93,8 @@ open_https = ["firefox", "--new-tab", "{url}"]
 
 [clipboard]
 osc52_read = "deny"         # or "allow"
+copy_flash = true           # "Copied" for a moment when a program copies
+                            # to the clipboard, "Copy blocked" when refused
 
 [files]
 drop_uploads = "ask"        # files dropped on an ssh tab sent to its

@@ -31,7 +31,7 @@ The survey's "biggest opening" is the work puritty already has planned.
 | Gap | Size | Proposed home |
 |---|---|---|
 | **Scrollback search** | Medium: a search bar, matching over rows, highlights | After phase 4. Ghostty's users complained about its absence for years. |
-| **Scrollbar** | Small | With search. |
+| **Scrollbar** | Small | With search. **Built 2026-11-11** (`phase3-select.md` §23): a thumb, shown while scrolled back or searching. |
 | **Key bindings in the config**, including multi-key sequences | Medium | A `[keys]` section and a "Keyboard" page in the settings UI. Before the Windows product, since that needs bindings for ssh actions. |
 | **Multi-line paste warning** | Small | Any time; one setting, on by default. |
 | **Built-in palettes** (Gilbert's request, 2026-11-11): a choice of hardcoded palettes copying popular terminals, such as Ghostty's, Alacritty's, PuTTY's, xterm's, Windows Terminal's Campbell, Tango and Solarized | Small: a table of named palettes, a `palette = "name"` form and a list in the settings window | After tmux control mode is done, by Gilbert's order. |
@@ -286,7 +286,9 @@ matters. puritty knows the moment: the core counts OSC 52 requests
 The same badge could say when one was refused ("Copy blocked" by
 puritty's settings) or when a read was asked. Size: small, an overlay
 drawn by the app with a timer, no new state in the core; it needs a
-setting to turn it off.
+setting to turn it off. **Built 2026-12-16** (`phase3-select.md` §34):
+"Copied" and "Copy blocked", `[clipboard] copy_flash`; shown, not faded,
+since the overlay records have no transparency.
 
 ### A tmux configuration helper
 

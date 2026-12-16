@@ -1,4 +1,4 @@
-module Dialog exposing (Button, Check, Dialog, Swatch, buttonAt, checkAt, chunked, contrast, draw, noteBar, noteBarAt, scrollbar, scrollbarHit, searchBar, sizeText, swatchAt, wrapPath)
+module Dialog exposing (Button, Check, Dialog, Swatch, badge, buttonAt, checkAt, chunked, contrast, draw, noteBar, noteBarAt, scrollbar, scrollbarHit, searchBar, sizeText, swatchAt, wrapPath)
 
 {-| A question asked over the terminal (`docs/ssh-client.md` SC23), as
 ChromeOS's Terminal asks for a password: a box in the middle of the
@@ -733,6 +733,75 @@ noteBar size n =
                 else
                     look.strong
             , text = fit body (most - px 24) n.text
+            }
+        ]
+
+
+{-| The copy flash (`docs/phase3-select.md` §34, `CopyFlash`): a word in
+a rounded badge in the middle of the screen, "Copied" with the accent's
+border, a refusal in the error color. -}
+badge : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> { text : String, failed : Bool } -> Bytes
+badge size b =
+    let
+        w =
+            size.cols * size.cellWidth
+
+        h =
+            size.rows * size.cellHeight
+
+        k =
+            toFloat size.cellHeight / 17
+
+        px v =
+            max 1 (Math.round (toFloat v * k))
+
+        body =
+            px 16
+
+        most =
+            max (px 40) (w - px 28)
+
+        textW =
+            min (most - px 36) (Text.width body b.text)
+
+        bw =
+            textW + px 36
+
+        bh =
+            px 40
+
+        bx =
+            max 0 ((w - bw) // 2)
+
+        by =
+            max 0 ((h - bh) // 2)
+    in
+    Bytes.flatten
+        [ framed
+            { x = bx
+            , y = by
+            , w = bw
+            , h = bh
+            , r = bh // 2
+            , color = look.bg
+            , border =
+                if b.failed then
+                    look.error
+
+                else
+                    look.accent
+            }
+        , text
+            { x = bx + px 18
+            , y = by + bh // 2 + body // 3
+            , size = body
+            , color =
+                if b.failed then
+                    look.error
+
+                else
+                    look.strong
+            , text = fit body (most - px 36) b.text
             }
         ]
 

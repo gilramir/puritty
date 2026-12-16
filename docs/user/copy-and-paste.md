@@ -261,6 +261,24 @@ altogether:
 osc52_write = "deny"
 ```
 
+### Seeing that a copy got through
+
+When a program's copy reaches your clipboard, puritty shows **Copied** in
+the middle of the window for a moment. When it refuses one (the tab isn't
+the one shown, the window doesn't have focus, or `osc52_write = "deny"`),
+it shows **Copy blocked** instead, if that tab is the one you're
+looking at. So after copying in tmux or nvim over ssh, you know at once
+whether it worked. Copies you make yourself in puritty (a selection or
+Ctrl+Shift+C) don't show it. To turn it off:
+
+```toml
+[clipboard]
+copy_flash = false
+```
+
+Under `tmux -CC`, puritty doesn't yet put programs' copies on your
+clipboard, so neither shows there.
+
 ### Reading the clipboard is off
 
 OSC 52 can also *ask* the terminal for your clipboard, and the terminal
