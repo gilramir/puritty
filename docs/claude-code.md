@@ -479,6 +479,15 @@ record what they are given, a program printing an 80-column address and
 `see https://example.com/x. now`: Ctrl+click on each opened it with
 `xdg-open`, the period left off; on `see` and on the period, nothing.
 With `open_https = [browser, "--new-tab", "{url}"]` the browser was given
-`--new-tab` and the address; with `find = false` nothing opened. The
-Windows build compiles; not tried there, where it would open a browser on
-Gilbert's desktop.
+`--new-tab` and the address; with `find = false` nothing opened.
+**On Windows** (beelink1, in Gilbert's desktop session at 144 dpi, its
+settings in a folder of their own, Ctrl+click sent with `SendInput`'s
+older calls): with `open_https` a PowerShell script recording its
+arguments and the raw command line, a click on
+`https://example.com/a?x=1&y=%41(b)ccc…` gave the script that address as
+one argument, the `&` in it plain on the command line with no `cmd.exe`
+between, and a click on `see https://example.com/x. now` gave
+`https://example.com/x`; on `see` and on the period, nothing; with
+`find = false`, nothing. The desktop's own opener was not tried there, as
+it would have opened his browser. (puritty on Windows opens the host list
+unless `start = "shell"`.)
