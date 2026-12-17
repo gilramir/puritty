@@ -303,6 +303,9 @@ type alias Tab =
     -- OSC 52 (docs/phase3-select.md §16): requests the core made, to be
     -- done by the loop, and a read under way, its text so far
     , clips : Array Vt.Clip
+    -- tmux's panes' OSC 52 writes, from the window shown, for `fedTerm`
+    -- to admit with the terminal's own (§35)
+    , paneClips : Array Vt.Clip
     , clipRead : Maybe { letter : Int, bel : Bool, text : Bytes }
     -- the built-in ssh client's session (docs/ssh-client.md SC18): what
     -- puritty's own screen shows until the session runs, a question it
@@ -626,6 +629,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                         , pasting = Nothing
                         , pastedCr = False
                         , clips = []
+                        , paneClips = []
                         , clipRead = Nothing
                         , ssh =
                             Maybe.map
@@ -2918,8 +2922,15 @@ feedRead remote what ms m =
                    )
     in
     let
-        left =
+        left0 =
             TmuxMode.takeLeftWhy r.state
+
+        -- every pane's OSC 52 taken, so none is kept in its core (§35)
+        clipped =
+            TmuxMode.takeClipboard left0.state
+
+        left =
+            { state = clipped.state, why = left0.why }
 
         noted model =
             when left.why is
@@ -2934,9 +2945,14 @@ feedRead remote what ms m =
         ms
         (noted
             { m
-                | session = { m.session | tmux = left.state }
+                | session = { m.session | tmux = left.state, paneClips = m.session.paneClips ++ clipped.writes }
                 , turnMs = ms
-                , diag = traced
+                , diag =
+                    if clipped.elsewhere then
+                        Diag.add ms "clipboard" "a pane's clipboard write dropped: its tmux window is not shown" traced
+
+                    else
+                        traced
                 -- tmux's output paced as a program's own, a frame at most
                 -- every frameMs: a pane that prints a burst (an app redrawing its
                 -- whole transcript) is drawn as it ends, not chunk by chunk
@@ -3047,6 +3063,10 @@ fedTerm said decoder pushedBefore ms m =
         shown =
             isShownTab m
 
+        -- the panes' writes, taken in `feedRead`, before the terminal is
+        paneClips =
+            m.session.paneClips
+
         writes =
             m.config.osc52Write && shown && m.focus.focused
 
@@ -3062,7 +3082,7 @@ fedTerm said decoder pushedBefore ms m =
                     Vt.takeHeard c.term
 
                 admitted =
-                    ClipQueue.admitted { writes = writes } c.requests
+                    ClipQueue.admitted { writes = writes } (c.requests ++ paneClips)
             in
             { term = h.term, replies = replied.replies, clips = admitted.kept, heard = h.heard, dropped = admitted.dropped }
 
@@ -3110,6 +3130,7 @@ fedTerm said decoder pushedBefore ms m =
                         | term = taken.term
                         -- bounded: a tab not shown keeps them until it is (MB6)
                         , clips = ClipQueue.queued m.session.clips taken.clips
+                        , paneClips = []
                         , back = back
                         , selection = selection
                         , decoder = decoder
@@ -8060,6 +8081,7 @@ freshTab id remote host name color cols rows m =
     , pasting = Nothing
     , pastedCr = False
     , clips = []
+    , paneClips = []
     , clipRead = Nothing
     , ssh = Maybe.map (\h -> { host = h.name, command = h.command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] }) host
     , tmux = freshTmux m.config m.session.term (Maybe.andThen .command host)
@@ -8108,6 +8130,7 @@ reopened k id remote host m =
         , pasting = Nothing
         , pastedCr = False
         , clips = []
+        , paneClips = []
         , clipRead = Nothing
         , ssh = Maybe.map (\h -> { host = h.name, command = h.command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] }) host
         , tmux = freshTmux m.config m.session.term (Maybe.andThen .command host)

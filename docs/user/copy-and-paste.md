@@ -276,8 +276,9 @@ Ctrl+Shift+C) don't show it. To turn it off:
 copy_flash = false
 ```
 
-Under `tmux -CC`, puritty doesn't yet put programs' copies on your
-clipboard, so neither shows there.
+Under `tmux -CC` the same holds for a program in a pane of the tmux
+window shown. A copy from a pane of another tmux window is refused, and
+nothing shows.
 
 ### Reading the clipboard is off
 

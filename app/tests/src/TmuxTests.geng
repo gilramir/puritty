@@ -756,6 +756,42 @@ onVersion version =
                     in
                     Expect.equal 1024 (TmuxMode.paneCount run.tmux)
           }
+        , { name = "a pane's OSC 52 write is taken from the window shown, once; another window's pane's is dropped, and a read is not kept (phase3-select section 35)"
+          , test =
+                \_ ->
+                    let
+                        -- the writes and the flag only: the state is used once
+                        seen writes elsewhere =
+                            { writes = Array.map (\c -> { selection = c.selection, text = Maybe.map Bytes.toStringLossy c.text }) writes, elsewhere = elsewhere }
+
+                        shown =
+                            attached (start version)
+                                |> deliver (Bytes.fromString "%output %0 \\033]52;c;aGVsbG8=\\007\\033]52;p;?\\007\u{000D}\n")
+
+                        first =
+                            TmuxMode.takeClipboard shown.tmux
+
+                        -- read before its state is taken again
+                        firstSeen =
+                            seen first.writes first.elsewhere
+
+                        again =
+                            TmuxMode.takeClipboard first.state
+
+                        other =
+                            attached (start version)
+                                |> deliver (Bytes.fromString "%output %7 \\033]52;c;aGVsbG8=\\007\u{000D}\n")
+
+                        dropped =
+                            TmuxMode.takeClipboard other.tmux
+                    in
+                    Expect.equal
+                        [ { writes = [ { selection = 1, text = Just "hello" } ], elsewhere = False }
+                        , { writes = [], elsewhere = False }
+                        , { writes = [], elsewhere = True }
+                        ]
+                        [ firstSeen, seen again.writes again.elsewhere, seen dropped.writes dropped.elsewhere ]
+          }
         , { name = "copy mode scrolled by k shows the lines tmux scrolled to (TM31)"
           , test =
                 \_ ->

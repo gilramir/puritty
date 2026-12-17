@@ -1441,8 +1441,9 @@ away, not faded as ChromeOS's is.
 control client inside `%output` (measured with tmux 3.4: `printf
 '\033]52;c;aGVsbG8=\a'` in a pane arrived as `%output %0 \033]52;c;…`
 and `%paste-buffer-changed buffer0`), and each pane's core parses it, but
-`TmuxMode` never takes a pane's requests (`Vt.takeClipboard`), so they
-neither reach the clipboard nor flash, and they stay in the pane's core.
+`TmuxMode` never took a pane's requests (`Vt.takeClipboard`), so they
+neither reached the clipboard nor flashed, and they stayed in the pane's
+core. §35 takes them.
 
 **Tested** (the app's `clipboard` suite): the flash made, replaced and
 not made for each case above; gone when its time comes, across the
@@ -1456,3 +1457,36 @@ tab sends `OSC 52 ; c ; aGVsbG8=`. By default the clipboard holds
 after, none 2 s later; with `osc52_write = "deny"` the clipboard keeps
 what it had and the badge is red; with `copy_flash = false` neither shows,
 with or without the deny.
+
+
+## 35. A tmux pane's OSC 52 write taken as the tab's own (2026-12-16)
+
+§34's gap: under `tmux -CC` a pane program's OSC 52 arrives in
+`%output`, each pane's core parses it into its requests, and nothing took
+them.
+
+`TmuxMode.takeClipboard`, called in `feedRead` after every read of
+tmux's output, takes every pane's requests out of its core, so none is
+kept there. Of those, the **writes** from the panes of the tmux window
+shown (`Layout.panes` of the layout) go to the tab's `paneClips`; a write
+from a pane of another tmux window is dropped, as a hidden tab's is, with
+a `clipboard` line in the diagnostics log and no flash; a **read** is
+dropped whatever `osc52_read` says, since tmux answers a pane's
+`get-clipboard` from its own buffers (`tmux.md`'s table). `fedTerm`
+admits `paneClips` with the terminal's own requests through
+`ClipQueue.admitted`, so the rules are §16's and §34's: put on the
+clipboard only from the tab shown with the window focused, never with
+`osc52_write = "deny"`, "Copied" or "Copy blocked" as for any write, and
+`paneClips` is emptied each time.
+
+**Tested** (the app's `tmux` suite): a write and a read in one `%output`
+to a pane of the window shown give the one write, decoded, and nothing a
+second time; a write to `%7`, in no window shown, gives none and says it
+dropped one.
+
+**Checked in a real window** (Xvfb, the Linux build, tmux 3.4, puritty's
+program `tmux -CC -f /dev/null new "sh -c …"` printing `OSC 52 ; c ;
+aGVsbG8=` after 4 s): by default the clipboard holds `hello` and the
+badge's accent border is there just after and gone 2 s later; with
+`osc52_write = "deny"` the clipboard keeps what it had and the badge is
+red.

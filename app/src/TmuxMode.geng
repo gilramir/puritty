@@ -73,6 +73,7 @@ module TmuxMode exposing
     , startsTmux
     , syncHeld
     , tabKey
+    , takeClipboard
     , takeLeftWhy
     , takeNotices
     , tick
@@ -4720,6 +4721,67 @@ feedOutput id bytes s =
         )
         { state = scanned, replies = [] }
         got.parts
+
+
+{-| Every pane's OSC 52 requests taken (`docs/phase3-select.md` §35):
+tmux passes a pane program's OSC 52 inside `%output`, and each pane's
+core keeps what it asks until taken. The writes from the panes of the
+window shown (`writes`), for the window to make as the plain terminal's
+are; a write from a pane of another tmux window is dropped
+(`elsewhere`), as a hidden tab's is, and so is every read, which tmux
+asks of its own buffers. -}
+takeClipboard : (taken s : State) -> { state : State, writes : Array Vt.Clip, elsewhere : Bool }
+takeClipboard s =
+    let
+        shown =
+            when s.layout is
+                Just cell ->
+                    Array.map .id (Layout.panes cell)
+
+                Nothing ->
+                    meant Reason.NotOpen []
+    in
+    Array.foldl (\i acc -> clipsAt i shown acc) { state = s, writes = [], elsewhere = False } (Array.range 0 (Array.length s.ids - 1))
+
+
+clipsAt : Int -> Array Int -> (taken acc : { state : State, writes : Array Vt.Clip, elsewhere : Bool }) -> { state : State, writes : Array Vt.Clip, elsewhere : Bool }
+clipsAt i shown acc =
+    let
+        st =
+            acc.state
+
+        here =
+            when Array.get i st.ids is
+                Just id ->
+                    Array.member id shown
+
+                Nothing ->
+                    meant Reason.Gone False
+
+        out =
+            Builder.swap i (blank 1 1) st.panes
+    in
+    when out.old is
+        Just t ->
+            let
+                c =
+                    Vt.takeClipboard t
+
+                made =
+                    Array.keepIf (\r -> r.text /= Nothing) c.requests
+            in
+            { state = { st | panes = Builder.set i c.term out.builder }
+            , writes =
+                if here then
+                    acc.writes ++ made
+
+                else
+                    acc.writes
+            , elsewhere = acc.elsewhere || (not here && not (Array.isEmpty made))
+            }
+
+        Nothing ->
+            meant Reason.Gone { state = { st | panes = out.builder }, writes = acc.writes, elsewhere = acc.elsewhere }
 
 
 {-| A pane's terminal fed, what it answers kept: taken out of `panes` and
