@@ -109,6 +109,8 @@ upload_through_shell = false  # true: where a host has SFTP turned
 read_files = false          # true: a program on this computer may
                             # show a picture by naming its file
                             # (Kitty's graphics, Claude Code's mods)
+read_shared_memory = false  # true: ... or by naming a shared memory
+                            # object (PixelGUI's programs)
 
 [debug]
 log = false                 # true: a diagnostic log for each window,

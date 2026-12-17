@@ -629,25 +629,35 @@ readLengths data end h n pos acc =
                 meant Reason.FromOutside Err "code length code"
 
 
-{-| Adler-32 (RFC 1950 §8.2). -}
+{-| Adler-32 (RFC 1950 §8.2). The two sums are taken modulo 65,521 once
+a block of 2,000 bytes, not at each byte, as zlib's `adler32` defers them
+for 5,552 (NMAX, which is for 32 bits unsigned): within a block the first
+sum stays below 65,521 + 255k and the second below 65,521 + 575,521k after
+k bytes, both under 2^31 at k = 2,000, which the checker proves from the
+written bounds. Two divisions per byte were 42% of what puritty spent on a
+PixelGUI frame sent inline (`docs/pixelgui.md` PX5). -}
 adler32 : Bytes -> Int
 adler32 data =
     let
         n =
             Bytes.length data
 
-        -- each sum below 65,521, written: the checker does not infer the
-        -- upper bound a `modBy` gives, and `a + byteAt data i` needs it
-        go : Int -> (a : Int where 0 <= a && a < 65521) -> (b : Int where 0 <= b && b < 65521) -> Int
-        go i a b =
+        -- k bytes of the current block summed so far
+        go : Int -> (k : Int where 0 <= k && k <= 2000) -> (a : Int where 0 <= a && a < 65521 + 255 * k) -> (b : Int where 0 <= b && b < 65521 + 575521 * k) -> Int
+        go i k a b =
             if i >= n then
-                Bitwise.or (Bitwise.shiftLeftBy 16 b) a
+                Bitwise.or (Bitwise.shiftLeftBy 16 (modBy 65521 b)) (modBy 65521 a)
+
+            else if k >= 2000 then
+                go i 0 (modBy 65521 a) (modBy 65521 b)
 
             else
                 let
+                    -- never -1 here, as i < n: kept out of the sums for
+                    -- the checker
                     a2 =
-                        modBy 65521 (a + byteAt data i)
+                        a + max 0 (byteAt data i)
                 in
-                go (i + 1) a2 (modBy 65521 (b + a2))
+                go (i + 1) (k + 1) a2 (b + a2)
     in
-    go 0 1 0
+    go 0 0 1 0

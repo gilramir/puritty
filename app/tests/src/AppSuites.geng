@@ -699,6 +699,16 @@ remembered =
                         , (decoded "[images]\nread_files = true\n").imageFiles
                         ]
           }
+        , { name = "Kitty's pictures from shared memory are not read by default, nor by read_files, and are with [images] read_shared_memory = true (KG10)"
+          , test =
+                \_ ->
+                    Expect.equal [ False, False, False, True ]
+                        [ (decoded Schema.example).imageShared
+                        , (decoded "").imageShared
+                        , (decoded "[images]\nread_files = true\n").imageShared
+                        , (decoded "[images]\nread_shared_memory = true\n").imageShared
+                        ]
+          }
         , { name = "desktop notifications are on by default, and off with [notifications] desktop = false (CL8)"
           , test =
                 \_ ->

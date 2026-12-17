@@ -25,6 +25,16 @@ dated previews before and between them are not listed here.
   ssh), and **Copy blocked** when puritty refuses one. `[clipboard]
   copy_flash = false` turns it off.
 
+**Pictures**
+
+- New: `[images] read_shared_memory`, off by default. Turned on, a
+  program on this computer may send Kitty's pictures through shared
+  memory, as programs built with PixelGUI send every frame; puritty
+  then spends about a third of what frames sent in the output cost it.
+- Faster: the checksum of a picture sent compressed (Kitty's `o=z`, and
+  PNG) takes several times less, so an animated PixelGUI window sent the
+  ordinary way costs puritty about 40% less.
+
 **tmux integration (`tmux -CC`)**
 
 - New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key

@@ -94,6 +94,29 @@ files" on the settings window's Advanced page, or:
 read_files = true
 ```
 
+## Pictures from shared memory
+
+A program on the same computer can also put a picture in *shared memory*
+and send only its name. Programs built with
+[PixelGUI](https://pixelgui.com/) draw every frame of their window this
+way when the terminal lets them, which costs puritty far less than frames
+sent in the output: about a third of the work for an animated window.
+puritty reads the object, then removes it, as Kitty's graphics ask. It
+reads only an object of one name directly in `/dev/shm`, never through a
+link, and only the picture's own bytes.
+
+This is a setting of its own, apart from pictures from files, and it is
+off until you turn it on, for the same reason: a program reached with
+`ssh` in a puritty tab could otherwise have shared memory on your
+computer shown, and removed. Never for puritty's own ssh sessions or the
+panes of `tmux -CC`, and not on Windows. To turn it on, use "Pictures
+from shared memory" on the settings window's Advanced page, or:
+
+```toml
+[images]
+read_shared_memory = true
+```
+
 ## In tmux
 
 With puritty's tmux integration (`tmux -CC`, see

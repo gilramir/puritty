@@ -192,7 +192,7 @@ settingsFile =
                                                 |> Task.onError (\_ -> Task.succeed "sh failed")
                                     in
                                     sh ("printf abc > " ++ path ++ " && chmod 000 " ++ path)
-                                        |> Task.andThen (\_ -> ImageFile.read go.fs { path = path, temporary = True, offset = 0, size = 0 })
+                                        |> Task.andThen (\_ -> ImageFile.read go.fs { path = path, temporary = True, shared = False, offset = 0, size = 0 })
                                         |> Task.andThen
                                             (\got ->
                                                 sh ("test -e " ++ path ++ " && echo there || echo gone; rm -f " ++ path)
@@ -208,6 +208,77 @@ settingsFile =
                                                                             True
                                                                 , file = String.trim left
                                                                 }
+                                                        )
+                                            )
+                                )
+                )
+            , Test.test "a shared memory object is read from its offset, its size, and unlinked; a link, a name with a slash and a size past its end refused (images-kitty.md KG10)"
+                (\_ ->
+                    if Platform.pathSeparator == "\\" then
+                        Task.succeed Expect.pass
+
+                    else
+                        Task.map3 (\fs proc pid -> { fs = fs, proc = proc, pid = pid }) File.initialize Process.initialize Process.currentId
+                            |> Task.andThen
+                                (\go ->
+                                    let
+                                        name =
+                                            "puritty-kg10-" ++ String.fromInt go.pid
+
+                                        sh script =
+                                            Process.run go.proc "sh" [ "-c", script ] Process.defaultRunOptions
+                                                |> Task.map (\r -> String.trim (Bytes.toStringLossy r.stdout))
+                                                |> Task.onError (\_ -> Task.succeed "sh failed")
+
+                                        read path offset size =
+                                            ImageFile.read go.fs { path = path, temporary = False, shared = True, offset = offset, size = size }
+                                                |> Task.map
+                                                    (\got ->
+                                                        when got is
+                                                            Ok bytes ->
+                                                                Bytes.toStringLossy bytes
+
+                                                            Err why ->
+                                                                why
+                                                    )
+
+                                        there file =
+                                            sh ("test -e /dev/shm/" ++ file ++ " && echo there || echo gone")
+                                    in
+                                    sh ("printf abcdefgh > /dev/shm/" ++ name ++ " && printf secret > /tmp/" ++ name ++ " && ln -s /tmp/" ++ name ++ " /dev/shm/" ++ name ++ "-link && printf ab > /dev/shm/" ++ name ++ "-short")
+                                        |> Task.andThen (\_ -> read ("/" ++ name) 2 4)
+                                        |> Task.andThen
+                                            (\plain ->
+                                                there name
+                                                    |> Task.andThen
+                                                        (\plainLeft ->
+                                                            read ("/" ++ name ++ "-link") 0 0
+                                                                |> Task.andThen
+                                                                    (\link ->
+                                                                        there (name ++ "-link")
+                                                                            |> Task.andThen
+                                                                                (\linkLeft ->
+                                                                                    read "/a/b" 0 0
+                                                                                        |> Task.andThen
+                                                                                            (\slash ->
+                                                                                                read ("/" ++ name ++ "-short") 0 4
+                                                                                                    |> Task.andThen
+                                                                                                        (\short ->
+                                                                                                            there (name ++ "-short")
+                                                                                                                |> Task.andThen
+                                                                                                                    (\shortLeft ->
+                                                                                                                        sh ("cat /tmp/" ++ name ++ "; rm -f /tmp/" ++ name ++ " /dev/shm/" ++ name ++ "*")
+                                                                                                                            |> Task.map
+                                                                                                                                (\target ->
+                                                                                                                                    Expect.equal
+                                                                                                                                        { plain = "cdef", plainLeft = "gone", link = "EPERM: a shared memory object may not be a link", linkLeft = "there", target = "secret", slash = "EINVAL: invalid data", short = "EINVAL: invalid data", shortLeft = "gone" }
+                                                                                                                                        { plain = plain, plainLeft = plainLeft, link = link, linkLeft = linkLeft, target = target, slash = slash, short = short, shortLeft = shortLeft }
+                                                                                                                                )
+                                                                                                                    )
+                                                                                                        )
+                                                                                            )
+                                                                                )
+                                                                    )
                                                         )
                                             )
                                 )

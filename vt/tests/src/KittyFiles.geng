@@ -1,8 +1,9 @@
 module KittyFiles exposing (suite)
 
 {-| Kitty's pictures from files a program names, `t=f` and `t=t`
-(puritty `docs/images-kitty.md` KG9): the core asks its embedder for the
-file and parses nothing more until it is given. -}
+(puritty `docs/images-kitty.md` KG9), and from shared memory, `t=s`
+(KG10): the core asks its embedder for the file or object and parses
+nothing more until it is given. -}
 
 import Bytes exposing (Bytes)
 import Expect
@@ -23,6 +24,28 @@ reading _ =
             Vt.embedderOf t
     in
     (Vt.takeReplies (Vt.withEmbedder { e | kittyFiles = True } t)).term
+
+
+{-| A terminal whose embedder reads shared memory and no files. -}
+sharing : {} -> Vt.Term
+sharing _ =
+    let
+        t =
+            term 10 4
+
+        e =
+            Vt.embedderOf t
+    in
+    (Vt.takeReplies (Vt.withEmbedder { e | kittyShared = True } t)).term
+
+
+{-| What a command waits for, by its keys, in a terminal that reads
+shared memory: the name and size asked. -}
+sharedWant : String -> Maybe { path : String, shared : Bool, size : Int }
+sharedWant keys =
+    feed ("\u{001B}_G" ++ keys ++ ";" ++ named "/px-1-0-p1" ++ "\u{001B}\\") (sharing {})
+        |> Vt.fileWanted
+        |> Maybe.map (\w -> { path = w.path, shared = w.shared, size = w.size })
 
 
 {-| A path as a command's payload. -}
@@ -67,8 +90,59 @@ suite =
                         t =
                             feed ("\u{001B}_Ga=t,t=f,f=24,s=1,v=1,i=5,O=7,S=3;" ++ named "/tmp/x.rgb" ++ "\u{001B}\\after") (reading {})
                     in
-                    Expect.equal { wanted = Just { path = "/tmp/x.rgb", temporary = False, offset = 7, size = 3 }, text = [], replies = [] }
+                    Expect.equal { wanted = Just { path = "/tmp/x.rgb", temporary = False, shared = False, offset = 7, size = 3 }, text = [], replies = [] }
                         { wanted = Vt.fileWanted t, text = Support.lines t |> Array.keepIf (\l -> String.contains "after" l), replies = replies t }
+          }
+        , { name = "where the embedder reads files and no shared memory, t=s is refused as before, and the other way round t=f (KG10)"
+          , test =
+                \_ ->
+                    let
+                        shm =
+                            feed ("\u{001B}_Ga=q,t=s,f=32,s=1,v=1,i=299;" ++ named "/px-1-0-probe" ++ "\u{001B}\\") (reading {})
+
+                        file =
+                            feed ("\u{001B}_Ga=q,t=f,f=32,s=1,v=1,i=300;" ++ named "/tmp/x" ++ "\u{001B}\\") (sharing {})
+                    in
+                    Expect.equal
+                        [ { wanted = False, replies = [ "\u{001B}_Gi=299;EINVAL: unsupported medium\u{001B}\\" ] }
+                        , { wanted = False, replies = [ "\u{001B}_Gi=300;EINVAL: unsupported medium\u{001B}\\" ] }
+                        ]
+                        [ { wanted = Vt.fileWanted shm /= Nothing, replies = replies shm }
+                        , { wanted = Vt.fileWanted file /= Nothing, replies = replies file }
+                        ]
+          }
+        , { name = "t=s waits for its object by name, and reads its pixels' size where S is not given: RGBA, RGB, S, zlib, PNG (KG10)"
+          , test =
+                \_ ->
+                    let
+                        asked size =
+                            Just { path = "/px-1-0-p1", shared = True, size = size }
+                    in
+                    Expect.equal [ asked 24, asked 18, asked 24, asked 5, asked 0, asked 0, asked 0 ]
+                        [ sharedWant "a=T,t=s,f=32,s=2,v=3,i=1"
+                        , sharedWant "a=T,t=s,f=24,s=2,v=3,i=1"
+                        , sharedWant "a=T,t=s,s=2,v=3,i=1"
+                        , sharedWant "a=T,t=s,f=32,s=2,v=3,S=5,i=1"
+                        , sharedWant "a=T,t=s,f=32,s=2,v=3,o=z,i=1"
+                        , sharedWant "a=T,t=s,f=100,i=1"
+                        , sharedWant "a=T,t=s,f=32,s=10001,v=1,i=1"
+                        ]
+          }
+        , { name = "PixelGUI's probe, a=q of one pixel in shared memory, given its object is answered OK and keeps no image (KG10)"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            feed ("\u{001B}_Ga=q,t=s,f=32,s=1,v=1,i=299;" ++ named "/px-1-0-probe" ++ "\u{001B}\\") (sharing {})
+                                |> Vt.fileGiven (Ok (Support.bytes [ 0, 0, 0, 255 ]))
+                    in
+                    -- the images read first: the replies take the terminal
+                    let
+                        images =
+                            imageLines t
+                    in
+                    Expect.equal { replies = [ "\u{001B}_Gi=299;OK\u{001B}\\" ], images = [] }
+                        { images = images, replies = replies t }
           }
         , { name = "given, the image is made and answered, then what was held is parsed, in order"
           , test =
@@ -190,6 +264,27 @@ suite =
                     Expect.equal
                         [ "\u{001B}_Gi=2;ENOENT: image not found\u{001B}\\", "\u{001B}_Gi=3;ENOENT: image not found\u{001B}\\" ]
                         (replies (feed (String.join "" (Array.map probe [ 1, 2, 3, 4, 5 ])) t))
+          }
+        , { name = "zlib's checksum over data of more than one of adler32's blocks: right is answered OK, one bit off refused (PX5)"
+          , test =
+                \_ ->
+                    let
+                        sent keys payload =
+                            replies (feed ("\u{001B}_Ga=t," ++ keys ++ ";" ++ payload ++ "\u{001B}\\") (term 10 4))
+                    in
+                    Expect.equal
+                        [ [ "\u{001B}_Gi=7;OK\u{001B}\\" ]
+                        , [ "\u{001B}_Gi=7;EINVAL: decompression failed\u{001B}\\" ]
+                        , [ "\u{001B}_Gi=8;OK\u{001B}\\" ]
+                        , [ "\u{001B}_Gi=8;EINVAL: decompression failed\u{001B}\\" ]
+                        ]
+                        -- 40,000 bytes of 255, the largest sums; and 4,004 of
+                        -- i * 7 mod 256, past two blocks and into a third
+                        [ sent "o=z,f=32,s=100,v=100,i=7" "eNrtwTEBAAAAwqD+qedlC6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAbCrCs1g=="
+                        , sent "o=z,f=32,s=100,v=100,i=7" "eNrtwTEBAAAAwqD+qedlC6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAbCrCs1w=="
+                        , sent "o=z,f=32,s=1001,v=1,i=8" "eNpjYOcTlVHWMrSwd/MNiU7KLCiva+2ZPGvhivXb9h45fenmg+fvvv5h5hKUkFfTNbF28gwIj0vNKa5q7OifNnfJ6k07Dxw/d/XO41cff/xn4xWRVtI0MLdz9QmOSszIL6tt6Z40c8HydVv3HD518cb9Z2+//GbiFBCXU9UxtnL08A+LTckuqmxo75s6Z/GqjTv2Hzt75fajlx++/2PlEZZS1NA3s3XxDopMSM8rrWnumjhj/rK1W3YfOnnh+r2nbz7/YuTgF5NV0TaydHD3C41JziqsqG/rnTJ70coN2/cdPXP51sMX77/9ZeEWklRQ1zO1cfYKjIhPyy2pbuqcMH3e0jWbdx08cf7a3SevP/1kGPX/qP9H/T/q/1H/j/p/1P+j/h/1/6j/R/0/6v9R/4/6f5D4HwAD1sZk"
+                        , sent "o=z,f=32,s=1001,v=1,i=8" "eNpjYOcTlVHWMrSwd/MNiU7KLCiva+2ZPGvhivXb9h45fenmg+fvvv5h5hKUkFfTNbF28gwIj0vNKa5q7OifNnfJ6k07Dxw/d/XO41cff/xn4xWRVtI0MLdz9QmOSszIL6tt6Z40c8HydVv3HD518cb9Z2+//GbiFBCXU9UxtnL08A+LTckuqmxo75s6Z/GqjTv2Hzt75fajlx++/2PlEZZS1NA3s3XxDopMSM8rrWnumjhj/rK1W3YfOnnh+r2nbz7/YuTgF5NV0TaydHD3C41JziqsqG/rnTJ70coN2/cdPXP51sMX77/9ZeEWklRQ1zO1cfYKjIhPyy2pbuqcMH3e0jWbdx08cf7a3SevP/1kGPX/qP9H/T/q/1H/j/p/1P+j/h/1/6j/R/0/6v9R/4/6f5D4HwAD1sZl"
+                        ]
           }
         , { name = "a screen holds 4,096 placements, and one more is refused (security review P4)"
           , test =

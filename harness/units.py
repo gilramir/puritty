@@ -119,8 +119,10 @@ SUITES = [
     # core's takeLast (Dnene77 in geng-lang); 252 since the security
     # review's P4: placements and images counted; 253 since sftp.md FT66
     # and geng-lang m4-model-check.md §MK9: Vt.copy written apart; 265
-    # since docs/claude-code.md CL13: web addresses found in the text
-    Suite("vt", 265, runs_of("vt/tests")),
+    # since docs/claude-code.md CL13: web addresses found in the text; 269
+    # since images-kitty.md KG10 and pixelgui.md PX5: shared memory's
+    # medium, its size and PixelGUI's probe, and adler32 over its blocks
+    Suite("vt", 269, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys
@@ -327,8 +329,10 @@ SUITES = [
         # left the count at 998); 1007: a link's program by its scheme, {url}
         # in its arguments, and [links] read (docs/claude-code.md CL13)
         # 1011: the copy flash, its timing, copy_flash and the badge (§34);
-        # 1017: a pane's OSC 52 write under tmux -CC, on each tmux (§35)
-        1017,
+        # 1017: a pane's OSC 52 write under tmux -CC, on each tmux (§35);
+        # 1019: [images] read_shared_memory off by default, and a shared
+        # memory object read and unlinked, its link refused (KG10, Dnene168)
+        1019,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

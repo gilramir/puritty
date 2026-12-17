@@ -11,6 +11,14 @@ name; and, on any platform, no path beginning with two separators, which
 on Windows names another machine's share or a device. What fails is
 answered in Kitty's words, never with the platform's message, which would
 tell the program more of this machine than it asked.
+
+A shared memory object, `t=s` (KG10), is read as glibc's `shm_open` and
+Ghostty's `readSharedMemory` read one: the name's leading slashes taken
+off, and what is left one name, no folder, in `/dev/shm`, opened without
+following a link; a regular file; unlinked once opened, read or not, as
+Kitty's protocol asks; and its bytes from `offset`, `size` of them, which
+the core made the pixels' size when the command gave none. Refused on
+Windows, which has no POSIX shared memory.
 -}
 
 import Bytes exposing (Bytes)
@@ -27,7 +35,7 @@ import Task exposing (Task)
 
 
 type alias Want =
-    { path : String, temporary : Bool, offset : Int, size : Int }
+    { path : String, temporary : Bool, shared : Bool, offset : Int, size : Int }
 
 
 {-| Ghostty's `max_size`, the most a load holds. -}
@@ -45,7 +53,10 @@ read fs want =
         path =
             Path.fromString want.path
     in
-    if not (Path.isAbsolute path) then
+    if want.shared then
+        readShared fs want
+
+    else if not (Path.isAbsolute path) then
         Task.succeed (Err "EINVAL: the path is not absolute")
 
     else if Links.shared want.path then
@@ -150,6 +161,112 @@ removed fs want real =
 
     else
         Task.succeed {}
+
+
+{-| A shared memory object's bytes, or why not (KG10). -}
+readShared : File.Permission -> Want -> Task x (Result String Bytes)
+readShared fs want =
+    when Platform.sharedMemoryFolder is
+        Nothing ->
+            -- Windows: no POSIX shared memory to open
+            meant Reason.Refused Task.succeed (Err "EINVAL: unsupported medium")
+
+        Just folder ->
+            when sharedName want.path is
+                Nothing ->
+                    meant Reason.FromOutside Task.succeed (Err "EINVAL: invalid data")
+
+                Just name ->
+                    let
+                        object =
+                            Path.fromString (folder ++ "/" ++ name)
+                    in
+                    -- not followed through a link, as shm_open opens with
+                    -- O_NOFOLLOW; what was opened is checked again below
+                    File.linkMetadata fs object
+                        |> Task.andThen
+                            (\meta ->
+                                if meta.kind == File.Link then
+                                    Task.succeed (Err "EPERM: a shared memory object may not be a link")
+
+                                else if meta.kind /= File.File then
+                                    Task.succeed (Err "EINVAL: not a regular file")
+
+                                else
+                                    File.withHandle fs File.ForRead object (\h -> unlinked fs object (sharedBytes want h))
+                            )
+                        |> Task.onError (\e -> Task.succeed (Err (inKittyWords e)))
+
+
+{-| The name `shm_open` would open, as glibc reads it: its leading slashes
+taken off, then at most 255 bytes, no other slash, and not `.` or `..`. -}
+sharedName : String -> Maybe String
+sharedName path =
+    let
+        name =
+            withoutSlashes path
+    in
+    if name == "" || name == "." || name == ".." || String.contains "/" name || Bytes.length (Bytes.fromString name) > 255 then
+        Nothing
+
+    else
+        Just name
+
+
+withoutSlashes : String -> String
+withoutSlashes text =
+    if String.startsWith "/" text then
+        withoutSlashes (String.dropFirst 1 text)
+
+    else
+        text
+
+
+{-| An opened object's name unlinked, whatever came of the read; an unlink
+that fails is let go. -}
+unlinked : File.Permission -> Path -> Task Error a -> Task Error a
+unlinked fs object reading =
+    let
+        unlink =
+            File.remove fs object |> Task.onError (\_ -> Task.succeed {})
+    in
+    reading
+        |> Task.andThen (\result -> unlink |> Task.map (\_ -> result))
+        |> Task.onError (\e -> unlink |> Task.andThen (\_ -> Task.fail e))
+
+
+{-| From an opened object, `size` bytes from `offset` (0: to its end, which
+is past the pixels, the object being rounded up to a page or more). -}
+sharedBytes : Want -> File.Handle -> Task Error (Result String Bytes)
+sharedBytes want h =
+    File.handleMetadata h
+        |> Task.andThen
+            (\opened ->
+                let
+                    size =
+                        Int64.toInt opened.size
+
+                    count =
+                        if want.size > 0 then
+                            want.size
+
+                        else
+                            size - want.offset
+                in
+                if opened.kind /= File.File then
+                    Task.succeed (Err "EINVAL: not a regular file")
+
+                else if size <= 0 || want.offset > size || count <= 0 || count > size - want.offset then
+                    Task.succeed (Err "EINVAL: invalid data")
+
+                else if count > maxBytes then
+                    Task.succeed (Err "EINVAL: the file is too large")
+
+                else
+                    File.seek (File.FromStart (Int64.fromInt want.offset)) h
+                        |> Task.andThen (\_ -> readUpTo count h [] 0)
+                        |> Task.map Ok
+            )
 
 
 {-| `count` bytes, or what there is before the end: the last piece cut to

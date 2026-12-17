@@ -242,3 +242,55 @@ which Windows would give the user's credentials to open, or a device
 the replies tell a program which local files exist and can be read
 (`ENOENT`, `EPERM`, `OK`), as Kitty's and Ghostty's do; the setting's text
 should say so.
+
+## KG10 · Pictures from shared memory, behind a setting of their own (2026-12-17)
+
+*Dnene168* (Gilbert, 2026-12-17): Kitty's shared memory medium, `t=s`,
+is read, behind `[images] read_shared_memory`, a setting apart from
+`read_files`, off by default. Asked for once PixelGUI was found to send
+every frame of its window through shared memory where a terminal takes it,
+and inline zlib otherwise, at a cost to puritty five times as high
+(three times after `pixelgui.md` PX5; PX4). Shared memory had been refused since IM5 with files,
+never weighed on its own; nothing had asked for it before.
+
+- **The core** (`Vt.Kitty`): where the embedder says it reads shared
+  memory (`Embedder.kittyShared`), a transmission or query with `t=s` waits
+  for its object as one with `t=f` waits for its file (KG9): the payload
+  is its name, the parser stops after the command, and `Vt.fileWanted`
+  says `shared = True`. `kittyFiles` and `kittyShared` are apart: either
+  alone refuses the other's medium (`EINVAL: unsupported medium`). The
+  bytes read are `S` from `O`, and where `S` is not given, the pixels'
+  own size: width by height by 3 (`f=24`) or 4, when not zlib and not PNG
+  and each side within 10,000, as Ghostty's `sharedMemoryRange` reads
+  them. An object is as large as the system rounded it to, a page or, as
+  PixelGUI's pool makes them, a power of two, so read to its end it would
+  be answered "invalid data".
+- **The app** (`ImageFile.readShared`): as glibc's `shm_open` reads a name,
+  its leading slashes dropped, the rest at most 255 bytes, no other slash,
+  not `.` or `..` (else `EINVAL: invalid data`), opened in
+  `Platform.sharedMemoryFolder`, `/dev/shm` on Linux. Not followed
+  through a link (`shm_open` opens with `O_NOFOLLOW`): one is refused,
+  `EPERM`. A regular file, checked again once opened. Unlinked once
+  opened, read or not, as Kitty's protocol asks and Ghostty does; a name
+  that fails before the open is not unlinked. At most 400 MB, and `O` plus
+  the count within the object, else `EINVAL: invalid data`. Windows has no
+  `/dev/shm`: refused there (`EINVAL: unsupported medium`), as Ghostty
+  refuses it.
+- **Where**: as KG9, a local program only: puritty's own ssh sessions
+  answer `EINVAL: unsupported medium`, and tmux's control-mode panes keep
+  it off. What this cannot hide, as for files: with it on, a program
+  reached by `ssh` in a local tab can name an object here and have it
+  drawn and removed, and learn from the answers which names exist.
+- **The setting**: `[images] read_shared_memory`, "Pictures from shared
+  memory" on the settings window's Advanced page, in English, Korean and
+  Thai.
+
+**Measured**: five vt tests (269 in all): either setting alone refuses the
+other's medium; the name and the size asked for RGBA, RGB, the default
+format, `S`, zlib, PNG and a side past 10,000; PixelGUI's own probe
+(`a=q,t=s` of one pixel) given its object answered `OK` with no image
+kept. An app test holds the default (off, not turned on by `read_files`).
+In puritty on Xvfb, PixelGUI 0.4.31's test app (`bench/pixelgui`) with
+the setting on: its probe accepted, every frame sent `t=s` (97 bytes on
+the tty where inline frames were 21 KB), each held frame the same to the
+pixel as the inline one, and nothing left in `/dev/shm` after.

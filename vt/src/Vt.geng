@@ -1924,12 +1924,14 @@ feed bytes t =
 
 
 {-| The file a Kitty command waits for (KG9): its path, whether it is a
-temporary file to remove once read (`t=t`), and where to read from and how
-many bytes (0: to its end). Only where the embedder lets programs name
-files (`Embedder.kittyFiles`). -}
-fileWanted : Term -> Maybe { path : String, temporary : Bool, offset : Int, size : Int }
+temporary file to remove once read (`t=t`) or a shared memory object, the
+path its name (`t=s`, KG10), and where to read from and how many bytes
+(0: to its end; for a shared memory object, its pixels' size when `S` is
+not given). Only where the embedder lets programs name files
+(`Embedder.kittyFiles`) or shared memory (`Embedder.kittyShared`). -}
+fileWanted : Term -> Maybe { path : String, temporary : Bool, shared : Bool, offset : Int, size : Int }
 fileWanted t =
-    Maybe.map (\w -> { path = w.path, temporary = w.temporary, offset = w.offset, size = w.size }) t.images.file
+    Maybe.map (\w -> { path = w.path, temporary = w.temporary, shared = w.shared, offset = w.offset, size = w.size }) t.images.file
 
 
 {-| The file the waiting Kitty command named, as the embedder read it, or

@@ -165,6 +165,9 @@ which Ghostty bundles), so both sides accept PNG.
   drawn (never sent back), as in Kitty and Ghostty, but only once the
   user turns the setting on, so the default keeps this rule. Shared
   memory stays refused.
+  *Changed 2026-12-17* (Dnene168, for PixelGUI): shared memory too, behind
+  `[images] read_shared_memory`, a setting of its own, off by default,
+  for a local program only, as files are (`images-kitty.md` KG10).
 - **Size.** Each side at most 10000 pixels and each image's RGBA at most
   a cap, both checked before allocating (Ghostty: 10000 px, 400 MB; WezTerm:
   100 MB). The Sixel decoder stops at the same bound.

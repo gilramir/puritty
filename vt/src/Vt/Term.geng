@@ -94,6 +94,10 @@ type alias Embedder =
     -- read (`t=f`, `t=t`; `docs/images-kitty.md` KG9): off in the
     -- oracle's terminal, as libghostty-vt reads no files
     , kittyFiles : Bool
+    -- whether a Kitty transmission may name a shared memory object for
+    -- the embedder to read (`t=s`; `docs/images-kitty.md` KG10): off in
+    -- the oracle's terminal, as libghostty-vt's default is
+    , kittyShared : Bool
     }
 
 
@@ -106,6 +110,7 @@ ghosttyEmbedder =
     , extraImages = False
     , kittyErases = False
     , kittyFiles = False
+    , kittyShared = False
     }
 
 
@@ -565,12 +570,15 @@ type alias Images =
 
 
 {-| A file a Kitty transmission names (KG9): its command's keys, the
-path, whether it is a temporary file (`t=t`, to be removed once read),
-and where to read from and how much (`O`, `S`; 0 is to its end). -}
+path, whether it is a temporary file (`t=t`, to be removed once read) or
+a shared memory object (`t=s`, KG10: the path is its name, and it is
+unlinked once opened), and where to read from and how much (`O`, `S`; 0
+is to its end). -}
 type alias FileWant =
     { kv : Dict Int Int
     , path : String
     , temporary : Bool
+    , shared : Bool
     , offset : Int
     , size : Int
     }

@@ -704,10 +704,12 @@ transmit cmd t =
 
 
 {-| Whether a command's data is in a file the embedder is to read (KG9):
-`t=f` or `t=t`, where the embedder lets programs name files. -}
+`t=f` or `t=t`, where the embedder lets programs name files; or in a
+shared memory object (KG10), `t=s`, where it lets them name those. -}
 fromFile : Command -> Term -> Bool
 fromFile cmd t =
-    t.embedder.kittyFiles && (key 0x74 cmd == 0x66 || key 0x74 cmd == 0x74)
+    (t.embedder.kittyFiles && (key 0x74 cmd == 0x66 || key 0x74 cmd == 0x74))
+        || (t.embedder.kittyShared && key 0x74 cmd == 0x73)
 
 
 {-| A command waiting for its file (KG9): its payload is the path, UTF-8
@@ -734,6 +736,9 @@ wantFile cmd t =
 
         im =
             t.images
+
+        shared =
+            key 0x74 cmd == 0x73
     in
     when path is
         Just p ->
@@ -745,14 +750,50 @@ wantFile cmd t =
                                 { kv = cmd.kv
                                 , path = p
                                 , temporary = key 0x74 cmd == 0x74
+                                , shared = shared
                                 , offset = max 0 (key 0x4F cmd)
-                                , size = max 0 (key 0x53 cmd)
+                                , size = wantedSize shared cmd
                                 }
                     }
             }
 
         Nothing ->
             meant Reason.FromOutside respond (quietOf cmd) (firstResponse cmd.kv "EINVAL: invalid data") t
+
+
+{-| How many bytes a file is read for (`S`; 0 is to its end). A shared
+memory object is as large as the system rounded it up to, a page or, as
+PixelGUI makes them, a power of two, so where `S` is not given its pixels
+are what is read: width by height by the format's bytes, uncompressed and
+not PNG, each side within 10,000, as Ghostty's `sharedMemoryRange` reads
+them (KG10). -}
+wantedSize : Bool -> Command -> Int
+wantedSize shared cmd =
+    let
+        given =
+            max 0 (key 0x53 cmd)
+
+        w =
+            key 0x73 cmd
+
+        h =
+            key 0x76 cmd
+
+        bytes =
+            if key 0x66 cmd == 24 then
+                3
+
+            else
+                4
+    in
+    if given > 0 || not shared || has 0x6F cmd || key 0x66 cmd == 100 then
+        given
+
+    else if 0 < w && w <= 10000 && 0 < h && h <= 10000 then
+        w * h * bytes
+
+    else
+        0
 
 
 {-| The file a waiting command named, as the embedder read it, or why it
