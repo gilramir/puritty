@@ -16,7 +16,8 @@ Before the suites, every Geng source is held to `geng fmt`
 (`scripts/checks.sh`, docs/vt-core.md §VC66): an unformatted file, a new
 fallback that can run and is not meant, an open check, a stale `meant` or
 an unused reason fails the gate. `--no-checks` leaves the checks out on
-purpose, saying so.
+purpose, saying so. The checks compile against the xcb-imdkit that
+`app/build.sh` builds, so in a fresh checkout run `app/build.sh` first.
 
 Windows is part of the gate: when beelink1 cannot be reached the gate
 fails, and `--no-windows` leaves Windows out on purpose, saying so.
@@ -582,7 +583,7 @@ def main() -> int:
             for line in [l for l in text.splitlines() if l.startswith(("NEW", "  STALE", "  UNUSED", "  open"))][:40]:
                 print("         " + line)
             if not against:
-                for line in [l for l in text.splitlines() if l.startswith("-- ")][:10]:
+                for line in [l for l in text.splitlines() if l.startswith(("-- ", "checks: "))][:10]:
                     print("         " + line)
             print(f"         the whole report: {(WORK / 'checks.log').relative_to(ROOT)}")
     sys.stdout.flush()

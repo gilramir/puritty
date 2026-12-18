@@ -227,7 +227,13 @@ compiler built, and the libraries in this repository's `devbox.json`
 ```sh
 devbox shell
 app/build.sh        # writes app/puritty
+harness/units.py    # the unit suites, fmt and the checks list
 ```
+
+In a fresh checkout, run `app/build.sh` first: it builds puritty's
+patched xcb-imdkit into `vendor/xcb-imdkit`, and the checks list
+(`scripts/checks.sh`, which `harness/units.py` runs) compiles the whole
+program against it.
 
 `app/release.sh` builds the same program for a release: it trains a
 profile of the terminal core on the benchmark inputs first and compiles
@@ -241,9 +247,9 @@ It runs on Linux under X11, locally or over `ssh -X`.
 
 The repository is one Geng workspace: `geng.toml` at the root lists its
 members (the application, its packages under `vt/` and `packages/`, their
-tests and the harness programs), gives them their `geng` range and the
-paths of what comes from geng-lang, and there is one `geng.lock` beside
-it. A member names another as `"workspace"`. `probes/` are experiments
+tests and the harness programs) and gives them their `geng` range, and
+there is one `geng.lock` beside it, which takes the packages from
+elsewhere (explore, geng-i18next) from git by version. A member names another as `"workspace"`. `probes/` are experiments
 and are not members.
 
 ---

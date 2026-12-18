@@ -5,6 +5,9 @@
 # an open check, a stale mark or an unused reason fails it. The unit gate
 # (harness/units.py) runs it so.
 #
+# It compiles against puritty's patched xcb-imdkit, which app/build.sh builds
+# into vendor/xcb-imdkit: in a fresh checkout, run app/build.sh first.
+#
 # usage (from puritty's devbox, which has the C libraries' pkg-config):
 #     scripts/checks.sh                   held to the baseline
 #     scripts/checks.sh --update          the baseline written again
@@ -14,6 +17,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT/app/linux"
 R=${GENG_LANG:-/home/gram/prj/geng-lang}
 C=$R/compiler
+if [ ! -d ../../vendor/xcb-imdkit/puritty/lib/pkgconfig ]; then
+    echo "checks: vendor/xcb-imdkit is not built yet: run app/build.sh first" >&2
+    exit 1
+fi
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_DEP_ERRORS=1 \
