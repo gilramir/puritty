@@ -219,16 +219,52 @@ tiled, floating and modal panes are drawn as puritty's own
 ## Building
 
 puritty is a Geng program with a small amount of C for X11, fonts and the
-input method. Until Geng's first release, a build needs a
-geng-lang checkout ([geng-lang.org](https://geng-lang.org)) with its
-compiler built, and the libraries in this repository's `devbox.json`
-(libxcb, xkbcommon, FreeType, HarfBuzz, fontconfig). From the repository:
+input method. Building it for Linux needs:
+
+- [Geng](https://geng-lang.org) 0.1.0 or later, with its `bin/` on `PATH`,
+  and the Node.js 22 or later it runs on;
+- a C compiler (`clang`, `gcc` or `cc`, or the one `GENG_CC` names) and
+  `pkg-config`;
+- git, which fetches the packages puritty takes from elsewhere;
+- the development files of libxcb and its render, render-util, randr, xkb,
+  cursor and util libraries, xkbcommon and xkbcommon-x11, FreeType,
+  HarfBuzz, fontconfig and xcb-imdkit, and of libpulse for the sounds
+  (without it the build plays none). On Debian and Ubuntu:
+
+  ```sh
+  sudo apt install build-essential pkg-config git \
+    libxcb1-dev libxcb-render0-dev libxcb-render-util0-dev \
+    libxcb-randr0-dev libxcb-xkb-dev libxcb-cursor-dev libxcb-util-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev \
+    libfontconfig-dev libxcb-imdkit-dev libpulse-dev
+  ```
+
+Then, from the repository:
+
+```sh
+app/build.sh        # writes app/puritty
+app/tests/run.sh    # the application's unit tests, on Node.js
+```
+
+`app/build.sh` builds puritty's patched xcb-imdkit into
+`vendor/xcb-imdkit` with `$CC` (`cc` when it is not set), and links the
+program to it by its full path, so the program finds it there: leave the
+repository where it is, or install a release's package instead.
+
+Working on Geng and puritty together, the scripts take a geng-lang
+checkout with its compiler built instead: the one `GENG_LANG` names, or a
+`geng-lang` directory beside this repository, whichever comes first, and
+then they want the libraries in this repository's `devbox.json`:
 
 ```sh
 devbox shell
-app/build.sh        # writes app/puritty
+app/build.sh
 harness/units.py    # the unit suites, fmt and the checks list
 ```
+
+`scripts/geng-toolchain.sh` is where the scripts choose. The Windows build,
+`app/build-windows.sh`, takes its cross toolchain from a checkout, so it
+needs one.
 
 In a fresh checkout, run `app/build.sh` first: it builds puritty's
 patched xcb-imdkit into `vendor/xcb-imdkit`, and the checks list

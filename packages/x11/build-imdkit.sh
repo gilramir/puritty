@@ -4,14 +4,16 @@
 # and puritty-xcb-imdkit.pc, which packages/x11 links by. The checkout, made
 # here when it is not there, is upstream's 621048bd50e8f3cbf52335f824f7b4d708a21b14.
 # Each patch in patches/xcb-imdkit-*.patch is applied, in order, to the pinned
-# checkout; the library is built again when the set changes. Run from puritty's devbox (libxcb,
-# xcb-util).
+# checkout; the library is built again when the set changes. It needs
+# libxcb and xcb-util, from puritty's devbox or the system's development
+# packages, and xcb-imdkit's own export header, from the system's
+# xcb-imdkit or the devbox's. CC is the C compiler, cc when it is not set.
 set -e
 cd "$(dirname "$0")"
 V=$(realpath ../..)
 X=$V/vendor/xcb-imdkit
 O=$X/puritty
-CC=/home/gram/prj/geng-lang/.devbox/nix/profile/default/bin/clang
+CC=${CC:-cc}
 # The pinned commit fetched into the directory rather than cloned, so that a
 # directory already there without a clone (an earlier build's output, say)
 # does not stop it: `git clone` refuses a directory that is not empty.
