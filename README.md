@@ -13,11 +13,11 @@ behind: the terminal running on a remote host and drawn on your desktop over
 `ssh -X` or a remote X session, the server whose locale is still EUC-KR, and
 the IME that has to work the first time.
 
-> **Status:** puritty is pre-release. It is its author's daily terminal on
-> Linux Mint, and it will be published alongside the first alpha of
-> [Geng](https://geng-lang.org), the language it is written in.
-> Until then, building it needs the Geng toolchain (see
-> [Building](#building)).
+> **Status:** puritty is alpha software, and its author's daily terminal on
+> Linux Mint. Its packages for Linux and Windows are on its
+> [releases](https://github.com/gilramir/puritty/releases) page. It is
+> written in [Geng](https://geng-lang.org), and Geng's first release,
+> 0.1.0, builds it from source (see [Building](#building)).
 
 **Website and guide: <https://gilramir.github.io/puritty/>**
 
