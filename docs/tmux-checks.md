@@ -79,6 +79,16 @@ sent as they are.
 - **TK3.4 · Later, a proof**: the property as a refinement on
   `sendBytesPlain`'s result, for the refinement checker once it reasons
   about sequences by induction (geng-lang's register).
+  - **The first step, on the `proofs` branch** (2026-12-26, geng-lang
+    `m4-lemmas.md` §LM42): `sendBytesPlain`'s result has no more runs than
+    there are bytes, `(r : Array String where Array.length r <= Bytes.length
+    bytes)`, proved. The checker reads the fold as a loop that counts its
+    turns, and infers `Array.length acc.runs + Array.length acc.text <= the
+    turns`. At the end, the turns are the bytes' count.
+  - It needs geng-lang's `proofs` branch: a checker without §LM42 cannot
+    show the refinement, and refuses the build.
+  - `deliver27 out == b` itself is still the exhaustive cases' (TK3.1,
+    TK3.3). Stating it needs a measure of the bytes 2.7 delivers.
 
 ## TK4 · Check 3: an explorer for the conversation
 
