@@ -1514,31 +1514,6 @@ sendBytesPlain pane bytes =
     let
         target =
             quote ("%" ++ String.fromInt pane)
-
-        runs =
-            Array.range 0 (Bytes.length bytes - 1)
-                |> Array.mapAndKeepJust (\i -> Bytes.get i bytes)
-                |> Array.foldl
-                    (\u acc ->
-                        when controlName (UInt8.toInt u) is
-                            Just name ->
-                                { runs = Array.pushLast { control = True, bytes = Bytes.empty, name = name } (closed acc), text = [] }
-
-                            Nothing ->
-                                -- not a control byte: text
-                                meant Reason.NotKnown { acc | text = Array.pushLast u acc.text }
-                    )
-                    { runs = [], text = [] }
-
-        closed acc =
-            if Array.isEmpty acc.text then
-                acc.runs
-
-            else
-                Array.pushLast { control = False, bytes = Bytes.fromUInt8s acc.text, name = "" } acc.runs
-
-        all =
-            closed runs
     in
     Array.map
         (\r ->
@@ -1548,7 +1523,65 @@ sendBytesPlain pane bytes =
             else
                 render sendLiteral [ target, plainWords (Bytes.toStringLossy r.bytes) ]
         )
-        all
+        (runsOf bytes)
+
+
+{-| One of `sendBytesPlain`'s runs: a control byte by its key's name, or
+text. -}
+type alias Run =
+    { control : Bool, bytes : Bytes, name : String }
+
+
+{-| The bytes a run sends: a control byte's one, or its text's. -}
+@measure
+runBytes : Array Run -> Int
+runBytes runs =
+    Array.foldl
+        (\r n ->
+            if r.control then
+                n + 1
+
+            else
+                n + Bytes.length r.bytes
+        )
+        0
+        runs
+
+
+{-| The bytes as `sendBytesPlain`'s runs, which send each of them once:
+together exactly as many as there are, by `runBytes` (`docs/tmux-checks.md`
+TK3.4), in no more runs. -}
+runsOf : (bytes : Bytes) -> (r : Array Run where runBytes r == Bytes.length bytes && Array.length r <= Bytes.length bytes)
+runsOf bytes =
+    let
+        runs =
+            Array.range 0 (Bytes.length bytes - 1)
+                |> Array.foldl
+                    (\i acc ->
+                        when Bytes.get i bytes is
+                            Just u ->
+                                when controlName (UInt8.toInt u) is
+                                    Just name ->
+                                        { runs = Array.pushLast { control = True, bytes = Bytes.empty, name = name } (closed acc), text = [] }
+
+                                    Nothing ->
+                                        -- not a control byte: text
+                                        meant Reason.NotKnown { acc | text = Array.pushLast u acc.text }
+
+                            Nothing ->
+                                -- past the end, which the range never is
+                                acc
+                    )
+                    { runs = [], text = [] }
+
+        closed acc =
+            if Array.isEmpty acc.text then
+                acc.runs
+
+            else
+                Array.pushLast { control = False, bytes = Bytes.fromUInt8s acc.text, name = "" } acc.runs
+    in
+    closed runs
 
 
 {-| Text as the words of `send-keys -l` for tmux 2.x: single-quoted runs,

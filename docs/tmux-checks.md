@@ -85,8 +85,16 @@ sent as they are.
     bytes)`, proved. The checker reads the fold as a loop that counts its
     turns, and infers `Array.length acc.runs + Array.length acc.text <= the
     turns`. At the end, the turns are the bytes' count.
-  - It needs geng-lang's `proofs` branch: a checker without §LM42 cannot
-    show the refinement, and refuses the build.
+  - **The second step** (2026-12-26, geng-lang `m4-lemmas.md` §LM43): the
+    runs send each byte once. `runsOf` makes them, `(r : Array Run where
+    runBytes r == Bytes.length bytes && Array.length r <= Bytes.length
+    bytes)`, proved, where the measure `runBytes` folds the runs, a control
+    run counting 1 and a text run its bytes. The checker infers `runBytes
+    acc.runs + Array.length acc.text == the turns`. The fold is over the
+    range, reading each byte with `Bytes.get`, whose `Nothing` the range
+    never reaches; `mapAndKeepJust` before it said only "no more".
+  - It needs geng-lang's `proofs` branch: a checker without §LM42 and
+    §LM43 cannot show the refinements, and refuses the build.
   - `deliver27 out == b` itself is still the exhaustive cases' (TK3.1,
     TK3.3). Stating it needs a measure of the bytes 2.7 delivers.
 
