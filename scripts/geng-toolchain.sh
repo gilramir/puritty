@@ -24,7 +24,7 @@ if [ -n "${GENG_LANG:-}" ]; then
     GENG_STD=$GENG_LANG/std
     GENG_CHECKOUT_CC=$GENG_LANG/.devbox/nix/profile/default/bin/clang
     export PATH GENG_LANG GENG_BIN GENG_STD
-    geng() { node "$GENG_LANG/compiler/app" "$@"; }
+    geng() { "$GENG_LANG/compiler/app" "$@"; }
 else
     command -v geng >/dev/null || {
         echo "puritty: no Geng: install Geng 0.1.0 or later (https://geng-lang.org) and put its bin/ on PATH, or set GENG_LANG to a geng-lang checkout" >&2

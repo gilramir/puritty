@@ -16,4 +16,4 @@ GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=x86_64-w64-mingw32-clang NIX_HARDENING_
 GENG_LDFLAGS="$GENG_WINDOWS_LDFLAGS" GENG_PKG_CONFIG=x86_64-w64-mingw32-pkg-config \
 PKG_CONFIG_PATH=$T PKG_CONFIG_PATH_x86_64_w64_mingw32=$T \
 GENG_CORE_PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends \
-  exec node $C/app make Main --platform=windows --output=../core-events.exe "$@"
+  exec $C/app make Main --platform=windows --output=../core-events.exe "$@"

@@ -25,4 +25,4 @@ I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std GENG_DEP_ERRORS=1 \
 GENG_PKG_CONFIG=$(command -v pkg-config) PKG_CONFIG_PATH=$I:$PKG_CONFIG_PATH \
-    exec node $C/app report proofs Main --baseline ../../corpus/checks/baseline.tsv "$@"
+    exec $C/app report proofs Main --baseline ../../corpus/checks/baseline.tsv "$@"

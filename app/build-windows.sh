@@ -66,4 +66,4 @@ PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_CC=x86_64-w64-mingw32-clang NIX_HARDENING_ENABLE= \
 GENG_LDFLAGS="$GENG_WINDOWS_LDFLAGS $ICON" GENG_PKG_CONFIG=x86_64-w64-mingw32-pkg-config \
 PKG_CONFIG_PATH=$T PKG_CONFIG_PATH_x86_64_w64_mingw32=$T \
-  exec node "$R/compiler/app" make Main --platform=windows --output=../puritty.exe "$@"
+  exec "$R/compiler/app" make Main --platform=windows --output=../puritty.exe "$@"

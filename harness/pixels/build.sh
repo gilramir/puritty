@@ -16,4 +16,4 @@ GENG_BIN=$C/geng GENG_STD=$R/std GENG_CC=$R/.devbox/nix/profile/default/bin/clan
 GENG_PKG_CONFIG=$(command -v pkg-config) \
 PKG_CONFIG_PATH=$I:$PKG_CONFIG_PATH PKG_CONFIG_PATH_FOR_TARGET=$I:$PKG_CONFIG_PATH_FOR_TARGET \
 GENG_CORE_PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends \
-  exec node $C/app make Main --output=core-pixels "$@"
+  exec $C/app make Main --output=core-pixels "$@"

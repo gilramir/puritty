@@ -27,4 +27,4 @@ GENG_PKG_CONFIG=$here/pkg-config \
 GENG_CFLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fstack-clash-protection -fPIE $GENG_CFLAGS" \
 GENG_LDFLAGS="-pie -Wl,-z,relro,-z,now $GENG_LDFLAGS" \
 GENG_CORE_PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall,inplace,drop,appends \
-  exec node $C/app make Main --output="$out" "$@"
+  exec $C/app make Main --output="$out" "$@"
