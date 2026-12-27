@@ -93,8 +93,18 @@ sent as they are.
     acc.runs + Array.length acc.text == the turns`. The fold is over the
     range, reading each byte with `Bytes.get`, whose `Nothing` the range
     never reaches; `mapAndKeepJust` before it said only "no more".
-  - It needs geng-lang's `proofs` branch: a checker without §LM42 and
-    §LM43 cannot show the refinements, and refuses the build.
+  - **The third step** (2026-12-27, geng-lang `m4-lemmas.md` §LM46): the
+    runs send exactly the bytes, in order. A control run carries its byte,
+    `Bytes.fromUInt8s [ u ]`, and the measure `runText` folds the runs to
+    the bytes they send, `Bytes.flatten [ acc, r.bytes ]`, in place of
+    `runBytes`'s count: `runsOf` promises `(r : Array Run where runText r
+    == bytes && Array.length r <= Bytes.length bytes)`, proved, through
+    `closedRuns` and `controlRun`, each with its own promise. The checker
+    infers `Bytes.flatten [ runText acc.runs, Bytes.fromUInt8s acc.text ]
+    == Bytes.slice 0 (the turns) bytes`. A control run is still sent by its
+    key's name, so `sendBytesPlain`'s commands are what they were.
+  - It needs geng-lang's `proofs` branch: a checker without §LM42 to
+    §LM46 cannot show the refinements, and refuses the build.
   - `deliver27 out == b` itself is still the exhaustive cases' (TK3.1,
     TK3.3). Stating it needs a measure of the bytes 2.7 delivers.
 

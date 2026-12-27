@@ -1527,34 +1527,25 @@ sendBytesPlain pane bytes =
 
 
 {-| One of `sendBytesPlain`'s runs: a control byte by its key's name, or
-text. -}
+text, each with the bytes it sends. -}
 type alias Run =
     { control : Bool, bytes : Bytes, name : String }
 
 
-{-| The bytes a run sends: a control byte's one, or its text's. -}
+{-| The bytes runs send, in order: a control byte's one, or its text's. -}
 @measure
-runBytes : Array Run -> Int
-runBytes runs =
-    Array.foldl
-        (\r n ->
-            if r.control then
-                n + 1
-
-            else
-                n + Bytes.length r.bytes
-        )
-        0
-        runs
+runText : Array Run -> Bytes
+runText runs =
+    Array.foldl (\r acc -> Bytes.flatten [ acc, r.bytes ]) Bytes.empty runs
 
 
-{-| The bytes as `sendBytesPlain`'s runs, which send each of them once:
-together exactly as many as there are, by `runBytes` (`docs/tmux-checks.md`
-TK3.4), in no more runs. -}
-runsOf : (bytes : Bytes) -> (r : Array Run where runBytes r == Bytes.length bytes && Array.length r <= Bytes.length bytes)
+{-| The bytes as `sendBytesPlain`'s runs, which send exactly them, in order,
+by `runText` (`docs/tmux-checks.md` TK3.4), in no more runs than there are
+bytes. -}
+runsOf : (bytes : Bytes) -> (r : Array Run where runText r == bytes && Array.length r <= Bytes.length bytes)
 runsOf bytes =
     let
-        runs =
+        made =
             Array.range 0 (Bytes.length bytes - 1)
                 |> Array.foldl
                     (\i acc ->
@@ -1562,7 +1553,7 @@ runsOf bytes =
                             Just u ->
                                 when controlName (UInt8.toInt u) is
                                     Just name ->
-                                        { runs = Array.pushLast { control = True, bytes = Bytes.empty, name = name } (closed acc), text = [] }
+                                        { runs = controlRun name acc.runs acc.text u, text = [] }
 
                                     Nothing ->
                                         -- not a control byte: text
@@ -1573,15 +1564,25 @@ runsOf bytes =
                                 acc
                     )
                     { runs = [], text = [] }
-
-        closed acc =
-            if Array.isEmpty acc.text then
-                acc.runs
-
-            else
-                Array.pushLast { control = False, bytes = Bytes.fromUInt8s acc.text, name = "" } acc.runs
     in
-    closed runs
+    closedRuns made.runs made.text
+
+
+{-| The runs with the text so far closed as one, if there is any. -}
+closedRuns : (runs : Array Run) -> (text : Array UInt8) -> (r : Array Run where runText r == Bytes.flatten [ runText runs, Bytes.fromUInt8s text ] && Array.length r <= Array.length runs + Array.length text)
+closedRuns runs text =
+    if Array.isEmpty text then
+        runs
+
+    else
+        Array.pushLast { control = False, bytes = Bytes.fromUInt8s text, name = "" } runs
+
+
+{-| The runs with the text closed and the control byte `u`, by its key's
+name, after it. -}
+controlRun : String -> (runs : Array Run) -> (text : Array UInt8) -> (u : UInt8) -> (r : Array Run where runText r == Bytes.flatten [ runText runs, Bytes.fromUInt8s (Array.pushLast u text) ] && Array.length r <= Array.length runs + Array.length text + 1)
+controlRun name runs text u =
+    Array.pushLast { control = True, bytes = Bytes.fromUInt8s [ u ], name = name } (closedRuns runs text)
 
 
 {-| Text as the words of `send-keys -l` for tmux 2.x: single-quoted runs,
