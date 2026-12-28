@@ -122,6 +122,21 @@ static xcb_screen_t *screen;
 static xcb_window_t window;
 /* how the window opens, maximized or not (window-state.md WP8) */
 static int start_maximized;
+
+/* What the window is started as (docs/windows.md WS43, WS44), by the number
+ * `Window.identify` gives: its WM_CLASS, which the StartupWMClass of
+ * app/linux's desktop entries name, and its icon. The first is puritty
+ * itself. */
+static const struct {
+    const char *cls;
+    uint32_t cls_len;
+    const uint32_t *icon;
+} kinds[] = {
+    {"puritty\0Puritty", sizeof "puritty\0Puritty", puritty_icon},
+    {"puritty-ssh\0Puritty-ssh", sizeof "puritty-ssh\0Puritty-ssh", puritty_icon_ssh},
+    {"puritty-sftp\0Puritty-sftp", sizeof "puritty-sftp\0Puritty-sftp", puritty_icon_sftp},
+};
+static int kind;
 /* The pointer over the window: the theme's I-beam over text, and its arrow
  * while the program takes the mouse (docs/phase3-select.md §21). */
 static xcb_cursor_t pointer_text, pointer_arrow;
@@ -1384,11 +1399,12 @@ geng_cancel puritty_x11_open(int32_t c, int32_t r, int32_t points, void *font_by
     selection_atoms();
     xdnd_setup();
     xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, wm_protocols, XCB_ATOM_ATOM, 32, 1, &wm_delete);
-    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, 16, "puritty\0Puritty\0");
+    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, kinds[kind].cls_len,
+                        kinds[kind].cls);
     /* the icon a dock or a taskbar shows (docs/windows.md WS25), 16 to 64
      * px: 33 KB, sent with each window, over ssh -X too */
     xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, atom("_NET_WM_ICON"), XCB_ATOM_CARDINAL, 32,
-                        (uint32_t) (sizeof puritty_icon / sizeof puritty_icon[0]), puritty_icon);
+                        (uint32_t) (sizeof puritty_icon / sizeof puritty_icon[0]), kinds[kind].icon);
     size_hints();
     geng_bytes *t = title_bytes;
     set_title(t->data, (int) t->length);
@@ -1579,6 +1595,13 @@ geng_cancel puritty_x11_zoom(int32_t points, geng_wait *wait) {
 }
 
 int puritty_sound_play(int id, int volume);
+
+/* Before the window opens: which of `kinds` it is, from 1. */
+geng_cancel puritty_x11_identify(int32_t icon, geng_wait *wait) {
+    if (icon >= 1 && icon <= (int32_t) (sizeof kinds / sizeof kinds[0])) kind = icon - 1;
+    geng_succeed(wait, geng_slot_I4(0));
+    return (geng_cancel) {0};
+}
 
 /* Maximized (docs/window-state.md WP8): `want` -1 asks, 0 or 1 sets.
  * Before the window is open it is how the window will open; after, a

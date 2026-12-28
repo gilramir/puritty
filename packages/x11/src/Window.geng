@@ -134,12 +134,16 @@ drawExtern : Bytes -> Task x Bytes
 
 
 {-| What the window is started as (`docs/windows.md` WS43), said before
-`open`: which of the exe's icons it shows, by its resource; the id Windows'
-taskbar groups it and its shortcut by; and what a button pinned from it is
-called and starts, puritty with `arguments`. Nothing on X11. -}
+`open`: which icon it shows, 1 puritty's, 2 ssh's, 3 SFTP's, and with it
+the `WM_CLASS` a dock finds its desktop entry by (WS44). The rest is for
+Windows' taskbar. Not said, it is puritty itself. -}
 identify : { icon : Int, id : String, name : String, arguments : String } -> Task x {}
-identify _ =
-    Task.succeed {}
+identify as_ =
+    identifyExtern as_.icon |> Task.map (\_ -> {})
+
+
+@extern(c, "puritty_x11_identify")
+identifyExtern : Int -> Task x Int
 
 
 {-| Whether the window is maximized (`docs/window-state.md` WP8). Before

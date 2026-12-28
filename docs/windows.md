@@ -1626,7 +1626,8 @@ and the `.zip` have a small script that installs them, at his word.
   tarball's `share/`. `install-desktop.sh` installs from that `share/`, or
   from a checkout, with `Exec` naming the puritty there, quoted.
   `StartupWMClass` stays puritty.desktop's alone: every window has that
-  class, so a dock shows an ssh or SFTP window under puritty's icon.
+  class, so a dock shows an ssh or SFTP window under puritty's icon (until
+  WS44).
 - **Windows**: the MSI has three shortcuts, the new two with their icons in
   its Icon table. The exe holds the three icons as resources 1 to 3, which
   the zip's `install-shortcuts.ps1` names in its shortcuts, so no `.ico` is
@@ -1655,7 +1656,7 @@ exe's path.
   and arguments. The window's class takes the icon; the process and the
   window take the id; and the window's relaunch properties say what a
   button pinned from it starts and is called, taken away again as it goes.
-  Nothing on X11.
+  Nothing on X11, until WS44.
 - **Which is which** (`Start.identified`): the host list, `puritty ssh` and
   `--host` are `GilbertRamirez.puritty.ssh`; `puritty sftp` is
   `GilbertRamirez.puritty.sftp`; anything else has no id and is under the
@@ -1674,3 +1675,24 @@ properties read back, and the taskbar looked at: three buttons, three
 icons. The zip's shortcuts' ids read back; the MSI built and passed ICE.
 **Not run**: a button pinned, the jump list under the new ids, and a
 notification from an ssh window.
+
+## WS44 · And in Linux's docks (2026-12-28)
+
+Gilbert: the same on Linux. `Window.identify` on X11 takes the same number
+and picks two properties from it, set as the window opens:
+
+- **`WM_CLASS`**: `puritty-ssh`, `Puritty-ssh` and `puritty-sftp`,
+  `Puritty-sftp`, beside puritty's own `puritty`, `Puritty`. The two new
+  desktop entries have the matching `StartupWMClass`, so a dock puts each
+  window under its own launcher. A window manager's rule for exactly
+  `Puritty` no longer takes an ssh or SFTP window.
+- **`_NET_WM_ICON`**: the kind's own pictures, for a taskbar that goes by
+  the window and not by a desktop entry. `puritty_icon.h` holds three
+  arrays of one length; a window still sends 33 KB.
+
+Which window is which is WS43's. A plain `puritty` is puritty, though
+`start = "hosts"` makes it the host list.
+
+**Tested**: `harness/windowkinds.py` starts each kind on Xvfb and reads both
+properties back: the class against the `StartupWMClass` of the entry, the
+icon's every pixel against `app/icon/png`. **Not run**: a real dock.

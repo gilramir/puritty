@@ -18,9 +18,11 @@ dated previews before and between them are not listed here.
 - Changed: on Windows the Start menu's **puritty** opens a local shell; it
   used to open the host list, which is **puritty ssh** now. Running
   `puritty.exe` itself still opens the list.
-- New: on Windows, ssh and SFTP windows show their own icon in the title
-  bar and the taskbar, each kind under a button of its own, which can be
-  pinned.
+- New: ssh and SFTP windows show their own icon in the taskbar or the dock,
+  each kind under a button of its own, and in the title bar on Windows. On
+  Linux their window class is `Puritty-ssh` and `Puritty-sftp`, for a window
+  manager's rules that name `Puritty`; after a `.tar.gz`, run its
+  `install-desktop.sh` again for the dock to know them.
 - New: `puritty terminal`, what that icon runs: a local shell whatever
   `start` says, after any saved window when Restore tabs is on.
 
