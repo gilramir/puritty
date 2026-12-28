@@ -4,7 +4,7 @@ title = "puritty"
 [extra]
 headline = "A terminal that's fast, and just does things right"
 lede = "puritty runs on Linux and Windows. It has deep integration with tmux, carries its own ssh client on Windows, and is quick on the desktop and over remote X11."
-status = "**0.5.1.** puritty is its author's daily terminal. It is published now in source and binary form, but nobody but the author can build it until [Geng](https://geng-lang.org), the language it is written in, is published."
+status = "**0.6.0.** puritty is its author's daily terminal. It is published now in source and binary form, but nobody but the author can build it until [Geng](https://geng-lang.org), the language it is written in, is published."
 hero_image = "tmux-on-windows.png"
 hero_alt = "puritty on Windows 11 with three colored tabs, the first connected to Linux with puritty's own ssh client and attached to tmux 3.8 by tmux -CC: git history in the left pane, two Chinese poems and a table in the right one, and Thai in a floating pane over them"
 hero_caption = "On Windows 11, connected to Linux with puritty's own ssh client, running `tmux -CC attach`: tmux's panes and a floating pane, with Chinese and Thai, drawn by puritty, and three tabs of puritty's own."
@@ -80,7 +80,8 @@ answers.
   **Ctrl+Shift+J** goes to the next one waiting on you.
 - **Desktop notifications**, in all three forms terminals send.
 - **Pictures** that mods draw in the conversation.
-- **Links** you open with Ctrl+click.
+- **Links** you open with Ctrl+click, plain web addresses too. Hold Ctrl
+  over one to see where it really goes.
 - **Shift+Enter** for a new line, no flicker, and the mouse in pixels for
   the fullscreen view, which works in `tmux -CC` panes too.
 
@@ -308,7 +309,7 @@ body = "What a program, a host or a file name can make puritty do was reviewed l
 
 ## Try it
 
-puritty 0.4.0 is out for Windows, with an installer, and Linux:
+puritty 0.6.0 is out for Windows, with an installer, and Linux:
 [download it](https://github.com/gilramir/puritty/releases/latest) from
 GitHub. [Getting started](@/guide/getting-started.md) says which file to
 take, and the [roadmap](@/roadmap.md) what comes next.

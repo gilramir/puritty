@@ -5,11 +5,12 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
-## Unreleased
+## 0.6.0 — 2026-12-28
 
 Three icons, for a terminal, ssh and SFTP; on Windows, a choice of shell
 for new windows and tabs; SFTP straight from the menu or the command line;
-and web addresses in the text that open with Ctrl+click.
+and web addresses in the text that open with Ctrl+click, with links
+underlined under the pointer.
 
 **Icons and installing**
 

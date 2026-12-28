@@ -78,6 +78,14 @@ if [ -n "$release" ]; then
         echo "the tag is $tag but app/src/Start.geng's purittyVersion is $said: make them the same and commit" >&2
         exit 1
     fi
+    # and the version the website says, wherever it does: its front page's
+    # last section said 0.4.0 until 0.6.0 (RL21)
+    old=$(grep -noE '[0-9]+\.[0-9]+\.[0-9]+' site/content/_index.md site/content/roadmap.md | grep -v ":$tag\$" | grep -v ':1\.0\.0$' || true)
+    if [ -n "$old" ]; then
+        echo "the tag is $tag but the website says another version: change it and commit" >&2
+        echo "$old" >&2
+        exit 1
+    fi
 fi
 
 if [ -n "$(git status --porcelain -- . ':!site')" ]; then
