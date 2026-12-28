@@ -17,9 +17,9 @@ $ErrorActionPreference = 'Stop'
 
 $exe = Join-Path $PSScriptRoot 'puritty.exe'
 $entries = @(
-    @{ Name = 'puritty';      Arguments = 'terminal'; Icon = 0; Description = 'A terminal on this computer' },
-    @{ Name = 'puritty ssh';  Arguments = 'hosts';    Icon = 1; Description = 'Choose a host and connect to it over ssh' },
-    @{ Name = 'puritty SFTP'; Arguments = 'sftp';     Icon = 2; Description = 'Copy files between this computer and a host' }
+    @{ Name = 'puritty';      Arguments = 'terminal'; Icon = 0; Id = ''; Description = 'A terminal on this computer' },
+    @{ Name = 'puritty ssh';  Arguments = 'hosts';    Icon = 1; Id = 'GilbertRamirez.puritty.ssh'; Description = 'Choose a host and connect to it over ssh' },
+    @{ Name = 'puritty SFTP'; Arguments = 'sftp';     Icon = 2; Id = 'GilbertRamirez.puritty.sftp'; Description = 'Copy files between this computer and a host' }
 )
 $shell = New-Object -ComObject WScript.Shell
 
@@ -48,6 +48,36 @@ if (-not (Test-Path -LiteralPath $exe)) {
     Write-Host "There is no puritty.exe beside this script. Unzip the whole folder first, then run it there."
     exit 1
 }
+# The id the taskbar finds an entry's windows by, which WScript.Shell cannot
+# write: the shell's own interface can.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential, Pack = 4)] public struct PurittyKey { public Guid Set; public uint Id; }
+[StructLayout(LayoutKind.Sequential)] public struct PurittyValue { public ushort Type; public ushort A, B, C; public IntPtr Text; public IntPtr D; }
+[ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IPurittyStore {
+    void GetCount(out uint n);
+    void GetAt(uint i, out PurittyKey key);
+    void GetValue(ref PurittyKey key, out PurittyValue value);
+    void SetValue(ref PurittyKey key, ref PurittyValue value);
+    void Commit();
+}
+public static class PurittyLink {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr bind, int flags, ref Guid iid, out IPurittyStore store);
+    public static void SetId(string link, string id) {
+        Guid iid = typeof(IPurittyStore).GUID;
+        IPurittyStore store;
+        SHGetPropertyStoreFromParsingName(link, IntPtr.Zero, 2, ref iid, out store); // 2: to write
+        PurittyKey key = new PurittyKey { Set = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+        PurittyValue value = new PurittyValue { Type = 31, Text = Marshal.StringToCoTaskMemUni(id) };
+        try { store.SetValue(ref key, ref value); store.Commit(); }
+        finally { Marshal.FreeCoTaskMem(value.Text); Marshal.ReleaseComObject(store); }
+    }
+}
+'@
+
 $folders = @($StartMenuFolder)
 if ($Desktop) { $folders += $DesktopFolder }
 foreach ($folder in $folders) {
@@ -64,6 +94,7 @@ foreach ($folder in $folders) {
         $s.Description = $e.Description
         $s.WorkingDirectory = '%USERPROFILE%'
         $s.Save()
+        if ($e.Id) { [PurittyLink]::SetId($link, $e.Id) }
         Write-Host "Added $link"
     }
 }

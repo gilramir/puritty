@@ -185,7 +185,8 @@ terminalMain run mode env =
                         , sftp = isSftp mode
                         }
                 in
-                readSettings given
+                identified mode asked
+                    |> Task.andThen (\_ -> readSettings given)
                     |> Task.andThen
                         (\read ->
                             let
@@ -344,6 +345,39 @@ rememberStart fs dir config recent =
 
         _ ->
             Task.succeed {}
+
+
+{-| The window told what it is started as, for its icon and its place in
+Windows' taskbar (docs/windows.md WS43): the host list and a connection are
+puritty ssh, a host's files puritty SFTP, and anything else puritty itself,
+as plain `puritty` is whatever `start` makes it. The ids are the shortcuts'
+too, in app/windows. -}
+identified : Mode -> { r | host : Maybe String, program : Array String } -> Task x {}
+identified mode asked =
+    if isSftp mode then
+        Window.identify { icon = 3, id = "GilbertRamirez.puritty.sftp", name = "puritty SFTP", arguments = "sftp" }
+
+    else if not (Array.isEmpty asked.program) then
+        Task.succeed {}
+
+    else
+        when { mode = mode, host = asked.host } is
+            { mode = HostList } ->
+                Window.identify sshIdentity
+
+            { mode = Ssh _ } ->
+                Window.identify sshIdentity
+
+            { mode = Plain, host = Just _ } ->
+                Window.identify sshIdentity
+
+            _ ->
+                Task.succeed {}
+
+
+sshIdentity : { icon : Int, id : String, name : String, arguments : String }
+sshIdentity =
+    { icon = 2, id = "GilbertRamirez.puritty.ssh", name = "puritty ssh", arguments = "hosts" }
 
 
 {-| Whether the settings have a host of this name. -}

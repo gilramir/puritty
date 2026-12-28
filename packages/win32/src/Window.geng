@@ -12,6 +12,7 @@ module Window exposing
     , events
     , fontUsed
     , fonts
+    , identify
     , isMaximized
     , jumpList
     , menu
@@ -132,6 +133,20 @@ draw list =
 
 @extern(c, "puritty_win32_draw")
 drawExtern : Bytes -> Task x Bytes
+
+
+{-| What the window is started as (`docs/windows.md` WS43), said before
+`open`: which of the exe's icons it shows, by its resource; the id Windows'
+taskbar groups it and its shortcut by; and what a button pinned from it is
+called and starts, puritty with `arguments`. Not said, it is puritty
+itself. -}
+identify : { icon : Int, id : String, name : String, arguments : String } -> Task x {}
+identify as_ =
+    identifyExtern as_.icon (Bytes.fromString (String.join "\n" [ as_.id, as_.name, as_.arguments ])) |> Task.map (\_ -> {})
+
+
+@extern(c, "puritty_win32_identify")
+identifyExtern : Int -> Bytes -> Task x Int
 
 
 {-| Whether the window is maximized (`docs/window-state.md` WP8). Before

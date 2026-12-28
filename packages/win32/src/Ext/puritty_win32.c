@@ -1604,6 +1604,8 @@ static void rescale(int dpi, int x, int y, const RECT *whole) {
     InvalidateRect(win, NULL, FALSE);
 }
 
+static void identify_window(HWND h, int on);
+
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT:
@@ -1789,6 +1791,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DESTROY: {
         ATOM a = (ATOM) (ULONG_PTR) RemovePropW(h, OPENED_AS);
         if (a) GlobalDeleteAtom(a);
+        identify_window(h, 0);
         PostQuitMessage(0);
         return 0;
     }
@@ -1962,6 +1965,13 @@ geng_cancel puritty_win32_dropped(geng_wait *wait) {
     return (geng_cancel) {0};
 }
 
+/* What the window was started as (docs/windows.md WS43): the exe's icon it
+ * shows, by its resource, and its name to the taskbar; no id for puritty
+ * itself, which Windows names by its exe's path. */
+static int identity_icon = 1;
+static wchar_t *identity_id, *identity_name, *identity_args;
+static void identify_window(HWND h, int on);
+
 static void *window_thread(void *arg) {
     (void) arg;
     WNDCLASSEXW wc;
@@ -1974,9 +1984,9 @@ static void *window_thread(void *arg) {
     /* the exe's icon (app/icon), each size taken from the .ico's own
      * picture of it: the large for Alt+Tab, the small for the title bar and
      * the taskbar; Windows' own where the exe has none */
-    wc.hIcon = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+    wc.hIcon = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(identity_icon), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
                                   GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
-    wc.hIconSm = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+    wc.hIconSm = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(identity_icon), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
                                     GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
     if (!wc.hIcon) wc.hIcon = LoadIconW(NULL, (LPCWSTR) IDI_APPLICATION);
     RegisterClassExW(&wc);
@@ -1988,6 +1998,7 @@ static void *window_thread(void *arg) {
     /* the title it opened with, as a property a program in it cannot
      * change as it can the title (W10) */
     if (win) SetPropW(win, OPENED_AS, (HANDLE) (ULONG_PTR) GlobalAddAtomW(title0 ? title0 : L"puritty"));
+    if (win) identify_window(win, 1);
     /* Windows put it on a monitor, the one it was started from: drawn at
      * that monitor's resolution before it is seen, and before the program
      * is answered the cell */
@@ -2782,6 +2793,60 @@ static const GUID jl_IID_IPropertyStore = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x
 /* PKEY_Title: the name the jump list shows for a link */
 static const PROPERTYKEY jl_title = {{0xf29f85e0, 0x4ff9, 0x1068, {0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9}}, 2};
 
+/* THE WINDOW'S NAME TO THE TASKBAR (docs/windows.md WS43) */
+
+/* System.AppUserModel's: what a button pinned from the window starts, its
+ * icon and its name, and the id that groups windows and shortcuts */
+#define AUM {0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}
+static const PROPERTYKEY aum_command = {AUM, 2}, aum_icon = {AUM, 3}, aum_name = {AUM, 4}, aum_id = {AUM, 5};
+
+/* The window's properties set, or taken away before it goes, as Windows
+ * asks; nothing for a window with no id of its own. */
+static void identify_window(HWND h, int on) {
+    IPropertyStore *store = NULL;
+    if (!identity_id || FAILED(SHGetPropertyStoreForWindow(h, &jl_IID_IPropertyStore, (void **) &store))) return;
+    wchar_t exe[MAX_PATH], command[MAX_PATH + 64], icon[MAX_PATH + 16];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    _snwprintf(command, MAX_PATH + 63, L"\"%ls\" %ls", exe, identity_args);
+    command[MAX_PATH + 63] = 0;
+    /* a negative number is a resource's own, not its place */
+    _snwprintf(icon, MAX_PATH + 15, L"%ls,-%d", exe, identity_icon);
+    icon[MAX_PATH + 15] = 0;
+    const PROPERTYKEY *keys[] = {&aum_command, &aum_icon, &aum_name, &aum_id};
+    wchar_t *values[] = {command, icon, identity_name, identity_id};
+    for (int i = 0; i < 4; i++) {
+        PROPVARIANT v;
+        memset(&v, 0, sizeof v);
+        if (on) {
+            v.vt = VT_LPWSTR;
+            v.pwszVal = values[i];
+        }
+        IPropertyStore_SetValue(store, keys[i], &v);
+    }
+    IPropertyStore_Commit(store);
+    IPropertyStore_Release(store);
+}
+
+/* Before the window opens: its icon's resource, and UTF-8 lines, its id,
+ * name and arguments. */
+geng_cancel puritty_win32_identify(int32_t icon, void *lines, geng_wait *wait) {
+    int count;
+    wchar_t *w = menu_text(lines, &count);
+    wchar_t *name = wcschr(w, L'\n');
+    wchar_t *args = name ? wcschr(name + 1, L'\n') : NULL;
+    if (args && !win) {
+        *name++ = 0;
+        *args++ = 0;
+        identity_icon = icon;
+        identity_id = w; /* kept for the program's life */
+        identity_name = name;
+        identity_args = args;
+        SetCurrentProcessExplicitAppUserModelID(w);
+    } else free(w);
+    geng_succeed(wait, geng_slot_I4(0));
+    return (geng_cancel) {0};
+}
+
 /* Whether the user took a link with these arguments off the list, which
  * Windows will not have put back (AppendCategory refuses the whole
  * category) */
@@ -2815,6 +2880,8 @@ geng_cancel puritty_win32_jump_list(void *items_bytes, geng_wait *wait) {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     HRESULT hr = CoCreateInstance(&jl_CLSID_DestinationList, NULL, CLSCTX_INPROC_SERVER, &jl_IID_ICustomDestinationList, (void **) &list);
+    /* the list of the button this window is under (WS43) */
+    if (SUCCEEDED(hr) && identity_id) hr = ICustomDestinationList_SetAppID(list, identity_id);
     if (SUCCEEDED(hr)) hr = ICustomDestinationList_BeginList(list, &slots, &jl_IID_IObjectArray, (void **) &removed);
     if (SUCCEEDED(hr)) hr = CoCreateInstance(&jl_CLSID_EnumerableObjectCollection, NULL, CLSCTX_INPROC_SERVER, &jl_IID_IObjectCollection, (void **) &links);
     wchar_t *category = w;
@@ -2831,7 +2898,8 @@ geng_cancel puritty_win32_jump_list(void *items_bytes, geng_wait *wait) {
             if (!jl_removed(removed, args) && SUCCEEDED(CoCreateInstance(&jl_CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &jl_IID_IShellLinkW, (void **) &link))) {
                 IShellLinkW_SetPath(link, exe);
                 IShellLinkW_SetArguments(link, args);
-                IShellLinkW_SetIconLocation(link, exe, 0);
+                /* a connection each: the exe's ssh icon, its second */
+                IShellLinkW_SetIconLocation(link, exe, 1);
                 IShellLinkW_SetDescription(link, line);
                 IPropertyStore *store = NULL;
                 if (SUCCEEDED(IShellLinkW_QueryInterface(link, &jl_IID_IPropertyStore, (void **) &store))) {

@@ -1632,7 +1632,7 @@ and the `.zip` have a small script that installs them, at his word.
   the zip's `install-shortcuts.ps1` names in its shortcuts, so no `.ico` is
   shipped beside it; `install-shortcuts.cmd` runs it, since a double-click
   opens a `.ps1` in an editor. It leaves entries the user's own MSI made.
-  Every window's own icon is still the first.
+  Every window's own icon was still the first, until WS43.
 
 **Tested.** On Linux: `desktop-file-validate`; the script in a folder with
 a space in its name, installed, read by GIO and removed; a path a menu
@@ -1643,3 +1643,34 @@ the script into folders of the test's own, each shortcut read back, and
 removed; the exe's three icons read; the MSI built, passed ICE, and its
 three shortcuts and icons listed. **Not run**: the MSI installed, and any of the three
 clicked in a real Start menu or desktop's menu.
+
+## WS43 · Each window its own icon in the taskbar (2026-12-28)
+
+Gilbert, of WS42: can the taskbar show the correct icon? The exe held all
+three already, but every window took the first, and Windows put them all
+under one button, since it groups windows by their app id, by default the
+exe's path.
+
+- **`Window.identify`**, before `open`: the icon's resource, an id, a name
+  and arguments. The window's class takes the icon; the process and the
+  window take the id; and the window's relaunch properties say what a
+  button pinned from it starts and is called, taken away again as it goes.
+  Nothing on X11.
+- **Which is which** (`Start.identified`): the host list, `puritty ssh` and
+  `--host` are `GilbertRamirez.puritty.ssh`; `puritty sftp` is
+  `GilbertRamirez.puritty.sftp`; anything else has no id and is under the
+  exe's path as before, so a pin made earlier still finds its windows. A
+  window keeps what it was started as: plain `puritty.exe`, which opens the
+  host list, is puritty, and so is a restored window.
+- **The shortcuts have the same ids**, the MSI's by `ShortcutProperty` and
+  the zip's by the shell's property store, since WScript.Shell cannot write
+  one; else a pinned shortcut and its window would be two buttons.
+- **The jump list** is made for the window's own button, and its
+  connections show the ssh icon.
+
+**Tested** on beelink1's desktop, with settings and a state folder of the
+test's own: `terminal`, `hosts` and `sftp` at once, their class icons and
+properties read back, and the taskbar looked at: three buttons, three
+icons. The zip's shortcuts' ids read back; the MSI built and passed ICE.
+**Not run**: a button pinned, the jump list under the new ids, and a
+notification from an ssh window.
