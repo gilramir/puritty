@@ -22,9 +22,8 @@ OpenSSH has no masters, the file view needs puritty's own ssh, the default
 there.
 Press Ctrl+Shift+E again, or go to the ssh tab, for the terminal;
 Ctrl+PageUp and Ctrl+PageDown go between them as between any tabs.
-The **×** at the view's top right closes the file tab alone, as
-**Ctrl+Shift+W**, a middle click on the tab or **Close this tab** in its
-menu does; the ssh tab stays.
+**Ctrl+Shift+W** on the file tab closes it alone, as a middle click on it
+or **Close this tab** in its menu does; the ssh tab stays.
 
 With no ssh tab open, **Open SFTP…** in the menu of a tab of this computer
 opens the list of your hosts in a window of its own, and the host you choose

@@ -4,8 +4,8 @@ to a local sshd. Each case has an Xvfb and a home of its own, and they run
 at once:
 
 - built-in   `puritty sftp test`, puritty's own ssh: the file view shown
-             once it has connected; its × closes it alone, and the ssh tab
-             stays
+             once it has connected; Ctrl+Shift+W closes it alone, and the
+             ssh tab stays
 - openssh    the same with OpenSSH's ssh, whose host key is not known: no
              file view while ssh asks, and one once it is answered
 - list       `puritty sftp`: the host list, and Enter on its host
@@ -141,23 +141,19 @@ class Case:
                 shutil.rmtree(self.runtime, ignore_errors=True)
         return self.wrong
 
-    def close_by_x(self, im):
-        """The × is found where it is drawn: its circle turns red under
-        the pointer, which is moved along the view's top right."""
-        w = im.size[0]
-        self.do("mousemove", "--window", self.wid, str(w - 30), "30")
-        hot = self.save("02-over-close")
-        r, g, b = hot.getpixel((w - 30, 22))
-        self.need(r > 150 and r > 1.5 * g, f"the × is lit under the pointer ({r}, {g}, {b})")
-        self.click(w - 30, 30)
-        self.need(self.until(lambda: self.logged("the file view closed") == 1, 4), "a click on the × closes the file view")
+    def close_files(self):
+        """Ctrl+Shift+W closes the file tab alone; the view has no × of its
+        own, which was taken for the window's (FT68)."""
+        self.do("key", "--window", self.wid, "ctrl+shift+w")
+        self.need(self.until(lambda: self.logged("the file view closed") == 1, 4), "Ctrl+Shift+W closes the file view")
         self.need(self.p.poll() is None, "the window and its ssh tab stay")
         self.save("03-closed")
 
     def built_in(self):
         self.start("sftp", "test")
         self.need(self.until(lambda: self.logged("the file view opened") == 1), "the file view opens by itself")
-        self.close_by_x(self.save("01-files"))
+        self.save("01-files")
+        self.close_files()
 
     def openssh(self):
         self.start("sftp", "test")
@@ -167,7 +163,8 @@ class Case:
         self.do("type", "yes")
         self.do("key", "Return")
         self.need(self.until(lambda: self.logged("the file view opened") == 1), "the file view opens once ssh has logged in")
-        self.close_by_x(self.save("01-files"))
+        self.save("01-files")
+        self.close_files()
 
     def list(self):
         self.start("sftp")

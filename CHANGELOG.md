@@ -45,7 +45,6 @@ and web addresses in the text that open with Ctrl+click.
 - New: `puritty sftp` opens the host list, and the host you choose with its
   files showing; `puritty sftp HOST` goes straight to one, by its name in
   the settings or as `user@host:port`.
-- New: a round × at the top right closes the file view. The ssh tab stays.
 
 **Links**
 

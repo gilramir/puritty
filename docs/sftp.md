@@ -3449,7 +3449,7 @@ SFTP directly.
   asked when the tab prints (`Main.filesAwaited`), at most 200 times. ssh
   listens on the control socket once it has logged in and before it asks for
   the shell, so the shell's first output finds it.
-- **The ×** is at the view's top right, past the host's head, round and red
+- **The ×** (taken out again by FT68) is at the view's top right, past the host's head, round and red
   under the pointer as the map's (TM177). It is Ctrl+Shift+W's close: the
   ssh tab stays, and a copy under way refuses it with its note. While a
   question is up it does nothing.
@@ -3465,3 +3465,18 @@ no file view until it is answered; the × lit and pressed, the window kept;
 the host list and Enter; a local shell's menu starting the list. The
 pictures were looked at. `harness/fileviewhost.py` with either ssh. The app
 suite is 1020, from 1019. **Not run** on Windows, only built.
+
+## FT68 · The file view's × taken out (2026-12-28)
+
+Gilbert, trying 0.6.0's preview on a Windows laptop: he opened a second
+host's files from an ssh window's menu, pressed the ×, and was left in a
+terminal on that host, which is not what he wanted. He had asked for it
+thinking the window's own close button would end the ssh session he came
+from. It does not: `puritty sftp` is a window of its own, which its icon
+(`windows.md` WS43) now makes plain. So the window's × is the one that is
+needed, and the view's is gone (`FileView.closePressed`, `CloseView`).
+
+A file tab beside its ssh tab still closes alone with Ctrl+Shift+W, a
+middle click on it, or the menu's "Close this tab" (FT58).
+
+**Tested**: `harness/sftpwindow.py`, with Ctrl+Shift+W in the ×'s place.
