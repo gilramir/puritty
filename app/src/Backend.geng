@@ -66,6 +66,9 @@ new tab opened there (TB4); an ssh session answers `Nothing`.
 `side` gives an ssh session the inputs that open and feed channels beside
 it on its connection (`docs/sftp.md` FT12, FT13); a pseudo terminal has
 none.
+`master` asks whether the connection the helpers of a tab of OpenSSH's
+`ssh` go through is up, which it is once the user has logged in
+(`docs/sftp.md` FT67); an ssh session says `Started` itself and has none.
 -}
 type alias Backend =
     { reads : Array (Task Error Incoming)
@@ -81,6 +84,7 @@ type alias Backend =
     , busy : Task Error (Maybe String)
     , directory : Task Error (Maybe Path)
     , side : Maybe (Session.Input -> Task Error {})
+    , master : Maybe (Task Error Bool)
     }
 
 
@@ -115,6 +119,7 @@ pty child =
                 , busy = Process.foreground terminal
                 , directory = Process.directory terminal
                 , side = Nothing
+                , master = Nothing
                 }
             )
 
@@ -170,6 +175,7 @@ ssh permissions options =
                             , busy = Task.succeed Nothing
                             , directory = Task.succeed Nothing
                             , side = Just (\input -> Source.emit sources.inputs input)
+                            , master = Nothing
                             }
                         )
             )
@@ -249,9 +255,20 @@ withSshHelpers cp via b =
                                                     )
                                            ]
                                 , side = Just (\i -> Source.emit s.inputs i)
+                                , master = Just (masterUp cp via)
                             }
                         )
             )
+
+
+{-| Whether the tab's master answers (`ssh -O check`), so that a helper
+would find it; what `ssh` says is not shown. -}
+masterUp : Process.Permission -> { options : Array Bytes, host : Bytes } -> Task x Bool
+masterUp cp via =
+    Process.spawnAsBytes cp (Bytes.fromString "ssh") (via.options ++ [ Bytes.fromString "-O", Bytes.fromString "check", via.host ]) (Process.defaultSpawnOptions Process.Ignored)
+        |> Task.andThen exitStatus
+        |> Task.map (\status -> status == 0)
+        |> Task.onError (\_ -> Task.succeed False)
 
 
 type alias Helpers =

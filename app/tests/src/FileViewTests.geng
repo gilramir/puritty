@@ -462,6 +462,24 @@ cases =
                     , linux = FileName.key { windows = False } "A/B.txt" == FileName.key { windows = False } "a/b.TXT"
                     }
       }
+    , { name = "a left press on the × at the top right closes the view; one beside it, another button, or a press while a question is up does not (FT67)"
+      , test =
+            \_ ->
+                let
+                    size =
+                        { cols = 120, rows = 40, cellWidth = 8, cellHeight = 17 }
+
+                    at x button view =
+                        FileView.closePressed size { action = 0, button = button, x = x, y = 25 } view
+                in
+                Expect.equal
+                    { on = True, beside = False, right = False, asking = False }
+                    { on = at 935 1 opened.view
+                    , beside = at 880 1 opened.view
+                    , right = at 935 3 opened.view
+                    , asking = at 935 1 (opened |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press 0xFFC2 0).view
+                    }
+      }
     , { name = "Tab goes to the other pane, and F5 with nothing highlighted asks nothing"
       , test =
             \_ ->

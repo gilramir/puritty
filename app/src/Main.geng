@@ -333,6 +333,8 @@ type alias Tab =
     -- a file view to open again once the session has started, a restored
     -- tab's (docs/sftp.md FT64)
     , filesWanted : Bool
+    -- how often its connection was asked whether it is up (FT67)
+    , filesAsked : Int
     -- the checkbox of the question before control mode (docs/tmux.md
     -- TM159): ticked, and whether it has the keys
     , entryCheck : { always : Bool, focused : Bool }
@@ -438,6 +440,20 @@ main =
                     -- `puritty hosts`: the host list, which a session replaces
                     Just "hosts" ->
                         Start.terminalMain run HostList { env | args = Array.dropFirst 1 env.args }
+
+                    -- `puritty sftp`: a host's files, the host chosen in the
+                    -- list, or named after it (docs/sftp.md FT67)
+                    Just "sftp" ->
+                        when Array.get 1 env.args is
+                            Just target ->
+                                if String.startsWith "-" target then
+                                    Start.terminalMain run SftpList { env | args = Array.dropFirst 1 env.args }
+
+                                else
+                                    Start.terminalMain run (SftpTo target) { env | args = Array.dropFirst 2 env.args }
+
+                            Nothing ->
+                                meant Reason.NotSet Start.terminalMain run SftpList { env | args = Array.dropFirst 1 env.args }
 
                     -- `puritty ssh user@host:port`: quick connect
                     Just "ssh" ->
@@ -660,7 +676,8 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
 
                             else
                                 Nothing
-                        , filesWanted = False
+                        , filesWanted = settings.given.sftp
+                        , filesAsked = 0
                         , entryCheck = entryUnticked
                         }
                      , look = { foreground = config.foreground, background = config.background, boldIsBright = config.boldIsBright }
@@ -1855,7 +1872,7 @@ race m0 =
                                                         Task.succeed m
 
                                                 else
-                                                    feed remote chunk ms m |> Task.andThen (windowToo ms) |> Task.andThen (\next -> step ms next)
+                                                    feed remote chunk ms m |> Task.andThen filesAwaited |> Task.andThen (windowToo ms) |> Task.andThen (\next -> step ms next)
 
                                             Read (Notice told) ->
                                                 if SshScreen.endsSession told m.session.ssh then
@@ -5470,6 +5487,10 @@ handleOne ms rest ev m =
                                                 -- (FT57)
                                                 barPress ms p m |> Task.andThen (\next -> handle ms rest next)
 
+                                            else if FileView.closePressed (overlaySize m) p f.view then
+                                                -- its ×: the file tab alone, as Ctrl+Shift+W (FT67)
+                                                filesClose m |> Task.andThen (\next -> handle ms rest next)
+
                                             else
                                                 -- the file view takes the pointer, its motion too (FT55)
                                                 filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
@@ -8096,6 +8117,7 @@ freshTab id remote host name color cols rows m =
     , shellHost = Nothing
     , files = Nothing
     , filesWanted = False
+    , filesAsked = 0
     , entryCheck = entryUnticked
     }
 
@@ -8145,6 +8167,7 @@ reopened k id remote host m =
         , shellHost = Nothing
         , files = Nothing
         , filesWanted = False
+        , filesAsked = 0
         , entryCheck = entryUnticked
     }
 
@@ -9961,7 +9984,7 @@ filesKeyed m =
 
 {-| A restored tab's file view opened again once its session has started
 (docs/sftp.md FT64), as Ctrl+Shift+E opens it, and its ssh tab kept
-shown. -}
+shown; the one `puritty sftp` was started for is shown itself (FT67). -}
 filesRestored : (taken m : Model) -> Task Error Model
 filesRestored m =
     if m.session.filesWanted && not (Maybe.isJust m.session.files) && Maybe.isJust m.session.remote.side then
@@ -9971,7 +9994,7 @@ filesRestored m =
                 (\opened ->
                     when opened.session.files is
                         Just f ->
-                            { opened | session = { opened.session | files = Just { f | shown = False } }, urgent = True }
+                            { opened | session = { opened.session | files = Just { f | shown = opened.settings.given.sftp } }, urgent = True }
 
                         Nothing ->
                             meant Reason.Refused opened
@@ -9979,6 +10002,40 @@ filesRestored m =
 
     else
         Task.succeed m
+
+
+{-| The file view `puritty sftp` was started for, on a tab of OpenSSH's
+`ssh`, which has no `Started` to say (docs/sftp.md FT67): opened once the
+tab's master is up, asked as the tab prints. The master listens before the
+host's shell is started, so the shell's first output finds it. Asked no
+more after `filesAsks` times, so that a host whose master never comes (its
+`~/.ssh/config` can say so) is a terminal, and costs nothing more. -}
+filesAwaited : (taken m : Model) -> Task Error Model
+filesAwaited m =
+    if m.session.filesWanted && m.settings.given.sftp && m.session.filesAsked < filesAsks then
+        when m.session.remote.master is
+            Just asked ->
+                asked
+                    |> Task.andThen
+                        (\up ->
+                            if up then
+                                filesRestored m
+
+                            else
+                                Task.succeed { m | session = { m.session | filesAsked = m.session.filesAsked + 1 } }
+                        )
+
+            Nothing ->
+                -- puritty's own ssh, whose Started opens it, or a local shell
+                meant Reason.NotSet (Task.succeed m)
+
+    else
+        Task.succeed m
+
+
+filesAsks : Int
+filesAsks =
+    200
 
 
 {-| A file view's place in the tab bar, after its ssh tab's (FT57): its

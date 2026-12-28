@@ -56,6 +56,8 @@ puritty --config ~/work.toml    # another settings file
 puritty --host build-box        # a host from your settings, over ssh
 puritty ssh user@host:port      # a host you haven't saved
 puritty hosts                   # the list of your hosts, to choose one
+puritty sftp                    # the same list, to open a host's files
+puritty sftp build-box          # a host's files; or user@host:port
 puritty settings                # the settings window
 ```
 

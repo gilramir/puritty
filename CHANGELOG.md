@@ -7,6 +7,16 @@ dated previews before and between them are not listed here.
 
 ## Unreleased
 
+**The file view**
+
+- New: **Open SFTP…** in the menu (Ctrl and the right button). On an ssh
+  tab, **Open SFTP** shows that host's files, where the item was called
+  Files of this host; elsewhere it asks for a host first.
+- New: `puritty sftp` opens the host list, and the host you choose with its
+  files showing; `puritty sftp HOST` goes straight to one, by its name in
+  the settings or as `user@host:port`.
+- New: a round × at the top right closes the file view. The ssh tab stays.
+
 **Links**
 
 - New: a web address written in the text, `http://` or `https://`, opens

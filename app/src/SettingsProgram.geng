@@ -105,6 +105,8 @@ type alias Asked =
     , vars : Dict String String
     , config : Maybe Path.Path
     , launcher : Bool
+    -- the host list of `puritty sftp` (docs/sftp.md FT67)
+    , sftp : Bool
     , opener : Maybe Opener
     }
 
@@ -113,7 +115,7 @@ run : Asked -> Task String Outcome
 run r =
     let
         given =
-            { file = SettingsSource.settingsFile r.vars r.config, fs = r.fs, title = Nothing, program = [], tryPicker = False, tryFiles = False }
+            { file = SettingsSource.settingsFile r.vars r.config, fs = r.fs, title = Nothing, program = [], tryPicker = False, tryFiles = False, sftp = r.sftp }
     in
     -- the window's language: the settings' `[window] language`, else the
     -- system's (docs/settings-gui.md SG4)
@@ -147,6 +149,20 @@ run r =
             )
 
 
+{-| The window's title: the settings window's, or the host list's, which
+says when it is for SFTP (docs/sftp.md FT67). -}
+titleOf : { launcher : Bool, sftp : Bool } -> Words.Words -> String
+titleOf window said =
+    if window.launcher && window.sftp then
+        said.hostsTitle ++ " · SFTP"
+
+    else if window.launcher then
+        said.hostsTitle
+
+    else
+        said.title
+
+
 openWindow : Asked -> Given -> Platform.Locale -> Read -> Words.Lang -> Task String Outcome
 openWindow r given locale read lang =
     let
@@ -161,12 +177,7 @@ openWindow r given locale read lang =
         , lang = locale.language
         , glyphCap = Config.defaults.glyphCacheMb * 1024 * 1024
         , padding = { x = 0, y = 0 }
-        , title =
-            if r.launcher then
-                said.hostsTitle
-
-            else
-                said.title
+        , title = titleOf { launcher = r.launcher, sftp = r.sftp } said
         }
         |> Task.andThen
             (\opened ->
@@ -426,13 +437,7 @@ retitled s =
             said =
                 Words.words lang
         in
-        Window.setTitle
-            (if s.launcher then
-                said.hostsTitle
-
-             else
-                said.title
-            )
+        Window.setTitle (titleOf { launcher = s.launcher, sftp = s.given.sftp } said)
             |> Task.map (\_ -> { s | titled = lang })
 
 

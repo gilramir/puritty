@@ -332,8 +332,9 @@ SUITES = [
         # 1011: the copy flash, its timing, copy_flash and the badge (§34);
         # 1017: a pane's OSC 52 write under tmux -CC, on each tmux (§35);
         # 1019: [images] read_shared_memory off by default, and a shared
-        # memory object read and unlinked, its link refused (KG10, Dnene168)
-        1019,
+        # memory object read and unlinked, its link refused (KG10, Dnene168);
+        # 1020: the file view's × (docs/sftp.md FT67)
+        1020,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

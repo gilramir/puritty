@@ -274,7 +274,7 @@ def main():
         before = logged()
         click(85, 710, 3)
         save("24-menu")
-        press(*["Down"] * 6)
+        press(*["Down"] * 7)
         save("25-menu-close-marked")
         press("Return")
         save("26-closed-by-menu", 1.0)

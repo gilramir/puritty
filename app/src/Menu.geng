@@ -32,7 +32,7 @@ type alias Item =
 renamed or colored (docs/tabs.md TB9), the closed tab opened again, the
 diagnostic log marked, a new tab opened, tmux's customize-mode, the
 shown file tab closed (docs/sftp.md FT58), an ssh tab's file view shown
-(FT61), or nothing: a line between two
+(FT61, FT67), or nothing: a line between two
 kinds of item (SG34), whose `-` is what Windows' menus are told. -}
 type Does
     = Starts (Array String)
@@ -55,8 +55,8 @@ type Picked
     | Closed
 
 
-{-| The menu's items: the settings window, the host list, a new tab, a
-window of its own, the shown tab's name and color, reopening a closed
+{-| The menu's items: the settings window, the host list, the same list to
+open a host's files (docs/sftp.md FT67), a new tab, a window of its own, the shown tab's name and color, reopening a closed
 tab, then, after a line (SG34), the recent connections, newest first, and
 each host of the settings not among them (SG19). -}
 items : Config -> Array Recent -> Array Item
@@ -71,6 +71,7 @@ items config recents =
     in
     [ { label = "Settings…", does = Starts [ "settings" ] }
     , { label = "Hosts…", does = Starts [ "hosts" ] }
+    , { label = "Open SFTP…", does = Starts [ "sftp" ] }
     , { label = "New tab", does = OpensTab }
     , { label = "New local window", does = Starts [ "shell" ] }
     , { label = "Rename tab…", does = Renames }
@@ -97,8 +98,9 @@ tmux…" after the local window's, which opens tmux's customize-mode
 it is made. The place is found by what the item does: found by its words,
 it was lost when "New window" became "New local window", and the item
 went to the end, after every host. Over a file tab, "Close this tab" comes
-after the tab's color (docs/sftp.md FT58); over an ssh tab that can show
-its host's files, "Files of this host" does (FT61). -}
+after the tab's color (docs/sftp.md FT58). Over an ssh tab that can show
+its host's files, "Open SFTP" shows them, in the place of the item that
+asks for a host (FT67). -}
 popup : { tmux : Bool, files : Bool, hosted : Bool } -> Array Item -> Array Item
 popup over menuItems =
     let
@@ -107,7 +109,15 @@ popup over menuItems =
                 after Colors { label = "Close this tab", does = ClosesFiles } menuItems
 
             else if over.hosted then
-                after Colors { label = "Files of this host", does = OpensFiles } menuItems
+                Array.map
+                    (\item ->
+                        if item.does == Starts [ "sftp" ] then
+                            { label = "Open SFTP", does = OpensFiles }
+
+                        else
+                            item
+                    )
+                    menuItems
 
             else
                 menuItems

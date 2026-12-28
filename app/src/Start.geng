@@ -70,13 +70,17 @@ type Command
 
 
 {-| What the first word asked for (`docs/settings.md` ST11, V64): nothing
-(the settings' `start`), a local shell, or a quick connect. -}
+(the settings' `start`), a local shell, a quick connect, the host list, a
+saved window, or a host's files (`puritty sftp`, docs/sftp.md FT67), the
+host chosen in the list or named. -}
 type Mode
     = Plain
     | Shell
     | Ssh String
     | HostList
     | RestoreOne
+    | SftpList
+    | SftpTo String
 
 
 cli : Argparse.Parser.Command (Array String) { config : Maybe Path.Path, title : Maybe String, host : Maybe String, tryPicker : Bool, tryFiles : Bool } Command
@@ -131,6 +135,7 @@ settingsMain env =
                     , vars = ctx.vars
                     , config = asked
                     , launcher = False
+                    , sftp = False
                     , opener = Maybe.map (\self -> { cp = ctx.cp, program = Path.toString self, config = Maybe.map Path.toString asked }) ctx.self
                     }
                     |> Task.map (\_ -> {})
@@ -175,6 +180,7 @@ terminalMain run mode env =
                         , program = asked.program
                         , tryPicker = asked.tryPicker
                         , tryFiles = asked.tryFiles
+                        , sftp = isSftp mode
                         }
                 in
                 readSettings given
@@ -195,7 +201,7 @@ terminalMain run mode env =
                                 listing =
                                     Array.isEmpty asked.program
                                         && asked.host == Nothing
-                                        && (mode == HostList || (mode == Plain && got.config.start == "hosts"))
+                                        && (mode == HostList || mode == SftpList || (mode == Plain && got.config.start == "hosts"))
 
                                 -- the state directory, for a window whose tabs can
                                 -- be restored: not one started with a program
@@ -297,6 +303,19 @@ recentOf mode asked config =
             Ssh target ->
                 Just (Recent.Quick (String.trim target))
 
+            SftpTo target ->
+                Just
+                    (if isSaved (String.trim target) config then
+                        Recent.Saved (String.trim target)
+
+                     else
+                        Recent.Quick (String.trim target)
+                    )
+
+            SftpList ->
+                -- with --host; a host chosen in the list is remembered there
+                Maybe.map Recent.Saved asked.host
+
             Plain ->
                 when asked.host is
                     Just name ->
@@ -325,6 +344,26 @@ rememberStart fs dir config recent =
             Task.succeed {}
 
 
+{-| Whether the settings have a host of this name. -}
+isSaved : String -> Config -> Bool
+isSaved name config =
+    Array.any (\h -> h.name == name) config.hosts
+
+
+{-| Whether the window was started for a host's files (docs/sftp.md FT67). -}
+isSftp : Mode -> Bool
+isSftp mode =
+    when mode is
+        SftpList ->
+            True
+
+        SftpTo _ ->
+            True
+
+        _ ->
+            False
+
+
 {-| What the window runs (`docs/settings.md` ST11, V64): a program on the
 command line, else what the first word or `--host` asked, else what
 `start` says. A host's session takes its look and title (`Hosts.session`),
@@ -337,6 +376,14 @@ choose mode asked config =
 
         to h =
             { config = Ok (titled (Hosts.session config h)), problems = [] }
+
+        quick target =
+            when Hosts.quick target is
+                Just h ->
+                    to h
+
+                Nothing ->
+                    meant Reason.FromOutside { config = Err ("\"" ++ target ++ "\" is not where to connect, as user@host:port"), problems = [] }
     in
     if not (Array.isEmpty asked.program) then
         { config = Ok config, problems = [] }
@@ -347,12 +394,24 @@ choose mode asked config =
                 { config = Ok config, problems = [] }
 
             Ssh target ->
-                when Hosts.quick target is
-                    Just h ->
-                        to h
+                quick target
+
+            SftpTo target ->
+                -- a host of the settings by its name, else where to connect
+                if isSaved (String.trim target) config then
+                    to (Hosts.named (String.trim target) config)
+
+                else
+                    quick target
+
+            SftpList ->
+                when asked.host is
+                    Just name ->
+                        to (Hosts.named name config)
 
                     Nothing ->
-                        meant Reason.FromOutside { config = Err ("\"" ++ target ++ "\" is not where to connect, as user@host:port"), problems = [] }
+                        -- the list is shown instead
+                        meant Reason.NotSet { config = Ok config, problems = [] }
 
             Plain ->
                 when asked.host is
@@ -379,7 +438,7 @@ choose mode asked config =
 Connect makes the same window the host's session, its font the host's. -}
 hostList : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool } -> { config : Config, problems : Array String } -> Task String {}
 hostList run cp fs vars given asked got =
-    SettingsProgram.run { fs = fs, vars = vars, config = asked.config, launcher = True, opener = Nothing }
+    SettingsProgram.run { fs = fs, vars = vars, config = asked.config, launcher = True, sftp = given.sftp, opener = Nothing }
         |> Task.andThen
             (\outcome ->
                 when outcome is

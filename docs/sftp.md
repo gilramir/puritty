@@ -3426,3 +3426,41 @@ fails against it):
 
 3,022 states over the five (260, 463, 529, 1,495, 275), in 0.2 s;
 `ssh-tests sftp` is 12 tests. The engine's other suites are as they were.
+
+## FT67 · Open SFTP: from the menu, from a command, and an × (2026-12-28)
+
+Gilbert: the menu needs an "Open SFTP"; the file view over a terminal had
+no visible way to close it; and the packages should have an icon that opens
+SFTP directly.
+
+- **The menu.** "Open SFTP…" comes after "Hosts…" in every menu, the
+  system menu too, and starts `puritty sftp`. Over an ssh tab that can show
+  its host's files the pop-up's says "Open SFTP" and shows them
+  (`Menu.OpensFiles`), in the same place: it was FT61's "Files of this
+  host".
+- **`puritty sftp`** is the host list, its title saying SFTP, whose chosen
+  host opens with its file view shown; `puritty sftp HOST` a host of the
+  settings by its name, else as `puritty ssh` takes one (`Start.SftpList`,
+  `SftpTo`). The first tab is marked as a restored file tab's is (FT64,
+  `filesWanted`), and the view is left shown.
+- **OpenSSH's ssh has no `Started`**, and is Linux's default. A helper that
+  finds no master would log in by itself, or fail in `BatchMode`, so the
+  view waits until the master answers `ssh -O check` (`Backend.master`),
+  asked when the tab prints (`Main.filesAwaited`), at most 200 times. ssh
+  listens on the control socket once it has logged in and before it asks for
+  the shell, so the shell's first output finds it.
+- **The ×** is at the view's top right, past the host's head, round and red
+  under the pointer as the map's (TM177). It is Ctrl+Shift+W's close: the
+  ssh tab stays, and a copy under way refuses it with its note. While a
+  question is up it does nothing.
+
+*Not yet:* the launchers' icons and their entries in the packages. A
+restored file tab of OpenSSH's ssh (FT64) could wait the same way, and does
+not. The host list for SFTP still offers a local shell.
+
+**Tested.** `harness/sftpwindow.py` (new), its cases at once: `puritty
+sftp test` with either ssh, OpenSSH's asking about the host's key first and
+no file view until it is answered; the × lit and pressed, the window kept;
+the host list and Enter; a local shell's menu starting the list. The
+pictures were looked at. `harness/fileviewhost.py` with either ssh. The app
+suite is 1020, from 1019. **Not run** on Windows, only built.
