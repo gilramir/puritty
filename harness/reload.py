@@ -269,7 +269,7 @@ def write(path, text, how):
 
 def title_of(env):
     out = subprocess.run(["xwininfo", "-root", "-tree"], env=env, capture_output=True, text=True).stdout
-    m = re.search(r'"([^"]*)": \("puritty"', out)
+    m = re.search(r'"([^"]*)": \("puritty(?:-\w+)?"', out)
     return m.group(1) if m else None
 
 

@@ -109,13 +109,12 @@ withShells shells menuItems =
 
 {-| The pop-up menu's items: the menu's, and under tmux -CC "Customize
 tmux…" after the local window's, which opens tmux's customize-mode
-(TM62). The system menu keeps the menu's own, whose places are fixed when
-it is made. The place is found by what the item does: found by its words,
+(TM62). The system menu has the same (FT68). The place is found by what the item does: found by its words,
 it was lost when "New window" became "New local window", and the item
 went to the end, after every host. Over a file tab, "Close this tab" comes
 after the tab's color (docs/sftp.md FT58). Over an ssh tab that can show
-its host's files, "Open SFTP" shows them, in the place of the item that
-asks for a host (FT67). -}
+its host's files, "Files on this host" shows them, before "Open SFTP…",
+which asks for a host (FT68). -}
 popup : { tmux : Bool, files : Bool, hosted : Bool } -> Array Item -> Array Item
 popup over menuItems =
     let
@@ -124,15 +123,7 @@ popup over menuItems =
                 after Colors { label = "Close this tab", does = ClosesFiles } menuItems
 
             else if over.hosted then
-                Array.map
-                    (\item ->
-                        if item.does == Starts [ "sftp" ] then
-                            { label = "Open SFTP", does = OpensFiles }
-
-                        else
-                            item
-                    )
-                    menuItems
+                after (Starts [ "hosts" ]) { label = "Files on this host", does = OpensFiles } menuItems
 
             else
                 menuItems

@@ -214,6 +214,10 @@ type alias Model =
     -- the items of the one the platform shows, and of its system menu
     , menu : Maybe Menu.Menu
     , shownItems : Array Menu.Item
+    -- the system menu's items, the same as the pop-up's, and what they were
+    -- made over (`menuOver`), -1 to have them made again
+    , systemItems : Array Menu.Item
+    , systemOver : Int
     -- the recent connections the menus offer, read again when the window
     -- gains the focus (docs/settings-gui.md SG19)
     , recents : Array Recent
@@ -617,8 +621,6 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
     -- bar) in the interface font, as the settings window's is, apart
     -- from the terminal's (docs/tabs.md TB5)
     Text.interfaceFont Platform.interfaceFont
-        -- the system menu's items, where the platform has one (ST26)
-        |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (menuItems started.shells config started.recents)))
         -- this window counted among those open, a session begun when it is
         -- the only one (SG16)
         |> Task.andThen (\_ -> sessionMark SessionFile.begin settings.given.fs stateDir)
@@ -742,6 +744,8 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , settingsWindow = opener
                      , menu = Nothing
                      , shownItems = []
+                     , systemItems = []
+                     , systemOver = -1
                      , overlaid = False
                      , barDrag = False
                      , tabs = Tabs.init 0
@@ -1429,6 +1433,7 @@ loop m00 =
      else
         Window.motion all |> Task.map (\_ -> { m00 | allMotion = all })
     )
+        |> Task.andThen systemMenuKept
         |> Task.andThen pointerShape
         |> Task.andThen bellRung
         |> Task.andThen statusNoticed
@@ -2428,13 +2433,7 @@ applyLook new m =
         rebar =
             new.tabsBar /= old.tabsBar
     in
-    (if new.hosts /= old.hosts then
-        Window.systemMenu (Array.map .label (menuItems m.shells new m.recents))
-
-     else
-        Task.succeed {}
-    )
-        |> Task.andThen (\_ -> Text.ligatures new.ligatures)
+    Text.ligatures new.ligatures
         |> Task.andThen
             (\_ ->
                 -- the gap around the cells (docs/renderer.md R20); a
@@ -2690,6 +2689,51 @@ popupItems m =
         )
 
 
+{-| What the pop-up's items depend on beside the settings, in one number:
+tmux -CC, a file tab, a host whose files can be shown. -}
+menuOver : Model -> Int
+menuOver m =
+    (if TmuxMode.isOn m.session.tmux then
+        1
+
+     else
+        0
+    )
+        + (if filesShown m then
+            2
+
+           else
+            0
+          )
+        + (if Maybe.isJust m.session.remote.side then
+            4
+
+           else
+            0
+          )
+
+
+{-| The system menu (the title bar's icon) with the pop-up's items, made
+again when what they depend on changes: it is the window's, and Windows
+does not ask for its items as it opens. -}
+systemMenuKept : (taken m : Model) -> Task x Model
+systemMenuKept m =
+    let
+        over =
+            menuOver m
+    in
+    if over == m.systemOver then
+        Task.succeed m
+
+    else
+        let
+            items =
+                popupItems m
+        in
+        Window.systemMenu (Array.map .label items)
+            |> Task.map (\_ -> { m | systemItems = items, systemOver = over })
+
+
 {-| The menu's items with a new tab for each shell (docs/windows.md WS46);
 not in a window of a host's, whose tabs are all sessions to it (TB10). -}
 menuItems : Array Shell -> Config -> Array Recent -> Array Menu.Item
@@ -2705,7 +2749,7 @@ menuItems shells config recents =
 
 
 {-| The recent connections read again, as another window may have made
-one: the system menu made again when they changed. -}
+one: the system menu is made again when they changed. -}
 refreshRecents : (taken m : Model) -> Task x Model
 refreshRecents m =
     loadRecents m.settings.given.fs m.stateDir m.config
@@ -2715,8 +2759,7 @@ refreshRecents m =
                     Task.succeed m
 
                 else
-                    Window.systemMenu (Array.map .label (menuItems m.shells m.config recents))
-                        |> Task.map (\_ -> { m | recents = recents })
+                    Task.succeed { m | recents = recents, systemOver = -1 }
             )
 
 
@@ -2807,13 +2850,13 @@ openMenu p m =
 
 
 {-| An item chosen in a menu the platform showed: the pop-up's (0) or the
-system menu's (1), whose items are the menu's always. -}
+system menu's (1), as each was shown. -}
 menuChosen : { menu : Int, index : Int } -> (taken m : Model) -> Task Error Model
 menuChosen c m =
     let
         items =
             if c.menu == 1 then
-                menuItems m.shells m.config m.recents
+                m.systemItems
 
             else
                 m.shownItems
@@ -5530,6 +5573,10 @@ handleOne ms rest ev m =
                                                 -- a press on the tab bar, under the file view
                                                 -- (FT57)
                                                 barPress ms p m |> Task.andThen (\next -> handle ms rest next)
+
+                                            else if FileView.closePressed (overlaySize m) p f.view then
+                                                -- its ×: the file tab alone, as Ctrl+Shift+W (FT67)
+                                                filesClose m |> Task.andThen (\next -> handle ms rest next)
 
                                             else
                                                 -- the file view takes the pointer, its motion too (FT55)
@@ -9756,6 +9803,7 @@ filesOpen machine lang =
             FileView.open
                 { host = FileViewDemo.host
                 , machine = machine
+                , closable = True
                 , lang = lang
                 , localAt = FileViewDemo.localAt
                 , remoteAt = FileViewDemo.remoteAt
@@ -9836,6 +9884,7 @@ filesOpenHosted m =
                         FileView.open
                             { host = hostAt m
                             , machine = m.machine
+                            , closable = not m.settings.given.sftp
                             , lang = speaking m
                             , localAt = local.home
                             , remoteAt = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "~")) (shellFolder m)

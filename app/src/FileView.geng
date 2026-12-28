@@ -10,6 +10,7 @@ module FileView exposing
     , Withs
     , answer
     , boxText
+    , closePressed
     , draw
     , event
     , key
@@ -119,6 +120,9 @@ type alias View =
     , host : String
     -- this computer's name, said over the left pane (FT56)
     , machine : String
+    -- whether it has a × of its own: beside an ssh session, and not in the
+    -- window opened for the files, whose × is the window's (FT68)
+    , closable : Bool
     , lang : Words.Lang
     , asking : Maybe Question
     , conflict : Maybe { id : Int, names : Array Bytes, total : Int }
@@ -208,7 +212,7 @@ sayWith v k pairs =
 
 
 {-| The tab's two panes, each at its folder. -}
-open : { host : String, machine : String, lang : Words.Lang, localAt : Bytes, remoteAt : Bytes, localPlaces : Picker.Places, remotePlaces : Picker.Places } -> Step
+open : { host : String, machine : String, closable : Bool, lang : Words.Lang, localAt : Bytes, remoteAt : Bytes, localPlaces : Picker.Places, remotePlaces : Picker.Places } -> Step
 open o =
     let
         l =
@@ -223,6 +227,7 @@ open o =
         , active = Remote
         , host = o.host
         , machine = o.machine
+        , closable = o.closable
         , lang = o.lang
         , asking = Nothing
         , conflict = Nothing
@@ -967,6 +972,7 @@ type alias Layout =
     , stripH : Int
     , footY : Int
     , footH : Int
+    , close : Picker.Area
     }
 
 
@@ -1030,6 +1036,8 @@ layout size =
     , stripH = stripH
     , footY = footY
     , footH = footH
+    -- the × at the top right, past the host's head (FT67)
+    , close = { x = pad + 2 * paneW + gap - headH, y = pad, w = headH, h = headH }
     }
 
 
@@ -1074,6 +1082,7 @@ type Target
     | Foot Act
     | StripCancel
     | Answer Int
+    | CloseView
 
 
 type Act
@@ -1249,7 +1258,13 @@ hitsOf l v =
 
         Nothing ->
             meant Reason.NotOpen
-                (Array.map (\b -> { x = b.x, y = l.footY, w = b.w, h = l.footH, target = Foot b.act }) (footPlaced l v)
+                ((if v.closable then
+                    [ { x = l.close.x, y = l.close.y, w = l.close.w, h = l.close.h, target = CloseView } ]
+
+                  else
+                    []
+                 )
+                    ++ Array.map (\b -> { x = b.x, y = l.footY, w = b.w, h = l.footH, target = Foot b.act }) (footPlaced l v)
                     ++ (when v.running is
                             Just _ ->
                                 [ { x = l.w - l.pad - cancelW l v, y = l.stripY, w = cancelW l v, h = l.stripH, target = StripCancel } ]
@@ -1266,6 +1281,22 @@ cancelW l v =
 
 
 -- THE POINTER
+
+
+{-| Whether a pointer's event is a left press on the view's ×, which closes
+it (docs/sftp.md FT67): the caller's to do, as its tab is. Not while a
+question is up, which the press is kept from. -}
+closePressed : Picker.Size -> { e | action : Int, button : Int, x : Int, y : Int } -> View -> Bool
+closePressed size e v =
+    let
+        l =
+            layout size
+    in
+    e.action == 0
+        && e.button == 1
+        && v.asking == Nothing
+        && v.conflict == Nothing
+        && hitAt (hitsOf l v) { x = e.x, y = e.y } == CloseView
 
 
 {-| A press, release or motion (`action` 0, 1, 2; `button` 1 the left,
@@ -1638,6 +1669,19 @@ draw size withs timeText preedit v0 =
                 a =
                     areaOf l side
 
+                -- the host's leaves the × its room
+                headW =
+                    when side is
+                        Local ->
+                            a.w
+
+                        Remote ->
+                            if v.closable then
+                                l.close.x - px 6 - a.x
+
+                            else
+                                a.w
+
                 lit =
                     v.active == side && v.asking == Nothing
 
@@ -1667,7 +1711,7 @@ draw size withs timeText preedit v0 =
                 [ framed
                     { x = a.x
                     , y = l.headY
-                    , w = a.w
+                    , w = headW
                     , h = l.headH
                     , r = px 5
                     , color =
@@ -1690,12 +1734,48 @@ draw size withs timeText preedit v0 =
                     , y = mid l.headY l.headH
                     , size = body
                     , color = look.strong
-                    , text = Picker.middle body (a.w - (x0 - a.x) - kindW - px 16) name
+                    , text = Picker.middle body (headW - (x0 - a.x) - kindW - px 16) name
                     }
                 ]
 
         hover =
             hitAt (hitsOf l v) v.mouse
+
+        -- a × in a circle, not the window's own square one; red under the
+        -- pointer, as the map's is (docs/tmux.md TM177)
+        closeDrawn =
+            let
+                over =
+                    hover == CloseView
+
+                side =
+                    px 24
+
+                inset =
+                    (l.close.w - side) // 2
+            in
+            Bytes.flatten
+                [ framed
+                    { x = l.close.x + inset
+                    , y = l.close.y + inset
+                    , w = side
+                    , h = side
+                    , r = side // 2
+                    , color =
+                        if over then
+                            look.error
+
+                        else
+                            look.field
+                    , border =
+                        if over then
+                            look.error
+
+                        else
+                            look.fieldLine
+                    }
+                , text { x = l.close.x + (l.close.w - Text.width body "×") // 2, y = mid l.close.y l.close.h, size = body, color = look.strong, text = "×" }
+                ]
 
         button x y w h label keys primary hot =
             Bytes.flatten
@@ -1846,6 +1926,11 @@ draw size withs timeText preedit v0 =
             ([ box { x = 0, y = 0, w = l.w, h = l.h, r = 0, color = look.side }
              , head Local
              , head Remote
+             , if v.closable then
+                closeDrawn
+
+               else
+                Bytes.empty
              , localDrawn.list
              , remoteDrawn.list
              ]

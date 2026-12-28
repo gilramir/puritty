@@ -3424,23 +3424,23 @@ menu =
                         , both = Array.slice 6 9 (labels (Menu.popup { tmux = True, files = True, hosted = False } plain))
                         }
           }
-        , { name = "over an ssh tab that can show its files, Open SFTP shows them, where the item that asks for a host was (FT67)"
+        , { name = "over an ssh tab that can show its files, Files on this host comes before Open SFTP…, which every menu has (FT68)"
           , test =
                 \_ ->
                     let
-                        does over =
-                            Menu.popup over plain
-                                |> Array.keepIf (\i -> String.startsWith "Open SFTP" i.label)
-                                |> Array.map (\i -> { label = i.label, files = i.does == Menu.OpensFiles, starts = i.does == Menu.Starts [ "sftp" ] })
+                        first over =
+                            Array.takeFirst 4 (labels (Menu.popup over plain))
                     in
                     Expect.equal
-                        { ssh = [ { label = "Open SFTP", files = True, starts = False } ]
-                        , shell = [ { label = "Open SFTP…", files = False, starts = True } ]
-                        , files = [ { label = "Open SFTP…", files = False, starts = True } ]
+                        { ssh = [ "Settings…", "Hosts…", "Files on this host", "Open SFTP…" ]
+                        , shows = Just Menu.OpensFiles
+                        , shell = [ "Settings…", "Hosts…", "Open SFTP…", "New tab" ]
+                        , files = [ "Settings…", "Hosts…", "Open SFTP…", "New tab" ]
                         }
-                        { ssh = does { tmux = False, files = False, hosted = True }
-                        , shell = does { tmux = False, files = False, hosted = False }
-                        , files = does { tmux = False, files = True, hosted = True }
+                        { ssh = first { tmux = False, files = False, hosted = True }
+                        , shows = Array.get 2 (Menu.popup { tmux = False, files = False, hosted = True } plain) |> Maybe.map .does
+                        , shell = first { tmux = False, files = False, hosted = False }
+                        , files = first { tmux = False, files = True, hosted = True }
                         }
           }
         , { name = "Up from the first marks the last, Down from the last the first, Enter chooses, any other key closes"

@@ -9,6 +9,8 @@ at once:
 - openssh    the same with OpenSSH's ssh, whose host key is not known: no
              file view while ssh asks, and one once it is answered
 - list       `puritty sftp`: the host list, and Enter on its host
+- beside     an ssh window, Ctrl+Shift+E for its host's files: the view's ×
+             closes it alone (FT68)
 - menu       `puritty terminal`, a local shell though `start = "hosts"`:
              Open SFTP… in its menu starts `puritty sftp`
 
@@ -30,7 +32,7 @@ from PIL import Image  # noqa: E402
 
 APP = ROOT / "app" / "puritty"
 OUT = ROOT / ".harness-work" / "sftpwindow"
-CASES = ["built-in", "openssh", "list", "menu"]
+CASES = ["built-in", "openssh", "list", "menu", "beside"]
 
 
 class Case:
@@ -141,9 +143,33 @@ class Case:
                 shutil.rmtree(self.runtime, ignore_errors=True)
         return self.wrong
 
+    def close_by_x(self, im):
+        """The × is found where it is drawn: its circle turns red under
+        the pointer, which is moved along the view's top right."""
+        w = im.size[0]
+        self.do("mousemove", "--window", self.wid, str(w - 30), "30")
+        hot = self.save("02-over-close")
+        r, g, b = hot.getpixel((w - 30, 22))
+        self.need(r > 150 and r > 1.5 * g, f"the × is lit under the pointer ({r}, {g}, {b})")
+        self.click(w - 30, 30)
+        self.need(self.until(lambda: self.logged("the file view closed") == 1, 4), "a click on the × closes the file view")
+        self.need(self.p.poll() is None, "the window and its ssh tab stay")
+        self.save("03-closed")
+
+    def beside(self):
+        self.start("--host", "test")
+        time.sleep(2)
+        self.do("key", "--window", self.wid, "ctrl+shift+e")
+        self.need(self.until(lambda: self.logged("the file view opened") == 1), "Ctrl+Shift+E opens the file view")
+        self.close_by_x(self.save("01-files"))
+
     def close_files(self):
-        """Ctrl+Shift+W closes the file tab alone; the view has no × of its
-        own, which was taken for the window's (FT68)."""
+        """A window opened for the files has no × in the view, which was
+        taken for the window's own (FT68); Ctrl+Shift+W closes the file tab
+        alone."""
+        w = Image.open(self.shot).size[0]
+        self.click(w - 30, 30)
+        self.need(self.logged("the file view closed") == 0, "there is no × to press")
         self.do("key", "--window", self.wid, "ctrl+shift+w")
         self.need(self.until(lambda: self.logged("the file view closed") == 1, 4), "Ctrl+Shift+W closes the file view")
         self.need(self.p.poll() is None, "the window and its ssh tab stay")

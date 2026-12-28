@@ -39,9 +39,16 @@ and web addresses in the text that open with Ctrl+click.
 
 **The file view**
 
-- New: **Open SFTP…** in the menu (Ctrl and the right button). On an ssh
-  tab, **Open SFTP** shows that host's files, where the item was called
-  Files of this host; elsewhere it asks for a host first.
+- New: **Open SFTP…** in the menu asks for a host and opens its files in a
+  window of their own.
+- Changed: on an ssh tab, the menu's **Files on this host** shows that
+  host's files over the connection you have. It was called Files of this
+  host.
+- New: a round × at the top right of the files beside an ssh session closes
+  them alone. The ssh tab stays.
+- Fixed: on Windows, the menu of the title bar's icon has the same items as
+  the one Ctrl and the right button open. It left out those for the tab
+  shown, such as the host's files.
 - New: `puritty sftp` opens the host list, and the host you choose with its
   files showing; `puritty sftp HOST` goes straight to one, by its name in
   the settings or as `user@host:port`.
