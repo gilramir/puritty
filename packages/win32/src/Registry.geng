@@ -1,8 +1,8 @@
-module Registry exposing (puttySessions)
+module Registry exposing (puttySessions, shells)
 
 {-| What other programs keep in the registry that puritty reads.
 
-@docs puttySessions
+@docs puttySessions, shells
 
 -}
 
@@ -21,3 +21,18 @@ puttySessions =
 
 @extern(c, "puritty_win32_puttySessions")
 puttySessionsExtern : Task x Bytes
+
+
+{-| The shells installed (`docs/windows.md` WS46), as text: each a line of
+its name, its program and its arguments, a tab between: PowerShell 7,
+Windows PowerShell, the Command Prompt, each WSL distribution and Git
+Bash, those that are there. No drive but the system's own folders is
+looked at. -}
+shells : Task x String
+shells =
+    shellsExtern
+        |> Task.map Bytes.toStringLossy
+
+
+@extern(c, "puritty_win32_shells")
+shellsExtern : Task x Bytes

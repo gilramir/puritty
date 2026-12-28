@@ -36,6 +36,7 @@ import SettingsFile exposing (Store)
 import SettingsGui
 import SettingsSource exposing (Given, Read(..))
 import SettingsWindow
+import Shells
 import Source exposing (Source)
 import SshConfig
 import Task exposing (Task)
@@ -200,6 +201,8 @@ openWindow r given locale read lang =
                             -- the family the terminal shows for the file's font,
                             -- when it is not the system's (ST35)
                             |> Task.andThen (\w -> Window.fontUsed (fontOf read) |> Task.map (\used -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = w.page, used = used }))
+                            -- the shells its Command lists (docs/windows.md WS46)
+                            |> Task.andThen (\w -> Platform.shells |> Task.map (\shells -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = w.page, used = w.used, shells = shells }))
                             -- an arrow over a window of choices, not the
                             -- terminal's I-beam (Gilbert, 2026-11-10)
                             |> Task.andThen (\w -> Window.setPointer Window.ArrowPointer |> Task.map (\_ -> w))
@@ -302,7 +305,7 @@ sshAliases r =
             meant Reason.NotSet Task.succeed []
 
 
-first : Asked -> Given -> Read -> Window.Cell -> { events : Maybe (Source Directory.Change), fonts : Array String, aliases : Array String, putty : Array Config.Host, recents : Array Recent, page : Maybe String, used : String } -> Maybe String -> String -> Words.Lang -> State
+first : Asked -> Given -> Read -> Window.Cell -> { events : Maybe (Source Directory.Change), fonts : Array String, aliases : Array String, putty : Array Config.Host, recents : Array Recent, page : Maybe String, used : String, shells : Array Shells.Shell } -> Maybe String -> String -> Words.Lang -> State
 first r given read cell w shotPath system lang =
     let
         got =
@@ -330,6 +333,7 @@ first r given read cell w shotPath system lang =
             , launcher = r.launcher
             }
             |> SettingsWindow.withRecents w.recents
+            |> SettingsWindow.withShells w.shells
             |> SettingsWindow.withFontUsed { name = got.config.font, used = w.used }
             |> (\m ->
                     -- the start screen opens on the hosts, as it always has

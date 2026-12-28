@@ -106,6 +106,7 @@ import SessionFile
 import SettingsFile
 import SettingsGui
 import SettingsSource exposing (Read(..), Settings, readSettings, reloadDelayMs)
+import Shells exposing (Shell)
 import SideEvents
 import Source exposing (Source)
 import Ssh.Connection as Connection
@@ -216,6 +217,8 @@ type alias Model =
     -- the recent connections the menus offer, read again when the window
     -- gains the focus (docs/settings-gui.md SG19)
     , recents : Array Recent
+    -- the shells the menus open a new tab with (docs/windows.md WS46)
+    , shells : Array Shell
     -- the computer's time zone, for the folder picker's times
     , zone : Time.Zone
     -- this computer's name, which the file view says over its side
@@ -388,6 +391,9 @@ type alias TabInfo =
     , bells : Int
     , bell : Bool
     , activity : Bool
+    -- the shell the menu opened it with, none for the window's program
+    -- (docs/windows.md WS46)
+    , shell : Array String
     }
 
 
@@ -528,7 +534,9 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
                                 |> Task.andThen (\folders -> Time.here |> Task.map (\zone -> { folders = folders, zone = zone }))
                                 -- and this computer's name, for the file view
                                 |> Task.andThen (\got -> machineName settings.given.fs |> Task.map (\machine -> { folders = got.folders, zone = got.zone, machine = machine }))
-                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone, machine = got.machine } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
+                                -- and the shells it has, for the menus
+                                |> Task.andThen (\got -> Platform.shells |> Task.map (\shells -> { folders = got.folders, zone = got.zone, machine = got.machine, shells = shells }))
+                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone, machine = got.machine, shells = got.shells } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
                         )
             )
 
@@ -603,14 +611,14 @@ hex8 n =
         |> String.join ""
 
 
-runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone, machine : String } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
+runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone, machine : String, shells : Array Shell } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
 runWith started imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir =
     -- puritty's own text (its questions, the search bar, the tab
     -- bar) in the interface font, as the settings window's is, apart
     -- from the terminal's (docs/tabs.md TB5)
     Text.interfaceFont Platform.interfaceFont
         -- the system menu's items, where the platform has one (ST26)
-        |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (Menu.items config started.recents)))
+        |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (menuItems started.shells config started.recents)))
         -- this window counted among those open, a session begun when it is
         -- the only one (SG16)
         |> Task.andThen (\_ -> sessionMark SessionFile.begin settings.given.fs stateDir)
@@ -624,7 +632,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                 restoreInto restoring
                     ({ config = config
                      , session =
-                        { info = { id = 0, name = "", host = config.remote, hostName = config.hostName, color = HostsColor, bells = 0, bell = False, activity = False }
+                        { info = { id = 0, name = "", host = config.remote, hostName = config.hostName, color = HostsColor, bells = 0, bell = False, activity = False, shell = [] }
                         , remote = remote
                         , term =
                             Vt.new
@@ -754,6 +762,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , shownLast = False
                      , clockStart = began - Int64.fromInt startAt
                      , recents = started.recents
+                     , shells = started.shells
                      , zone = started.zone
                      , machine = started.machine
                      }
@@ -1164,13 +1173,13 @@ restoreInto restoring m =
         Just c ->
             let
                 first =
-                    Array.first c.state.tabs |> Maybe.withDefault (meant Reason.FromOutside { name = "", color = HostsColor, directory = Nothing, files = False })
+                    Array.first c.state.tabs |> Maybe.withDefault (meant Reason.FromOutside { name = "", color = HostsColor, directory = Nothing, files = False, shell = [] })
 
                 info =
                     m.session.info
 
                 named =
-                    { m | session = { m.session | info = { info | name = first.name, color = first.color }, filesWanted = first.files }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
+                    { m | session = { m.session | info = { info | name = first.name, color = first.color, shell = first.shell }, filesWanted = first.files }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
 
                 firstId =
                     info.id
@@ -1191,7 +1200,7 @@ restoreInto restoring m =
                                     ids =
                                         sofar.ids
                                 in
-                                openTabWith { directory = Just (Maybe.map Path.fromString t.directory), name = t.name, color = t.color, kept = Nothing } sofar.model
+                                openTabWith { directory = Just (Maybe.map Path.fromString t.directory), name = t.name, color = t.color, kept = Nothing, shell = t.shell } sofar.model
                                     |> Task.map (\tabbed -> { tabbed | session = { tabbed.session | filesWanted = t.files } })
                                     |> Task.map
                                         (\opened ->
@@ -1342,21 +1351,21 @@ stateOf m =
                 Task.succeed Nothing
     in
     Array.foldl
-        (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d, files = t.files } soFar)))
+        (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d, files = t.files, shell = t.shell } soFar)))
         (Task.succeed [])
         (savedTabsOf m)
         |> Task.map (\tabs -> Saving.windowState { host = header.host, shown = header.shown, tabs = tabs } saving)
 
 
 {-| Each tab in the bar's order: its name, its color, its backend. -}
-savedTabsOf : Model -> Array { name : String, color : TabColor, remote : Backend, files : Bool }
+savedTabsOf : Model -> Array { name : String, color : TabColor, remote : Backend, files : Bool, shell : Array String }
 savedTabsOf m =
     let
         hidden =
             savedHidden 0 m []
 
         shown =
-            { name = m.session.info.name, color = m.session.info.color, remote = m.session.remote, files = Maybe.isJust m.session.files || m.session.filesWanted }
+            { name = m.session.info.name, color = m.session.info.color, remote = m.session.remote, files = Maybe.isJust m.session.files || m.session.filesWanted, shell = m.session.info.shell }
 
         shownId =
             m.session.info.id
@@ -1367,13 +1376,13 @@ savedTabsOf m =
                 Just shown
 
             else
-                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote, files = f.value.files })
+                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote, files = f.value.files, shell = f.value.shell })
         )
         m.tabs.order
 
 
 {-| What saving needs of each tab not shown. -}
-savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool } -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool }
+savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool, shell : Array String } -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool, shell : Array String }
 savedHidden i m acc =
     if i >= Builder.length m.tabs.slots then
         acc
@@ -1383,7 +1392,7 @@ savedHidden i m acc =
             m
             (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote, files = Maybe.isJust t.files || t.filesWanted } acc
+                    Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote, files = Maybe.isJust t.files || t.filesWanted, shell = t.info.shell } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -2420,7 +2429,7 @@ applyLook new m =
             new.tabsBar /= old.tabsBar
     in
     (if new.hosts /= old.hosts then
-        Window.systemMenu (Array.map .label (Menu.items new m.recents))
+        Window.systemMenu (Array.map .label (menuItems m.shells new m.recents))
 
      else
         Task.succeed {}
@@ -2666,7 +2675,33 @@ isMenuPress p =
 under -CC (`Menu.popup`). -}
 popupItems : Model -> Array Menu.Item
 popupItems m =
-    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m, hosted = Maybe.isJust m.session.remote.side } (Menu.items m.config m.recents)
+    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m, hosted = Maybe.isJust m.session.remote.side }
+        -- "New tab" is tmux's window under -CC, so no shells of puritty's
+        -- beside it
+        (menuItems
+            (if TmuxMode.isOn m.session.tmux then
+                []
+
+             else
+                m.shells
+            )
+            m.config
+            m.recents
+        )
+
+
+{-| The menu's items with a new tab for each shell (docs/windows.md WS46);
+not in a window of a host's, whose tabs are all sessions to it (TB10). -}
+menuItems : Array Shell -> Config -> Array Recent -> Array Menu.Item
+menuItems shells config recents =
+    Menu.items config recents
+        |> Menu.withShells
+            (if config.hostName == Nothing then
+                shells
+
+             else
+                []
+            )
 
 
 {-| The recent connections read again, as another window may have made
@@ -2680,7 +2715,7 @@ refreshRecents m =
                     Task.succeed m
 
                 else
-                    Window.systemMenu (Array.map .label (Menu.items m.config recents))
+                    Window.systemMenu (Array.map .label (menuItems m.shells m.config recents))
                         |> Task.map (\_ -> { m | recents = recents })
             )
 
@@ -2718,6 +2753,9 @@ menuDo item m =
 
             else
                 openTab m
+
+        Menu.OpensShell shell ->
+            openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing, shell = shell } m
 
         Menu.ClosesFiles ->
             -- the file tab alone (FT58); nothing when another is shown by
@@ -2775,7 +2813,7 @@ menuChosen c m =
     let
         items =
             if c.menu == 1 then
-                Menu.items m.config m.recents
+                menuItems m.shells m.config m.recents
 
             else
                 m.shownItems
@@ -7961,14 +7999,16 @@ a tab of a session to a host, another session to the same host. A program
 that does not start is said on standard error, and nothing changes. -}
 openTab : (taken m : Model) -> Task Error Model
 openTab m =
-    openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing } m
+    openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing, shell = [] } m
 
 
 {-| A new tab, shown, as `openTab` opens one, named and colored; a local
 one in `directory` when given (a restored tab, TB10), else in the shown
 tab's; and a closed tab's screen and scrollback over its new program, when
-one is `kept` (TB11). -}
-openTabWith : (taken with : { directory : Maybe (Maybe Path.Path), name : String, color : TabColor, kept : Maybe Closed }) -> (taken m : Model) -> Task Error Model
+one is `kept` (TB11). `shell` runs in place of the window's program when
+one is given (docs/windows.md WS46); where it has gone since, a tab
+restored or opened again runs the window's. -}
+openTabWith : (taken with : { directory : Maybe (Maybe Path.Path), name : String, color : TabColor, kept : Maybe Closed, shell : Array String }) -> (taken m : Model) -> Task Error Model
 openTabWith with m =
     let
         cols =
@@ -7983,6 +8023,9 @@ openTabWith with m =
         -- its pixels as the shown tab's cells give them (IM21)
         px =
             ptySize cols rows m.session.term
+
+        again =
+            with.directory /= Nothing || Maybe.isJust with.kept
 
         -- a local tab starts in the shown one's directory (TB4), or the
         -- program's own when that cannot be read
@@ -8005,7 +8048,7 @@ openTabWith with m =
                             |> Task.mapError Os.Error.toString
                             |> Task.andThen
                                 (\dir ->
-                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = dir }
+                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = dir, shell = with.shell, orElse = again }
                                         -- a directory removed under the shown
                                         -- tab cannot be started in: the
                                         -- program's own, as when it cannot be
@@ -8016,7 +8059,7 @@ openTabWith with m =
                                                     Task.fail why
 
                                                 else
-                                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = Nothing }
+                                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = Nothing, shell = with.shell, orElse = again }
                                             )
                                 )
                             |> Task.map (\remote -> { remote = remote, problems = [] })
@@ -8071,7 +8114,7 @@ openTabWith with m =
                                             reopened k.tab id remote host m
 
                                         Nothing ->
-                                            meant Reason.NotSet freshTab id remote host with.name with.color cols rows m
+                                            meant Reason.NotSet freshTab id remote host with.name with.color with.shell cols rows m
                                     )
 
                             r =
@@ -8092,9 +8135,9 @@ openTabWith with m =
 
 {-| A new tab's record: its program's backend, a fresh terminal, and the
 session's fields as a new tab has them. -}
-freshTab : Int -> Backend -> Maybe Config.Host -> String -> TabColor -> Int -> Int -> Model -> Tab
-freshTab id remote host name color cols rows m =
-    { info = { id = id, name = name, host = host, hostName = m.session.info.hostName, color = color, bells = 0, bell = False, activity = False }
+freshTab : Int -> Backend -> Maybe Config.Host -> String -> TabColor -> Array String -> Int -> Int -> Model -> Tab
+freshTab id remote host name color shell cols rows m =
+    { info = { id = id, name = name, host = host, hostName = m.session.info.hostName, color = color, bells = 0, bell = False, activity = False, shell = shell }
     , remote = remote
     , term = freshTerm m.config m.session.term cols rows
     , charset =
@@ -8259,7 +8302,7 @@ reopenTab m =
             in
             -- its bells were rung when it was open: counted as heard,
             -- so that it does not ring them again (TB17)
-            openTabWith { directory = directory, name = name, color = color, kept = Just c } { m | closedTabs = out.kept, notices = Notices.reopened c.tab.term.bells m.notices }
+            openTabWith { directory = directory, name = name, color = color, kept = Just c, shell = c.tab.info.shell } { m | closedTabs = out.kept, notices = Notices.reopened c.tab.term.bells m.notices }
 
         Nothing ->
             meant Reason.NoMore (Task.succeed { m | closedTabs = out.kept })

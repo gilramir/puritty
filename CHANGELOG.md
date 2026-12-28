@@ -7,6 +7,14 @@ dated previews before and between them are not listed here.
 
 ## Unreleased
 
+**Shells on Windows**
+
+- New: **Command** on the settings' Program page lists the shells this
+  computer has: PowerShell 7, Windows PowerShell, the Command Prompt, each
+  WSL distribution and Git Bash. **Other…** types a command, as before.
+- New: the menu opens a new tab with any of them, beside a tab of another.
+  A tab opened so keeps its shell when it is reopened or restored.
+
 **Installing**
 
 - New: three icons in the desktop's menu and the Start menu: **puritty**, a

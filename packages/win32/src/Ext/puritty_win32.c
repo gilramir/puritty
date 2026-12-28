@@ -3006,6 +3006,21 @@ static void text_line_part(Text *t, const char *s) {
     }
 }
 
+/* A text as the answer's bytes, and let go. */
+static geng_cancel text_answer(Text *t, geng_wait *wait) {
+    int n = (int) t->n;
+    geng_bytes *b = geng_alloc_atomic(sizeof *b + (size_t) n, GENG_HEADER_BYTES(sizeof *b + (size_t) n));
+    b->length = n;
+    b->pad = 0;
+    b->data = (uint8_t *) (b + 1);
+    b->buffer = NULL;
+    b->block = NULL;
+    if (n) memcpy(b->data, t->s, (size_t) n);
+    free(t->s);
+    geng_succeed(wait, geng_slot_P(b));
+    return (geng_cancel) {0};
+}
+
 static int hex_value(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -3110,17 +3125,85 @@ geng_cancel puritty_win32_puttySessions(geng_wait *wait) {
         }
         RegCloseKey(sessions);
     }
-    int n = (int) t.n;
-    geng_bytes *b = geng_alloc_atomic(sizeof *b + (size_t) n, GENG_HEADER_BYTES(sizeof *b + (size_t) n));
-    b->length = n;
-    b->pad = 0;
-    b->data = (uint8_t *) (b + 1);
-    b->buffer = NULL;
-    b->block = NULL;
-    if (n) memcpy(b->data, t.s, (size_t) n);
-    free(t.s);
-    geng_succeed(wait, geng_slot_P(b));
-    return (geng_cancel) {0};
+    return text_answer(&t, wait);
+}
+
+/* THE SHELLS (docs/windows.md WS46) */
+
+/* A shell's line: its name, then the words of its command. */
+static void shell_line(Text *t, const char *name, const wchar_t *program, const char *arg, const wchar_t *value) {
+    text_line_part(t, name);
+    text_put(t, "\t", 1);
+    char *p = narrow(program);
+    text_line_part(t, p);
+    free(p);
+    if (arg) {
+        char *v = narrow(value);
+        text_put(t, "\t", 1);
+        text_line_part(t, arg);
+        text_put(t, "\t", 1);
+        text_line_part(t, v);
+        free(v);
+    }
+    text_put(t, "\n", 1);
+}
+
+/* Whether a file is in a folder an environment variable names. By its
+ * attributes, which an app from the Store has and opening it has not. */
+static int file_under(const wchar_t *variable, const wchar_t *rest) {
+    wchar_t path[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(variable, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return 0;
+    wcsncpy(path + n, rest, MAX_PATH * 2 - n - 1);
+    path[MAX_PATH * 2 - 1] = 0;
+    DWORD a = GetFileAttributesW(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+geng_cancel puritty_win32_shells(geng_wait *wait) {
+    Text t = {0};
+    if (file_under(L"ProgramFiles", L"\\PowerShell\\7\\pwsh.exe") || file_under(L"LOCALAPPDATA", L"\\Microsoft\\WindowsApps\\pwsh.exe"))
+        shell_line(&t, "PowerShell 7", L"pwsh.exe", NULL, NULL);
+    if (file_under(L"SystemRoot", L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
+        shell_line(&t, "Windows PowerShell", L"powershell.exe", NULL, NULL);
+    if (file_under(L"SystemRoot", L"\\System32\\cmd.exe")) shell_line(&t, "Command Prompt", L"cmd.exe", NULL, NULL);
+    HKEY lxss;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", 0, KEY_READ, &lxss) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; i++) {
+            wchar_t id[128], name[256];
+            DWORD n = 128, size = sizeof name, state = 0, ss = sizeof state;
+            LONG r = RegEnumKeyExW(lxss, i, id, &n, NULL, NULL, NULL, NULL);
+            if (r == ERROR_NO_MORE_ITEMS) break;
+            if (r != ERROR_SUCCESS) continue;
+            if (RegGetValueW(lxss, id, L"DistributionName", RRF_RT_REG_SZ, NULL, name, &size) != ERROR_SUCCESS) continue;
+            /* 1 is installed: others are being installed or removed */
+            if (RegGetValueW(lxss, id, L"State", RRF_RT_REG_DWORD, NULL, &state, &ss) == ERROR_SUCCESS && state != 1) continue;
+            /* Docker's own, which have no shell for a user */
+            if (wcsncmp(name, L"docker-desktop", 14) == 0) continue;
+            char *distribution = narrow(name);
+            char label[1200];
+            snprintf(label, sizeof label, "%s (WSL)", distribution);
+            free(distribution);
+            shell_line(&t, label, L"wsl.exe", "-d", name);
+        }
+        RegCloseKey(lxss);
+    }
+    /* Git for Windows says where it is, for every user or for this one */
+    HKEY roots[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+    for (int i = 0; i < 2; i++) {
+        wchar_t bash[MAX_PATH * 2];
+        DWORD size = MAX_PATH * sizeof(wchar_t);
+        if (RegGetValueW(roots[i], L"SOFTWARE\\GitForWindows", L"InstallPath", RRF_RT_REG_SZ, NULL, bash, &size) != ERROR_SUCCESS) continue;
+        wcscat(bash, L"\\bin\\bash.exe");
+        if (GetFileAttributesW(bash) == INVALID_FILE_ATTRIBUTES) continue;
+        text_put(&t, "Git Bash\t", 9);
+        char *b = narrow(bash);
+        text_line_part(&t, b);
+        free(b);
+        text_put(&t, "\t-i\t-l\n", 7);
+        break;
+    }
+    return text_answer(&t, wait);
 }
 
 /* SAVED PASSWORDS

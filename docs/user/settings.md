@@ -75,7 +75,8 @@ lines = 25000               # 0 to 10,000,000; 0 keeps none
 
 [program]
 command = ["htop"]          # what a new window runs, and its arguments;
-                            # your shell when left out
+                            # your shell when left out; on Windows the
+                            # Program page lists the shells you have
 
 [selection]
 word_boundaries = " \t'\"│`|:;,()[]{}<>$"

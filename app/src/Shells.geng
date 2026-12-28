@@ -1,0 +1,72 @@
+module Shells exposing (Shell, find, nameOf, parse, same)
+
+{-| The shells this computer has (docs/windows.md WS46): what the Program
+page's Command lists, and what the menu opens a new tab with. `Platform`
+finds them, on Windows alone; pure. -}
+
+
+{-| A shell: what it is called, and its program and arguments. -}
+type alias Shell =
+    { name : String
+    , command : Array String
+    }
+
+
+{-| The shells from the platform's text: a line each, its name, then its
+program and each argument, a tab between. -}
+parse : String -> Array Shell
+parse text =
+    String.split "\n" text
+        |> Array.mapAndKeepJust
+            (\line ->
+                let
+                    parts =
+                        String.split "\t" line
+                in
+                when Array.first parts is
+                    Just name ->
+                        if name == "" || Array.length parts < 2 then
+                            Nothing
+
+                        else
+                            Just { name = name, command = Array.dropFirst 1 parts }
+
+                    Nothing ->
+                        Nothing
+            )
+
+
+{-| Whether two commands are one: the program's name in any case, with or
+without its `.exe`, and the same arguments, so that a file that says
+`"CMD"` is shown as the Command Prompt. -}
+same : Array String -> Array String -> Bool
+same a b =
+    let
+        program command =
+            Array.first command
+                |> Maybe.map
+                    (\p ->
+                        let
+                            lower =
+                                String.toLower p
+                        in
+                        if String.endsWith ".exe" lower then
+                            String.dropLast 4 lower
+
+                        else
+                            lower
+                    )
+    in
+    program a == program b && Array.dropFirst 1 a == Array.dropFirst 1 b
+
+
+{-| The shell a command is, if it is one of these. -}
+find : Array String -> Array Shell -> Maybe Shell
+find command shells =
+    Array.findFirst (\s -> same s.command command) shells |> Maybe.map .value
+
+
+{-| What a command is called, when it is one of these shells. -}
+nameOf : Array String -> Array Shell -> Maybe String
+nameOf command shells =
+    find command shells |> Maybe.map .name

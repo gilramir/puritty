@@ -59,6 +59,7 @@ import Search
 import Selecting
 import SettingsGui
 import SettingsWindow
+import Shells
 import SshSuites
 import TabBar
 import TabOrder
@@ -1929,6 +1930,42 @@ window =
         , { name = "a click on a page shows it"
           , test = \_ -> Expect.equal { page = 1, first = "window.columns = 80" } ((after [ click (SettingsWindow.OnPage 1) 1 ]).model |> (\m -> { page = m.page, first = Maybe.withDefault "" (Array.get 0 (rowsShown m)) }))
           }
+        , { name = "the program a window runs is chosen among the shells, and Other… types one (WS46)"
+          , test =
+                \_ ->
+                    let
+                        config =
+                            opened.config
+
+                        having command shells =
+                            { opened | config = { config | command = command }, focus = SettingsWindow.OnSearch }
+                                |> SettingsWindow.withShells shells
+                                |> told (typeIn "program.command" ++ [ k.down, k.enter ])
+
+                        told inputs m =
+                            Array.foldl (\i acc -> (SettingsWindow.update i acc).model) m inputs
+
+                        typed m =
+                            Maybe.map (\t -> String.fromArray t.chars) m.typing
+                    in
+                    Expect.equal
+                        { opens = [ Just 0, Just 2, Just 4, Nothing ]
+                        , cmd = [ "cmd.exe" ]
+                        , system = []
+                        , other = { typed = Just "", open = Nothing }
+                        , custom = Just "nu.exe -l"
+                        , wrote = [ "nu" ]
+                        , none = Just "cmd.exe"
+                        }
+                        { opens = Array.map .choosing [ having [] shellsHere, having [ "CMD" ] shellsHere, having [ "nu.exe", "-l" ] shellsHere, having [] [] ]
+                        , cmd = (told [ k.down, k.down, k.enter ] (having [] shellsHere)).config.command
+                        , system = (told [ k.up, k.up, k.enter ] (having [ "cmd.exe" ] shellsHere)).config.command
+                        , other = told [ press 0xFF57, k.enter ] (having [] shellsHere) |> (\m -> { typed = typed m, open = m.choosing })
+                        , custom = typed (told [ k.enter ] (having [ "nu.exe", "-l" ] shellsHere))
+                        , wrote = (told ([ press 0xFF57, k.enter ] ++ typeIn "nu" ++ [ k.enter ]) (having [] shellsHere)).config.command
+                        , none = typed (having [ "cmd.exe" ] [])
+                        }
+          }
         , { name = "a font typed is offered the system's that hold its name"
           , test =
                 \_ ->
@@ -2827,9 +2864,9 @@ restoring =
                             , maximized = True
                             , shown = 1
                             , tabs =
-                                [ { name = "dm", color = Picked 0xC62828, directory = Just "/home/me/src \"a\"", files = True }
-                                , { name = "", color = HostsColor, directory = Just "/tmp", files = False }
-                                , { name = "\u{D55C}", color = NoColor, directory = Nothing, files = False }
+                                [ { name = "dm", color = Picked 0xC62828, directory = Just "/home/me/src \"a\"", files = True, shell = [] }
+                                , { name = "", color = HostsColor, directory = Just "/tmp", files = False, shell = [ "wsl.exe", "-d", "My \"box\"" ] }
+                                , { name = "\u{D55C}", color = NoColor, directory = Nothing, files = False, shell = [] }
                                 ]
                             }
                     in
@@ -2847,7 +2884,7 @@ restoring =
                 \_ ->
                     let
                         saved =
-                            RestoreFile.encode { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = [ { name = "a", color = NoColor, directory = Nothing, files = False } ] }
+                            RestoreFile.encode { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = [ { name = "a", color = NoColor, directory = Nothing, files = False, shell = [] } ] }
                     in
                     Expect.equal [ Ok True, Ok False ]
                         [ RestoreFile.decode saved |> Result.map .maximized, RestoreFile.decode (String.replace "maximized = true\n" "" saved) |> Result.map .maximized ]
@@ -2856,7 +2893,7 @@ restoring =
           , test =
                 \_ ->
                     Expect.equal "host = \"prod\"\ncolumns = 80\nrows = 24\nshown = 0\n\n[[tabs]]\nname = \"a\"\ncolor = \"#2e7d32\"\n\n[[tabs]]\nname = \"b\"\ncolor = \"none\"\n"
-                        (RestoreFile.encode { host = Just "prod", columns = 80, rows = 24, maximized = False, shown = 0, tabs = [ { name = "a", color = Picked 0x2E7D32, directory = Nothing, files = False }, { name = "b", color = NoColor, directory = Nothing, files = False } ] })
+                        (RestoreFile.encode { host = Just "prod", columns = 80, rows = 24, maximized = False, shown = 0, tabs = [ { name = "a", color = Picked 0x2E7D32, directory = Nothing, files = False, shell = [] }, { name = "b", color = NoColor, directory = Nothing, files = False, shell = [] } ] })
           }
         , { name = "a saved window with no tabs, or not TOML, is none"
           , test =
@@ -3352,6 +3389,23 @@ menu =
                         , drawn = Array.any (\l -> l.row == 9 && String.startsWith "├─" l.text && String.endsWith "─┤" l.text) (Menu.paints whole 80 24)
                         }
           }
+        , { name = "a new tab for each shell comes after New tab, none for one shell alone (WS46)"
+          , test =
+                \_ ->
+                    let
+                        with n =
+                            Menu.withShells (Array.takeFirst n shellsHere) plain
+                    in
+                    Expect.equal
+                        { some = [ "New tab", "New tab: Windows PowerShell", "New tab: Command Prompt", "New tab: Ubuntu (WSL)", "New local window" ]
+                        , does = Just (Menu.OpensShell [ "wsl.exe", "-d", "Ubuntu" ])
+                        , one = labels plain
+                        }
+                        { some = Array.slice 3 8 (labels (with 3))
+                        , does = Array.get 6 (with 3) |> Maybe.map .does
+                        , one = labels (with 1)
+                        }
+          }
         , { name = "under tmux -CC, Customize tmux comes after New local window, not at the end (TM62)"
           , test =
                 \_ ->
@@ -3602,7 +3656,7 @@ saving =
             Saving.saved 1000 (Just "text") owned
 
         tabs =
-            [ { name = "a", color = HostsColor, directory = Just "/tmp", files = False } ]
+            [ { name = "a", color = HostsColor, directory = Just "/tmp", files = False, shell = [] } ]
 
         target =
             Just { dir = "state", window = "w1" }
@@ -4159,3 +4213,9 @@ searching =
                         }
           }
         ]
+
+
+{-| A Windows computer's shells, as `Registry.shells` gives them. -}
+shellsHere : Array Shells.Shell
+shellsHere =
+    Shells.parse "Windows PowerShell\tpowershell.exe\nCommand Prompt\tcmd.exe\nUbuntu (WSL)\twsl.exe\t-d\tUbuntu\n\nno command\n"

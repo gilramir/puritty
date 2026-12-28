@@ -1,4 +1,4 @@
-module Menu exposing (Does(..), Item, Menu, Picked(..), at, box, items, key, paints, popup, press)
+module Menu exposing (Does(..), Item, Menu, Picked(..), at, box, items, key, paints, popup, press, withShells)
 
 {-| puritty's menu (docs/settings.md ST26, docs/settings-gui.md SG19): its
 items, the pop-up's under tmux -CC (docs/tmux.md TM62), the box drawn over
@@ -9,6 +9,7 @@ code review's MA12, docs/tabs.md TB33). -}
 import Config exposing (Config)
 import Reason
 import Recent exposing (Recent)
+import Shells exposing (Shell)
 
 
 {-| A menu over the screen: its items, where its box is, and the item
@@ -30,7 +31,8 @@ type alias Item =
 
 {-| This program started again with these arguments, the shown tab
 renamed or colored (docs/tabs.md TB9), the closed tab opened again, the
-diagnostic log marked, a new tab opened, tmux's customize-mode, the
+diagnostic log marked, a new tab opened, one opened with a shell
+(docs/windows.md WS46), tmux's customize-mode, the
 shown file tab closed (docs/sftp.md FT58), an ssh tab's file view shown
 (FT61, FT67), or nothing: a line between two
 kinds of item (SG34), whose `-` is what Windows' menus are told. -}
@@ -41,6 +43,7 @@ type Does
     | Reopens
     | Marks
     | OpensTab
+    | OpensShell (Array String)
     | Customizes
     | ClosesFiles
     | OpensFiles
@@ -90,6 +93,18 @@ items config recents =
             else
                 [ { label = "-", does = Divides } ] ++ connections
            )
+
+
+{-| The items with a new tab for each shell, after "New tab", which opens
+the window's own (docs/windows.md WS46); none for a single shell, which
+is no choice. -}
+withShells : Array Shell -> Array Item -> Array Item
+withShells shells menuItems =
+    if Array.length shells < 2 then
+        menuItems
+
+    else
+        Array.foldr (\s -> after OpensTab { label = "New tab: " ++ s.name, does = OpensShell s.command }) menuItems shells
 
 
 {-| The pop-up menu's items: the menu's, and under tmux -CC "Customize

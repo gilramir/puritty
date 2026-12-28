@@ -1707,3 +1707,39 @@ another of the four he was shown: this computer's set in front, the host's
 behind it, which is an outline of its own. The small one is both sets from
 the front, the host's glass a lighter green, and has the lambda again.
 Only the art changed.
+
+## WS46 · The shells: a list in the settings, and a tab with any (2026-12-28)
+
+Gilbert: can we select what a local terminal opens, cmd or PowerShell?
+`[program] command` could, typed; he asked for a list in the settings and
+a choice for a new tab.
+
+- **Which shells** (`Registry.shells`, `puritty_win32_shells`): PowerShell
+  7 in Program Files or from the Store, Windows PowerShell, the Command
+  Prompt, each WSL distribution the registry has as installed (Docker's own
+  left out) and Git Bash where Git for Windows says it is. Known places
+  only: a search of `PATH` could wait on a network drive. `Platform.shells`
+  is empty on Linux, where nothing changes.
+- **The settings**: `program.command` is chosen from a list when there are
+  shells: the system's (none set, V54's order), each shell, and "Other…",
+  which types a command as before. The file's form is the same. A command
+  is shown by its shell's name in any case and without its `.exe`
+  (`Shells.same`); one that is no shell is shown as it is, and "Other…" is
+  ticked.
+- **The menu**: "New tab: NAME" for each after "New tab" (`Menu.withShells`),
+  in the pop-up and the system menu, none for a single shell. Not in a
+  host's window, whose tabs are all its sessions (TB10); not in the pop-up
+  under `tmux -CC`, where "New tab" is tmux's window.
+- **A tab keeps its shell** (`TabInfo.shell`; `shell` in the restore file,
+  left out for the window's own program), so a tab reopened (TB11) or
+  restored (TB10) has the same. Where that is gone since, it runs the
+  window's program; one asked for from the menu that does not start says
+  so (TB16).
+
+**Tested**: the app's suite. On beelink1's desktop, with settings and state
+of the test's own: the system menu's items read, a tab opened from it with
+cmd, with Ubuntu and with the default, each process seen; the window closed
+and started again, with the same four; the settings' list opened and cmd
+chosen by its keys, the file read, and a window started with it. **Not
+run**: PowerShell 7 and Git Bash, which beelink1 has not; the pop-up menu
+itself, which has the system menu's items.

@@ -52,7 +52,7 @@ type alias Run =
 {-| How a tab is started: a local program at a size, with the character set
 of a local tab; or a session to a host, as the window's first was. -}
 type alias Starter =
-    { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path } -> Task String Backend
+    { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path, shell : Array String, orElse : Bool } -> Task String Backend
     , ssh : Config.Host -> Task String { remote : Backend, problems : Array String }
     , charset : Charset
     }
@@ -685,7 +685,7 @@ begin run cp vars given problems locale config cell restoring =
 
                     Nothing ->
                         meant Reason.NotSet
-                            ptyBackend cp vars config commands { options | environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) }
+                            ptyBackend cp vars config (Array.map .shell (firstTab restoring) |> Array.keepIf (\s -> not (Array.isEmpty s)) |> (\own -> own ++ commands)) { options | environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) }
                                 |> Task.map (\remote -> { remote = remote, problems = [] })
                 )
                     |> Task.andThen
@@ -703,7 +703,15 @@ begin run cp vars given problems locale config cell restoring =
                                             ptyBackend cp
                                                 vars
                                                 config
-                                                commands
+                                                (if Array.isEmpty size.shell then
+                                                    commands
+
+                                                 else if size.orElse then
+                                                    Array.pushFirst size.shell commands
+
+                                                 else
+                                                    [ size.shell ]
+                                                )
                                                 (Process.defaultSpawnOptions (Terminal { columns = size.columns, rows = size.rows, widthInPixels = size.widthInPixels, heightInPixels = size.heightInPixels, utf8 = localCharset == Charset.Utf8 })
                                                     |> (\o -> { o | workingDirectory = size.directory, environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) })
                                                 )
@@ -960,18 +968,25 @@ pixelsOf cells cell =
     clamp 0 65535 (clamp 0 32767 cells * clamp 0 4096 cell)
 
 
+{-| The first tab of a restored local window, as it was saved. -}
+firstTab : Restoring -> Array RestoreFile.SavedTab
+firstTab restoring =
+    when restoring.claimed is
+        Just c ->
+            if c.state.host == Nothing then
+                Array.takeFirst 1 c.state.tabs
+
+            else
+                []
+
+        Nothing ->
+            meant Reason.NotSet []
+
+
 {-| Where the first tab of a restored local window starts. -}
 firstDirectory : Restoring -> Maybe Path.Path
 firstDirectory restoring =
-    restoring.claimed
-        |> Maybe.andThen
-            (\c ->
-                if c.state.host == Nothing then
-                    Array.first c.state.tabs
-
-                else
-                    Nothing
-            )
+    Array.first (firstTab restoring)
         |> Maybe.andThen .directory
         |> Maybe.map Path.fromString
 
