@@ -119,7 +119,7 @@ import Tmux.Passthrough as Passthrough
 import Tmux.Style as Style
 import Tmux.Syntax as Syntax
 import TmuxBorders exposing (frameOf, paneBorders)
-import TmuxCustomize exposing (Customizing, customizeAt, customizeListHeight, customizePlaced, customizeShown, drawCustomize)
+import TmuxCustomize exposing (Customizing, customizeAt, customizeFolds, customizeListHeight, customizePlaced, customizeShown, drawCustomize)
 import TmuxDiag exposing (describe, expectName, noticeLine)
 import TmuxDiag exposing (withoutSearch)
 import TmuxDrift
@@ -8936,7 +8936,8 @@ modeClick p ms col row cols rows places s =
 
 
 {-| A press in a mode done (TM86): a row chosen, and on a double click
-Enter as well, as `mode_tree_key` makes `KEYC_DOUBLECLICK1_PANE` `\r`; the
+Enter as well, as `mode_tree_key` makes `KEYC_DOUBLECLICK1_PANE` `\r`, but
+on a heading of customize-mode, which it opens or closes (TM182); the
 wheel a row up or down; a window or a pane in the tree's preview made the
 row and chosen, as `window_tree_mouse` does; `<` and `>` as their keys. -}
 modeClicked : ModeClick -> Int -> Int -> Int -> (taken s : State) -> { state : State, commands : Array String }
@@ -8985,7 +8986,23 @@ modeClicked click ms col row s =
                 modeMenuOpen False col row chosen
 
             else if double then
-                modeKeyedAfter (symKey 0xFF0D) chosen
+                modeKeyedAfter
+                    (symKey
+                        (when Maybe.andThen customizeFolds chosen.state.customizing is
+                            Just row_ ->
+                                -- a heading of customize-mode opens and
+                                -- closes, Right and Left (TM182)
+                                if row_.open then
+                                    0xFF51
+
+                                else
+                                    0xFF53
+
+                            Nothing ->
+                                meant Reason.NotSet 0xFF0D
+                        )
+                    )
+                    chosen
 
             else
                 chosen

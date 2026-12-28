@@ -191,7 +191,7 @@ startBytes =
 {-| The commands tmux answers here, by name. -}
 known : Array String
 known =
-    [ "display-message", "list-windows", "list-panes", "list-sessions", "list-keys", "list-commands", "capture-pane", "refresh-client", "send-keys", "copy-mode", "switch-client", "select-pane", "set-option", "show-buffer", "list-buffers", "show-prompt-history", "show-options" ]
+    [ "display-message", "list-windows", "list-panes", "list-sessions", "list-keys", "list-commands", "capture-pane", "refresh-client", "send-keys", "copy-mode", "switch-client", "select-pane", "set-option", "show-buffer", "list-buffers", "show-prompt-history", "show-options", "show-environment" ]
 
 
 {-| A block tmux wrote: the command it answers (its words as tmux read
@@ -823,7 +823,20 @@ one words w =
                     reply found.value.lines
 
                 Nothing ->
-                    reply []
+                    -- one option of the server's level and of the
+                    -- session's global one, for customize-mode (TM182),
+                    -- which asks for all of them
+                    if String.contains "g" args.bools && not (String.contains "w" args.bools) && not (String.contains "v" args.bools) then
+                        reply [ "base-index 0" ]
+
+                    else if String.contains "s" args.bools && not (String.contains "v" args.bools) then
+                        reply [ "buffer-limit 50" ]
+
+                    else
+                        reply []
+
+        "show-environment" ->
+            reply []
 
         "show-prompt-history" ->
             -- as `cmd_show_prompt_history_exec` prints one type's (TM89)

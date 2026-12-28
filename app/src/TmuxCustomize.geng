@@ -1,4 +1,4 @@
-module TmuxCustomize exposing (Customizing, customizeAt, customizeListHeight, customizePlaced, customizeShown, drawCustomize)
+module TmuxCustomize exposing (Customizing, customizeAt, customizeFolds, customizeListHeight, customizePlaced, customizeShown, drawCustomize)
 
 {-| customize-mode, drawn by puritty (docs/tmux.md TM62): the record, the rows
 shown and their placing, and the drawing. What reads TmuxMode's State (the
@@ -108,6 +108,99 @@ customizeAt height at offset0 c =
             c.view
     in
     { c | at = at, view = { v | current = Array.get at shown |> Maybe.map (\l -> l.entry.id) |> Maybe.withDefault (meant Reason.OutOfRange ""), offset = max 0 offset } }
+
+
+{-| Whether the chosen row is one a double click opens and closes, and
+whether it is open now (TM182): a section's title or a key, whose Enter
+adds something new or does nothing. -}
+customizeFolds : Customizing -> Maybe { open : Bool }
+customizeFolds c =
+    when Array.get c.at (customizeShown c).shown is
+        Just l ->
+            let
+                heading =
+                    when l.entry.target is
+                        Customize.Section _ ->
+                            True
+
+                        Customize.Key k ->
+                            k.part == ""
+
+                        _ ->
+                            False
+            in
+            if heading && l.entry.children then
+                Just { open = l.expanded }
+
+            else
+                Nothing
+
+        Nothing ->
+            meant Reason.OutOfRange Nothing
+
+
+{-| The keys said at the foot of puritty's look for the chosen row
+(TM182), as many as fit, the way out always. -}
+footOf : Int -> Bool -> Customizing -> String
+footOf room newer c =
+    let
+        line =
+            Array.get c.at (customizeShown c).shown
+
+        opens =
+            when line is
+                Just l ->
+                    if not l.entry.children then
+                        []
+
+                    else if l.expanded then
+                        [ "Left: fold" ]
+
+                    else
+                        [ "Right: open" ]
+
+                Nothing ->
+                    meant Reason.OutOfRange []
+
+        does =
+            when Maybe.map (\l -> l.entry.target) line is
+                Just (Customize.Section _) ->
+                    if newer then
+                        [ "Enter: add new" ]
+
+                    else
+                        []
+
+                Just (Customize.Key k) ->
+                    if k.part == "" then
+                        [ "d: default", "u: unset" ]
+
+                    else
+                        [ "Enter: change", "d: default", "u: unset" ]
+
+                Just (Customize.Variable _) ->
+                    [ "Enter: change", "u: unset" ]
+
+                Just (Customize.Option _) ->
+                    [ "Enter: change", "d: default", "u: unset" ]
+
+                Nothing ->
+                    meant Reason.OutOfRange []
+
+        leave =
+            "q: close "
+    in
+    Array.foldl
+        (\hint said ->
+            if String.count said + String.count hint + 2 + String.count leave <= room then
+                said ++ hint ++ "  "
+
+            else
+                said
+        )
+        " "
+        (opens ++ does ++ [ "/: find", "F1: keys" ])
+        ++ leave
 
 
 {-| The list's height in the pane: all of it, or less the twelve rows of
@@ -519,7 +612,7 @@ drawCustomize theme tmuxLook place c =
                 " customize tmux "
 
             foot =
-                " Enter: set  d: default  u: unset  C-h: keys  q: close "
+                footOf inner newer c
         in
         [ { row = place.y, col = place.x, color = viewEdgeColor, text = "╭" ++ String.takeFirst inner (label ++ String.repeat inner "─") ++ "╮" } ]
             ++ (Array.range 1 (place.h - 2) |> Array.mapAndFlatten (\r -> [ { row = place.y + r, col = place.x, color = viewEdgeColor, text = "│" ++ String.repeat inner " " ++ "│" } ]))
