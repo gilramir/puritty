@@ -7,6 +7,28 @@ dated previews before and between them are not listed here.
 
 ## Unreleased
 
+Three icons, for a terminal, ssh and SFTP; on Windows, a choice of shell
+for new windows and tabs; SFTP straight from the menu or the command line;
+and web addresses in the text that open with Ctrl+click.
+
+**Icons and installing**
+
+- New: three icons in the Start menu and the desktop's menu: **puritty**, a
+  terminal on this computer; **puritty ssh**, the list of your hosts; and
+  **puritty SFTP**, a host's files. The MSI and the `.deb`s add them.
+- New: the Windows `.zip` has `install-shortcuts.cmd`, and the `.tar.gz`
+  `install-desktop.sh`, which add the same three for you alone, and take
+  them away again with `-Remove` and `--remove`.
+- New: ssh and SFTP windows show their own icon in the taskbar or the dock,
+  each kind under a button of its own. On Linux their window class is
+  `Puritty-ssh` or `Puritty-sftp`, which a window manager's rule for
+  exactly `Puritty` no longer matches.
+- Changed: on Windows the Start menu's **puritty** opens a terminal on this
+  computer. It used to open the host list, which is **puritty ssh** now;
+  running `puritty.exe` itself still opens the list.
+- New: `puritty terminal`, what the first icon runs: your shell, whatever
+  `start` says.
+
 **Shells on Windows**
 
 - New: **Command** on the settings' Program page lists the shells this
@@ -14,25 +36,6 @@ dated previews before and between them are not listed here.
   WSL distribution and Git Bash. **Other…** types a command, as before.
 - New: the menu opens a new tab with any of them, beside a tab of another.
   A tab opened so keeps its shell when it is reopened or restored.
-
-**Installing**
-
-- New: three icons in the desktop's menu and the Start menu: **puritty**, a
-  terminal on this computer; **puritty ssh**, the list of your hosts; and
-  **puritty SFTP**, a host's files. The `.deb`s and the MSI add them.
-- New: the `.tar.gz` has `install-desktop.sh`, and the Windows `.zip`
-  `install-shortcuts.cmd`, which add the same three for you alone, and take
-  them away again with `--remove` and `-Remove`.
-- Changed: on Windows the Start menu's **puritty** opens a local shell; it
-  used to open the host list, which is **puritty ssh** now. Running
-  `puritty.exe` itself still opens the list.
-- New: ssh and SFTP windows show their own icon in the taskbar or the dock,
-  each kind under a button of its own, and in the title bar on Windows. On
-  Linux their window class is `Puritty-ssh` and `Puritty-sftp`, for a window
-  manager's rules that name `Puritty`; after a `.tar.gz`, run its
-  `install-desktop.sh` again for the dock to know them.
-- New: `puritty terminal`, what that icon runs: a local shell whatever
-  `start` says, after any saved window when Restore tabs is on.
 
 **The file view**
 
@@ -61,6 +64,16 @@ dated previews before and between them are not listed here.
   program copies to your clipboard (OSC 52, as tmux and nvim do over
   ssh), and **Copy blocked** when puritty refuses one. `[clipboard]
   copy_flash = false` turns it off.
+- New: under `tmux -CC`, what a program in a pane of the window shown
+  copies reaches your clipboard. It used to be lost.
+
+**tmux integration (`tmux -CC`)**
+
+- New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key
+  typed that soon after the prefix with Ctrl still down from it goes
+  without the Ctrl when only the plain key is bound there, so `prefix [`
+  typed quickly enters copy mode instead of sending `prefix Ctrl+[`,
+  which does nothing.
 
 **Pictures**
 
@@ -71,14 +84,6 @@ dated previews before and between them are not listed here.
 - Faster: the checksum of a picture sent compressed (Kitty's `o=z`, and
   PNG) takes several times less, so an animated PixelGUI window sent the
   ordinary way costs puritty about 40% less.
-
-**tmux integration (`tmux -CC`)**
-
-- New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key
-  typed that soon after the prefix with Ctrl still down from it goes
-  without the Ctrl when only the plain key is bound there, so `prefix [`
-  typed quickly enters copy mode instead of sending `prefix Ctrl+[`,
-  which does nothing.
 
 ## 0.5.1 — 2026-12-13
 
