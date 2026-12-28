@@ -56,6 +56,9 @@ and two copies would be left.
     <!-- Apps in Settings: the icon, the links, the folder; Repair and
          Uninstall but no Modify, there being nothing to change -->
     <Icon Id="puritty.ico" SourceFile="puritty.ico" />
+    <!-- the Start menu's ssh and SFTP entries' (WS42) -->
+    <Icon Id="puritty_ssh.ico" SourceFile="puritty-ssh.ico" />
+    <Icon Id="puritty_sftp.ico" SourceFile="puritty-sftp.ico" />
     <Property Id="ARPPRODUCTICON" Value="puritty.ico" />
     <Property Id="ARPHELPLINK" Value="https://gilramir.github.io/puritty/" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/gilramir/puritty" />
@@ -108,14 +111,19 @@ and two copies would be left.
         <Exclude Files="!(bindpath.stage)License.rtf" />
       </Files>
 
-      <!-- the Start menu's puritty, and where this install is, in HKCU or
+      <!-- the Start menu's puritty, a local shell though plain puritty
+           opens the host list here, puritty ssh and puritty SFTP (WS42); and where this install is, in HKCU or
            HKLM by its scope (HKMU). ICE57 calls this per-user data with a
            key path of either scope: it does not know that a dual-purpose
            package's Start menu follows its scope as HKMU does, and
            msi-windows.sh skips it alone -->
       <Component Id="StartMenu" Directory="ProgramMenuFolder">
-        <Shortcut Id="StartMenuShortcut" Name="puritty" Description="A terminal"
-                  Target="[#PurittyExe]" />
+        <Shortcut Id="StartMenuShortcut" Name="puritty" Description="A terminal on this computer"
+                  Target="[#PurittyExe]" Arguments="terminal" />
+        <Shortcut Id="StartMenuSsh" Name="puritty ssh" Description="Choose a host and connect to it over ssh"
+                  Target="[#PurittyExe]" Arguments="hosts" Icon="puritty_ssh.ico" />
+        <Shortcut Id="StartMenuSftp" Name="puritty SFTP" Description="Copy files between this computer and a host"
+                  Target="[#PurittyExe]" Arguments="sftp" Icon="puritty_sftp.ico" />
         <RegistryValue Root="HKMU" Key="Software\puritty" Name="InstallDir" Type="string"
                        Value="[INSTALLDIR]" KeyPath="yes" />
       </Component>

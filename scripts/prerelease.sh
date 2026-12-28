@@ -26,13 +26,15 @@
 # Fedora, Debian 13 and Arch too, and is named for both. Out come:
 #
 #   puritty-TAG-windows-x64.zip       puritty.exe, LICENSE, README.txt,
-#                                     THIRD-PARTY-NOTICES.md, LICENSES/
-#   puritty-TAG-windows-x64.msi       the same but README.txt, installed
+#                                     THIRD-PARTY-NOTICES.md, LICENSES/, and
+#                                     install-shortcuts.cmd and .ps1 (WS42)
+#   puritty-TAG-windows-x64.msi       the first of them, installed
 #                                     (scripts/msi-windows.sh: WiX on
 #                                     beelink1); its version the tag's, or
 #                                     for a preview the program's
 #   puritty-TAG-SHIP-x64.tar.gz       puritty-TAG-SHIP-x64/ with puritty and
-#                                     the same files
+#                                     the same files, and
+#                                     install-desktop.sh with its share/
 #   puritty-TAG-linux-rhel8-x64.tar.gz  the RHEL8 build, as above
 #   puritty_V_SHIP_amd64.deb          for noble and debian13 (deb.sh), each
 #                                     installed with apt and run first
@@ -127,20 +129,26 @@ for t in $targets; do
         echo "== $t"
         app/build-windows.sh "$profile"
         cp app/puritty.exe "$stage/puritty.exe"
+        cp app/windows/install-shortcuts.cmd app/windows/install-shortcuts.ps1 "$stage/"
+        icons="
+
+Double-click install-shortcuts.cmd to add puritty, puritty ssh and puritty
+SFTP to the Start menu (with -Desktop, to the desktop too; with -Remove, to
+take them away)."
         if [ -n "$sign" ]; then
             scripts/sign-windows.sh "$stage/puritty.exe"
             readme "$t" "Run puritty.exe. It is signed by \"Open Source Developer Gilbert Ramirez\".
 A new publisher's program may still meet Windows' SmartScreen the first
-time; choose More info, then Run anyway." | sed 's/$/\r/' >"$stage/README.txt"
+time; choose More info, then Run anyway.$icons" | sed 's/$/\r/' >"$stage/README.txt"
         else
             readme "$t" "Run puritty.exe. It is not signed: Windows may say \"Windows protected
-your PC\" the first time; choose More info, then Run anyway." | sed 's/$/\r/' >"$stage/README.txt"
+your PC\" the first time; choose More info, then Run anyway.$icons" | sed 's/$/\r/' >"$stage/README.txt"
         fi
         (cd "$out/stage/$name" && python3 -c '
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
     for f in sys.argv[2:]:
-        z.write(f)' "$out/$name.zip" puritty.exe LICENSE README.txt THIRD-PARTY-NOTICES.md LICENSES/*.txt)
+        z.write(f)' "$out/$name.zip" puritty.exe install-shortcuts.cmd install-shortcuts.ps1 LICENSE README.txt THIRD-PARTY-NOTICES.md LICENSES/*.txt)
         # the MSI: a release's version is its tag; a preview's the
         # program's, which any other version's MSI replaces (WS39)
         scripts/msi-windows.sh "$stage" "$(if [ -n "$release" ]; then echo "$tag"; else echo "$said"; fi)" "$out/$name.msi"
@@ -163,6 +171,12 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
         fi
         PURITTY_DISTRO_OUT=$stage/puritty app/distro/build.sh "$distro" $uses
         app/distro/smoke.sh "$distro" "$stage/puritty"
+        cp app/linux/install-desktop.sh "$stage/"
+        app/linux/stage-desktop.sh "$stage/share"
+        icons="
+
+Run ./install-desktop.sh to add puritty, puritty ssh and puritty SFTP to the
+desktop's menu, for you alone (with --remove, to take them away)."
         if [ "$distro" = rhel8 ]; then
             # the plain Linux build: glibc 2.28, older than any distribution's now
             for other in fedora debian13 arch; do
@@ -176,12 +190,12 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
 there and on any later x86-64 Linux: checked on RHEL 8, Fedora, Debian 13
 and Arch. It needs the X libraries of a desktop install (xcb, xcb-util,
 xcb-util-image, xcb-util-renderutil, libxkbcommon-x11 and fontconfig);
-\`ldd puritty | grep \"not found\"\` lists any that are missing." >"$stage/README.txt"
+\`ldd puritty | grep \"not found\"\` lists any that are missing.$icons" >"$stage/README.txt"
         else
             readme "$(shipped "$t")" "Unpack it anywhere and run ./puritty. It needs the X libraries of a
 desktop install (the distribution's xcb, xcb-util, xcb-util-image, xcb-util-renderutil,
 libxkbcommon-x11 and fontconfig); \`ldd puritty | grep \"not found\"\` lists
-any that are missing." >"$stage/README.txt"
+any that are missing.$icons" >"$stage/README.txt"
         fi
         tar -C "$out/stage" -czf "$out/$name.tar.gz" "$name"
         if grep -q '^FROM docker.io/library/\(ubuntu\|debian\):' "app/distro/$distro/Containerfile"; then
@@ -205,9 +219,9 @@ rm -rf "$out/stage"
         case $t in
         windows-x64)
             if [ -n "$sign" ]; then
-                echo "- **Windows**: \`puritty-$tag-$t.msi\` installs it, for you alone or for every user, with a Start menu entry; or \`puritty-$tag-$t.zip\`: unzip it and run \`puritty.exe\`. Both signed by Open Source Developer Gilbert Ramirez. If SmartScreen still warns, choose *More info*, then *Run anyway*."
+                echo "- **Windows**: \`puritty-$tag-$t.msi\` installs it, for you alone or for every user, with Start menu entries for a terminal, ssh and SFTP; or \`puritty-$tag-$t.zip\`: unzip it and run \`puritty.exe\`, or \`install-shortcuts.cmd\` to add the same entries. Both signed by Open Source Developer Gilbert Ramirez. If SmartScreen still warns, choose *More info*, then *Run anyway*."
             else
-                echo "- **Windows**: \`puritty-$tag-$t.msi\` installs it, for you alone or for every user, with a Start menu entry; or \`puritty-$tag-$t.zip\`: unzip it and run \`puritty.exe\`. Not signed: if Windows says \"Windows protected your PC\", choose *More info*, then *Run anyway*."
+                echo "- **Windows**: \`puritty-$tag-$t.msi\` installs it, for you alone or for every user, with Start menu entries for a terminal, ssh and SFTP; or \`puritty-$tag-$t.zip\`: unzip it and run \`puritty.exe\`, or \`install-shortcuts.cmd\` to add the same entries. Not signed: if Windows says \"Windows protected your PC\", choose *More info*, then *Run anyway*."
             fi
             ;;
         rhel8-x64) echo "- **Linux, any x86-64** (built on RHEL 8): \`puritty-$tag-linux-rhel8-x64.tar.gz\`. Unpack it and run \`./puritty\`." ;;
@@ -218,6 +232,9 @@ rm -rf "$out/stage"
         *) echo "- **${t%-x64}**: \`puritty-$tag-$t.tar.gz\`. Unpack it and run \`./puritty\`." ;;
         esac
     done
+    case " $(echo "$targets" | sed 's/windows-x64//') " in
+    *-x64*) echo; echo "In a \`.tar.gz\`, \`./install-desktop.sh\` adds a terminal, ssh and SFTP to the desktop's menu; the \`.deb\`s add them themselves." ;;
+    esac
     echo
     if [ -n "$release" ]; then echo "### What's in it"; else echo "### New in this preview"; fi
     echo

@@ -9,7 +9,8 @@ at once:
 - openssh    the same with OpenSSH's ssh, whose host key is not known: no
              file view while ssh asks, and one once it is answered
 - list       `puritty sftp`: the host list, and Enter on its host
-- menu       a local shell's menu: Open SFTP… starts `puritty sftp`
+- menu       `puritty terminal`, a local shell though `start = "hosts"`:
+             Open SFTP… in its menu starts `puritty sftp`
 
 Pictures in .harness-work/sftpwindow/CASE/.
 
@@ -45,6 +46,7 @@ class Case:
         known = home / ".ssh" / "known_hosts"
         known.write_text("" if client == "openssh" else f"[127.0.0.1]:{server.port} {' '.join(pub)}\n")
         (home / "config" / "puritty" / "config.toml").write_text(
+            ("start = \"hosts\"\n\n" if name == "menu" else "") +
             "[window]\ncolumns = 120\nrows = 34\n\n"
             f'[hosts.test]\nhost = "127.0.0.1"\nport = {server.port}\nuser = "{getpass.getuser()}"\nidentity = "{key}"\nclient = "{client}"\n'
             "command = \"sh\"\n\n[debug]\nlog = true\n")
@@ -180,7 +182,10 @@ class Case:
         self.save("01-files")
 
     def menu(self):
-        self.start("shell")
+        # as the terminal's icon starts it (docs/windows.md WS42)
+        self.start("terminal")
+        title = self.do("getwindowname", self.wid).strip()
+        self.need("hosts" not in title, f"puritty terminal is a local shell where start is the host list ({title})")
         self.click(200, 100, 3, ctrl=True)
         self.save("00-menu")
         self.do("key", "--delay", "150", "Down", "Down", "Return")

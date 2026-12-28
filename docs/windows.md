@@ -1599,3 +1599,47 @@ at: four sharp squares where X11 blends.
 
 X11's darkened border on a scaled image (WS40) is a defect apart from
 the choice, left for Gilbert as `review.md` RV9.
+
+## WS42 · Three launchers: a terminal, ssh and SFTP (2026-12-28)
+
+Gilbert: the packages for Linux and Windows should have three icons, one
+for a local terminal (the icon there was), one for the ssh host list and
+one for SFTP. He was shown four drawings of each new one and agreed with
+the two recommended: "ssh" on the set's glass, and two folders, this
+computer's beige before the host's green, with the lambda. The `.tar.gz`
+and the `.zip` have a small script that installs them, at his word.
+
+- **The art** is `app/icon/puritty-ssh.svg` and `puritty-sftp.svg`, each
+  with a `-small` for 16 to 24 px, rendered and packed by
+  `app/icon/build.sh` beside puritty's own. ssh's small one has "ssh" in
+  amber in the lambda's place, since both do not fit 16 px.
+- **What each starts**: `puritty terminal`, `puritty hosts`, `puritty sftp`
+  (`sftp.md` FT67). Plain `puritty` would not do for the first: on Windows
+  it is the host list (SG8). `puritty shell` would not either, since it
+  leaves saved windows be (TB10), and the icon is how a user who restores
+  them starts puritty. `puritty terminal` (`Start.LocalTerminal`) is a
+  local shell whatever `start` says, and claims a saved window as a plain
+  start does.
+- **Linux**: `puritty.desktop`, `puritty-ssh.desktop` and
+  `puritty-sftp.desktop`, staged with their icons by
+  `app/linux/stage-desktop.sh` into the `.deb`'s `/usr/share` and a
+  tarball's `share/`. `install-desktop.sh` installs from that `share/`, or
+  from a checkout, with `Exec` naming the puritty there, quoted.
+  `StartupWMClass` stays puritty.desktop's alone: every window has that
+  class, so a dock shows an ssh or SFTP window under puritty's icon.
+- **Windows**: the MSI has three shortcuts, the new two with their icons in
+  its Icon table. The exe holds the three icons as resources 1 to 3, which
+  the zip's `install-shortcuts.ps1` names in its shortcuts, so no `.ico` is
+  shipped beside it; `install-shortcuts.cmd` runs it, since a double-click
+  opens a `.ps1` in an editor. It leaves entries the user's own MSI made.
+  Every window's own icon is still the first.
+
+**Tested.** On Linux: `desktop-file-validate`; the script in a folder with
+a space in its name, installed, read by GIO and removed; a path a menu
+entry cannot hold, refused; noble's `.deb` installed with apt.
+`harness/sftpwindow.py`: `puritty terminal` a local shell where `start` is
+`"hosts"`; `harness/filerestore.py --terminal`: it restores. On beelink1:
+the script into folders of the test's own, each shortcut read back, and
+removed; the exe's three icons read; the MSI built, passed ICE, and its
+three shortcuts and icons listed. **Not run**: the MSI installed, and any of the three
+clicked in a real Start menu or desktop's menu.

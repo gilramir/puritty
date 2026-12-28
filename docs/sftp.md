@@ -3454,8 +3454,9 @@ SFTP directly.
   ssh tab stays, and a copy under way refuses it with its note. While a
   question is up it does nothing.
 
-*Not yet:* the launchers' icons and their entries in the packages. A
-restored file tab of OpenSSH's ssh (FT64) could wait the same way, and does
+The launcher's icon and its entries in the packages are `windows.md` WS42.
+
+*Not yet:* a restored file tab of OpenSSH's ssh (FT64) could wait the same way, and does
 not. The host list for SFTP still offers a local shell.
 
 **Tested.** `harness/sftpwindow.py` (new), its cases at once: `puritty

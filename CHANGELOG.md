@@ -7,6 +7,20 @@ dated previews before and between them are not listed here.
 
 ## Unreleased
 
+**Installing**
+
+- New: three icons in the desktop's menu and the Start menu: **puritty**, a
+  terminal on this computer; **puritty ssh**, the list of your hosts; and
+  **puritty SFTP**, a host's files. The `.deb`s and the MSI add them.
+- New: the `.tar.gz` has `install-desktop.sh`, and the Windows `.zip`
+  `install-shortcuts.cmd`, which add the same three for you alone, and take
+  them away again with `--remove` and `-Remove`.
+- Changed: on Windows the Start menu's **puritty** opens a local shell; it
+  used to open the host list, which is **puritty ssh** now. Running
+  `puritty.exe` itself still opens the list.
+- New: `puritty terminal`, what that icon runs: a local shell whatever
+  `start` says, after any saved window when Restore tabs is on.
+
 **The file view**
 
 - New: **Open SFTP…** in the menu (Ctrl and the right button). On an ssh

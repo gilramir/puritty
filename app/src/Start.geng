@@ -70,13 +70,15 @@ type Command
 
 
 {-| What the first word asked for (`docs/settings.md` ST11, V64): nothing
-(the settings' `start`), a local shell, a quick connect, the host list, a
+(the settings' `start`), a local shell, a local shell as the launcher's icon
+opens it (`puritty terminal`, docs/windows.md WS42), a quick connect, the host list, a
 saved window, or a host's files (`puritty sftp`, docs/sftp.md FT67), the
 host chosen in the list or named. -}
 type Mode
     = Plain
     | Shell
     | Ssh String
+    | LocalTerminal
     | HostList
     | RestoreOne
     | SftpList
@@ -213,12 +215,12 @@ terminalMain run mode env =
                                     else
                                         Nothing
 
-                                -- a plain start with restoring on, or `puritty
+                                -- a plain start, or the icon's, with restoring on, or `puritty
                                 -- restore`, claims a saved window
                                 claiming =
                                     when stateDir is
                                         Just dir ->
-                                            if asked.host == Nothing && (mode == RestoreOne || (mode == Plain && got.config.tabsRestore)) then
+                                            if asked.host == Nothing && (mode == RestoreOne || ((mode == Plain || mode == LocalTerminal) && got.config.tabsRestore)) then
                                                 Restore.claim ctx.fs dir
 
                                             else
@@ -391,6 +393,9 @@ choose mode asked config =
     else
         when mode is
             Shell ->
+                { config = Ok config, problems = [] }
+
+            LocalTerminal ->
                 { config = Ok config, problems = [] }
 
             Ssh target ->
