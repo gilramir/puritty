@@ -29,14 +29,6 @@ and web addresses in the text that open with Ctrl+click.
 - New: `puritty terminal`, what the first icon runs: your shell, whatever
   `start` says.
 
-**tmux**
-
-- Changed: in **Customize tmux…**, a double click on a heading such as
-  Server Options opens or folds it. It asked for a new option's name, as
-  tmux does; Enter on the heading still does.
-- Changed: the line at the foot of that screen names the keys of the row
-  you're on: how to open a heading, change an option, and find one.
-
 **Shells on Windows**
 
 - New: **Command** on the settings' Program page lists the shells this
@@ -83,6 +75,11 @@ and web addresses in the text that open with Ctrl+click.
 
 **tmux integration (`tmux -CC`)**
 
+- Changed: in **Customize tmux…**, a double click on a heading such as
+  Server Options opens or folds it. It asked for a new option's name, as
+  tmux does; Enter on the heading still does.
+- Changed: the line at the foot of that screen names the keys of the row
+  you're on: how to open a heading, change an option, and find one.
 - New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key
   typed that soon after the prefix with Ctrl still down from it goes
   without the Ctrl when only the plain key is bound there, so `prefix [`
