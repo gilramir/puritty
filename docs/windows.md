@@ -1612,7 +1612,8 @@ and the `.zip` have a small script that installs them, at his word.
 - **The art** is `app/icon/puritty-ssh.svg` and `puritty-sftp.svg`, each
   with a `-small` for 16 to 24 px, rendered and packed by
   `app/icon/build.sh` beside puritty's own. ssh's small one has "ssh" in
-  amber in the lambda's place, since both do not fit 16 px.
+  amber in the lambda's place, since both do not fit 16 px. (Since WS45 ssh's
+  is two monitors.)
 - **What each starts**: `puritty terminal`, `puritty hosts`, `puritty sftp`
   (`sftp.md` FT67). Plain `puritty` would not do for the first: on Windows
   it is the host list (SG8). `puritty shell` would not either, since it
@@ -1696,3 +1697,13 @@ Which window is which is WS43's. A plain `puritty` is puritty, though
 **Tested**: `harness/windowkinds.py` starts each kind on Xvfb and reads both
 properties back: the class against the `StartupWMClass` of the entry, the
 icon's every pixel against `app/icon/png`. **Not run**: a real dock.
+
+## WS45 · ssh's icon is two monitors (2026-12-28)
+
+Gilbert, after trying WS43 on beelink1: "ssh" on the glass is too hard to
+tell from the local terminal. At a taskbar's size the two were one outline
+and one set of colors, with a few green pixels apart. The icon is now
+another of the four he was shown: this computer's set in front, the host's
+behind it, which is an outline of its own. The small one is both sets from
+the front, the host's glass a lighter green, and has the lambda again.
+Only the art changed.
