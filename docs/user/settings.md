@@ -88,6 +88,8 @@ paste_button = "middle"     # or "right"
 
 [links]
 find = true                 # web addresses in the text open with Ctrl+click
+show = "hover"              # a link is underlined under the pointer; "ctrl":
+                            # only with Ctrl held; "never": not at all
 open_https = ["firefox", "--new-tab", "{url}"]
                             # a program for a scheme's links; [] for the
                             # desktop's (open_http, open_mailto, open_file)

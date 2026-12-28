@@ -7,6 +7,7 @@ module TmuxMode exposing
     , agents
     , answerEntry
     , anyMotion
+    , barBelow
     , bells
     , clockAt
     , clockedAt
@@ -8389,8 +8390,11 @@ pointer how p s =
 
 {-| The OSC 8 link under the pointer, in the topmost pane there (puritty
 `docs/claude-code.md` CL9), or with `find` the web address written in the
-pane's text there (CL13): its URI. -}
-linkAt : { find : Bool } -> Window.PointerEvent -> State -> Maybe String
+pane's text there (CL13): its URI, and the window's cells it is written in
+that show (CL14), a floating pane over some of them left out. None while
+something is over the panes: a mode puritty draws, a menu, a question,
+printed lines, or a drag. -}
+linkAt : { find : Bool } -> Window.PointerEvent -> State -> Maybe { uri : String, runs : Array { row : Int, from : Int, to : Int } }
 linkAt how p s =
     when s.layout is
         Just cell ->
@@ -8400,42 +8404,100 @@ linkAt how p s =
 
                 row =
                     p.y // max 1 p.cellHeight
-            in
-            when placedPanes s cell (Array.reverse (Layout.floating cell) ++ Layout.tiled cell) |> Array.findFirst (\q -> col >= q.x && col < q.x + q.w && row >= q.y && row < q.y + q.h) is
-                Just f ->
-                    let
-                        -- read before the pane's terminal is
-                        back =
-                            backOf f.value.id s
 
-                        place =
-                            { row = row - f.value.y, col = col - f.value.x }
-                    in
-                    when Array.findFirst (\i -> i == f.value.id) s.ids is
-                        Just found ->
+                covered =
+                    s.menu /= Nothing || s.drag /= Nothing || s.view /= Nothing || s.asking /= Nothing || s.tree /= Nothing || s.listing /= Nothing || s.customizing /= Nothing
+
+                order =
+                    placedPanes s cell (Array.reverse (Layout.floating cell) ++ Layout.tiled cell)
+
+                -- the topmost pane at a cell; a floating one's box is its too
+                topAt x y =
+                    Array.findFirst
+                        (\q ->
                             let
-                                t =
-                                    Builder.getProven found.index s.panes
+                                edge =
+                                    if q.z == Nothing then
+                                        0
+
+                                    else
+                                        1
                             in
-                            Vt.linkAt back place t
-                                |> Maybe.orElseLazy
-                                    (\_ ->
-                                        if how.find then
-                                            Vt.urlAt back place t
+                            x >= q.x - edge && x < q.x + q.w + edge && y >= q.y - edge && y < q.y + q.h + edge
+                        )
+                        order
+                        |> Maybe.map .value
+            in
+            if covered then
+                Nothing
 
-                                        else
-                                            Nothing
-                                    )
+            else
+                when topAt col row is
+                    Just q ->
+                        let
+                            -- read before the pane's terminal is
+                            back =
+                                backOf q.id s
 
-                        Nothing ->
-                            meant Reason.Gone Nothing
+                            place =
+                                { row = row - q.y, col = col - q.x }
 
-                Nothing ->
-                    -- not over a pane
-                    meant Reason.OutOfRange Nothing
+                            shows x y =
+                                x < q.x + q.w && y < q.y + q.h && Maybe.map .id (topAt x y) == Just q.id
+
+                            -- a run in the window's cells, cut where
+                            -- another pane is over it
+                            placed r =
+                                Array.range (q.x + r.from) (q.x + r.to - 1)
+                                    |> Array.foldl
+                                        (\x acc ->
+                                            if not (shows x (q.y + r.row)) then
+                                                acc
+
+                                            else
+                                                when Array.last acc is
+                                                    Just prior ->
+                                                        if prior.to == x then
+                                                            Array.pushLast { prior | to = x + 1 } (Array.dropLast 1 acc)
+
+                                                        else
+                                                            Array.pushLast { row = q.y + r.row, from = x, to = x + 1 } acc
+
+                                                    Nothing ->
+                                                        meant Reason.NoMore (Array.pushLast { row = q.y + r.row, from = x, to = x + 1 } acc)
+                                        )
+                                        []
+                        in
+                        if place.row < 0 || place.col < 0 || place.row >= q.h || place.col >= q.w then
+                            -- a floating pane's box
+                            Nothing
+
+                        else
+                            when Array.findFirst (\i -> i == q.id) s.ids is
+                                Just found ->
+                                    Vt.linkSpan how back place (Builder.getProven found.index s.panes)
+                                        |> Maybe.map (\l -> { uri = l.uri, runs = Array.mapAndFlatten placed l.runs })
+
+                                Nothing ->
+                                    meant Reason.Gone Nothing
+
+                    Nothing ->
+                        -- not over a pane
+                        meant Reason.OutOfRange Nothing
 
         Nothing ->
             meant Reason.NotYet Nothing
+
+
+{-| The rows of tmux's tab bar at the window's foot, none when it is at the
+top or off. -}
+barBelow : State -> Int
+barBelow s =
+    if s.barTop then
+        0
+
+    else
+        statusRows s
 
 
 {-| `pointer`'s press, release or motion. -}

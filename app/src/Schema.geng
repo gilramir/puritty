@@ -783,6 +783,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "links", "show" ]
+      , kind = OneOf [ "hover", "ctrl", "never" ]
+      , optional = False
+      , label = "Show links"
+      , description = "Whether a link is underlined while the pointer is on it: always (hover), only with Ctrl held (ctrl), or never. With Ctrl held the pointer turns to a hand and the link's address shows in the window's corner."
+      , words = [ "link", "url", "underline", "hover", "address", "hand", "pointer" ]
+      , page = MouseAndSelection
+      , applies = AtOnce
+      , get = \c -> Text c.showLinks
+      , set =
+            \v c ->
+                when v is
+                    Text t ->
+                        { c | showLinks = t }
+
+                    _ ->
+                        c
+      }
     , { key = [ "links", "open_http" ]
       , kind = Command
       , optional = False
@@ -2783,6 +2801,8 @@ example =
     [links]
     find = true                   # web addresses in the text open with
                                   # Ctrl+click, as programs' own links do
+    show = "hover"                # a link is underlined under the pointer;
+                                  # "ctrl": with Ctrl held; or "never"
     open_http = []                # the program a link opens with, its
     open_https = []               # arguments and {url} where the link goes,
     open_mailto = []              # e.g. ["firefox", "--new-tab", "{url}"];

@@ -258,6 +258,7 @@ type Pointer
     | ResizeDownRightPointer
     | ResizeDownLeftPointer
     | MovePointer
+    | HandPointer
 
 
 {-| The window owns a selection with this text (V53, WS12): the clipboard,
@@ -529,6 +530,9 @@ setPointer p =
 
             MovePointer ->
                 6
+
+            HandPointer ->
+                7
         )
         |> Task.map (\_ -> {})
 
@@ -637,6 +641,8 @@ type Event
     | PastedImage Bool
     | DragOver DragPosition
     | DragLeft
+    -- the pointer left the window (puritty docs/claude-code.md CL14)
+    | PointerLeft
     | Dropped Bool
     | MenuChosen { menu : Int, index : Int }
     | Rescaled Cell
@@ -842,6 +848,9 @@ decode b at acc =
 
             16 ->
                 decode b (advance b at 1) (Array.pushLast DragLeft acc)
+
+            18 ->
+                decode b (advance b at 1) (Array.pushLast PointerLeft acc)
 
             17 ->
                 decode b (advance b at 2) (Array.pushLast (Dropped (byte 1 == 1)) acc)

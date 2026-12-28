@@ -22,6 +22,12 @@ at row col t =
     Vt.urlAt 0 { row = row, col = col } t |> Maybe.withDefault "-"
 
 
+{-| The cells of the link at a place, each run its row, first and end. -}
+span : Bool -> Int -> Int -> Vt.Term -> Array (Array Int)
+span find row col t =
+    Vt.linkSpan { find = find } 0 { row = row, col = col } t |> Maybe.map (\l -> Array.map (\r -> [ r.row, r.from, r.to ]) l.runs) |> Maybe.withDefault []
+
+
 suite : Test.Suite
 suite =
     Support.run "Urls"
@@ -129,5 +135,32 @@ suite =
                                 |> feed "https://old.example\r\n1\r\n2\r\n3"
                     in
                     Expect.equal [ "https://old.example", "-" ] [ Vt.urlAt 1 { row = 0, col = 3 } t |> Maybe.withDefault "-", at 0 3 t ]
+          }
+        , { name = "the cells an address is written in: its own alone, wide characters' both cells, and each row of a wrapped one (CL14)"
+          , test =
+                \_ ->
+                    let
+                        plain =
+                            feed "(https://a.example/x)." (term 40 3)
+
+                        wide =
+                            feed "見て:https://例え.jp/)." (term 40 3)
+
+                        wrapped =
+                            feed "go https://a.example/0123456789" (term 20 4)
+
+                        scrolled =
+                            term 20 2 |> feed "https://a.example/0123456789\r\nx\r\ny"
+                    in
+                    Expect.equal
+                        { plain = [ [ 0, 1, 20 ] ], beside = [], off = [], wide = [ [ 0, 5, 21 ] ], wrapped = [ [ 0, 3, 20 ], [ 1, 0, 11 ] ], same = True, half = [ [ 0, 0, 8 ] ] }
+                        { plain = span True 0 5 plain
+                        , beside = span True 0 0 plain
+                        , off = span False 0 5 plain
+                        , wide = span True 0 8 wide
+                        , wrapped = span True 0 9 wrapped
+                        , same = span True 0 9 wrapped == span True 1 4 wrapped
+                        , half = Vt.linkSpan { find = True } 1 { row = 0, col = 2 } scrolled |> Maybe.map (\l -> Array.map (\r -> [ r.row, r.from, r.to ]) l.runs) |> Maybe.withDefault []
+                        }
           }
         ]

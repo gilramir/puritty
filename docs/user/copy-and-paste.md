@@ -327,6 +327,19 @@ links programs make themselves (OSC 8, as `ls --hyperlink` and Claude Code
 make them) the same way. Where a program has the mouse, as in the table
 above, hold Shift too: **Ctrl+Shift+click**.
 
+A link is underlined in blue while the pointer is on it. Hold **Ctrl** and
+the pointer turns to a hand, and the address the click will open shows in
+the window's corner. Look at it when the link came from someone else: a
+program can put any address behind any text, another address included. The
+site's name is the bright part. A link puritty won't open is not underlined.
+
+To see this only while Ctrl is held, or never:
+
+```toml
+[links]
+show = "ctrl"       # or "never"
+```
+
 An address ends at a space, a quote, `<`, `>` or a pane's border. A `.`,
 `,`, `)` or similar right after it is left off, so a sentence's period
 or the bracket around a Markdown link is not opened with it, though a

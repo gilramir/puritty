@@ -1310,6 +1310,8 @@ static int key_message(MSG *msg) {
 
 /* Ghostty's numbers of the buttons held, a bit each. */
 static int buttons_held;
+/* whether Windows was asked to tell when the pointer leaves */
+static int leave_asked;
 static int wheel_v, wheel_h, last_x = INT32_MIN, last_y = INT32_MIN;
 
 static void pointer_record(int action, int button, int x, int y) {
@@ -1355,12 +1357,13 @@ static void wheel(HWND h, int *sum, int delta, int up, int down, LPARAM lp) {
 
 /* pointer_arrow is the shape asked for: 0 the I-beam, 1 the arrow, 2 a
  * width resized, 3 a height, 4 both down and right, 5 down and left, 6 a
- * move (Window.Pointer). */
+ * move, 7 a hand (Window.Pointer). */
 static void set_pointer_shape(void) {
     static const LPCWSTR shapes[] = {(LPCWSTR) IDC_IBEAM, (LPCWSTR) IDC_ARROW, (LPCWSTR) IDC_SIZEWE, (LPCWSTR) IDC_SIZENS,
-                                     (LPCWSTR) IDC_SIZENWSE, (LPCWSTR) IDC_SIZENESW, (LPCWSTR) IDC_SIZEALL};
+                                     (LPCWSTR) IDC_SIZENWSE, (LPCWSTR) IDC_SIZENESW, (LPCWSTR) IDC_SIZEALL,
+                                     (LPCWSTR) IDC_HAND};
     LONG k = pointer_arrow;
-    SetCursor(LoadCursorW(NULL, shapes[k >= 0 && k <= 6 ? k : 0]));
+    SetCursor(LoadCursorW(NULL, shapes[k >= 0 && k <= 7 ? k : 0]));
 }
 
 /* THE IME (WS6) */
@@ -1677,9 +1680,24 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
         int any = (wp & (MK_LBUTTON | MK_MBUTTON | MK_RBUTTON | MK_XBUTTON1 | MK_XBUTTON2)) != 0;
+        /* WM_MOUSELEAVE comes once for each time it is asked for */
+        if (!leave_asked) {
+            TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+            leave_asked = TrackMouseEvent(&t) != 0;
+        }
         /* Windows sends a motion where there was none (a window shown
          * under the pointer, a button pressed) */
         if ((any || all_motion) && (x != last_x || y != last_y)) pointer_record(2, 0, x, y);
+        return 0;
+    }
+    case WM_MOUSELEAVE: {
+        /* the pointer gone from the window, for what is drawn under it
+         * (docs/claude-code.md CL14); back at the same place it is a
+         * motion again */
+        leave_asked = 0;
+        if (!buttons_held) last_x = last_y = INT32_MIN;
+        uint8_t r[1] = {18};
+        record(r, 1);
         return 0;
     }
     case WM_MOUSEWHEEL:

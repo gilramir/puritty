@@ -72,6 +72,7 @@ import ImageFile
 import Int64
 import Keys
 import LastWindow
+import LinkHover
 import Links
 import Menu
 import Notices
@@ -167,6 +168,11 @@ type alias Model =
     , held : Int
     , mouseLast : Maybe Mouse.Cell
     , allMotion : Bool
+    -- whether Ctrl is held, the link under the pointer as it is drawn, and
+    -- what it was looked for with (docs/claude-code.md CL14)
+    , ctrlHeld : Bool
+    , link : Maybe LinkHover.Shown
+    , linkSought : LinkSought
     -- the bell, the tabs' states and the desktop notifications: what
     -- has been rung, seen and shown (`Notices`; docs/sounds.md SN6,
     -- docs/claude-code.md CL7, CL8)
@@ -727,6 +733,9 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , held = 0
                      , mouseLast = Nothing
                      , allMotion = False
+                     , ctrlHeld = False
+                     , link = Nothing
+                     , linkSought = { col = -1, row = -1, ready = False, held = False, show = "" }
                      , notices = Notices.init
                      , toOpen = Nothing
                      , linkAsked = Nothing
@@ -1434,6 +1443,7 @@ loop m00 =
         Window.motion all |> Task.map (\_ -> { m00 | allMotion = all })
     )
         |> Task.andThen systemMenuKept
+        |> Task.map linkHovered
         |> Task.andThen pointerShape
         |> Task.andThen bellRung
         |> Task.andThen statusNoticed
@@ -1724,6 +1734,10 @@ pointerShape m =
                         else if barShown m && Dialog.scrollbarHit (overlaySize m) { back = viewBack m, most = Vt.scrollbackRows m.session.term } { x = p.x, y = p.y } /= Nothing then
                             Window.ArrowPointer
 
+                        else if Maybe.map .ready m.link == Just True then
+                            -- a click opens the link (CL14)
+                            Window.HandPointer
+
                         else
                             TmuxMode.pointerShape m.shiftHeld p m.session.tmux |> Maybe.withDefault (meant Reason.NotOpen program)
 
@@ -1738,12 +1752,120 @@ pointerShape m =
             |> Task.map (\_ -> { m | pointerShown = shape })
 
 
+{-| What the link under the pointer is looked for with: the cell the
+pointer is on, whether a click there would open one, a button held, and
+the setting. -}
+type alias LinkSought =
+    { col : Int, row : Int, ready : Bool, held : Bool, show : String }
+
+
+linkSoughtNow : Model -> LinkSought
+linkSoughtNow m =
+    let
+        -- where the program takes the mouse a plain Ctrl+click is its own
+        -- (CL9); in tmux's panes it is puritty's
+        ready =
+            m.ctrlHeld && (TmuxMode.isOn m.session.tmux || (Vt.mouseModes m.session.term).tracking == Mouse.none || m.shiftHeld)
+    in
+    when m.hover is
+        Just p ->
+            if p.x < 0 || p.y < 0 then
+                { col = -1, row = -1, ready = ready, held = m.held /= 0, show = m.config.showLinks }
+
+            else
+                { col = p.x // max 1 p.cellWidth, row = p.y // max 1 p.cellHeight, ready = ready, held = m.held /= 0, show = m.config.showLinks }
+
+        Nothing ->
+            meant Reason.OutOfRange { col = -1, row = -1, ready = ready, held = m.held /= 0, show = m.config.showLinks }
+
+
+{-| The link at a pointer's place on the terminal, or on tmux's panes, an
+OSC 8 one (CL9) or a web address in the text (CL13), and its cells: what
+a Ctrl+click opens and what is shown before it, the same. -}
+linkUnder : Window.PointerEvent -> Model -> Maybe { uri : String, runs : Array LinkHover.Run }
+linkUnder p m =
+    if TmuxMode.isOn m.session.tmux then
+        TmuxMode.linkAt { find = m.config.findLinks } p m.session.tmux
+
+    else
+        Vt.linkSpan { find = m.config.findLinks }
+            (viewBack m)
+            { row = clamp 0 (m.session.term.rows - 1) (p.y // max 1 p.cellHeight)
+            , col = clamp 0 (m.session.term.cols - 1) (p.x // max 1 p.cellWidth)
+            }
+            m.session.term
+
+
+{-| The link to show under the pointer (CL14): one a click would open, not
+while a button is held or something is over the terminal, and with
+`[links] show = "ctrl"` only while the click would open it. -}
+linkNow : Model -> Maybe LinkHover.Shown
+linkNow m =
+    let
+        sought =
+            linkSoughtNow m
+
+        within =
+            sought.col >= 0 && sought.row >= 0 && sought.col < m.session.term.cols && sought.row < m.session.term.rows
+    in
+    if
+        not within
+            || sought.held
+            || (sought.show == "never")
+            || (sought.show == "ctrl" && not sought.ready)
+            || dialogShown m
+            || (m.menu /= Nothing)
+            || filesShown m
+            || mapIsUp m
+            || findIsUp m
+            || ownScreenUp m
+            || Maybe.isJust m.drops.picking
+            || Maybe.isJust m.session.choosing
+    then
+        Nothing
+
+    else
+        when Maybe.andThen (\p -> linkUnder p m) m.hover is
+            Just l ->
+                if Links.openable { remote = isRemoteTab m } l.uri then
+                    Just { uri = l.uri, runs = l.runs, ready = sought.ready }
+
+                else
+                    -- a click on it opens nothing
+                    Nothing
+
+            Nothing ->
+                meant Reason.OutOfRange Nothing
+
+
+{-| The link looked for again when the pointer is on another cell, or Ctrl
+or a button went down or up; a frame is drawn when it changed. What the
+program writes under a still pointer is looked at as it is drawn
+(`draw`). -}
+linkHovered : (taken m : Model) -> Model
+linkHovered m =
+    let
+        sought =
+            linkSoughtNow m
+    in
+    if sought == m.linkSought then
+        m
+
+    else
+        let
+            next =
+                linkNow m
+        in
+        { m | linkSought = sought, link = next, urgent = m.urgent || next /= m.link }
+
+
 {-| Whether the pointer's shape can change as it moves with no button held,
 so that the window sends every motion: under tmux control mode, with the tab
-bar or the scroll bar shown, or a menu or a question up. -}
+bar or the scroll bar shown, or a menu or a question up; and for a link
+under it, unless `[links] show` is never (CL14). -}
 hoverShapes : Model -> Bool
 hoverShapes m =
-    TmuxMode.isOn m.session.tmux || barRows m > 0 || barShown m || dialogShown m || m.menu /= Nothing
+    TmuxMode.isOn m.session.tmux || barRows m > 0 || barShown m || dialogShown m || m.menu /= Nothing || m.config.showLinks /= "never"
 
 
 {-| The window's events waiting, taken after a turn the session's output
@@ -3285,7 +3407,8 @@ handle ms evs m =
                 (Array.dropFirst 1 evs)
                 ev
                 { m
-                    | shiftHeld = shiftAfter ev m.shiftHeld
+                    | shiftHeld = heldAfter { left = 0xFFE1, right = 0xFFE2, bit = 1 } ev m.shiftHeld
+                    , ctrlHeld = heldAfter { left = 0xFFE3, right = 0xFFE4, bit = 2 } ev m.ctrlHeld
                     , turnMs = ms
                     , diag =
                         when said is
@@ -3297,21 +3420,22 @@ handle ms evs m =
                 }
 
 
-{-| Whether Shift is held after an event, for the pointer's shape (§21):
-a Shift key pressed or released, the Shift bit of a pointer event, and not
-once the focus has gone, since its release goes to another window. -}
-shiftAfter : Window.Event -> Bool -> Bool
-shiftAfter ev held =
+{-| Whether a modifier, Shift or Ctrl, is held after an event, for the
+pointer's shape (§21) and a link's (CL14): one of its keys pressed or
+released, its bit of a pointer event, and not once the focus has gone,
+since its release goes to another window. -}
+heldAfter : { left : Int, right : Int, bit : Int } -> Window.Event -> Bool -> Bool
+heldAfter of_ ev held =
     when ev is
         Window.Key k ->
-            if k.sym == 0xFFE1 || k.sym == 0xFFE2 then
+            if k.sym == of_.left || k.sym == of_.right then
                 k.action /= 0
 
             else
                 held
 
         Window.Pointer p ->
-            Bitwise.and p.mods 1 /= 0
+            Bitwise.and p.mods of_.bit /= 0
 
         Window.Focus False ->
             False
@@ -5778,6 +5902,9 @@ handleOne ms rest ev m =
             else
                 handle ms rest m
 
+        Window.PointerLeft ->
+            handle ms rest { m | hover = Nothing }
+
         Window.DragLeft ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
                 handle ms rest (pickerDragLeft m)
@@ -6328,25 +6455,8 @@ pointer ms p m =
             if not linkPress then
                 Nothing
 
-            else if TmuxMode.isOn m.session.tmux then
-                TmuxMode.linkAt { find = m.config.findLinks } p m.session.tmux
-
-            else if modes.tracking == Mouse.none || Bitwise.and p.mods 1 /= 0 then
-                let
-                    place =
-                        { row = clamp 0 (m.session.term.rows - 1) (p.y // max 1 p.cellHeight)
-                        , col = clamp 0 (m.session.term.cols - 1) (p.x // max 1 p.cellWidth)
-                        }
-                in
-                Vt.linkAt (viewBack m) place m.session.term
-                    |> Maybe.orElseLazy
-                        (\_ ->
-                            if m.config.findLinks then
-                                Vt.urlAt (viewBack m) place m.session.term
-
-                            else
-                                Nothing
-                        )
+            else if TmuxMode.isOn m.session.tmux || modes.tracking == Mouse.none || Bitwise.and p.mods 1 /= 0 then
+                Maybe.map .uri (linkUnder p m)
 
             else
                 Nothing
@@ -7222,9 +7332,38 @@ menuDrawn size open =
 
 
 {-| A frame drawn, and the window's title made the program's. -}
-draw : Int -> (taken m : Model) -> Task x Model
-draw ms m =
+draw : Int -> (taken m0 : Model) -> Task x Model
+draw ms m0 =
     let
+        link =
+            linkNow m0
+
+        m =
+            { m0 | link = link }
+
+        -- the link under the pointer, and with Ctrl its address (CL14)
+        linkDrawn =
+            when link is
+                Just l ->
+                    Bytes.flatten
+                        [ LinkHover.underline overlay l.runs
+                        , if l.ready then
+                            LinkHover.box overlay
+                                (if tmuxOn then
+                                    TmuxMode.barBelow m.session.tmux
+
+                                 else
+                                    0
+                                )
+                                l
+
+                          else
+                            Bytes.empty
+                        ]
+
+                Nothing ->
+                    meant Reason.NotOpen Bytes.empty
+
         preedit =
             { text = String.fromArray (Array.mapAndKeepJust Char.fromCode m.preedit.points)
             , feedback = m.preedit.feedback
@@ -7454,7 +7593,7 @@ draw ms m =
         -- every cell drawn while anything is over them, and in the frame
         -- the last of it goes: a scroll's copy would carry it along
         over =
-            boxed || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
+            boxed || not (Bytes.isEmpty linkDrawn) || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
 
         shadow0 =
             if over || m.overlaid then
@@ -7599,7 +7738,7 @@ draw ms m =
                             View.frameWith m.look m.focus preedit highlight m.session.term shadow0
     in
     -- the layers over the terminal that are up, in the order they are drawn
-    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
+    Window.draw (Bytes.flatten ([ f.list, linkDrawn, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->

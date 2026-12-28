@@ -59,6 +59,10 @@ and web addresses in the text that open with Ctrl+click.
   with Ctrl+click as programs' own links do (Ctrl+Shift+click where a
   program has the mouse), in tmux panes too. The period or bracket after
   it is left off. On by default; `[links] find = false` turns it off.
+- New: a link is underlined while the pointer is on it. With Ctrl held the
+  pointer turns to a hand and the address it opens shows in the window's
+  corner, since a link's text can say something else. `[links] show =
+  "ctrl"` keeps all of it until Ctrl is held; `"never"` turns it off.
 - New: `[links] open_https`, `open_http`, `open_mailto` and `open_file`
   open that kind of link with a program of your choosing, such as a
   browser that isn't your default: `open_https = ["firefox", "--new-tab",

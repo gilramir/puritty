@@ -37,6 +37,7 @@ import I18Next
 import Int64
 import Josa
 import LastWindow
+import LinkHover
 import Links
 import MapTests
 import Math
@@ -616,6 +617,7 @@ remembered =
                 \_ ->
                     Expect.equal
                         { default = True
+                        , show = [ "hover", "ctrl" ]
                         , off = False
                         , https = [ "firefox", "--new-tab", "{url}" ]
                         , http = []
@@ -623,12 +625,46 @@ remembered =
                         , wrong = [ "2: links.open_http: not a list of strings, the program and its arguments; [] is used" ]
                         }
                         { default = (decoded "").findLinks
+                        , show = [ (decoded "").showLinks, (decoded "[links]\nshow = \"ctrl\"\n").showLinks ]
                         , off = (decoded "[links]\nfind = false\n").findLinks
                         , https = (decoded "[links]\nopen_https = [\"firefox\", \"--new-tab\", \"{url}\"]\n").openHttps
                         , http = (decoded "[links]\nopen_https = [\"firefox\"]\n").openHttp
                         , example = (decoded Schema.example).openHttps
                         , wrong = reported "[links]\nopen_http = \"firefox\"\n"
                         }
+          }
+        , { name = "a link's address says where it goes: its host apart, past a user's name written to look like one, a \\ ending it (CL14)"
+          , test =
+                \_ ->
+                    let
+                        read uri =
+                            LinkHover.parts uri |> (\p -> [ p.before, p.name, p.after ])
+                    in
+                    Expect.equal
+                        [ [ "https://", "example.com", "/build/42?q=1" ]
+                        , [ "https://github.com@", "evil.example", "/x@y" ]
+                        , [ "HTTP://", "evil.example", "\\@github.com/" ]
+                        , [ "https://", "example.com:8080", "" ]
+                        , [ "mailto:", "a@b.example", "?subject=x" ]
+                        , [ "", "file:///tmp/a", "" ]
+                        ]
+                        (Array.map read [ "https://example.com/build/42?q=1", "https://github.com@evil.example/x@y", "HTTP://evil.example\\@github.com/", "https://example.com:8080", "mailto:a@b.example?subject=x", "file:///tmp/a" ])
+          }
+        , { name = "a link's address is at the window's bottom left over the tab bar, at the right when the link is there, at the top when it is in both (CL14)"
+          , test =
+                \_ ->
+                    let
+                        at below runs =
+                            LinkHover.place { cols = 80, rows = 24, cellWidth = 10, cellHeight = 20 } { below = below, w = 300, h = 28 } runs
+                    in
+                    Expect.equal
+                        [ { x = 0, y = 452 }, { x = 0, y = 432 }, { x = 500, y = 452 }, { x = 0, y = 0 }, { x = 0, y = 452 } ]
+                        [ at 0 [ { row = 3, from = 0, to = 10 } ]
+                        , at 1 []
+                        , at 0 [ { row = 23, from = 5, to = 12 } ]
+                        , at 0 [ { row = 22, from = 60, to = 80 }, { row = 23, from = 0, to = 12 } ]
+                        , at 0 [ { row = 23, from = 40, to = 80 } ]
+                        ]
           }
         , { name = "a file link is shown first and opened by a second Ctrl+click on it within the note's time; a web link at once (review W1)"
           , test =

@@ -309,7 +309,7 @@ the Windows build compiles.
 
 **Not done**: a link is not drawn differently (most programs underline
 their links themselves; Ghostty underlines one under the pointer), and
-the pointer does not change over one.
+the pointer does not change over one. Both since CL14.
 
 *Changed 2026-11-22* (the code review's VP5): past the 4,096th link a new
 one is still no link, but the table is compacted before then, the links no
@@ -491,3 +491,54 @@ between, and a click on `see https://example.com/x. now` gave
 `find = false`, nothing. The desktop's own opener was not tried there, as
 it would have opened his browser. (puritty on Windows opens the host list
 unless `start = "shell"`.)
+
+## CL14 · A link says it is one, and where it goes (2026-12-28)
+
+Gilbert, trying 0.6.0's preview: Ctrl+click on a link is good, but nothing
+says that something can be clicked; and drawing every link differently
+would not be what the program drew. His choice, of what was put to him:
+
+- **Under the pointer** the link is underlined, that one alone, in the
+  accent's blue, which is not a color a program's own underline is likely
+  to have. The line is drawn over the cells (`LinkHover.underline`), which
+  stay as the program wrote them.
+- **With Ctrl held**, when a click would open it, the pointer is a hand
+  (`Window.HandPointer`), and **the address** is in a box in the window's
+  bottom left corner: an OSC 8 link's text is the program's, and may be
+  another address. The box is over the text, so nothing moves; at the
+  bottom right when the link is in that corner, at the top when it is in
+  both (`LinkHover.place`); over tmux's bar. The host is bright and never
+  cut but at its start, the rest dim and cut in the middle: in
+  `https://github.com@evil.example/` the host is `evil.example`
+  (`LinkHover.parts`).
+- **What is shown is what a click opens**: one lookup (`Main.linkUnder`)
+  gives both. A link no click opens (`Links.openable`: `javascript:`, a
+  host's file) is not shown as one. Where the program has the mouse, Ctrl
+  alone is its click and shows nothing more; Ctrl+Shift does.
+- **The cells** are `Vt.linkSpan`'s: an address's own, less what is trimmed
+  from it, over each row it wraps to; an OSC 8 link's that touch, so that
+  the same link in another place is not underlined with it. In tmux's
+  panes, those not under a floating pane (`TmuxMode.linkAt`).
+- **`[links] show`**: `"hover"` by default, `"ctrl"` for nothing until Ctrl
+  is held, `"never"`.
+
+The link is looked for again when the pointer's cell, Ctrl, Shift or a
+button changes (`linkHovered`), and as a frame is drawn, since the program
+may write under a still pointer; output that draws no frame costs nothing.
+The window sends every motion while the setting is not `never`, which over
+`ssh -X` is 32 bytes each (`hoverShapes`). While a link is underlined each
+frame draws every cell, as for any overlay.
+
+New from the window: `PointerLeft`, X11's LeaveNotify and Windows'
+WM_MOUSELEAVE, or the line would stay when the pointer had gone.
+
+A Ctrl+click where one of tmux's modes, a menu or a question is over the
+panes no longer opens a link hidden under it.
+
+**Tested**: the vt suite (271, two new), the app's (1030, two new), and
+`harness/linkhover.py` (new): in a terminal, under `tmux -CC`, with a
+program that takes the mouse, and with `"ctrl"` and `"never"`: the cells
+underlined, the box, the X server's pointer read back, the click's address,
+and nothing once the pointer has left. On beelink1, the pointer moved and
+clicked with `SetCursorPos` and `mouse_event`: the I-beam over a link, the
+hand with Ctrl, the address opened, the I-beam after.
