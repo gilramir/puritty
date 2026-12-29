@@ -33,7 +33,7 @@ fi
 
 GENG_RELEASE=${GENG_RELEASE:-/opt/geng-0.2.0}
 if [ -n "${GENG_LANG:-}" ]; then
-    [ -x "$GENG_LANG/compiler/geng" ] || {
+    [ -x "$GENG_LANG/compiler/app" ] || {
         echo "puritty: GENG_LANG is $GENG_LANG, whose compiler is not built: run \`devbox run build\` in its compiler/" >&2
         exit 1
     }
@@ -44,13 +44,15 @@ elif [ -x "$GENG_RELEASE/bin/geng" ]; then
 elif command -v geng >/dev/null; then
     GENG_FROM=
     GENG_RELEASE=$(dirname "$(dirname "$(readlink -f "$(command -v geng)")")")
-elif [ -n "$GENG_TOOLS" ] && [ -x "$GENG_TOOLS/compiler/geng" ]; then
+elif [ -n "$GENG_TOOLS" ] && [ -x "$GENG_TOOLS/compiler/app" ]; then
     GENG_FROM=$GENG_TOOLS
 else
     echo "puritty: no Geng: install Geng 0.2.0 or later (https://geng-lang.org) and put its bin/ on PATH or its folder in GENG_RELEASE, or set GENG_LANG to a geng-lang checkout" >&2
     exit 1
 fi
 if [ -n "$GENG_FROM" ]; then
+    # the backend, which only a checkout from before the compiler was one
+    # native program has, and only its app reads
     GENG_BIN=$GENG_FROM/compiler/geng
     GENG_STD=$GENG_FROM/std
     GENG_RELEASE=
