@@ -1550,8 +1550,14 @@ pagedDown b r stop at =
 -- §VC51) and the most a ring keeps
 pastContinuations : (y : Int where 0 - 536880105 <= y) -> Term -> (r : Int where y <= r)
 pastContinuations y t =
-    if y < t.rows && promptMark y t == 2 then
-        pastContinuations (y + 1) t
+    pastContinuationsTo t t.rows y
+
+
+-- `rows` is `t.rows`, given so that `rows - y` goes down in sight
+pastContinuationsTo : (t : Term) -> (rows : Int where rows == t.rows) -> (y : Int where 0 - 536880105 <= y) -> (r : Int where y <= r)
+pastContinuationsTo t rows y =
+    if y < rows && promptMark y t == 2 then
+        pastContinuationsTo t rows (y + 1)
 
     else
         y

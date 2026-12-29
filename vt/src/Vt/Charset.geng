@@ -97,7 +97,7 @@ decode (Decoder lead) bytes =
     { decoder = Decoder done.lead, bytes = Builder.toBytes done.out }
 
 
-go : Bytes -> Int -> Int -> Lead -> (taken out : Builder) -> { lead : Int where lead == 0 || (0x81 <= lead && lead <= 0xFE), out : Builder }
+go : Bytes -> Int -> (i : Int where 0 <= i) -> Lead -> (taken out : Builder) -> { lead : Int where lead == 0 || (0x81 <= lead && lead <= 0xFE), out : Builder }
 go bytes n i lead out =
     if i >= n then
         { lead = lead, out = out }
@@ -169,7 +169,7 @@ go bytes n i lead out =
 
 
 {-| Past the run of ASCII from `i`. -}
-asciiEnd : Bytes -> Int -> Int -> Int
+asciiEnd : Bytes -> Int -> (i : Int where 0 <= i) -> (r : Int where i <= r)
 asciiEnd bytes n i =
     if i < n && byteAt i bytes < 0x80 && byteAt i bytes >= 0 then
         asciiEnd bytes n (i + 1)
