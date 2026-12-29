@@ -221,7 +221,7 @@ tiled, floating and modal panes are drawn as puritty's own
 puritty is a Geng program with a small amount of C for X11, fonts and the
 input method. Building it for Linux needs:
 
-- [Geng](https://geng-lang.org) 0.1.0 or later, with its `bin/` on `PATH`,
+- [Geng](https://geng-lang.org) 0.2.0 or later, with its `bin/` on `PATH`,
   and the Node.js 22 or later it runs on;
 - a C compiler (`clang`, `gcc` or `cc`, or the one `GENG_CC` names) and
   `pkg-config`;
@@ -252,7 +252,7 @@ program to it by its full path, so the program finds it there: leave the
 repository where it is, or install a release's package instead.
 
 The scripts take the release in the folder `GENG_RELEASE` names
-(`/opt/geng-0.1.1` when it is not set), or else the `geng` on `PATH`. With a
+(`/opt/geng-0.2.0` when it is not set), or else the `geng` on `PATH`. With a
 geng-lang checkout beside this repository, node and clang come from its
 devbox, and then they want the libraries in this repository's
 `devbox.json`. To work on Geng and puritty together, set `GENG_LANG` to a

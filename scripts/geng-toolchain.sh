@@ -6,7 +6,7 @@
 #    (`devbox run build` in its compiler/), for working on Geng and puritty
 #    together.
 # 2. Otherwise an installed release: the one in GENG_RELEASE (its folder,
-#    /opt/geng-0.1.1 when not set), or else the `geng` on PATH, Geng 0.1.0
+#    /opt/geng-0.2.0 when not set), or else the `geng` on PATH, Geng 0.2.0
 #    or later.
 # 3. Otherwise ../geng-lang beside this repository, when its compiler is
 #    built.
@@ -31,7 +31,7 @@ if [ -n "$GENG_TOOLS" ]; then
     export PATH
 fi
 
-GENG_RELEASE=${GENG_RELEASE:-/opt/geng-0.1.1}
+GENG_RELEASE=${GENG_RELEASE:-/opt/geng-0.2.0}
 if [ -n "${GENG_LANG:-}" ]; then
     [ -x "$GENG_LANG/compiler/geng" ] || {
         echo "puritty: GENG_LANG is $GENG_LANG, whose compiler is not built: run \`devbox run build\` in its compiler/" >&2
@@ -47,7 +47,7 @@ elif command -v geng >/dev/null; then
 elif [ -n "$GENG_TOOLS" ] && [ -x "$GENG_TOOLS/compiler/geng" ]; then
     GENG_FROM=$GENG_TOOLS
 else
-    echo "puritty: no Geng: install Geng 0.1.0 or later (https://geng-lang.org) and put its bin/ on PATH or its folder in GENG_RELEASE, or set GENG_LANG to a geng-lang checkout" >&2
+    echo "puritty: no Geng: install Geng 0.2.0 or later (https://geng-lang.org) and put its bin/ on PATH or its folder in GENG_RELEASE, or set GENG_LANG to a geng-lang checkout" >&2
     exit 1
 fi
 if [ -n "$GENG_FROM" ]; then

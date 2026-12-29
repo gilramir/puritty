@@ -103,11 +103,12 @@ sent as they are.
     infers `Bytes.flatten [ runText acc.runs, Bytes.fromUInt8s acc.text ]
     == Bytes.slice 0 (the turns) bytes`. A control run is still sent by its
     key's name, so `sendBytesPlain`'s commands are what they were.
-  - It needs geng-lang's `proofs` branch: a checker without §LM42 to
-    §LM46 cannot show the refinements, and refuses the build. Since the
-    scripts build with the installed release by default (Geng 0.1.1,
-    `scripts/geng-toolchain.sh`), set `GENG_LANG` to a geng-lang checkout
-    of that branch, its compiler built.
+  - It needs Geng 0.2.0: a checker without §LM42 to §LM46 cannot show the
+    refinements, and refuses the build. `geng.toml` asks for `0.2.0 <= v`
+    (Gilbert, 2026-12-29), so an older Geng says that it is too old, and
+    `scripts/geng-toolchain.sh` looks for `/opt/geng-0.2.0`. Until 0.2.0 is
+    released, set `GENG_LANG` to a geng-lang checkout that has the lemmas,
+    its compiler built.
   - `deliver27 out == b` itself is still the exhaustive cases' (TK3.1,
     TK3.3). Stating it needs a measure of the bytes 2.7 delivers.
 
