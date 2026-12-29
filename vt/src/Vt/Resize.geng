@@ -1417,24 +1417,25 @@ rebuild cols rows flow clusters s back =
     { screen = writeRows flow.rows flow.hist 0 rows r, back = hist.back }
 
 
-pushHistory : Clusters -> Array Row -> Int -> Int -> (taken s : Screen) -> (taken back : Back) -> (r : { screen : Screen, back : Back } where r.screen.rows == s.rows && r.screen.cols == s.cols)
+pushHistory : Clusters -> Array Row -> (i : Int where 0 <= i) -> Int -> (taken s : Screen) -> (taken back : Back) -> (r : { screen : Screen, back : Back } where r.screen.rows == s.rows && r.screen.cols == s.cols)
 pushHistory clusters rows i stop s back =
     if i >= stop then
         { screen = s, back = back }
 
-    else if s.hist + s.rows >= s.size then
-        let
-            room =
-                pageOut clusters s back
-        in
-        pushHistory clusters rows i stop room.screen room.back
-
     else
         let
+            -- a full ring pages out first, which leaves room for the row
+            room =
+                if s.hist + s.rows >= s.size then
+                    pageOut clusters s back
+
+                else
+                    { screen = s, back = back }
+
             written =
-                writeRow (rowOffset s 0) (Maybe.withDefault (meant Reason.OutOfRange { cells = [], wrapped = False, prompt = 0 }) (Array.get i rows)) s
+                writeRow (rowOffset room.screen 0) (Maybe.withDefault (meant Reason.OutOfRange { cells = [], wrapped = False, prompt = 0 }) (Array.get i rows)) room.screen
         in
-        pushHistory clusters rows (i + 1) stop { written | base = phys written 1, hist = written.hist + 1 } back
+        pushHistory clusters rows (i + 1) stop { written | base = phys written 1, hist = written.hist + 1 } room.back
 
 
 writeRows : Array Row -> Int -> (y : Int where 0 - s.hist <= y) -> (count : Int where count <= s.rows) -> (taken s : Screen) -> (r : Screen where r.rows == s.rows && r.cols == s.cols && r.hist == s.hist && r.size == s.size)

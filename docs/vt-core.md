@@ -5575,3 +5575,31 @@ holds only what the minor pinned, and marks less: the longest stop of
 `short-100000` went from 0.85 ms to 0.30, and of unlimited `gitlog` from
 1.03 ms to 0.45, measured from the same C built without a profile. Peaks
 are within 1 MB, but unlimited `gitlog`'s, 90.4 MB to 93.9 MB.
+
+## VC88 · What the lemmas' checker asks (geng-lang m4-self-host.md §SH93, 2026-12-29)
+
+geng-lang's next compiler has lemmas, and its checker asks two things more of
+puritty. A recursion that relies on what it promises of its own result must be
+seen to end, since one that never answers could promise anything; and more sums
+are judged. Geng 0.1.1, which builds puritty, asks neither, and the sources
+build with both.
+
+- **Five recursions of the core.** `stopAfter` and `pastContinuations` counted
+  up to a field (`t.right`, `t.rows`), and what goes down has to be the
+  difference of two parameters, so a helper takes the field as one
+  (`nextStop`, `pastContinuationsTo`). `Charset.asciiEnd` says that it does not
+  go back. `pushHistory` called itself on the same row after a page went out;
+  it pages out and writes the row in one step now. `Print.decodeRun` is as it
+  was: it has seven integers, and the checker compares up to eight.
+- **One of the application**, `TmuxMode.sizeAll`, which took the first pane off
+  an array: it walks an index (`sizeFrom`).
+- **Sums that could wrap for all their types said.** An OSC 52 too long and a
+  placeholder's run compare without adding. Two line breakers count the joined
+  text. The room left in a row of styled text and a link's cells are held to
+  bounds they always kept.
+
+Nothing drawn changes. In instructions, counted by `perf.py --plain` before and
+after with Geng 0.1.1, the thirteen throughput inputs are the same, and of the
+resizes the two smallest inputs rise, `long-10000` from 213.0 to 215.7 M and
+`short-10000` from 319.2 to 321.5 M, for the record `pushHistory` makes for each
+row. All are within the record, which stays as it was.
