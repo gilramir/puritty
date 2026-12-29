@@ -4519,6 +4519,7 @@ no other pane waits. -}
 nextWaiting : State -> Maybe { window : Int, pane : Int }
 nextWaiting s =
     let
+        -- a window tmux has not listed yet is after every other
         order w =
             Array.findFirst (\t -> t.id == w) s.tabs |> Maybe.map .index |> Maybe.withDefault (meant Reason.NotKnown 1000000)
 
@@ -4528,7 +4529,7 @@ nextWaiting s =
                     if state == "blocked" then
                         when Dict.get pane s.paneWindows is
                             Just w ->
-                                Array.pushLast { pane = pane, window = w, at = order w * 1000000 + pane } acc
+                                Array.pushLast { pane = pane, window = w, at = [ order w, pane ] } acc
 
                             Nothing ->
                                 meant Reason.NotYet acc
@@ -4541,7 +4542,7 @@ nextWaiting s =
                 |> Array.sortBy .at
 
         here =
-            order s.window * 1000000 + s.active
+            [ order s.window, s.active ]
 
         next =
             when Array.findFirst (\p -> p.at > here) waiting is

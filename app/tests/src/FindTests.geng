@@ -44,5 +44,18 @@ find =
                             { asked = r.panes, lines = Array.map .line (TmuxFind.hits read), outs = entered.outs }
                         )
                 )
+            , Test.test "windows far down tmux's list keep their order, and a window's panes theirs"
+                (\_ ->
+                    let
+                        r =
+                            TmuxFind.listed
+                                [ "F\t%4\t@3\t99999\tzsh\tlast", "F\t%2\t@2\t21475\tzsh\tfar", "F\t%1\t@2\t21475\tzsh\tfar", "F\t%0\t@0\t1\tzsh\tnear" ]
+                                (TmuxFind.open "x")
+
+                        read =
+                            Array.foldl (\pane f -> TmuxFind.captured pane [ "x" ] f) r.finder [ 0, 1, 2, 4 ]
+                    in
+                    Task.succeed (Expect.equal [ 0, 1, 2, 4 ] (Array.map .pane (TmuxFind.hits read)))
+                )
             ]
         }

@@ -338,8 +338,10 @@ SUITES = [
         # 1030: a link's address, and where it is shown (docs/claude-code.md CL14);
         # 1035: a file's full path pasted in the file view (docs/sftp.md FT69,
         # which left the count at 1030); 1036: [window] admin_mark and
-        # admin_color (docs/windows.md WS47)
-        1036,
+        # admin_color (docs/windows.md WS47); 1043: the next pane that waits
+        # among thousands of windows, on each tmux (TM166), and the search's
+        # windows far down the list (TM167)
+        1043,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

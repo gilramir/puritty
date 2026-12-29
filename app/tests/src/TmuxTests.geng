@@ -3147,6 +3147,29 @@ onVersion version =
                             ]
                         )
           }
+        , { name = "the next pane that waits is in the order of tmux's windows, however many, one not listed yet last (TM166)"
+          , test =
+                \_ ->
+                    let
+                        from window pane =
+                            let
+                                idle =
+                                    TmuxMode.idle {}
+                            in
+                            TmuxMode.nextWaiting
+                                { idle
+                                    | tabs = Array.initialize 3601 0 (\i -> { id = i, index = i, name = "" })
+                                    , paneWindows = Dict.empty |> Dict.set 11 0 |> Dict.set 12 3600 |> Dict.set 13 9999
+                                    , agentPanes = Array.foldl (\n d -> Dict.set n "blocked" d) Dict.empty [ 11, 12, 13 ]
+                                    , window = window
+                                    , active = pane
+                                }
+                                |> Maybe.map .pane
+                    in
+                    Expect.equal
+                        [ Just 12, Just 13, Just 11 ]
+                        [ from 0 11, from 3600 12, from 9999 13 ]
+          }
         , { name = "tmux -CC in a pane sends that pane no key, and a line not tmux's ends its control mode (TM19, the code review's TA15)"
           , test =
                 \_ ->
