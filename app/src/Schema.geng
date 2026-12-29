@@ -266,6 +266,42 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "window", "admin_mark" ]
+      , kind = OnOff
+      , optional = False
+      , label = "Mark an administrator's window"
+      , description = "When puritty is run as administrator, its title starts with \"Administrator:\", and on Windows 11 its title bar and border are in the color below. Windows only."
+      , words = [ "elevated", "uac", "admin", "root", "title bar", "border", "shield" ]
+      , page = WindowPage
+      , applies = AtOnce
+      , get = \c -> Flag c.adminMark
+      , set =
+            \v c ->
+                when v is
+                    Flag b ->
+                        { c | adminMark = b }
+
+                    _ ->
+                        c
+      }
+    , { key = [ "window", "admin_color" ]
+      , kind = OneColor
+      , optional = False
+      , label = "Administrator's color"
+      , description = "The color of the title bar and border when puritty is run as administrator. Windows 11 only."
+      , words = [ "elevated", "uac", "admin", "orange", "title bar", "border" ]
+      , page = WindowPage
+      , applies = AtOnce
+      , get = \c -> Color c.adminColor
+      , set =
+            \v c ->
+                when v is
+                    Color n ->
+                        { c | adminColor = n }
+
+                    _ ->
+                        c
+      }
     , { key = [ "window", "language" ]
       , kind = OneOf [ "en", "ko", "th" ]
       , optional = True
@@ -2744,6 +2780,9 @@ example =
                                   # left and right edges
     padding_vertical = 4          # and its top and bottom edges
     title = "puritty"
+    admin_mark = true             # run as administrator on Windows: said in
+                                  # the title, the title bar in admin_color
+    admin_color = "#f28c28"
     language = "en"               # puritty's own words: "en", "ko" or "th"; the
                                   # system's language when left out
 

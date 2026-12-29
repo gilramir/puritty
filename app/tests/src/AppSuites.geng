@@ -225,6 +225,29 @@ clips =
                         , wrong = reported "[clipboard]\ncopy_flash = \"no\"\n"
                         }
           }
+        , { name = "[window] admin_mark and admin_color: on and orange by default and in the example, read, a string and no color reported (docs/windows.md WS47)"
+          , test =
+                \_ ->
+                    let
+                        mark text =
+                            let
+                                c =
+                                    decoded text
+                            in
+                            { on = c.adminMark, color = c.adminColor }
+                    in
+                    Expect.equal
+                        { default = { on = True, color = 0xF28C28 }
+                        , given = { on = False, color = 0xC62828 }
+                        , example = { on = True, color = 0xF28C28 }
+                        , wrong = 2
+                        }
+                        { default = mark ""
+                        , given = mark "[window]\nadmin_mark = false\nadmin_color = \"#c62828\"\n"
+                        , example = mark Schema.example
+                        , wrong = Array.length (reported "[window]\nadmin_mark = \"no\"\nadmin_color = \"orangish\"\n")
+                        }
+          }
         , { name = "the flash's badge sits in the middle of the window, inside it on a narrow one"
           , test =
                 \_ ->

@@ -336,7 +336,10 @@ SUITES = [
         # 1022: the file view's × (docs/sftp.md FT68) and the shells' list and menu (docs/windows.md WS46);
         # 1028: a double click on customize-mode's headings, on each tmux (TM182);
         # 1030: a link's address, and where it is shown (docs/claude-code.md CL14)
-        1030,
+        # 1035: a full path pasted in the file view (docs/sftp.md FT69), which
+        # did not move this count; 1036: [window] admin_mark and admin_color
+        # (docs/windows.md WS47)
+        1036,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

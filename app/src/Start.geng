@@ -6,6 +6,7 @@ opens, the window, and the backend its first tab runs on, a program on a
 pseudo-terminal (on Windows a ConPTY) or ssh. None of it needs the model:
 it ends by calling the `Run` it is given, `Main`'s, which makes one. -}
 
+import AdminMark
 import Argparse.Parser
 import Argparse.PrettyPrinter as PP
 import Argparse.Program
@@ -38,6 +39,7 @@ import Task exposing (Task)
 import Text
 import Vt.Charset as Charset exposing (Charset)
 import Window
+import Words
 
 
 {-| What makes the model and runs the window once it is open: `Main`'s
@@ -530,6 +532,7 @@ becomeSession run cp fs vars given asked got chosen =
                                                 -- settings window has none of (docs/renderer.md R20),
                                                 -- before the size, which counts it
                                                 Window.setPadding { x = sized.padding, y = sized.paddingVertical }
+                                                    |> Task.andThen (\_ -> AdminMark.set (AdminMark.wanted (Words.langFor sized.speaks locale.language) sized))
                                                     |> Task.andThen (\_ -> Window.resize { cols = sized.columns, rows = sized.rows })
                                                     |> Task.andThen (\_ -> Window.setMaximized (Maybe.map .maximized last |> Maybe.withDefault (meant Reason.NotSet False)))
                                                     |> Task.andThen (\_ -> Text.ligatures sized.ligatures)
@@ -581,16 +584,20 @@ startIn run cp vars given problems locale config0 restoring =
 
 openWindow : Run -> Process.Permission -> Dict String String -> Given -> Array String -> Platform.Locale -> Config -> Restoring -> Task String {}
 openWindow run cp vars given problems locale config restoring =
-    Window.open
-        { cols = config.columns
-        , rows = config.rows
-        , font = config.font
-        , points = config.points
-        , lang = Maybe.withDefault (meant Reason.NotSet locale.language) config.language
-        , glyphCap = config.glyphCacheMb * 1024 * 1024
-        , title = config.title
-        , padding = { x = config.padding, y = config.paddingVertical }
-        }
+    AdminMark.set (AdminMark.wanted (Words.langFor config.speaks locale.language) config)
+        |> Task.andThen
+            (\_ ->
+                Window.open
+                    { cols = config.columns
+                    , rows = config.rows
+                    , font = config.font
+                    , points = config.points
+                    , lang = Maybe.withDefault (meant Reason.NotSet locale.language) config.language
+                    , glyphCap = config.glyphCacheMb * 1024 * 1024
+                    , title = config.title
+                    , padding = { x = config.padding, y = config.paddingVertical }
+                    }
+            )
         |> Task.andThen
             (\opened ->
                 when opened is

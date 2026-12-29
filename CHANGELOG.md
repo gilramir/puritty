@@ -15,6 +15,12 @@ dated previews before and between them are not listed here.
 - Changed: Ctrl+L, or a click on the path, selects the whole path, so what
   you type or paste replaces it.
 
+**Windows**
+
+- New: a puritty run as administrator says so: "Administrator:" before its
+  title, and on Windows 11 an orange title bar and border. `[window]
+  admin_color` is the color, and `admin_mark = false` turns it off.
+
 ## 0.6.0 — 2026-12-28
 
 Three icons, for a terminal, ssh and SFTP; on Windows, a choice of shell

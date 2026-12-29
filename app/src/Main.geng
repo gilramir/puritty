@@ -39,6 +39,7 @@ or when the window is closed, asking the program to end.
 
 -}
 
+import AdminMark
 import Array.Builder as Builder exposing (Builder)
 import Backend exposing (Backend, Incoming(..))
 import Bitwise
@@ -2562,6 +2563,19 @@ applyLook new m =
                 -- Resized follows with the cells that now fit
                 if new.padding /= old.padding || new.paddingVertical /= old.paddingVertical then
                     Window.setPadding { x = new.padding, y = new.paddingVertical }
+
+                else
+                    Task.succeed {}
+            )
+        |> Task.andThen
+            (\_ ->
+                -- an administrator's window's mark (docs/windows.md WS47)
+                let
+                    adminMark c =
+                        AdminMark.wanted (Words.langFor c.speaks locale.language) c
+                in
+                if adminMark new /= adminMark old then
+                    AdminMark.set (adminMark new)
 
                 else
                     Task.succeed {}

@@ -819,6 +819,7 @@ static HWND win;
 static volatile int start_maximized;
 static HANDLE made;
 static wchar_t *title0;
+static void show_title(void), show_elevated(void);
 /* The window's property holding the title it opened with, an atom
  * (puritty_win32_raise, W10). */
 #define OPENED_AS L"puritty.openedAs"
@@ -1835,6 +1836,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 #define COBJMACROS
 #include <ole2.h>
+#include <dwmapi.h>
 
 static uint8_t *dbuf;
 static size_t dlen;
@@ -2017,6 +2019,10 @@ static void *window_thread(void *arg) {
      * change as it can the title (W10) */
     if (win) SetPropW(win, OPENED_AS, (HANDLE) (ULONG_PTR) GlobalAddAtomW(title0 ? title0 : L"puritty"));
     if (win) identify_window(win, 1);
+    if (win) {
+        show_title();
+        show_elevated();
+    }
     /* Windows put it on a monitor, the one it was started from: drawn at
      * that monitor's resolution before it is seen, and before the program
      * is answered the cell */
@@ -2495,12 +2501,96 @@ geng_cancel puritty_win32_raise(void *name_bytes, geng_wait *wait) {
     return (geng_cancel) {0};
 }
 
-geng_cancel puritty_win32_title(void *text, geng_wait *wait) {
-    char *t = string_of(text);
-    wchar_t *w = wide(t);
-    free(t);
+/* RUN AS ADMINISTRATOR (docs/windows.md WS47): what goes before the title,
+ * a line, and after it a line for each prefix the console may have put
+ * there itself, taken off a title first; the title without it, and the title bar's color, 0x00RRGGBB, or -1 for
+ * Windows' own. Written on the program's thread; read on the window's only
+ * while `open` waits for it. */
+static wchar_t *elevated_prefix, *title_now;
+static int32_t elevated_rgb = -1;
+
+static int elevated(void) {
+    static int known = -1;
+    if (known < 0) {
+        HANDLE token;
+        TOKEN_ELEVATION e = {0};
+        DWORD n;
+        known = 0;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            known = GetTokenInformation(token, TokenElevation, &e, sizeof e, &n) && e.TokenIsElevated;
+            CloseHandle(token);
+        }
+    }
+    return known;
+}
+
+static void show_title(void) {
+    const wchar_t *t = title_now ? title_now : title0 ? title0 : L"puritty";
+    if (elevated_prefix == NULL) {
+        SetWindowTextW(win, t);
+        return;
+    }
+    size_t own = wcscspn(elevated_prefix, L"\n");
+    for (const wchar_t *p = elevated_prefix + own; *p;) {
+        size_t n = wcscspn(++p, L"\n");
+        if (n && wcsncmp(t, p, n) == 0) {
+            t += n;
+            break;
+        }
+        p += n;
+    }
+    wchar_t *w = must(malloc((own + wcslen(t) + 1) * sizeof *w));
+    memcpy(w, elevated_prefix, own * sizeof *w);
+    wcscpy(w + own, t);
     SetWindowTextW(win, w);
     free(w);
+}
+
+/* Windows 11's attributes, by number since an older SDK has no names for
+ * them; Windows 10 refuses them, and shows the title's prefix alone. The
+ * title's text is black or white, whichever has the higher contrast. */
+static void show_elevated(void) {
+    enum { BORDER = 34, CAPTION = 35, TEXT = 36 };
+    COLORREF bar = 0xFFFFFFFF, text = 0xFFFFFFFF; /* DWMWA_COLOR_DEFAULT */
+    if (elevated_rgb >= 0) {
+        int r = elevated_rgb >> 16 & 255, g = elevated_rgb >> 8 & 255, b = elevated_rgb & 255;
+        bar = RGB(r, g, b);
+        /* relative luminance, with 2 for sRGB's exponent: 0.18 is where
+         * black and white contrast alike */
+        text = 2126 * r * r + 7152 * g * g + 722 * b * b > 1800 * 255 * 255 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    }
+    DwmSetWindowAttribute(win, BORDER, &bar, sizeof bar);
+    DwmSetWindowAttribute(win, CAPTION, &bar, sizeof bar);
+    DwmSetWindowAttribute(win, TEXT, &text, sizeof text);
+}
+
+/* The mark an elevated program's window carries, `rgb` -1 for none; the
+ * prefix's lines as elevated_prefix has them. */
+geng_cancel puritty_win32_elevated(int32_t rgb, void *prefix, geng_wait *wait) {
+    if (elevated()) {
+        free(elevated_prefix);
+        elevated_prefix = NULL;
+        if (rgb >= 0) {
+            char *p = string_of(prefix);
+            elevated_prefix = wide(p);
+            free(p);
+        }
+        elevated_rgb = rgb;
+        if (win) {
+            show_title();
+            show_elevated();
+        }
+    }
+    geng_succeed(wait, geng_slot_I4(0));
+    return (geng_cancel) {0};
+}
+
+geng_cancel puritty_win32_title(void *text, geng_wait *wait) {
+    char *t = string_of(text);
+    free(title_now);
+    title_now = wide(t);
+    free(t);
+    show_title();
     geng_succeed(wait, geng_slot_I4(0));
     return (geng_cancel) {0};
 }

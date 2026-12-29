@@ -15,6 +15,7 @@ module Window exposing
     , identify
     , isMaximized
     , jumpList
+    , markElevated
     , menu
     , motion
     , notify
@@ -58,7 +59,7 @@ Linux reads them (WS5-WS7, WS19). The clipboard is Windows' and the
 primary selection the window's own (WS12): [`select`](#select) owns one,
 [`paste`](#paste) reads one.
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, attention, notify, openLink, setPointer, Pointer, spot, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, notify, openLink, setPointer, Pointer, spot, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -549,6 +550,29 @@ setTitle title =
 
 @extern(c, "puritty_win32_title")
 titleExtern : Bytes -> Task x Int
+
+
+{-| How the window says that the program is run as administrator
+(`docs/windows.md` WS47): `prefix` before every title, and the title bar
+and border in `color`, on Windows 11, which can color them; `Nothing` for
+no mark. Windows' console puts a prefix of its own before the title of an
+elevated cmd or PowerShell, in Windows' language: a title that begins with
+one of `others` loses it first, so that it is not said twice. Before `open` or after. A program that is not elevated is left as
+it is. -}
+markElevated : Maybe { color : Int, prefix : String, others : Array String } -> Task x {}
+markElevated mark =
+    (when mark is
+        Just m ->
+            elevatedExtern m.color (Bytes.fromString (String.join "\n" (Array.pushFirst m.prefix m.others)))
+
+        Nothing ->
+            elevatedExtern -1 Bytes.empty
+    )
+        |> Task.map (\_ -> {})
+
+
+@extern(c, "puritty_win32_elevated")
+elevatedExtern : Int -> Bytes -> Task x Int
 
 
 {-| The window asks for the user's attention (`True`), or stops: the
