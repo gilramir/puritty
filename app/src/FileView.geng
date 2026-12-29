@@ -792,7 +792,14 @@ pasted withs t v =
             { view = v, outs = [] }
 
         Nothing ->
-            meant Reason.NotOpen (paneStep v.active (Picker.pasted (withOf withs v.active) t (paneOf v.active v)) v)
+            meant Reason.NotOpen
+                (if v.conflict /= Nothing then
+                    -- its question has the keys, and no field
+                    { view = v, outs = [] }
+
+                 else
+                    paneStep v.active (Picker.pasted (withOf withs v.active) t (paneOf v.active v)) v
+                )
 
 
 goTransfer : Withs -> { verb : Verb, from : Side, fromFolder : Bytes, names : Array Bytes, what : String, edit : TextEdit.Edit, problem : Maybe String } -> View -> Step

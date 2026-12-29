@@ -60,6 +60,16 @@ shell's folder, recent folders and the folder picker's bookmarks on the
 host.
 Typing any other character filters the list; Esc lets go of the filter.
 
+**A full path you have copied**, a file's or a folder's: press **Ctrl+V**
+on the side it is on, then Enter. A folder is opened; for a file, its
+folder is opened with the file highlighted, so **F5** copies it to the
+other side. It works on both sides, so to download a file whose path you
+copied in the shell: Ctrl+V, Enter, F5, Enter. Quotes around the path are
+dropped, and a Windows path (`C:\Users\me\report.pdf`, or Explorer's "Copy
+as path") is understood. A name pasted without a `/` filters the list.
+Ctrl+L, or a click on the path's empty end, selects the whole path, so what
+you type or paste replaces it.
+
 ## Choosing
 
 | | mouse | keys |

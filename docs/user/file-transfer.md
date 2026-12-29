@@ -70,6 +70,7 @@ doesn't change it; going into a folder does.
 | go up | click a name in the path, or `..` | Backspace, or Left |
 | go to a place | click it at the left | Tab to the places, then Enter; or Alt+1 to Alt+9 |
 | type a path | click the path's empty end | `/`, `~` or Ctrl+L; Tab completes; Enter goes there |
+| paste a path | | Ctrl+V, then Enter; a file's path goes to its folder |
 | find a name | | type it: the list keeps only names with it in them; Esc clears it |
 | make a folder | New folder | Ctrl+N, a name, Enter (and you are in it) |
 | bookmark this folder | the ☆ at the path's end | Ctrl+D (again to remove it) |

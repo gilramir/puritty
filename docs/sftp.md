@@ -3497,3 +3497,42 @@ beelink1 the system menu read in a local window and in an ssh one.
 stale: it knew only windows of class `puritty`, where ssh's are
 `puritty-ssh` since `windows.md` WS44, and the host list's width was from
 before R36's narrower side padding (742 px, now 730: 6 less at each side).
+
+## FT69 · A file's full path, pasted on either side (2026-12-29)
+
+Gilbert, in an ssh session, copied a file's full path and opened the file
+view to download it. The path box did not take it: opened by a click it had
+`~` with the caret after it, so the paste went after the `~`; opened with
+`/`, the paste made two; and Enter took only a folder's path, so the file's
+name had to be cut off by hand.
+
+- **The path box opens with its path selected** (Ctrl+L, or a click on the
+  path's empty end), as a browser's address does (`startTypingOver`). `/`
+  and `~` still open it with that character alone.
+- **Ctrl+V, or Shift+Insert, with no box open** asks for the clipboard. A
+  text with a `/` in it, or `~`, opens the path box holding it; any other
+  goes to the filter. Enter is still what goes there, so the path is seen,
+  and can be changed, first.
+- **A file's path** goes to the file's folder with the file highlighted.
+  The path is listed as before; when the host says it can't be, the folder
+  above is listed (`Purpose.Find`), and the pane goes there only when the
+  name is in it and is not a folder's. Otherwise the pane stays where it
+  was, with what the host said of the path typed.
+- **Pasted paths made plain** (`pastedPath`): the space and line ends around
+  one dropped, a pair of quotes too, and `C:\Users\me` turned to
+  `/C:/Users/me`, which both this computer's pane and SFTP on a Windows host
+  read. `C:\…` typed is read the same way.
+
+Both panes and the folder picker have it, being one `Picker`: a path copied
+from this computer's file manager finds the file to upload as the host's
+finds the one to download.
+
+*Not yet:* a Windows share's path (`\\server\share`).
+
+**Tested.** `harness/filepath.py` (new), with puritty's own ssh and
+OpenSSH's at once: a host's file copied here and this computer's copied
+there, each by its full path from the X clipboard, and a path that is
+nowhere leaving the pane where it was; the pictures were looked at.
+`harness/pickerfield.py` (whose selection by Shift+Home starts from End
+now), `sftpwindow.py` and `fileviewhost.py`. The app suite is 1035. **Not
+run** on Windows, whose paths only a unit test has.
