@@ -549,15 +549,15 @@ plainLine cols pages spans0 last o =
             else
                 (total + cols - 1) // cols
     in
-    plainRows cols pages spans total count 0 0 -1 o
+    plainRows cols pages spans total count 0 -1 o
 
 
-{-| Rows `r` on of a plain line of `count` rows, `left` cells to go, its
-text from span `j` byte `at`: as many as the page has room for, then the
+{-| The last `rows` rows of a plain line, `left` cells to go, its text from
+span `j` byte `at`: as many as the page has room for, then the
 rest on a new page. -}
-plainRows : Int -> Array Page -> Array Span -> Int -> Int -> Int -> Int -> Int -> (taken o : Out) -> Out
-plainRows cols pages spans left count r j at o =
-    if r >= count then
+plainRows : Int -> Array Page -> Array Span -> Int -> Int -> Int -> Int -> (taken o : Out) -> Out
+plainRows cols pages spans left rows j at o =
+    if rows <= 0 then
         o
 
     else
@@ -566,10 +566,16 @@ plainRows cols pages spans left count r j at o =
                 toPage cols o
 
             b =
-                min (o0.pageRows - Builder.length o0.heads // 2) (count - r)
+                -- `toPage` leaves room for a row at least
+                max 1 (min (clamp 1 4096 o0.pageRows - Builder.length o0.heads // 2) rows)
+
+            -- a screen's columns are at most 1,000 and a page's rows 4,096
+            -- (`Vt.new`), so the products are far inside `Int`
+            wide =
+                clamp 1 1000 cols
 
             cells =
-                min left (b * cols)
+                min left (b * wide)
 
             taken =
                 takeSpans pages spans cells j at o0
@@ -578,9 +584,9 @@ plainRows cols pages spans left count r j at o =
                 taken.out
 
             heads =
-                plainHeads cols (cells - (b - 1) * cols) (left - cells == 0) b out.heads
+                plainHeads cols (cells - (b - 1) * wide) (left - cells == 0) b out.heads
         in
-        plainRows cols pages spans (left - cells) count (r + b) taken.j taken.at { out | heads = heads }
+        plainRows cols pages spans (left - cells) (rows - b) taken.j taken.at { out | heads = heads }
 
 
 {-| `b` rows' headers: full and wrapped, all but the last, which has

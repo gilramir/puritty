@@ -333,7 +333,7 @@ tables body at p =
 {-| DQT: each table in zigzag order, 8 or 16 bits a value. -}
 quantTables : Bytes -> Int -> Parsed -> Parsed
 quantTables body at p =
-    if at + 65 > Bytes.length body then
+    if at > Bytes.length body - 65 then
         p
 
     else
@@ -350,18 +350,19 @@ quantTables body at p =
 
                 else
                     Array.map (\i -> u16 body (at + 1 + 2 * i)) (Array.range 0 63)
-        in
-        quantTables body
-            (at
-                + 1
-                + (if pq == 0 then
-                    64
 
-                   else
-                    128
-                  )
-            )
-            { p | quant = Dict.set id values p.quant }
+            -- the table after this one, or the end when 16-bit values are cut
+            next =
+                if pq == 0 then
+                    at + 65
+
+                else if at > Bytes.length body - 129 then
+                    Bytes.length body
+
+                else
+                    at + 129
+        in
+        quantTables body next { p | quant = Dict.set id values p.quant }
 
 
 {-| SOS's header: each component of the scan with its tables. -}

@@ -17,7 +17,7 @@ module Ssh.Connection exposing
     , resize
     , sendEof
     , sendEofSide
-    , sideWaiting
+    , sideWaits
     , taken
     , write
     , writeSide
@@ -987,20 +987,11 @@ canSend ch =
     ch.phase == Running && ((ch.pendingLength > 0 && ch.remoteWindow > 0) || (ch.pendingLength == 0 && ch.eofPending && not ch.sentEof))
 
 
-{-| The side channels' bytes that could be sent now, the server's windows
-allowing: what [`pump`](#pump) would send, given room. -}
-sideWaiting : Connection -> Int
-sideWaiting (Connection st) =
-    Dict.foldl
-        (\id ch acc ->
-            if id /= mainChannel && canSend ch then
-                acc + max 1 (min ch.pendingLength ch.remoteWindow)
-
-            else
-                acc
-        )
-        0
-        st.channels
+{-| Whether a side channel could send now, the server's windows allowing:
+whether [`pump`](#pump) would send anything, given room. -}
+sideWaits : Connection -> Bool
+sideWaits (Connection st) =
+    Dict.foldl (\id ch acc -> acc || (id /= mainChannel && canSend ch)) False st.channels
 
 
 {-| Up to `budget` bytes of the side channels' data sent, from the lowest

@@ -839,7 +839,8 @@ rows lang m size x0 cw px body small preedit d0 =
 
         count =
             if SettingsWindow.inList m then
-                3 + Array.length hosts
+                -- three rows of its own; no list of hosts is near a million
+                3 + min 1000000 (Array.length hosts)
 
             else
                 Array.length listedNow
@@ -912,12 +913,7 @@ rows lang m size x0 cw px body small preedit d0 =
                     hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit withRow
 
                 else
-                    when Array.get i listedNow is
-                        Just s ->
-                            settingRow lang m s i y rowH x0 vx valueW resetW fieldH px body small here preedit withRow
-
-                        Nothing ->
-                            meant Reason.OutOfRange (withRow)
+                    settingRow lang m (Array.getProven i listedNow) i y rowH x0 vx valueW resetW fieldH px body small here preedit withRow
     in
     Array.range 0 (count - 1)
         |> Array.foldl each ({ d0 | hitClip = Just listBox } |> draw (clip listBox))

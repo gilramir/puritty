@@ -5603,3 +5603,23 @@ after with Geng 0.1.1, the thirteen throughput inputs are the same, and of the
 resizes the two smallest inputs rise, `long-10000` from 213.0 to 215.7 M and
 `short-10000` from 319.2 to 321.5 M, for the record `pushHistory` makes for each
 row. All are within the record, which stays as it was.
+
+## VC89 · Five sums Geng 0.2.0's checker reaches (2026-12-29)
+
+The checker of geng-lang's `main` proves more of a loop, and so judges sums
+that 0.1.1's never came to. Seven were open. Two were the checker's fault and
+are fixed there (geng-lang m4-refine-wrap.md §WR105). Five were true, by values
+no terminal has, and each is written so that it cannot wrap:
+
+- `Vt.Jpeg.quantTables` compares with what is left of the bytes and does not
+  add to `at`; a table of 16-bit values cut short ends the list.
+- `Vt.Recut.plainRows` counts the rows left down, where it had a count and a
+  row, and holds a page to 4,096 rows and a row to 1,000 columns, as `Vt.new`
+  does.
+- `Vt.Resize.continuations` takes 1 from what is at least 1.
+- `Ssh.Connection.sideWaiting` added up bytes to be compared with 0. It is
+  `sideWaits` now, a `Bool`.
+- `SettingsGui.rows` holds the hosts it counts to a million. Its rows are then
+  proved inside the list, and the `meant` for one outside is gone.
+
+This is the `proofs` branch's: 0.1.1 cannot prove the last.

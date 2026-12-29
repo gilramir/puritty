@@ -734,7 +734,7 @@ Beside it:
 - The session's bytes are sent as soon as the server's window allows. A
   side channel's wait until the caller calls `pump BUDGET`, which sends
   at most that many bytes from the side channels, then their EOFs;
-  `sideWaiting` says whether anything could go.
+  `sideWaits` says whether anything could go.
 
 **`Ssh.Session`** takes `OpenExec`, `OpenSubsystem`, `SideWrite`,
 `SideEof` and `SideClose` as inputs, each naming the channel by a number
