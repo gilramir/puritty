@@ -882,7 +882,9 @@ rowTexts firstRow count t =
 
 
 {-| `rowsBetween`'s rows as text: the pages' read from their text alone
-(`pageTexts`), the ring's through `rowText`. -}
+(`pageTexts`), the ring's through `rowText`. 536,880,105 is the most rows
+the scrollback holds, 2^29 in pages and 9,193 in the ring
+(`pastContinuations`). -}
 textsBetween : (first : Int where 0 - 536880105 <= first && first <= t.rows) -> (count : Int where 0 <= count && first + count <= t.rows) -> (t : Term) -> Array String
 textsBetween first count t =
     let
@@ -1470,6 +1472,7 @@ pageOf b i start r =
                 count =
                     rowsIn page
 
+                -- 2^29, the most rows the pages hold (`Back`, §VC51)
                 from =
                     clamp 0 536870912 start
             in
@@ -1494,7 +1497,8 @@ pagedUp b r stop at =
         Nothing
 
     else if r < at.start then
-        -- on to the page before, which ends where this one begins
+        -- on to the page before, which ends where this one begins; 2^29 is
+        -- the most rows the pages hold (`Back`, §VC51)
         when Builder.get (at.slot - 1) b.pages is
             Just page ->
                 pagedUp b r stop { slot = at.slot - 1, start = clamp 0 536870912 at.start - rowsIn page }
@@ -1529,6 +1533,7 @@ pagedDown b r stop at =
                     count =
                         rowsIn page
 
+                    -- 2^29, the most rows the pages hold (`Back`, §VC51)
                     from =
                         clamp 0 536870912 at.start
                 in
@@ -1553,7 +1558,10 @@ pastContinuations y t =
     pastContinuationsTo t t.rows y
 
 
--- `rows` is `t.rows`, given so that `rows - y` goes down in sight
+-- `rows` is `t.rows`, given so that `rows - y` goes down in sight;
+-- 536,880,105 is 2^29 + 9,193, the most rows the scrollback can hold: the
+-- pages' (`Back`, §VC51) and the largest ring's (`Screen`), so `y` is no
+-- higher than the oldest row there could be
 pastContinuationsTo : (t : Term) -> (rows : Int where rows == t.rows) -> (y : Int where 0 - 536880105 <= y) -> (r : Int where y <= r)
 pastContinuationsTo t rows y =
     if y < rows && promptMark y t == 2 then
@@ -2182,6 +2190,7 @@ pinsAfter anchors t =
                             Just at ->
                                 when Array.get a.index pls is
                                     Just pl ->
+                                        -- the most a row can be (`Placement`)
                                         Array.set a.index { pl | row = clamp 0 1073752017 (pushed + first + clamp 0 1000000 at.row), col = clamp 0 999 at.col } pls
 
                                     Nothing ->
@@ -2244,6 +2253,7 @@ rowsOfScreen first0 count0 s t =
         hist =
             s.hist
 
+        -- no higher than the scrollback's most rows (`pastContinuations`)
         first =
             clamp (0 - 536880105) s.rows first0
 

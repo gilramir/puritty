@@ -5,6 +5,22 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
+## Unreleased
+
+**Files**
+
+- New: Ctrl+V in the file view or the folder picker takes a full path you
+  copied, a file's or a folder's, on either side. Enter goes there; for a
+  file, to its folder with the file highlighted, ready to copy.
+- Changed: Ctrl+L, or a click on the path, selects the whole path, so what
+  you type or paste replaces it.
+
+**Windows**
+
+- New: a puritty run as administrator says so: "Administrator:" before its
+  title, and on Windows 11 an orange title bar and border. `[window]
+  admin_color` is the color, and `admin_mark = false` turns it off.
+
 ## 0.6.0 — 2026-12-28
 
 Three icons, for a terminal, ssh and SFTP; on Windows, a choice of shell

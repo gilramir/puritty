@@ -15,6 +15,7 @@ module Window exposing
     , identify
     , isMaximized
     , jumpList
+    , markElevated
     , menu
     , motion
     , open
@@ -51,7 +52,7 @@ The loop waits on [`events`](#events) in its race, and after the race
 [`take`](#take)s what came (`docs/phase2-window.md` §12): keys, a new size
 in cells, the focus, a request to close (V36).
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, attention, setPointer, Pointer, spot, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -460,6 +461,13 @@ SG19): X11 has none, so this does nothing, and answers 0. -}
 jumpList : String -> Array { title : String, commandLine : String } -> Task x Int
 jumpList _ _ =
     Task.succeed 0
+
+
+{-| How a window says its program is run as administrator, which Windows
+has (`docs/windows.md` WS47): on X11 this does nothing. -}
+markElevated : Maybe { color : Int, prefix : String, others : Array String } -> Task x {}
+markElevated _ =
+    Task.succeed {}
 
 
 {-| A warning the platform draws, which Windows has (`docs/ssh-client.md`

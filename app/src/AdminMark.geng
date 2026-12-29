@@ -1,0 +1,43 @@
+module AdminMark exposing (Marked, set, wanted)
+
+{-| How the window of a puritty run as administrator on Windows says so
+(`docs/windows.md` WS47): "Administrator: " before its title, and its title
+bar and border in `[window] admin_color`, unless `[window] admin_mark` is
+off. The window asks Windows whether the program is elevated; one that is
+not, and every window on Linux, is left as it is. -}
+
+import Task exposing (Task)
+import Window
+import Words
+
+
+{-| What a window was last told, to tell it again only when that changed. -}
+type alias Marked =
+    { on : Bool
+    , color : Int
+    , lang : Words.Lang
+    }
+
+
+{-| What the settings ask for, in the language puritty speaks. -}
+wanted : Words.Lang -> { c | adminMark : Bool, adminColor : Int } -> Marked
+wanted lang config =
+    { on = config.adminMark, color = config.adminColor, lang = lang }
+
+
+{-| What goes before the title, in a language. -}
+prefix : Words.Lang -> String
+prefix lang =
+    Words.say lang (Words.message "window.administrator") ++ ": "
+
+
+{-| The window told, before it opens or after. -}
+set : Marked -> Task x {}
+set marked =
+    Window.markElevated
+        (if marked.on then
+            Just { color = marked.color, prefix = prefix marked.lang, others = Array.map prefix [ Words.English, Words.Korean, Words.Thai ] }
+
+         else
+            Nothing
+        )

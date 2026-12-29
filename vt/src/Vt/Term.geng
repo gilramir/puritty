@@ -328,7 +328,8 @@ noSaved =
 {-| A ring of `size` rows, `stride` slots each, in one builder: the screen's
 `rows` rows from physical slot `base` on, the `hist` rows of scrollback not
 yet packed into a page just before it, oldest first, and free rows after
-it. The region, `top` and `height`, keeps its own `turn`. -}
+it. The region, `top` and `height`, keeps its own `turn`. A ring is at most
+9,193 rows: a screen's 1,000, two pages of 4,096 and one free (`Modes.fresh`). -}
 type alias Screen =
     { cells : Builder Int64
     , cols : Int
@@ -656,7 +657,9 @@ type alias Image =
 `external`, else the store's own; its anchor, an absolute row (the rows
 pushed into the scrollback before the screen's row, `Vt.rowsPushed`;
 `docs/images.md` IM11) and a column; the source rectangle, offset in the
-cell, columns and rows as the command gave them (0 for none), and z. -}
+cell, columns and rows as the command gave them (0 for none), and z. The
+row is at most 1,073,752,017: the most rows ever pushed, 1,073,751,017
+(`Placed.Geo`), and a screen's 1,000. -}
 type alias Placement =
     { image : Int
     , id : Int
@@ -708,6 +711,7 @@ type alias Clip =
     { selection : Int, text : Maybe Bytes, letter : Int, bel : Bool }
 
 
+{-| An empty screen in a ring of `size` rows, at most 9,193 (`Screen`). -}
 newScreen : (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> (size : Int where rows < size && size <= 9193) -> (r : Screen where r.rows == rows && r.cols == cols)
 newScreen cols rows size =
     let

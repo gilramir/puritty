@@ -27,7 +27,9 @@ import Vt.Term exposing (Image, Placement, Store, Term)
 
 {-| What the geometry needs of the terminal (KG6): the cell's size in
 pixels, the screen's columns and rows, the absolute row of its top, and
-the rows that have left the scrollback. -}
+the rows that have left the scrollback. `top` is at most 1,073,751,017,
+2^30 + 9,193: the rows the pages hold and those dropped, each at most 2^29
+(`Back`, §VC51), and the ring's (`Screen`). -}
 type alias Geo =
     { cw : Int, ch : Int, cols : Int, rows : Int, top : Int, gone : Int where 0 <= cw && cw <= 4096 && 0 <= ch && ch <= 4096 && 1 <= cols && cols <= 1000 && 1 <= rows && rows <= 1000 && 0 <= top && top <= 1073751017 && 0 <= gone && gone <= 536870912 }
 
@@ -86,6 +88,8 @@ pixelSize image pl geo =
                 0
 
             else
+                -- past any size there is: 10,000 cells (`Placement`) of 4,096
+                -- pixels (`Geo`) are 40,960,000
                 clamp 0 41000000 (Int64.toIntWrap ((Int64.fromInt a * Int64.fromInt b + Int64.fromInt (d // 2)) // Int64.fromInt d))
     in
     if pl.cols == 0 && pl.rows == 0 then
@@ -314,6 +318,7 @@ clipTop image geo count0 span0 pl =
         src =
             { x = clamp 0 10000 src0.x, y = clamp 0 10000 src0.y, w = clamp 0 10000 src0.w, h = clamp 0 10000 src0.h }
 
+        -- at most 10,000 rows of cells 4,096 pixels high
         crop =
             clamp 0
                 40960000
@@ -428,6 +433,7 @@ before it, `now0` after. -}
 scrollMoved : Int -> Bool -> Int -> Int -> (taken t : Term) -> Term
 scrollMoved delta inPlace pushed0 now0 t =
     let
+        -- the most rows pushed (`Geo`)
         now =
             clamp 0 1073751017 now0
 
@@ -477,6 +483,7 @@ altScrolled count0 top0 t =
         count =
             clamp 0 1000 count0
 
+        -- the most rows pushed (`Geo`)
         top =
             clamp 0 1073751017 top0
 

@@ -115,6 +115,33 @@ typed text w =
     Array.foldl (\ch acc -> settle (FileView.key withs { sym = 0, unshifted = 0, mods = 0, text = String.fromChar ch } acc.view) acc) { w | outs = [] } (String.toArray text)
 
 
+{-| The clipboard's text, as Ctrl+V brings it. -}
+paste : String -> World -> World
+paste text w =
+    settle (FileView.pasted withs text w.view) { w | outs = [] }
+
+
+pane : Side -> World -> Picker.Picker
+pane side w =
+    when side is
+        Local ->
+            w.view.local
+
+        Remote ->
+            w.view.remote
+
+
+{-| What a side's path box holds, when it is open. -}
+box : Side -> World -> Maybe String
+box side w =
+    Maybe.map (\t -> String.fromArray t.edit.chars) (pane side w).typing
+
+
+highlighted : Side -> World -> Array String
+highlighted side w =
+    Array.map (\e -> Bytes.toStringLossy e.name) (Picker.picked (pane side w))
+
+
 names : Side -> World -> Array String
 names side w =
     let
@@ -480,6 +507,74 @@ cases =
                     , right = at 935 3 opened.view
                     , own = at 935 1 (opened.view |> (\v -> { v | closable = False }))
                     , asking = at 935 1 (opened |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press down 0 |> press 0xFFC2 0).view
+                    }
+      }
+    , { name = "a file's full path pasted on the host's side with no box open, then Enter and F5: its folder, the file highlighted, copied here (FT69)"
+      , test =
+            \_ ->
+                let
+                    there =
+                        press tab 0 opened |> press tab 0 |> localAt "~/Documents" |> press tab 0 |> paste "/srv/www/site/robots.txt\n"
+
+                    at =
+                        press enter 0 there
+
+                    asked =
+                        press 0xFFC2 0 at |> press enter 0
+                in
+                Expect.equal
+                    { box = Just "/srv/www/site/robots.txt", folder = "/srv/www/site", row = [ "robots.txt" ], jobs = [ "copy robots.txt from /srv/www/site to /home/me/Documents" ] }
+                    { box = box Remote there, folder = folder Remote at, row = highlighted Remote at, jobs = jobs asked }
+      }
+    , { name = "the same on this computer's side, quoted and from another folder: the way up (FT69)"
+      , test =
+            \_ ->
+                let
+                    w =
+                        press tab 0 opened |> paste "'/home/me/Documents/budget.xlsx'" |> press enter 0
+
+                    asked =
+                        press 0xFFC2 0 w |> press enter 0
+                in
+                Expect.equal
+                    { folder = "/home/me/Documents", row = [ "budget.xlsx" ], jobs = [ "copy budget.xlsx from /home/me/Documents to /srv/www/site" ] }
+                    { folder = folder Local w, row = highlighted Local w, jobs = jobs asked }
+      }
+    , { name = "Ctrl+L selects the path, so a paste replaces it (FT69)"
+      , test =
+            \_ ->
+                Expect.equal (Just "/var/log") (box Remote (press 0x6C 2 opened |> paste "/var/log"))
+      }
+    , { name = "a path that is nowhere stays in the folder shown and says what the host said; so does a folder that can't be read (FT69)"
+      , test =
+            \_ ->
+                let
+                    after path =
+                        let
+                            w =
+                                paste path opened |> press enter 0
+                        in
+                        { folder = folder Remote w, problem = w.view.remote.problem, going = w.view.remote.going /= Nothing }
+                in
+                Expect.equal
+                    [ { folder = "/srv/www/site", problem = Just "/srv/www/site/nope.txt: No such file or directory", going = False }
+                    , { folder = "/srv/www/site", problem = Just "/no/such/file: No such file or directory", going = False }
+                    , { folder = "/srv/www/site", problem = Just "/root: Permission denied", going = False }
+                    ]
+                    [ after "/srv/www/site/nope.txt", after "/no/such/file", after "/root" ]
+      }
+    , { name = "Ctrl+V and Shift+Insert ask for the clipboard with no box open; a name pasted filters, a Windows path is turned to the pane's (FT69)"
+      , test =
+            \_ ->
+                let
+                    wants sym mods =
+                        Array.member PasteWanted (press sym mods opened).outs
+                in
+                Expect.equal
+                    { keys = [ True, True ], filter = "robots", windows = Just "/C:/Users/me/a b.txt" }
+                    { keys = [ wants 0x76 2, wants 0xFF63 1 ]
+                    , filter = (paste "robots" opened).view.remote.filter
+                    , windows = box Local (press tab 0 opened |> paste "\"C:\\Users\\me\\a b.txt\"")
                     }
       }
     , { name = "Tab goes to the other pane, and F5 with nothing highlighted asks nothing"

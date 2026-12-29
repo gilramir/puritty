@@ -1743,3 +1743,41 @@ and started again, with the same four; the settings' list opened and cmd
 chosen by its keys, the file read, and a window started with it. **Not
 run**: PowerShell 7 and Git Bash, which beelink1 has not; the pop-up menu
 itself, which has the system menu's items.
+
+## WS47 · Run as administrator, the window says so (2026-12-29)
+
+Gilbert: when puritty is run as administrator, some sign that this terminal
+is special; and, of what was offered, the title bar, in orange. Windows
+Terminal and ConEmu show a shield, and the old console begins the title
+with "Administrator:".
+
+- **The mark**: "Administrator: " before every title, so the taskbar and
+  Alt+Tab say it too, and on Windows 11 the title bar and the border in
+  `[window] admin_color`, orange (`#f28c28`) by default, with the title's
+  text black or white, whichever contrasts more. `[window] admin_mark =
+  false` leaves both out. Both follow a change of the settings at once. The
+  settings window, the host list and SFTP's window have it as well.
+- **Orange, not red**: red is the bell's in the tab bar, and what the
+  settings suggest for a production host. **Not the terminal's own
+  colors**, which are the scheme's or the host's. **Not a tab's**: elevation
+  is the process's, so every tab has it, an ssh tab's local files too.
+- **The words** are puritty's language's (`AdminMark`, `Words`): 관리자,
+  ผู้ดูแลระบบ. An elevated cmd's title comes from Windows' console with a
+  prefix already on it, in Windows' language; one of puritty's three is
+  taken off first. On a Windows in another language whose word differs, such
+  a title has both.
+- **How**: `TokenElevation`, asked once (`puritty_win32_elevated`), and
+  `DwmSetWindowAttribute`'s border, caption and text colors, which Windows
+  10 refuses: there the title's prefix is the whole mark. X11's
+  `Window.markElevated` does nothing.
+- **What it does not see**: `sudo` in a window that is not elevated, as the
+  process is not. With UAC off, or as the built-in Administrator, every
+  window is elevated and marked.
+
+**Tested**: the app's suite (the settings). On beelink1's desktop (Windows
+11), one puritty started elevated and one not, each running cmd, their
+titles read and windows photographed: the elevated one orange with one
+prefix, its title black with the focus and without it; then, with its settings file changed under it, Korean and dark blue
+with white text; then `admin_mark = false`, Windows' own title bar and the
+console's own prefix; the other never marked. **Not run**: Windows 10, and
+the settings window and host list elevated.

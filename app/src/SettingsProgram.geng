@@ -13,6 +13,7 @@ terminal follows (ST3); the file's directory is watched here too, so that
 an edit by hand shows in the window.
 -}
 
+import AdminMark
 import Bytes exposing (Bytes)
 import Config exposing (Config)
 import Dict exposing (Dict)
@@ -54,6 +55,7 @@ type alias State =
     -- (docs/settings-gui.md SG3); the system's language is the window's
     , cell : { width : Int, height : Int }
     , titled : Words.Lang
+    , marked : AdminMark.Marked
     , hits : Array SettingsGui.Hit
     , preedit : { points : Array Int, feedback : Array Int, caret : Int }
     , store : Maybe Store
@@ -170,16 +172,20 @@ openWindow r given locale read lang =
         said =
             Words.words lang
     in
-    Window.open
-        { cols = size.cols
-        , rows = size.rows
-        , font = Platform.font
-        , points = Config.defaults.points
-        , lang = locale.language
-        , glyphCap = Config.defaults.glyphCacheMb * 1024 * 1024
-        , padding = { x = 0, y = 0 }
-        , title = titleOf { launcher = r.launcher, sftp = r.sftp } said
-        }
+    AdminMark.set (AdminMark.wanted lang (configOf read))
+        |> Task.andThen
+            (\_ ->
+                Window.open
+                    { cols = size.cols
+                    , rows = size.rows
+                    , font = Platform.font
+                    , points = Config.defaults.points
+                    , lang = locale.language
+                    , glyphCap = Config.defaults.glyphCacheMb * 1024 * 1024
+                    , padding = { x = 0, y = 0 }
+                    , title = titleOf { launcher = r.launcher, sftp = r.sftp } said
+                    }
+            )
         |> Task.andThen
             (\opened ->
                 when opened is
@@ -231,6 +237,17 @@ speaksOf read =
 
         Unread _ ->
             Nothing
+
+
+{-| The file's settings, or the defaults where it was not read. -}
+configOf : Read -> Config
+configOf read =
+    when read is
+        Gave g ->
+            g.config
+
+        Unread _ ->
+            Config.defaults
 
 
 {-| The font the file names, or the default's where it was not read. -}
@@ -351,6 +368,7 @@ first r given read cell w shotPath system lang =
     , stateDir = Maybe.map Path.fromString (Platform.stateFolder r.vars)
     , cell = { width = cell.width, height = cell.height }
     , titled = lang
+    , marked = AdminMark.wanted lang (configOf read)
     , hits = []
     , preedit = { points = [], feedback = [], caret = 0 }
     , store = Maybe.map (\f -> SettingsFile.store given.fs f.path) given.file
@@ -447,7 +465,22 @@ retitled s =
 
 draw : State -> Task x State
 draw s0 =
-    retitled s0 |> Task.andThen drawn
+    retitled s0 |> Task.andThen remarked |> Task.andThen drawn
+
+
+{-| An administrator's window's mark (docs/windows.md WS47), as the window
+has the settings, given again when that has changed. -}
+remarked : State -> Task x State
+remarked s =
+    let
+        now =
+            AdminMark.wanted (speaking s) s.window.config
+    in
+    if now == s.marked then
+        Task.succeed s
+
+    else
+        AdminMark.set now |> Task.map (\_ -> { s | marked = now })
 
 
 drawn : State -> Task x State

@@ -166,9 +166,12 @@ type alias Size =
 
 
 {-| Why a listing was asked: to go there, to complete a typed path, or a
-folder just made, to go into. -}
+folder just made, to go into. `typed` is the path typed when one was,
+which may be a file's: `Find` lists the folder it is in, to look for it,
+and `why` is what the host said of the path itself (FT69). -}
 type Purpose
-    = Go { select : Maybe Bytes }
+    = Go { select : Maybe Bytes, typed : Maybe Bytes }
+    | Find { name : Bytes, why : String }
     | Peek Bytes
     | Make Bytes
 
@@ -712,12 +715,49 @@ fetch : Bytes -> Maybe Bytes -> Step -> Step
 fetch path select s =
     let
         r =
-            ask (List path) (Go { select = select }) s
+            ask (List path) (Go { select = select, typed = Nothing }) s
 
         p =
             r.step.picker
     in
     { s | requests = r.step.requests, picker = { p | going = Just { id = r.id, started = False, select = select } } }
+
+
+{-| Where a typed path leads: into it when it is a folder, else, once the
+host has said it can't be listed, to the folder it is in, the file
+highlighted (`answer`, FT69). -}
+goTyped : Bytes -> Step -> Step
+goTyped path s =
+    let
+        gone =
+            goTo path Nothing s
+
+        p =
+            gone.picker
+    in
+    when p.going is
+        Just g ->
+            { gone | picker = { p | waiting = Dict.set g.id (Go { select = Nothing, typed = Just path }) p.waiting } }
+
+        Nothing ->
+            -- in it already, from what was listed before
+            meant Reason.NotOpen gone
+
+
+{-| The typed path a failed listing was for, when it could be a file's
+and nothing else was gone to since: the folder it is in, and its name. -}
+fileTyped : Int -> Picker -> Maybe { folder : Bytes, name : Bytes }
+fileTyped id p =
+    when { purpose = Dict.get id p.waiting, going = p.going } is
+        { purpose = Just (Go { typed = Just path }), going = Just g } ->
+            if g.id == id && Bytes.slice 0 1 path == slash then
+                Array.last (parts path) |> Maybe.map (\name -> { folder = parentOf path, name = name })
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
 
 
 entered : Bytes -> Listing -> Maybe Bytes -> Picker -> Picker
@@ -770,7 +810,23 @@ answer with a p =
             { picker = listed with l p, requests = [], outcome = Stay, clip = NoClip }
 
         Failed f ->
-            { picker = failed f p, requests = [], outcome = Stay, clip = NoClip }
+            when fileTyped f.id p is
+                Just file ->
+                    -- not a folder: a file, perhaps, in the one above it
+                    let
+                        r =
+                            ask (List file.folder) (Find { name = file.name, why = f.why }) { picker = { p | waiting = Dict.remove f.id p.waiting, parts = Dict.remove f.id p.parts }, requests = [], outcome = Stay, clip = NoClip }
+
+                        s =
+                            r.step
+
+                        q =
+                            s.picker
+                    in
+                    { s | picker = { q | going = Just { id = r.id, started = False, select = Just file.name } } }
+
+                Nothing ->
+                    meant Reason.NotSet { picker = failed f p, requests = [], outcome = Stay, clip = NoClip }
 
         Made m ->
             made m p
@@ -894,6 +950,18 @@ listed with l p =
                         Nothing ->
                             meant Reason.NotOpen cached
 
+                Find f ->
+                    if l.more || Maybe.map .id cached.going /= Just l.id then
+                        cached
+
+                    else if Array.any (\e -> e.name == f.name && e.kind /= Folder) all then
+                        entered l.path { entries = all, keys = keys, complete = True } (Just f.name) { cached | going = Nothing }
+
+                    else
+                        -- no such file, or a folder that can't be read:
+                        -- still where it was, with what the host said
+                        { cached | going = Nothing, problem = Just f.why }
+
                 Peek _ ->
                     cached
 
@@ -925,6 +993,13 @@ failed f p =
 
                         Nothing ->
                             meant Reason.NotOpen p1
+
+                Find file ->
+                    if Maybe.map .id p1.going == Just f.id then
+                        { p1 | going = Nothing, problem = Just file.why }
+
+                    else
+                        p1
 
                 Peek _ ->
                     p1
@@ -1464,7 +1539,11 @@ freeKey with k s0 how =
         refresh s0
 
     else if ctrl && letter == 0x6C then
-        startTyping (Maybe.map (shown with p.places.home) p.folder |> Maybe.withDefault (meant Reason.NotYet "/")) s0
+        startTypingOver (Maybe.map (shown with p.places.home) p.folder |> Maybe.withDefault (meant Reason.NotYet "/")) s0
+
+    else if ctrl && letter == 0x76 || k.sym == 0xFF63 && modBy 2 k.mods == 1 then
+        -- Ctrl+V or Shift+Insert with no box open: `pasted` opens it (FT69)
+        { s0 | clip = PasteWanted }
 
     else if altOf k.mods && k.sym >= 0x31 && k.sym <= 0x39 then
         when Array.get (k.sym - 0x31) (placeRows with p |> Array.keepIf (\r -> Maybe.isJust r.path)) is
@@ -1575,6 +1654,20 @@ startTyping start s =
     { s | picker = { p | typing = Just { edit = { chars = String.toArray start, caret = n, anchor = n }, chosen = -1 }, naming = Nothing, crumbMenu = False } }
 
 
+{-| The path box with the folder's path all selected, as a browser's
+address is, so that what is typed or pasted replaces it (FT69). -}
+startTypingOver : String -> Step -> Step
+startTypingOver start s =
+    let
+        begun =
+            startTyping start s
+
+        p =
+            begun.picker
+    in
+    { begun | picker = { p | typing = Maybe.map (\t -> { t | edit = { chars = t.edit.chars, caret = t.edit.caret, anchor = 0 } }) p.typing } }
+
+
 refresh : Step -> Step
 refresh s =
     let
@@ -1642,8 +1735,11 @@ nameKey with k edit s =
 {-| The folder a typed path names, read here when it can be: absolute,
 or under the folder you are in. `~` is left to the host. -}
 typedPath : With -> Picker -> String -> Maybe Bytes
-typedPath with p typed =
+typedPath with p asked =
     let
+        typed =
+            fromDrive asked
+
         home =
             p.places.home
     in
@@ -1665,6 +1761,43 @@ typedPath with p typed =
 
             Nothing ->
                 meant Reason.NotYet (with.encode typed)
+
+
+{-| A Windows path from its drive (`C:\\Users\\me`) as a pane has it, and as
+SFTP on a Windows host does: `/C:/Users/me`. Any other as it is. -}
+fromDrive : String -> String
+fromDrive text =
+    when String.toArray (String.takeFirst 3 text) is
+        [ letter, colon, sep ] ->
+            if Char.isAlpha letter && colon == ':' && (sep == '\\' || sep == '/') then
+                "/" ++ String.replace "\\" "/" text
+
+            else
+                text
+
+        _ ->
+            text
+
+
+{-| A path as other programs copy one, made plain: the space and line
+ends around it dropped, the quotes too (Explorer's "Copy as path", and a
+shell's), and a Windows path turned to `/` (FT69). -}
+pastedPath : String -> String
+pastedPath text =
+    let
+        trimmed =
+            TextEdit.printableText (String.trim text)
+
+        quotedBy q =
+            String.count trimmed > 2 && String.startsWith q trimmed && String.endsWith q trimmed
+    in
+    fromDrive
+        (if quotedBy "\"" || quotedBy "'" then
+            String.dropFirst 1 (String.dropLast 1 trimmed)
+
+         else
+            trimmed
+        )
 
 
 {-| `.` and `..` read away. -}
@@ -1776,7 +1909,7 @@ pathKey with k t s =
         in
         when target |> Maybe.andThen (typedPath with p) is
             Just path ->
-                goTo path Nothing s
+                goTyped path s
 
             Nothing ->
                 meant Reason.FromOutside { s | picker = { p | problem = Just "The path has characters the host's character set can't write" } }
@@ -1824,14 +1957,18 @@ pathKey with k t s =
 
 {-| What the clipboard gave for a `PasteWanted`: into the box being typed
 in, the new folder's name or the path, in place of what is selected, its
-control characters dropped as typed text's are; nothing when neither box
-is open. A path pasted is completed as one typed is (the code review's
-PS13: a path could not be pasted). -}
+control characters dropped as typed text's are. With neither box open a
+path opens the path box with it, and a name goes to the filter (FT69). A
+path pasted is completed as one typed is (the code review's PS13: a path
+could not be pasted). -}
 pasted : With -> String -> Picker -> Step
 pasted with text p =
     let
         clean =
             TextEdit.printableText text
+
+        path =
+            pastedPath text
 
         s =
             { picker = p, requests = [], outcome = Stay, clip = NoClip }
@@ -1847,12 +1984,21 @@ pasted with text p =
                     Just t ->
                         let
                             e =
-                                TextEdit.replaceSelection clean t.edit
+                                TextEdit.replaceSelection path t.edit
                         in
                         peekTyped with (String.fromArray e.chars) { s | picker = { p | typing = Just { edit = e, chosen = -1 } } }
 
                     Nothing ->
-                        meant Reason.NotOpen s
+                        meant Reason.NotOpen
+                            (if String.contains "/" path || path == "~" then
+                                peekTyped with path (startTyping path s)
+
+                             else if path == "" then
+                                s
+
+                             else
+                                { s | picker = relisted { p | filter = p.filter ++ path, highlight = 0, top = 0, focus = InList } }
+                            )
                 )
 
 
@@ -2482,7 +2628,7 @@ pointer size with e p =
                 goTo path Nothing s1
 
             CrumbEnd ->
-                startTyping (Maybe.map (shown with p.places.home) p.folder |> Maybe.withDefault (meant Reason.NotYet "/")) s1
+                startTypingOver (Maybe.map (shown with p.places.home) p.folder |> Maybe.withDefault (meant Reason.NotYet "/")) s1
 
             Star ->
                 { s1 | picker = toggleMark closed }

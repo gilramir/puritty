@@ -4519,6 +4519,7 @@ no other pane waits. -}
 nextWaiting : State -> Maybe { window : Int, pane : Int }
 nextWaiting s =
     let
+        -- a window tmux has not listed yet is after every other
         order w =
             Array.findFirst (\t -> t.id == w) s.tabs |> Maybe.map .index |> Maybe.withDefault (meant Reason.NotKnown 1000000)
 
@@ -4528,7 +4529,7 @@ nextWaiting s =
                     if state == "blocked" then
                         when Dict.get pane s.paneWindows is
                             Just w ->
-                                Array.pushLast { pane = pane, window = w, at = order w * 1000000 + pane } acc
+                                Array.pushLast { pane = pane, window = w, at = [ order w, pane ] } acc
 
                             Nothing ->
                                 meant Reason.NotYet acc
@@ -4541,7 +4542,7 @@ nextWaiting s =
                 |> Array.sortBy .at
 
         here =
-            order s.window * 1000000 + s.active
+            [ order s.window, s.active ]
 
         next =
             when Array.findFirst (\p -> p.at > here) waiting is
@@ -11198,7 +11199,7 @@ ticked : Int -> (taken s : State) -> { state : State, commands : Array String }
 ticked ms s0 =
     let
         -- the time of day carried forward to now, since the loop's clock
-        -- starts over (RE11)
+        -- starts over (RE11); a day is 86,400,000 ms
         s1 =
             { s0 | dayAt = Maybe.map (\d -> { clock = ms, ms = modBy 86400000 (d.ms + Clock.since d.clock ms) }) s0.dayAt }
 
@@ -13706,7 +13707,7 @@ chooseRow row t s =
 
 
 {-| The time of day in milliseconds at the loop's last reading (`clock`),
-from the time tmux gave and the loop's clock since. -}
+from the time tmux gave and the loop's clock since; a day is 86,400,000 ms. -}
 dayNow : State -> Maybe Int
 dayNow s =
     Maybe.map (\d -> modBy 86400000 (d.ms + Clock.since d.clock s.clock)) s.dayAt

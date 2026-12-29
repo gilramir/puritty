@@ -726,7 +726,8 @@ fastLine old cols pages rows o =
 
 
 {-| How many empty cells end a row's text, from byte `i` back to `from`:
-0 bytes, protected or not, as `emptyCell` does not see protection. -}
+0 bytes, protected or not, as `emptyCell` does not see protection. The
+2,000,000,000 is only a cap that keeps the count from wrapping. -}
 zeros : Owned -> Int -> Int -> Int -> Int
 zeros text i from n =
     if i < from then
@@ -843,6 +844,7 @@ skipCells text i k =
             b =
                 ownedAt text i
         in
+        -- the caps keep `i`'s sums from wrapping, no more
         if b < 0x80 then
             skipCells text (min 2000000000 i + 1) (k - 1)
 

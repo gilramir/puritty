@@ -40,6 +40,9 @@ title = "puritty"           # while the program has set none
 padding = 4                 # points between the text and the window's
                             # left and right edges, 0 to 72; 0 for none
 padding_vertical = 4        # the same above and below
+admin_mark = true           # Windows: puritty run as administrator says
+                            # so in its title, and colors its title bar
+admin_color = "#f28c28"     # that color, on Windows 11
 language = "en"             # puritty's own words: "en", "ko" or "th"; your
                             # system's language when left out
 
