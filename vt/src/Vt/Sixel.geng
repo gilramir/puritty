@@ -249,7 +249,8 @@ flushed c to refill =
         flushed { c | top = c.top + 1, out = out, ring = ring } to refill
 
 
-{-| `size` bytes from `o` made the unset pixel over and over. -}
+{-| `size` bytes from `o` made the unset pixel over and over. The ring is at
+most 2,400,000 bytes: 60 rows of 10,000 pixels of 4 bytes. -}
 setFill : (o : Int where 0 <= o && o <= 2400000) -> Int -> Array Int -> (taken ring : Builder UInt8) -> Builder UInt8
 setFill o size fill ring =
     let
@@ -609,6 +610,8 @@ paintRun c r y =
     { c | ring = doubledAt o 4 size first, budget = c.budget - r.cols }
 
 
+-- `o` in the ring's 2,400,000 bytes (`setFill`), `size` at most a row's
+-- 40,000
 doubledAt : (o : Int where 0 <= o && o <= 2400000) -> (done : Int where 0 <= done) -> (size : Int where 0 <= size && size <= 40000) -> (taken out : Builder UInt8) -> Builder UInt8
 doubledAt o done size out =
     if done <= 0 || done >= size then

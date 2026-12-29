@@ -63,6 +63,7 @@ decode most data =
         Err "signature"
 
     else if Bytes.length data > 419430400 then
+        -- 400 MiB
         Err "too large"
 
     else
@@ -219,7 +220,8 @@ channels color =
 
 
 {-| A pass's scanline in bytes, and the bytes a pixel spans for the
-filters (at least one). -}
+filters (at least one). A scanline is at most 80,000 bytes: 10,000 pixels of
+four channels of two bytes. -}
 stride : Header -> Int -> (r : Int where 0 <= r && r <= 80000)
 stride h width =
     clamp 0 80000 ((clamp 0 10000 width * channels h.color * h.depth + 7) // 8)
@@ -283,7 +285,8 @@ pixelsOf most h c =
                         acc
 
                     else
-                        -- past `most`, it is refused below
+                        -- past `most`, it is refused below; 400 MiB and one
+                        -- byte is past any `most`, and no sum passes it
                         min 419430401 (clamp 0 419430401 acc + clamp 0 10000 p.h * (1 + stride h p.w))
                 )
                 0
@@ -347,7 +350,9 @@ pixelsOf most h c =
 
 
 {-| A row's filter byte at `pos` and its `s` bytes after it unfiltered
-against `prev`, the row above in the same pass (none for the first). -}
+against `prev`, the row above in the same pass (none for the first). `pos`'s
+1,000,000,000, here and below, is no size of PNG's: it is far enough from
+`Int`'s end that `pos + 1 + s` cannot wrap. -}
 row : Bytes -> (pos : Int where 0 <= pos && pos <= 1000000000) -> (s : Int where 0 <= s && s <= 80000) -> (bpp : Int where 1 <= bpp && bpp <= 8) -> Array UInt8 -> { bytes : Array UInt8, ok : Bool }
 row data pos s bpp prev =
     let

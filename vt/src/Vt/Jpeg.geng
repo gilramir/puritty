@@ -116,7 +116,8 @@ maxScans =
     100
 
 
-{-| Each marker segment from `at` to EOI (or the data's end). -}
+{-| Each marker segment from `at` to EOI (or the data's end). `at`'s
+1,000,000,000 is far enough from `Int`'s end that no sum here wraps. -}
 markers : Bytes -> Int -> Parsed -> Result String Parsed
 markers data at p =
     if at < 0 || at > 1000000000 then
@@ -1179,7 +1180,8 @@ received data size pos =
 
 
 {-| A symbol of `table` at `pos`: the code read a bit at a time, longest
-16, as puff decodes; 0 for a code the table does not have. -}
+16, as puff decodes; 0 for a code the table does not have. A code of 16
+bits is below 65,536, 2^16, which bounds `huffmanLen`'s counts. -}
 huffman : Bytes -> Table -> Int -> { sym : Int, pos : Int }
 huffman data table pos =
     huffmanLen data table pos 1 0 0 0
@@ -1363,12 +1365,16 @@ colored f offsets rgb planes =
     Bytes.Builder.toBytes (pixels f.width f.height pixel 0 0 (Bytes.Builder.empty (f.width * f.height * 4)))
 
 
+{-| A component's plane for `sampleAt`: where it starts, at most 400,000,000
+samples in all (`pixelsOf`); a row's samples, at most 1,250 blocks of 8 by
+a sampling of 4, 40,000, held to 40,960; its real size; and its sampling. -}
 type alias Info =
     { off : Int, pw : Int, cw : Int, chh : Int, h : Int, v : Int, mode : Int where 0 <= off && off <= 400000000 && 0 <= pw && pw <= 40960 && 1 <= cw && cw <= 10000 && 1 <= chh && chh <= 10000 }
 
 
 {-| A component's sample at its own column and row, each held to its real
-size, as libjpeg repeats the edges. -}
+size, as libjpeg repeats the edges. 409,600,000 is `Info`'s most, 10,000
+rows of 40,960. -}
 sampleAt : Array UInt8 -> Info -> Int -> Int -> Int
 sampleAt planes c i r =
     UInt8.toInt (Maybe.withDefault (meant Reason.OutOfRange (UInt8.fromInt 0)) (Array.get (c.off + clamp 0 409600000 (clamp 0 (c.chh - 1) r * c.pw) + clamp 0 (c.cw - 1) i) planes))

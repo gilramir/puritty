@@ -23,6 +23,8 @@ type alias Decoded =
     { width : Int, height : Int, pixels : Bytes }
 
 
+-- `at` is held far enough from `Int`'s end that `at + 1` cannot wrap, as the
+-- 1,000,000,000 of the readers below is for what they add
 u16 : Bytes -> (at : Int where 0 <= at && at <= 2000000000) -> (r : Int where 0 <= r && r <= 65535)
 u16 data at =
     clamp 0 65535 (Bitwise.or (byteAt data at) (Bitwise.shiftLeftBy 8 (byteAt data (at + 1))))

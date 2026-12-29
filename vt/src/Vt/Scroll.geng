@@ -77,7 +77,7 @@ historyBound t =
 
 
 {-| The scrollback in the hidden main screen's ring, while the alternate
-screen is up. -}
+screen is up: at most the ring's 9,193 rows (`Screen`). -}
 hiddenHist : Maybe Screen -> (r : Int where 0 <= r && r <= 9193)
 hiddenHist other =
     when other is
@@ -200,7 +200,8 @@ feedImaged t =
 
 
 {-| The rows pushed into the scrollback before the screen's top, as
-`Vt.rowsPushed` counts them: a placement's anchor is this plus its row. -}
+`Vt.rowsPushed` counts them: a placement's anchor is this plus its row. The
+most there can be is `Placed.Geo`'s. -}
 pushedRows : Term -> Int
 pushedRows t =
     clamp 0 1073751017 (historyBound t + clamp 0 536870912 t.back.gone)

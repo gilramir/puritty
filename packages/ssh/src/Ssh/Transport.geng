@@ -1173,6 +1173,8 @@ sendPacket payload st =
                 (emit (Failed "a packet could not be sealed with the keys in use") { st | phase = Dead })
 
 
+{-| A new exchange once `rekeyBytes` have gone, or 2^30 packets either way,
+half the 2^31 RFC 4344 §3.1 asks for one by. -}
 rekeyIfDue : State -> State
 rekeyIfDue st =
     if st.ready && st.kex == Nothing && (st.sinceKeys >= st.config.rekeyBytes || st.countOut >= 1073741824 || st.countIn >= 1073741824) then
