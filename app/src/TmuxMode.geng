@@ -4953,12 +4953,22 @@ fold, so that the compiler sees each step keep the ids and the terminals
 as many as each other (TM34). -}
 sizeAll : (taken acc : { ids : Array Int, panes : Builder Vt.Term } where Array.length acc.ids == Builder.length acc.panes) -> Array Layout.Pane -> (r : { ids : Array Int, panes : Builder Vt.Term } where Array.length r.ids == Builder.length r.panes)
 sizeAll acc boxes =
-    when Array.popFirst boxes is
-        Just { first, rest } ->
-            sizeAll (sizePane first acc) rest
+    sizeFrom acc boxes (Array.length boxes) 0
 
-        Nothing ->
-            meant Reason.NoMore acc
+
+-- `count` is the boxes' number, so that `count - i` goes down in sight
+sizeFrom : (taken acc : { ids : Array Int, panes : Builder Vt.Term } where Array.length acc.ids == Builder.length acc.panes) -> Array Layout.Pane -> Int -> (i : Int where 0 <= i) -> (r : { ids : Array Int, panes : Builder Vt.Term } where Array.length r.ids == Builder.length r.panes)
+sizeFrom acc boxes count i =
+    if i >= count then
+        acc
+
+    else
+        when Array.get i boxes is
+            Just box ->
+                sizeFrom (sizePane box acc) boxes count (i + 1)
+
+            Nothing ->
+                acc
 
 
 sizePane : Layout.Pane -> (taken acc : { ids : Array Int, panes : Builder Vt.Term } where Array.length acc.ids == Builder.length acc.panes) -> (r : { ids : Array Int, panes : Builder Vt.Term } where Array.length r.ids == Builder.length r.panes)
@@ -8448,10 +8458,22 @@ linkAt how p s =
                             -- a run in the window's cells, cut where
                             -- another pane is over it
                             placed r =
-                                Array.range (q.x + r.from) (q.x + r.to - 1)
+                                let
+                                    -- inside the pane, so inside `Layout.Pane`'s
+                                    -- bound, which the runs' type does not say
+                                    at =
+                                        q.y + clamp 0 16384 r.row
+
+                                    from =
+                                        q.x + clamp 0 16384 r.from
+
+                                    end =
+                                        q.x + clamp 0 16384 r.to
+                                in
+                                Array.range from (end - 1)
                                     |> Array.foldl
                                         (\x acc ->
-                                            if not (shows x (q.y + r.row)) then
+                                            if not (shows x at) then
                                                 acc
 
                                             else
@@ -8461,10 +8483,10 @@ linkAt how p s =
                                                             Array.pushLast { prior | to = x + 1 } (Array.dropLast 1 acc)
 
                                                         else
-                                                            Array.pushLast { row = q.y + r.row, from = x, to = x + 1 } acc
+                                                            Array.pushLast { row = at, from = x, to = x + 1 } acc
 
                                                     Nothing ->
-                                                        meant Reason.NoMore (Array.pushLast { row = q.y + r.row, from = x, to = x + 1 } acc)
+                                                        meant Reason.NoMore (Array.pushLast { row = at, from = x, to = x + 1 } acc)
                                         )
                                         []
                         in

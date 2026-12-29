@@ -527,14 +527,20 @@ nextTab x count t =
 
 stopAfter : (x : Int where 0 <= x) -> (t : Term) -> (r : Int where 0 <= r && r < t.cols)
 stopAfter x t =
-    if x >= t.right then
-        t.right
+    nextStop t t.right x
+
+
+-- `right` is `t.right`, given so that `right - x` goes down in sight
+nextStop : (t : Term) -> (right : Int where 0 <= right && right < t.cols) -> (x : Int where 0 <= x) -> (r : Int where 0 <= r && r < t.cols)
+nextStop t right x =
+    if x >= right then
+        right
 
     else if Builder.get x t.tabs == Just 1 then
         x
 
     else
-        stopAfter (x + 1) t
+        nextStop t right (x + 1)
 
 
 previousTab : (x : Int where 0 <= x && x < t.cols) -> Int -> (t : Term) -> (r : Int where 0 <= r && r < t.cols)
