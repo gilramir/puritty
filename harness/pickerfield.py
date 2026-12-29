@@ -38,7 +38,7 @@ try:
     subprocess.run([xdo, "windowfocus", "--sync", wid], env=env); time.sleep(0.5)
     save("0-open")
     keys("ctrl+l"); save("1-path")
-    keys("shift+Home"); save("2-path-selected")
+    keys("End", "shift+Home"); save("2-path-selected")
     keys("ctrl+c"); copied = clip()
     keys("End", "shift+Left", "shift+Left", "shift+Left", "ctrl+x"); cut = clip(); save("3-path-cut")
     setclip("/srv/pasted/here/")
