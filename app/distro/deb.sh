@@ -1,6 +1,6 @@
 #!/bin/sh
 # The .deb of a Debian or Ubuntu build (docs/releasing.md RL3):
-# app/puritty-NAME, made by build.sh (or PURITTY_BIN), packed with its desktop entry and
+# app/puritty-NAME, made by build.sh (or PURITTY_BIN), packed with its desktop entries and
 # icons into puritty_VERSION_amd64.deb, its Depends read from the binary by
 # dpkg-shlibdeps in the puritty-build-NAME image. Then checked as a user
 # would get it: installed with apt into the distribution's own image, which
@@ -23,15 +23,9 @@ podman image exists "puritty-build-$name" || podman build -q -t "puritty-build-$
 
 work=$(mktemp -d)
 pkg=$work/puritty_${version}_amd64
-mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/applications" "$pkg/usr/share/doc/puritty"
+mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/doc/puritty"
 cp "$bin" "$pkg/usr/bin/puritty"
-cp "$here/../linux/puritty.desktop" "$pkg/usr/share/applications/puritty.desktop"
-for s in 16 24 32 48 64 256; do
-    mkdir -p "$pkg/usr/share/icons/hicolor/${s}x${s}/apps"
-    cp "$here/../icon/png/$s.png" "$pkg/usr/share/icons/hicolor/${s}x${s}/apps/puritty.png"
-done
-mkdir -p "$pkg/usr/share/icons/hicolor/scalable/apps"
-cp "$here/../icon/puritty.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/puritty.svg"
+"$here/../linux/stage-desktop.sh" "$pkg/usr/share"
 # puritty's licence, then the third parties' notices and each licence,
 # as Debian's copyright file holds them; and the notices' folder beside it
 {
@@ -77,7 +71,10 @@ podman run --rm -v "$work:/work" -w /work "$base" sh -c '
   set -e
   apt-get update -qq >/dev/null
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./puritty_*_amd64.deb xvfb fonts-dejavu-core >/dev/null
-  test -f /usr/share/applications/puritty.desktop
+  for n in puritty puritty-ssh puritty-sftp; do
+    test -f /usr/share/applications/$n.desktop
+    test -f /usr/share/icons/hicolor/48x48/apps/$n.png
+  done
   Xvfb :9 -screen 0 1200x800x24 >/dev/null 2>&1 &
   sleep 1
   start=$(date +%s)

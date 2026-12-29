@@ -145,6 +145,24 @@ does not see a change made outside it: `tmux source-file ~/.tmux.conf` or
 one of those, run the same command from `prefix :` instead, or detach and
 attach again.
 
+## Changing tmux's options
+
+**Customize tmux…** in puritty's menu opens tmux's own list of its options
+and keys (tmux 3.2 and later). It starts folded, as headings:
+
+1. Double-click a heading, or press **Right** on it, to open it; again, or
+   **Left**, folds it.
+2. Choose an option, and what it does is said in the box below.
+3. **Enter** or a double click changes it: one that is on or off changes at
+   once, another asks for its value. **d** and then **y** puts the default
+   back.
+4. **/** finds an option by its name, **F1** shows every key, and **q**
+   closes the list.
+
+A change is tmux's at once, and lasts until its server ends: put it in the
+host's `~/.tmux.conf` to keep it. On a heading, Enter adds an option of your
+own, from tmux 3.8.
+
 ## The mouse
 
 - **Click** a pane to make it the active one.
@@ -155,7 +173,7 @@ attach again.
   over a box's top edge, the plain arrow over the tab bar.
 - **In tmux's screens** (the session tree, the buffer and client lists,
   customize mode), a click chooses a row and a double click picks it, as
-  Enter does; the wheel moves up and down the rows; and in the session
+  Enter does, or opens and folds a heading of customize mode; the wheel moves up and down the rows; and in the session
   tree's preview, a click on a window or a pane picks it. From tmux 3.0
   the right button chooses a row and opens tmux's menu for it (Select,
   Tag, Kill and the rest, as the screen has them), or, outside the list,

@@ -1,4 +1,4 @@
-module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedMemoryFolder, sharedPrimary, sshConfig, start, stateDirectory, stateFolder)
+module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedMemoryFolder, sharedPrimary, shells, sshConfig, start, stateDirectory, stateFolder)
 
 {-| What puritty does differently on Linux and on Windows, other than its
 window (`docs/windows.md` WS10, V55): this module is `app/linux`'s, and
@@ -7,6 +7,7 @@ window (`docs/windows.md` WS10, V55): this module is `app/linux`'s, and
 
 import Dict exposing (Dict)
 import Reason
+import Shells
 import Task exposing (Task)
 
 
@@ -114,6 +115,13 @@ programs vars =
 
         Nothing ->
             meant Reason.NotSet [ "/bin/sh" ]
+
+
+{-| The shells the settings and the menu offer (docs/windows.md WS46):
+none, on Linux, whose shell is the user's login shell. -}
+shells : Task x (Array Shells.Shell)
+shells =
+    Task.succeed []
 
 
 {-| The font drawn when the settings name none. -}

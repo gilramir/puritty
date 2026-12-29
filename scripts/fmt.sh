@@ -22,4 +22,4 @@ if [ $# -eq 0 ]; then
 fi
 PATH=$R/.devbox/nix/profile/default/bin:$PATH \
 GENG_BIN=$C/geng GENG_STD=$R/std \
-    exec node $C/app fmt $check "$@"
+    exec $C/app fmt $check "$@"

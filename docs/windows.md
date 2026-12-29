@@ -1599,3 +1599,147 @@ at: four sharp squares where X11 blends.
 
 X11's darkened border on a scaled image (WS40) is a defect apart from
 the choice, left for Gilbert as `review.md` RV9.
+
+## WS42 · Three launchers: a terminal, ssh and SFTP (2026-12-28)
+
+Gilbert: the packages for Linux and Windows should have three icons, one
+for a local terminal (the icon there was), one for the ssh host list and
+one for SFTP. He was shown four drawings of each new one and agreed with
+the two recommended: "ssh" on the set's glass, and two folders, this
+computer's beige before the host's green, with the lambda. The `.tar.gz`
+and the `.zip` have a small script that installs them, at his word.
+
+- **The art** is `app/icon/puritty-ssh.svg` and `puritty-sftp.svg`, each
+  with a `-small` for 16 to 24 px, rendered and packed by
+  `app/icon/build.sh` beside puritty's own. ssh's small one has "ssh" in
+  amber in the lambda's place, since both do not fit 16 px. (Since WS45 ssh's
+  is two monitors.)
+- **What each starts**: `puritty terminal`, `puritty hosts`, `puritty sftp`
+  (`sftp.md` FT67). Plain `puritty` would not do for the first: on Windows
+  it is the host list (SG8). `puritty shell` would not either, since it
+  leaves saved windows be (TB10), and the icon is how a user who restores
+  them starts puritty. `puritty terminal` (`Start.LocalTerminal`) is a
+  local shell whatever `start` says, and claims a saved window as a plain
+  start does.
+- **Linux**: `puritty.desktop`, `puritty-ssh.desktop` and
+  `puritty-sftp.desktop`, staged with their icons by
+  `app/linux/stage-desktop.sh` into the `.deb`'s `/usr/share` and a
+  tarball's `share/`. `install-desktop.sh` installs from that `share/`, or
+  from a checkout, with `Exec` naming the puritty there, quoted.
+  `StartupWMClass` stays puritty.desktop's alone: every window has that
+  class, so a dock shows an ssh or SFTP window under puritty's icon (until
+  WS44).
+- **Windows**: the MSI has three shortcuts, the new two with their icons in
+  its Icon table. The exe holds the three icons as resources 1 to 3, which
+  the zip's `install-shortcuts.ps1` names in its shortcuts, so no `.ico` is
+  shipped beside it; `install-shortcuts.cmd` runs it, since a double-click
+  opens a `.ps1` in an editor. It leaves entries the user's own MSI made.
+  Every window's own icon was still the first, until WS43.
+
+**Tested.** On Linux: `desktop-file-validate`; the script in a folder with
+a space in its name, installed, read by GIO and removed; a path a menu
+entry cannot hold, refused; noble's `.deb` installed with apt.
+`harness/sftpwindow.py`: `puritty terminal` a local shell where `start` is
+`"hosts"`; `harness/filerestore.py --terminal`: it restores. On beelink1:
+the script into folders of the test's own, each shortcut read back, and
+removed; the exe's three icons read; the MSI built, passed ICE, and its
+three shortcuts and icons listed. **Not run**: the MSI installed, and any of the three
+clicked in a real Start menu or desktop's menu.
+
+## WS43 · Each window its own icon in the taskbar (2026-12-28)
+
+Gilbert, of WS42: can the taskbar show the correct icon? The exe held all
+three already, but every window took the first, and Windows put them all
+under one button, since it groups windows by their app id, by default the
+exe's path.
+
+- **`Window.identify`**, before `open`: the icon's resource, an id, a name
+  and arguments. The window's class takes the icon; the process and the
+  window take the id; and the window's relaunch properties say what a
+  button pinned from it starts and is called, taken away again as it goes.
+  Nothing on X11, until WS44.
+- **Which is which** (`Start.identified`): the host list, `puritty ssh` and
+  `--host` are `GilbertRamirez.puritty.ssh`; `puritty sftp` is
+  `GilbertRamirez.puritty.sftp`; anything else has no id and is under the
+  exe's path as before, so a pin made earlier still finds its windows. A
+  window keeps what it was started as: plain `puritty.exe`, which opens the
+  host list, is puritty, and so is a restored window.
+- **The shortcuts have the same ids**, the MSI's by `ShortcutProperty` and
+  the zip's by the shell's property store, since WScript.Shell cannot write
+  one; else a pinned shortcut and its window would be two buttons.
+- **The jump list** is made for the window's own button, and its
+  connections show the ssh icon.
+
+**Tested** on beelink1's desktop, with settings and a state folder of the
+test's own: `terminal`, `hosts` and `sftp` at once, their class icons and
+properties read back, and the taskbar looked at: three buttons, three
+icons. The zip's shortcuts' ids read back; the MSI built and passed ICE.
+**Not run**: a button pinned, the jump list under the new ids, and a
+notification from an ssh window.
+
+## WS44 · And in Linux's docks (2026-12-28)
+
+Gilbert: the same on Linux. `Window.identify` on X11 takes the same number
+and picks two properties from it, set as the window opens:
+
+- **`WM_CLASS`**: `puritty-ssh`, `Puritty-ssh` and `puritty-sftp`,
+  `Puritty-sftp`, beside puritty's own `puritty`, `Puritty`. The two new
+  desktop entries have the matching `StartupWMClass`, so a dock puts each
+  window under its own launcher. A window manager's rule for exactly
+  `Puritty` no longer takes an ssh or SFTP window.
+- **`_NET_WM_ICON`**: the kind's own pictures, for a taskbar that goes by
+  the window and not by a desktop entry. `puritty_icon.h` holds three
+  arrays of one length; a window still sends 33 KB.
+
+Which window is which is WS43's. A plain `puritty` is puritty, though
+`start = "hosts"` makes it the host list.
+
+**Tested**: `harness/windowkinds.py` starts each kind on Xvfb and reads both
+properties back: the class against the `StartupWMClass` of the entry, the
+icon's every pixel against `app/icon/png`. **Not run**: a real dock.
+
+## WS45 · ssh's icon is two monitors (2026-12-28)
+
+Gilbert, after trying WS43 on beelink1: "ssh" on the glass is too hard to
+tell from the local terminal. At a taskbar's size the two were one outline
+and one set of colors, with a few green pixels apart. The icon is now
+another of the four he was shown: this computer's set in front, the host's
+behind it, which is an outline of its own. The small one is both sets from
+the front, the host's glass a lighter green, and has the lambda again.
+Only the art changed.
+
+## WS46 · The shells: a list in the settings, and a tab with any (2026-12-28)
+
+Gilbert: can we select what a local terminal opens, cmd or PowerShell?
+`[program] command` could, typed; he asked for a list in the settings and
+a choice for a new tab.
+
+- **Which shells** (`Registry.shells`, `puritty_win32_shells`): PowerShell
+  7 in Program Files or from the Store, Windows PowerShell, the Command
+  Prompt, each WSL distribution the registry has as installed (Docker's own
+  left out) and Git Bash where Git for Windows says it is. Known places
+  only: a search of `PATH` could wait on a network drive. `Platform.shells`
+  is empty on Linux, where nothing changes.
+- **The settings**: `program.command` is chosen from a list when there are
+  shells: the system's (none set, V54's order), each shell, and "Other…",
+  which types a command as before. The file's form is the same. A command
+  is shown by its shell's name in any case and without its `.exe`
+  (`Shells.same`); one that is no shell is shown as it is, and "Other…" is
+  ticked.
+- **The menu**: "New tab: NAME" for each after "New tab" (`Menu.withShells`),
+  in the pop-up and the system menu, none for a single shell. Not in a
+  host's window, whose tabs are all its sessions (TB10); not in the pop-up
+  under `tmux -CC`, where "New tab" is tmux's window.
+- **A tab keeps its shell** (`TabInfo.shell`; `shell` in the restore file,
+  left out for the window's own program), so a tab reopened (TB11) or
+  restored (TB10) has the same. Where that is gone since, it runs the
+  window's program; one asked for from the menu that does not start says
+  so (TB16).
+
+**Tested**: the app's suite. On beelink1's desktop, with settings and state
+of the test's own: the system menu's items read, a tab opened from it with
+cmd, with Ubuntu and with the default, each process seen; the window closed
+and started again, with the same four; the settings' list opened and cmd
+chosen by its keys, the file read, and a window started with it. **Not
+run**: PowerShell 7 and Git Bash, which beelink1 has not; the pop-up menu
+itself, which has the system menu's items.

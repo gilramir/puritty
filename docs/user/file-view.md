@@ -12,8 +12,9 @@ work.
 
 ## Opening it
 
-On an ssh tab, press **Ctrl+Shift+E**, or choose **Files of this host** in
-the tab's menu (Ctrl and the right button). A tab named after the host
+On an ssh tab, press **Ctrl+Shift+E**, or choose **Files on this
+host** in the menu (Ctrl and the right button, or on Windows the title
+bar's icon). A tab named after the host
 (`web1 · files`) opens after it, over the same connection: no second login.
 With puritty's own ssh that is more channels on its connection; with
 OpenSSH's `ssh` it goes through the tab's master connection, as dropped
@@ -22,8 +23,16 @@ OpenSSH has no masters, the file view needs puritty's own ssh, the default
 there.
 Press Ctrl+Shift+E again, or go to the ssh tab, for the terminal;
 Ctrl+PageUp and Ctrl+PageDown go between them as between any tabs.
-**Ctrl+Shift+W** on the file tab closes it alone, as a middle click on it
-or **Close this tab** in its right-click menu does; the ssh tab stays.
+The **×** at the view's top right closes the file tab alone, as
+**Ctrl+Shift+W**, a middle click on the tab or **Close this tab** in its
+menu does; the ssh tab stays.
+
+**Open SFTP…** in any tab's menu opens the list of your hosts in a window
+of its own, and the host you choose there opens with its files showing, over
+a connection of its own. Close that window as any other: the files there
+have no **×** beside the window's. `puritty sftp` does the same from a
+command line, and `puritty sftp web1` or `puritty sftp user@host:port` goes
+straight to a host. The host's terminal is the tab before the files.
 
 With **Restore tabs** on ([tabs.md](tabs.md)), a file tab comes back with
 its ssh tab once that has connected, its host's side at the home.

@@ -12,6 +12,7 @@ module Window exposing
     , events
     , fontUsed
     , fonts
+    , identify
     , isMaximized
     , jumpList
     , menu
@@ -132,6 +133,19 @@ draw list =
 drawExtern : Bytes -> Task x Bytes
 
 
+{-| What the window is started as (`docs/windows.md` WS43), said before
+`open`: which icon it shows, 1 puritty's, 2 ssh's, 3 SFTP's, and with it
+the `WM_CLASS` a dock finds its desktop entry by (WS44). The rest is for
+Windows' taskbar. Not said, it is puritty itself. -}
+identify : { icon : Int, id : String, name : String, arguments : String } -> Task x {}
+identify as_ =
+    identifyExtern as_.icon |> Task.map (\_ -> {})
+
+
+@extern(c, "puritty_x11_identify")
+identifyExtern : Int -> Task x Int
+
+
 {-| Whether the window is maximized (`docs/window-state.md` WP8). Before
 `open`, how it will open; after, asked of the system. -}
 startMaximized : Bool -> Task x {}
@@ -241,6 +255,7 @@ type Pointer
     | ResizeDownRightPointer
     | ResizeDownLeftPointer
     | MovePointer
+    | HandPointer
 
 
 {-| The window owns a selection with this text, and the C answers every
@@ -482,6 +497,9 @@ setPointer p =
 
             MovePointer ->
                 6
+
+            HandPointer ->
+                7
         )
         |> Task.map (\_ -> {})
 
@@ -563,6 +581,8 @@ type Event
     | PastedImage Bool
     | DragOver DragPosition
     | DragLeft
+    -- the pointer left the window (puritty docs/claude-code.md CL14)
+    | PointerLeft
     | Dropped Bool
     | MenuChosen { menu : Int, index : Int }
     | Rescaled Cell
@@ -771,6 +791,9 @@ decode b at acc =
 
             16 ->
                 decode b (advance b at 1) (Array.pushLast DragLeft acc)
+
+            18 ->
+                decode b (advance b at 1) (Array.pushLast PointerLeft acc)
 
             17 ->
                 decode b (advance b at 2) (Array.pushLast (Dropped (byte 1 == 1)) acc)

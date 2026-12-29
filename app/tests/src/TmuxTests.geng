@@ -1457,6 +1457,57 @@ onVersion version =
                     in
                     Expect.equal { same = True, session = True } { same = byMouse == byKeys, session = Array.any (String.contains "'$0'") byMouse }
           }
+        , { name = "a double click on a heading of customize-mode opens it, and again folds it, asking nothing; Enter asks as tmux does; the foot says the row's keys (TM182)"
+          , test =
+                \_ ->
+                    if Array.member version [ "2.7", "3.0" ] then
+                        -- customize-mode came with 3.2
+                        Expect.pass
+
+                    else
+                        let
+                            opened _ =
+                                attached (start version) |> prefixThen "C" |> settle
+
+                            rowOf =
+                                (look (opened {})).rows
+                                    |> Array.indexedMap (\i r -> { row = i, text = r })
+                                    |> Array.findFirst (\r -> String.contains "Session Options" r.text)
+                                    |> Maybe.map (\found -> { col = 12, row = found.value.row })
+                                    |> Maybe.withDefault { col = 0, row = 0 }
+
+                            twice ms run =
+                                run |> clickAt 1 rowOf ms |> clickAt 1 rowOf (ms + 200) |> settle
+
+                            says run =
+                                let
+                                    seen =
+                                        look run
+
+                                    all =
+                                        String.join "\n" seen.rows
+                                in
+                                { option = String.contains "base-index" all
+                                , asks = Maybe.isJust seen.run.tmux.asking
+                                , open = String.contains "Right: open" all
+                                , fold = String.contains "Left: fold" all
+                                }
+
+                            once _ =
+                                twice 2000 (opened {})
+                        in
+                        Expect.equal
+                            { first = { option = False, asks = False, open = True, fold = False }
+                            , once = { option = True, asks = False, open = False, fold = True }
+                            , again = { option = False, asks = False, open = True, fold = False }
+                            , enter = version == "3.8"
+                            }
+                            { first = says (opened {})
+                            , once = says (once {})
+                            , again = says (twice 4000 (once {}))
+                            , enter = (says (opened {} |> clickAt 1 rowOf 2000 |> named enterKey |> settle)).asks
+                            }
+          }
         , { name = "a press on a window in the tree's preview chooses it, as window_tree_mouse (TM86)"
           , test =
                 \_ ->

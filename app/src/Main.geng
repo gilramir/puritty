@@ -72,6 +72,7 @@ import ImageFile
 import Int64
 import Keys
 import LastWindow
+import LinkHover
 import Links
 import Menu
 import Notices
@@ -106,6 +107,7 @@ import SessionFile
 import SettingsFile
 import SettingsGui
 import SettingsSource exposing (Read(..), Settings, readSettings, reloadDelayMs)
+import Shells exposing (Shell)
 import SideEvents
 import Source exposing (Source)
 import Ssh.Connection as Connection
@@ -166,6 +168,11 @@ type alias Model =
     , held : Int
     , mouseLast : Maybe Mouse.Cell
     , allMotion : Bool
+    -- whether Ctrl is held, the link under the pointer as it is drawn, and
+    -- what it was looked for with (docs/claude-code.md CL14)
+    , ctrlHeld : Bool
+    , link : Maybe LinkHover.Shown
+    , linkSought : LinkSought
     -- the bell, the tabs' states and the desktop notifications: what
     -- has been rung, seen and shown (`Notices`; docs/sounds.md SN6,
     -- docs/claude-code.md CL7, CL8)
@@ -213,9 +220,15 @@ type alias Model =
     -- the items of the one the platform shows, and of its system menu
     , menu : Maybe Menu.Menu
     , shownItems : Array Menu.Item
+    -- the system menu's items, the same as the pop-up's, and what they were
+    -- made over (`menuOver`), -1 to have them made again
+    , systemItems : Array Menu.Item
+    , systemOver : Int
     -- the recent connections the menus offer, read again when the window
     -- gains the focus (docs/settings-gui.md SG19)
     , recents : Array Recent
+    -- the shells the menus open a new tab with (docs/windows.md WS46)
+    , shells : Array Shell
     -- the computer's time zone, for the folder picker's times
     , zone : Time.Zone
     -- this computer's name, which the file view says over its side
@@ -333,6 +346,8 @@ type alias Tab =
     -- a file view to open again once the session has started, a restored
     -- tab's (docs/sftp.md FT64)
     , filesWanted : Bool
+    -- how often its connection was asked whether it is up (FT67)
+    , filesAsked : Int
     -- the checkbox of the question before control mode (docs/tmux.md
     -- TM159): ticked, and whether it has the keys
     , entryCheck : { always : Bool, focused : Bool }
@@ -386,6 +401,9 @@ type alias TabInfo =
     , bells : Int
     , bell : Bool
     , activity : Bool
+    -- the shell the menu opened it with, none for the window's program
+    -- (docs/windows.md WS46)
+    , shell : Array String
     }
 
 
@@ -430,6 +448,12 @@ main =
                     Just "shell" ->
                         Start.terminalMain run Shell { env | args = Array.dropFirst 1 env.args }
 
+                    -- `puritty terminal`: the launcher's icon: a local shell,
+                    -- whatever `start` says, a saved window first where
+                    -- `[tabs] restore` is on (docs/windows.md WS42)
+                    Just "terminal" ->
+                        Start.terminalMain run LocalTerminal { env | args = Array.dropFirst 1 env.args }
+
                     -- `puritty restore`: one saved window opened again, or
                     -- none when none waits (docs/tabs.md TB10)
                     Just "restore" ->
@@ -438,6 +462,20 @@ main =
                     -- `puritty hosts`: the host list, which a session replaces
                     Just "hosts" ->
                         Start.terminalMain run HostList { env | args = Array.dropFirst 1 env.args }
+
+                    -- `puritty sftp`: a host's files, the host chosen in the
+                    -- list, or named after it (docs/sftp.md FT67)
+                    Just "sftp" ->
+                        when Array.get 1 env.args is
+                            Just target ->
+                                if String.startsWith "-" target then
+                                    Start.terminalMain run SftpList { env | args = Array.dropFirst 1 env.args }
+
+                                else
+                                    Start.terminalMain run (SftpTo target) { env | args = Array.dropFirst 2 env.args }
+
+                            Nothing ->
+                                meant Reason.NotSet Start.terminalMain run SftpList { env | args = Array.dropFirst 1 env.args }
 
                     -- `puritty ssh user@host:port`: quick connect
                     Just "ssh" ->
@@ -506,7 +544,9 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
                                 |> Task.andThen (\folders -> Time.here |> Task.map (\zone -> { folders = folders, zone = zone }))
                                 -- and this computer's name, for the file view
                                 |> Task.andThen (\got -> machineName settings.given.fs |> Task.map (\machine -> { folders = got.folders, zone = got.zone, machine = machine }))
-                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone, machine = got.machine } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
+                                -- and the shells it has, for the menus
+                                |> Task.andThen (\got -> Platform.shells |> Task.map (\shells -> { folders = got.folders, zone = got.zone, machine = got.machine, shells = shells }))
+                                |> Task.andThen (\got -> runWith { recents = recents, jumped = jumped, folders = got.folders, zone = got.zone, machine = got.machine, shells = got.shells } imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir)
                         )
             )
 
@@ -581,14 +621,12 @@ hex8 n =
         |> String.join ""
 
 
-runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone, machine : String } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
+runWith : { recents : Array Recent, jumped : Int, folders : Folders.Folders, zone : Time.Zone, machine : String, shells : Array Shell } -> Bool -> Maybe String -> Int -> Charset -> Config -> Window.Cell -> Backend -> Starter -> Settings -> Array String -> Maybe { cp : Process.Permission, program : String, args : Array String } -> Restoring -> Maybe String -> Task String {}
 runWith started imeLog shotPath startAt charset config cell remote starter settings problems opener restoring stateDir =
     -- puritty's own text (its questions, the search bar, the tab
     -- bar) in the interface font, as the settings window's is, apart
     -- from the terminal's (docs/tabs.md TB5)
     Text.interfaceFont Platform.interfaceFont
-        -- the system menu's items, where the platform has one (ST26)
-        |> Task.andThen (\_ -> Window.systemMenu (Array.map .label (Menu.items config started.recents)))
         -- this window counted among those open, a session begun when it is
         -- the only one (SG16)
         |> Task.andThen (\_ -> sessionMark SessionFile.begin settings.given.fs stateDir)
@@ -602,7 +640,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                 restoreInto restoring
                     ({ config = config
                      , session =
-                        { info = { id = 0, name = "", host = config.remote, hostName = config.hostName, color = HostsColor, bells = 0, bell = False, activity = False }
+                        { info = { id = 0, name = "", host = config.remote, hostName = config.hostName, color = HostsColor, bells = 0, bell = False, activity = False, shell = [] }
                         , remote = remote
                         , term =
                             Vt.new
@@ -660,7 +698,8 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
 
                             else
                                 Nothing
-                        , filesWanted = False
+                        , filesWanted = settings.given.sftp
+                        , filesAsked = 0
                         , entryCheck = entryUnticked
                         }
                      , look = { foreground = config.foreground, background = config.background, boldIsBright = config.boldIsBright }
@@ -694,6 +733,9 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , held = 0
                      , mouseLast = Nothing
                      , allMotion = False
+                     , ctrlHeld = False
+                     , link = Nothing
+                     , linkSought = { col = -1, row = -1, ready = False, held = False, show = "" }
                      , notices = Notices.init
                      , toOpen = Nothing
                      , linkAsked = Nothing
@@ -711,6 +753,8 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , settingsWindow = opener
                      , menu = Nothing
                      , shownItems = []
+                     , systemItems = []
+                     , systemOver = -1
                      , overlaid = False
                      , barDrag = False
                      , tabs = Tabs.init 0
@@ -731,6 +775,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , shownLast = False
                      , clockStart = began - Int64.fromInt startAt
                      , recents = started.recents
+                     , shells = started.shells
                      , zone = started.zone
                      , machine = started.machine
                      }
@@ -1141,13 +1186,13 @@ restoreInto restoring m =
         Just c ->
             let
                 first =
-                    Array.first c.state.tabs |> Maybe.withDefault (meant Reason.FromOutside { name = "", color = HostsColor, directory = Nothing, files = False })
+                    Array.first c.state.tabs |> Maybe.withDefault (meant Reason.FromOutside { name = "", color = HostsColor, directory = Nothing, files = False, shell = [] })
 
                 info =
                     m.session.info
 
                 named =
-                    { m | session = { m.session | info = { info | name = first.name, color = first.color }, filesWanted = first.files }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
+                    { m | session = { m.session | info = { info | name = first.name, color = first.color, shell = first.shell }, filesWanted = first.files }, saving = Saving.took c.window m.last m.saving, quietUntil = Clock.after m.last 3000 }
 
                 firstId =
                     info.id
@@ -1168,7 +1213,7 @@ restoreInto restoring m =
                                     ids =
                                         sofar.ids
                                 in
-                                openTabWith { directory = Just (Maybe.map Path.fromString t.directory), name = t.name, color = t.color, kept = Nothing } sofar.model
+                                openTabWith { directory = Just (Maybe.map Path.fromString t.directory), name = t.name, color = t.color, kept = Nothing, shell = t.shell } sofar.model
                                     |> Task.map (\tabbed -> { tabbed | session = { tabbed.session | filesWanted = t.files } })
                                     |> Task.map
                                         (\opened ->
@@ -1319,21 +1364,21 @@ stateOf m =
                 Task.succeed Nothing
     in
     Array.foldl
-        (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d, files = t.files } soFar)))
+        (\t acc -> acc |> Task.andThen (\soFar -> directoryOf t.remote |> Task.map (\d -> Array.pushLast { name = t.name, color = t.color, directory = d, files = t.files, shell = t.shell } soFar)))
         (Task.succeed [])
         (savedTabsOf m)
         |> Task.map (\tabs -> Saving.windowState { host = header.host, shown = header.shown, tabs = tabs } saving)
 
 
 {-| Each tab in the bar's order: its name, its color, its backend. -}
-savedTabsOf : Model -> Array { name : String, color : TabColor, remote : Backend, files : Bool }
+savedTabsOf : Model -> Array { name : String, color : TabColor, remote : Backend, files : Bool, shell : Array String }
 savedTabsOf m =
     let
         hidden =
             savedHidden 0 m []
 
         shown =
-            { name = m.session.info.name, color = m.session.info.color, remote = m.session.remote, files = Maybe.isJust m.session.files || m.session.filesWanted }
+            { name = m.session.info.name, color = m.session.info.color, remote = m.session.remote, files = Maybe.isJust m.session.files || m.session.filesWanted, shell = m.session.info.shell }
 
         shownId =
             m.session.info.id
@@ -1344,13 +1389,13 @@ savedTabsOf m =
                 Just shown
 
             else
-                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote, files = f.value.files })
+                Array.findFirst (\h -> h.id == id) hidden |> Maybe.map (\f -> { name = f.value.name, color = f.value.color, remote = f.value.remote, files = f.value.files, shell = f.value.shell })
         )
         m.tabs.order
 
 
 {-| What saving needs of each tab not shown. -}
-savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool } -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool }
+savedHidden : Int -> Model -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool, shell : Array String } -> Array { id : Int, name : String, color : TabColor, remote : Backend, files : Bool, shell : Array String }
 savedHidden i m acc =
     if i >= Builder.length m.tabs.slots then
         acc
@@ -1360,7 +1405,7 @@ savedHidden i m acc =
             m
             (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote, files = Maybe.isJust t.files || t.filesWanted } acc
+                    Array.pushLast { id = t.info.id, name = t.info.name, color = t.info.color, remote = t.remote, files = Maybe.isJust t.files || t.filesWanted, shell = t.info.shell } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -1397,6 +1442,8 @@ loop m00 =
      else
         Window.motion all |> Task.map (\_ -> { m00 | allMotion = all })
     )
+        |> Task.andThen systemMenuKept
+        |> Task.map linkHovered
         |> Task.andThen pointerShape
         |> Task.andThen bellRung
         |> Task.andThen statusNoticed
@@ -1687,6 +1734,10 @@ pointerShape m =
                         else if barShown m && Dialog.scrollbarHit (overlaySize m) { back = viewBack m, most = Vt.scrollbackRows m.session.term } { x = p.x, y = p.y } /= Nothing then
                             Window.ArrowPointer
 
+                        else if Maybe.map .ready m.link == Just True then
+                            -- a click opens the link (CL14)
+                            Window.HandPointer
+
                         else
                             TmuxMode.pointerShape m.shiftHeld p m.session.tmux |> Maybe.withDefault (meant Reason.NotOpen program)
 
@@ -1701,12 +1752,120 @@ pointerShape m =
             |> Task.map (\_ -> { m | pointerShown = shape })
 
 
+{-| What the link under the pointer is looked for with: the cell the
+pointer is on, whether a click there would open one, a button held, and
+the setting. -}
+type alias LinkSought =
+    { col : Int, row : Int, ready : Bool, held : Bool, show : String }
+
+
+linkSoughtNow : Model -> LinkSought
+linkSoughtNow m =
+    let
+        -- where the program takes the mouse a plain Ctrl+click is its own
+        -- (CL9); in tmux's panes it is puritty's
+        ready =
+            m.ctrlHeld && (TmuxMode.isOn m.session.tmux || (Vt.mouseModes m.session.term).tracking == Mouse.none || m.shiftHeld)
+    in
+    when m.hover is
+        Just p ->
+            if p.x < 0 || p.y < 0 then
+                { col = -1, row = -1, ready = ready, held = m.held /= 0, show = m.config.showLinks }
+
+            else
+                { col = p.x // max 1 p.cellWidth, row = p.y // max 1 p.cellHeight, ready = ready, held = m.held /= 0, show = m.config.showLinks }
+
+        Nothing ->
+            meant Reason.OutOfRange { col = -1, row = -1, ready = ready, held = m.held /= 0, show = m.config.showLinks }
+
+
+{-| The link at a pointer's place on the terminal, or on tmux's panes, an
+OSC 8 one (CL9) or a web address in the text (CL13), and its cells: what
+a Ctrl+click opens and what is shown before it, the same. -}
+linkUnder : Window.PointerEvent -> Model -> Maybe { uri : String, runs : Array LinkHover.Run }
+linkUnder p m =
+    if TmuxMode.isOn m.session.tmux then
+        TmuxMode.linkAt { find = m.config.findLinks } p m.session.tmux
+
+    else
+        Vt.linkSpan { find = m.config.findLinks }
+            (viewBack m)
+            { row = clamp 0 (m.session.term.rows - 1) (p.y // max 1 p.cellHeight)
+            , col = clamp 0 (m.session.term.cols - 1) (p.x // max 1 p.cellWidth)
+            }
+            m.session.term
+
+
+{-| The link to show under the pointer (CL14): one a click would open, not
+while a button is held or something is over the terminal, and with
+`[links] show = "ctrl"` only while the click would open it. -}
+linkNow : Model -> Maybe LinkHover.Shown
+linkNow m =
+    let
+        sought =
+            linkSoughtNow m
+
+        within =
+            sought.col >= 0 && sought.row >= 0 && sought.col < m.session.term.cols && sought.row < m.session.term.rows
+    in
+    if
+        not within
+            || sought.held
+            || (sought.show == "never")
+            || (sought.show == "ctrl" && not sought.ready)
+            || dialogShown m
+            || (m.menu /= Nothing)
+            || filesShown m
+            || mapIsUp m
+            || findIsUp m
+            || ownScreenUp m
+            || Maybe.isJust m.drops.picking
+            || Maybe.isJust m.session.choosing
+    then
+        Nothing
+
+    else
+        when Maybe.andThen (\p -> linkUnder p m) m.hover is
+            Just l ->
+                if Links.openable { remote = isRemoteTab m } l.uri then
+                    Just { uri = l.uri, runs = l.runs, ready = sought.ready }
+
+                else
+                    -- a click on it opens nothing
+                    Nothing
+
+            Nothing ->
+                meant Reason.OutOfRange Nothing
+
+
+{-| The link looked for again when the pointer is on another cell, or Ctrl
+or a button went down or up; a frame is drawn when it changed. What the
+program writes under a still pointer is looked at as it is drawn
+(`draw`). -}
+linkHovered : (taken m : Model) -> Model
+linkHovered m =
+    let
+        sought =
+            linkSoughtNow m
+    in
+    if sought == m.linkSought then
+        m
+
+    else
+        let
+            next =
+                linkNow m
+        in
+        { m | linkSought = sought, link = next, urgent = m.urgent || next /= m.link }
+
+
 {-| Whether the pointer's shape can change as it moves with no button held,
 so that the window sends every motion: under tmux control mode, with the tab
-bar or the scroll bar shown, or a menu or a question up. -}
+bar or the scroll bar shown, or a menu or a question up; and for a link
+under it, unless `[links] show` is never (CL14). -}
 hoverShapes : Model -> Bool
 hoverShapes m =
-    TmuxMode.isOn m.session.tmux || barRows m > 0 || barShown m || dialogShown m || m.menu /= Nothing
+    TmuxMode.isOn m.session.tmux || barRows m > 0 || barShown m || dialogShown m || m.menu /= Nothing || m.config.showLinks /= "never"
 
 
 {-| The window's events waiting, taken after a turn the session's output
@@ -1855,7 +2014,7 @@ race m0 =
                                                         Task.succeed m
 
                                                 else
-                                                    feed remote chunk ms m |> Task.andThen (windowToo ms) |> Task.andThen (\next -> step ms next)
+                                                    feed remote chunk ms m |> Task.andThen filesAwaited |> Task.andThen (windowToo ms) |> Task.andThen (\next -> step ms next)
 
                                             Read (Notice told) ->
                                                 if SshScreen.endsSession told m.session.ssh then
@@ -2396,13 +2555,7 @@ applyLook new m =
         rebar =
             new.tabsBar /= old.tabsBar
     in
-    (if new.hosts /= old.hosts then
-        Window.systemMenu (Array.map .label (Menu.items new m.recents))
-
-     else
-        Task.succeed {}
-    )
-        |> Task.andThen (\_ -> Text.ligatures new.ligatures)
+    Text.ligatures new.ligatures
         |> Task.andThen
             (\_ ->
                 -- the gap around the cells (docs/renderer.md R20); a
@@ -2643,11 +2796,82 @@ isMenuPress p =
 under -CC (`Menu.popup`). -}
 popupItems : Model -> Array Menu.Item
 popupItems m =
-    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m, hosted = Maybe.isJust m.session.remote.side } (Menu.items m.config m.recents)
+    Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m, hosted = Maybe.isJust m.session.remote.side }
+        -- "New tab" is tmux's window under -CC, so no shells of puritty's
+        -- beside it
+        (menuItems
+            (if TmuxMode.isOn m.session.tmux then
+                []
+
+             else
+                m.shells
+            )
+            m.config
+            m.recents
+        )
+
+
+{-| What the pop-up's items depend on beside the settings, in one number:
+tmux -CC, a file tab, a host whose files can be shown. -}
+menuOver : Model -> Int
+menuOver m =
+    (if TmuxMode.isOn m.session.tmux then
+        1
+
+     else
+        0
+    )
+        + (if filesShown m then
+            2
+
+           else
+            0
+          )
+        + (if Maybe.isJust m.session.remote.side then
+            4
+
+           else
+            0
+          )
+
+
+{-| The system menu (the title bar's icon) with the pop-up's items, made
+again when what they depend on changes: it is the window's, and Windows
+does not ask for its items as it opens. -}
+systemMenuKept : (taken m : Model) -> Task x Model
+systemMenuKept m =
+    let
+        over =
+            menuOver m
+    in
+    if over == m.systemOver then
+        Task.succeed m
+
+    else
+        let
+            items =
+                popupItems m
+        in
+        Window.systemMenu (Array.map .label items)
+            |> Task.map (\_ -> { m | systemItems = items, systemOver = over })
+
+
+{-| The menu's items with a new tab for each shell (docs/windows.md WS46);
+not in a window of a host's, whose tabs are all sessions to it (TB10). -}
+menuItems : Array Shell -> Config -> Array Recent -> Array Menu.Item
+menuItems shells config recents =
+    Menu.items config recents
+        |> Menu.withShells
+            (if config.hostName == Nothing then
+                shells
+
+             else
+                []
+            )
 
 
 {-| The recent connections read again, as another window may have made
-one: the system menu made again when they changed. -}
+one: the system menu is made again when they changed. -}
 refreshRecents : (taken m : Model) -> Task x Model
 refreshRecents m =
     loadRecents m.settings.given.fs m.stateDir m.config
@@ -2657,8 +2881,7 @@ refreshRecents m =
                     Task.succeed m
 
                 else
-                    Window.systemMenu (Array.map .label (Menu.items m.config recents))
-                        |> Task.map (\_ -> { m | recents = recents })
+                    Task.succeed { m | recents = recents, systemOver = -1 }
             )
 
 
@@ -2695,6 +2918,9 @@ menuDo item m =
 
             else
                 openTab m
+
+        Menu.OpensShell shell ->
+            openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing, shell = shell } m
 
         Menu.ClosesFiles ->
             -- the file tab alone (FT58); nothing when another is shown by
@@ -2746,13 +2972,13 @@ openMenu p m =
 
 
 {-| An item chosen in a menu the platform showed: the pop-up's (0) or the
-system menu's (1), whose items are the menu's always. -}
+system menu's (1), as each was shown. -}
 menuChosen : { menu : Int, index : Int } -> (taken m : Model) -> Task Error Model
 menuChosen c m =
     let
         items =
             if c.menu == 1 then
-                Menu.items m.config m.recents
+                m.systemItems
 
             else
                 m.shownItems
@@ -3181,7 +3407,8 @@ handle ms evs m =
                 (Array.dropFirst 1 evs)
                 ev
                 { m
-                    | shiftHeld = shiftAfter ev m.shiftHeld
+                    | shiftHeld = heldAfter { left = 0xFFE1, right = 0xFFE2, bit = 1 } ev m.shiftHeld
+                    , ctrlHeld = heldAfter { left = 0xFFE3, right = 0xFFE4, bit = 2 } ev m.ctrlHeld
                     , turnMs = ms
                     , diag =
                         when said is
@@ -3193,21 +3420,22 @@ handle ms evs m =
                 }
 
 
-{-| Whether Shift is held after an event, for the pointer's shape (§21):
-a Shift key pressed or released, the Shift bit of a pointer event, and not
-once the focus has gone, since its release goes to another window. -}
-shiftAfter : Window.Event -> Bool -> Bool
-shiftAfter ev held =
+{-| Whether a modifier, Shift or Ctrl, is held after an event, for the
+pointer's shape (§21) and a link's (CL14): one of its keys pressed or
+released, its bit of a pointer event, and not once the focus has gone,
+since its release goes to another window. -}
+heldAfter : { left : Int, right : Int, bit : Int } -> Window.Event -> Bool -> Bool
+heldAfter of_ ev held =
     when ev is
         Window.Key k ->
-            if k.sym == 0xFFE1 || k.sym == 0xFFE2 then
+            if k.sym == of_.left || k.sym == of_.right then
                 k.action /= 0
 
             else
                 held
 
         Window.Pointer p ->
-            Bitwise.and p.mods 1 /= 0
+            Bitwise.and p.mods of_.bit /= 0
 
         Window.Focus False ->
             False
@@ -5470,6 +5698,10 @@ handleOne ms rest ev m =
                                                 -- (FT57)
                                                 barPress ms p m |> Task.andThen (\next -> handle ms rest next)
 
+                                            else if FileView.closePressed (overlaySize m) p f.view then
+                                                -- its ×: the file tab alone, as Ctrl+Shift+W (FT67)
+                                                filesClose m |> Task.andThen (\next -> handle ms rest next)
+
                                             else
                                                 -- the file view takes the pointer, its motion too (FT55)
                                                 filesStep ms (FileView.pointer (overlaySize m) (filesWith m) { action = p.action, button = p.button, mods = p.mods, x = p.x, y = p.y, ms = ms } f.view) f m
@@ -5669,6 +5901,9 @@ handleOne ms rest ev m =
 
             else
                 handle ms rest m
+
+        Window.PointerLeft ->
+            handle ms rest { m | hover = Nothing }
 
         Window.DragLeft ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
@@ -6220,25 +6455,8 @@ pointer ms p m =
             if not linkPress then
                 Nothing
 
-            else if TmuxMode.isOn m.session.tmux then
-                TmuxMode.linkAt { find = m.config.findLinks } p m.session.tmux
-
-            else if modes.tracking == Mouse.none || Bitwise.and p.mods 1 /= 0 then
-                let
-                    place =
-                        { row = clamp 0 (m.session.term.rows - 1) (p.y // max 1 p.cellHeight)
-                        , col = clamp 0 (m.session.term.cols - 1) (p.x // max 1 p.cellWidth)
-                        }
-                in
-                Vt.linkAt (viewBack m) place m.session.term
-                    |> Maybe.orElseLazy
-                        (\_ ->
-                            if m.config.findLinks then
-                                Vt.urlAt (viewBack m) place m.session.term
-
-                            else
-                                Nothing
-                        )
+            else if TmuxMode.isOn m.session.tmux || modes.tracking == Mouse.none || Bitwise.and p.mods 1 /= 0 then
+                Maybe.map .uri (linkUnder p m)
 
             else
                 Nothing
@@ -7114,9 +7332,38 @@ menuDrawn size open =
 
 
 {-| A frame drawn, and the window's title made the program's. -}
-draw : Int -> (taken m : Model) -> Task x Model
-draw ms m =
+draw : Int -> (taken m0 : Model) -> Task x Model
+draw ms m0 =
     let
+        link =
+            linkNow m0
+
+        m =
+            { m0 | link = link }
+
+        -- the link under the pointer, and with Ctrl its address (CL14)
+        linkDrawn =
+            when link is
+                Just l ->
+                    Bytes.flatten
+                        [ LinkHover.underline overlay l.runs
+                        , if l.ready then
+                            LinkHover.box overlay
+                                (if tmuxOn then
+                                    TmuxMode.barBelow m.session.tmux
+
+                                 else
+                                    0
+                                )
+                                l
+
+                          else
+                            Bytes.empty
+                        ]
+
+                Nothing ->
+                    meant Reason.NotOpen Bytes.empty
+
         preedit =
             { text = String.fromArray (Array.mapAndKeepJust Char.fromCode m.preedit.points)
             , feedback = m.preedit.feedback
@@ -7346,7 +7593,7 @@ draw ms m =
         -- every cell drawn while anything is over them, and in the frame
         -- the last of it goes: a scroll's copy would carry it along
         over =
-            boxed || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
+            boxed || not (Bytes.isEmpty linkDrawn) || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
 
         shadow0 =
             if over || m.overlaid then
@@ -7491,7 +7738,7 @@ draw ms m =
                             View.frameWith m.look m.focus preedit highlight m.session.term shadow0
     in
     -- the layers over the terminal that are up, in the order they are drawn
-    Window.draw (Bytes.flatten ([ f.list, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
+    Window.draw (Bytes.flatten ([ f.list, linkDrawn, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->
@@ -7934,14 +8181,16 @@ a tab of a session to a host, another session to the same host. A program
 that does not start is said on standard error, and nothing changes. -}
 openTab : (taken m : Model) -> Task Error Model
 openTab m =
-    openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing } m
+    openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing, shell = [] } m
 
 
 {-| A new tab, shown, as `openTab` opens one, named and colored; a local
 one in `directory` when given (a restored tab, TB10), else in the shown
 tab's; and a closed tab's screen and scrollback over its new program, when
-one is `kept` (TB11). -}
-openTabWith : (taken with : { directory : Maybe (Maybe Path.Path), name : String, color : TabColor, kept : Maybe Closed }) -> (taken m : Model) -> Task Error Model
+one is `kept` (TB11). `shell` runs in place of the window's program when
+one is given (docs/windows.md WS46); where it has gone since, a tab
+restored or opened again runs the window's. -}
+openTabWith : (taken with : { directory : Maybe (Maybe Path.Path), name : String, color : TabColor, kept : Maybe Closed, shell : Array String }) -> (taken m : Model) -> Task Error Model
 openTabWith with m =
     let
         cols =
@@ -7956,6 +8205,9 @@ openTabWith with m =
         -- its pixels as the shown tab's cells give them (IM21)
         px =
             ptySize cols rows m.session.term
+
+        again =
+            with.directory /= Nothing || Maybe.isJust with.kept
 
         -- a local tab starts in the shown one's directory (TB4), or the
         -- program's own when that cannot be read
@@ -7978,7 +8230,7 @@ openTabWith with m =
                             |> Task.mapError Os.Error.toString
                             |> Task.andThen
                                 (\dir ->
-                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = dir }
+                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = dir, shell = with.shell, orElse = again }
                                         -- a directory removed under the shown
                                         -- tab cannot be started in: the
                                         -- program's own, as when it cannot be
@@ -7989,7 +8241,7 @@ openTabWith with m =
                                                     Task.fail why
 
                                                 else
-                                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = Nothing }
+                                                    m.starter.local { columns = cols, rows = rows, widthInPixels = px.widthInPixels, heightInPixels = px.heightInPixels, directory = Nothing, shell = with.shell, orElse = again }
                                             )
                                 )
                             |> Task.map (\remote -> { remote = remote, problems = [] })
@@ -8044,7 +8296,7 @@ openTabWith with m =
                                             reopened k.tab id remote host m
 
                                         Nothing ->
-                                            meant Reason.NotSet freshTab id remote host with.name with.color cols rows m
+                                            meant Reason.NotSet freshTab id remote host with.name with.color with.shell cols rows m
                                     )
 
                             r =
@@ -8065,9 +8317,9 @@ openTabWith with m =
 
 {-| A new tab's record: its program's backend, a fresh terminal, and the
 session's fields as a new tab has them. -}
-freshTab : Int -> Backend -> Maybe Config.Host -> String -> TabColor -> Int -> Int -> Model -> Tab
-freshTab id remote host name color cols rows m =
-    { info = { id = id, name = name, host = host, hostName = m.session.info.hostName, color = color, bells = 0, bell = False, activity = False }
+freshTab : Int -> Backend -> Maybe Config.Host -> String -> TabColor -> Array String -> Int -> Int -> Model -> Tab
+freshTab id remote host name color shell cols rows m =
+    { info = { id = id, name = name, host = host, hostName = m.session.info.hostName, color = color, bells = 0, bell = False, activity = False, shell = shell }
     , remote = remote
     , term = freshTerm m.config m.session.term cols rows
     , charset =
@@ -8096,6 +8348,7 @@ freshTab id remote host name color cols rows m =
     , shellHost = Nothing
     , files = Nothing
     , filesWanted = False
+    , filesAsked = 0
     , entryCheck = entryUnticked
     }
 
@@ -8145,6 +8398,7 @@ reopened k id remote host m =
         , shellHost = Nothing
         , files = Nothing
         , filesWanted = False
+        , filesAsked = 0
         , entryCheck = entryUnticked
     }
 
@@ -8230,7 +8484,7 @@ reopenTab m =
             in
             -- its bells were rung when it was open: counted as heard,
             -- so that it does not ring them again (TB17)
-            openTabWith { directory = directory, name = name, color = color, kept = Just c } { m | closedTabs = out.kept, notices = Notices.reopened c.tab.term.bells m.notices }
+            openTabWith { directory = directory, name = name, color = color, kept = Just c, shell = c.tab.info.shell } { m | closedTabs = out.kept, notices = Notices.reopened c.tab.term.bells m.notices }
 
         Nothing ->
             meant Reason.NoMore (Task.succeed { m | closedTabs = out.kept })
@@ -9688,6 +9942,7 @@ filesOpen machine lang =
             FileView.open
                 { host = FileViewDemo.host
                 , machine = machine
+                , closable = True
                 , lang = lang
                 , localAt = FileViewDemo.localAt
                 , remoteAt = FileViewDemo.remoteAt
@@ -9768,6 +10023,7 @@ filesOpenHosted m =
                         FileView.open
                             { host = hostAt m
                             , machine = m.machine
+                            , closable = not m.settings.given.sftp
                             , lang = speaking m
                             , localAt = local.home
                             , remoteAt = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "~")) (shellFolder m)
@@ -9961,7 +10217,7 @@ filesKeyed m =
 
 {-| A restored tab's file view opened again once its session has started
 (docs/sftp.md FT64), as Ctrl+Shift+E opens it, and its ssh tab kept
-shown. -}
+shown; the one `puritty sftp` was started for is shown itself (FT67). -}
 filesRestored : (taken m : Model) -> Task Error Model
 filesRestored m =
     if m.session.filesWanted && not (Maybe.isJust m.session.files) && Maybe.isJust m.session.remote.side then
@@ -9971,7 +10227,7 @@ filesRestored m =
                 (\opened ->
                     when opened.session.files is
                         Just f ->
-                            { opened | session = { opened.session | files = Just { f | shown = False } }, urgent = True }
+                            { opened | session = { opened.session | files = Just { f | shown = opened.settings.given.sftp } }, urgent = True }
 
                         Nothing ->
                             meant Reason.Refused opened
@@ -9979,6 +10235,40 @@ filesRestored m =
 
     else
         Task.succeed m
+
+
+{-| The file view `puritty sftp` was started for, on a tab of OpenSSH's
+`ssh`, which has no `Started` to say (docs/sftp.md FT67): opened once the
+tab's master is up, asked as the tab prints. The master listens before the
+host's shell is started, so the shell's first output finds it. Asked no
+more after `filesAsks` times, so that a host whose master never comes (its
+`~/.ssh/config` can say so) is a terminal, and costs nothing more. -}
+filesAwaited : (taken m : Model) -> Task Error Model
+filesAwaited m =
+    if m.session.filesWanted && m.settings.given.sftp && m.session.filesAsked < filesAsks then
+        when m.session.remote.master is
+            Just asked ->
+                asked
+                    |> Task.andThen
+                        (\up ->
+                            if up then
+                                filesRestored m
+
+                            else
+                                Task.succeed { m | session = { m.session | filesAsked = m.session.filesAsked + 1 } }
+                        )
+
+            Nothing ->
+                -- puritty's own ssh, whose Started opens it, or a local shell
+                meant Reason.NotSet (Task.succeed m)
+
+    else
+        Task.succeed m
+
+
+filesAsks : Int
+filesAsks =
+    200
 
 
 {-| A file view's place in the tab bar, after its ssh tab's (FT57): its

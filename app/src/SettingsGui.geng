@@ -16,6 +16,7 @@ import Math
 import Reason
 import Schema exposing (Kind(..), Setting, Value(..))
 import SettingsWindow exposing (Focus(..), Model, Target(..))
+import Shells
 import Text
 import UInt8
 import Words exposing (Lang)
@@ -1157,8 +1158,11 @@ valueOf lang m s b typing preedit px body d =
                                             said.systemShell
                                         )
                                         look.dim
-                                        False
+                                        (SettingsWindow.choosesShell m s)
                                     )
+
+                        else if SettingsWindow.choosesShell m s then
+                            d |> draw (fieldWith (fit body (b.w - px 40) (Shells.nameOf w m.shells |> Maybe.withDefault (meant Reason.NotKnown Schema.toText (Words w)))) look.strong True)
 
                         else
                             d |> draw (fieldWith (Schema.toText (Words w)) look.strong False)
@@ -1431,10 +1435,7 @@ choiceList lang m vx valueW fieldH rowAt area px body d =
                     Words.words lang
 
                 choices =
-                    SettingsWindow.choicesOf s
-
-                now =
-                    s.get m.config
+                    SettingsWindow.choicesOf m s
 
                 itemH =
                     px 26
@@ -1481,8 +1482,19 @@ choiceList lang m vx valueW fieldH rowAt area px body d =
                         Text t ->
                             choiceText lang s t
 
+                        Words w ->
+                            if Array.isEmpty w then
+                                said.systemShell
+
+                            else
+                                fit body (valueW - px 40) (Shells.nameOf w m.shells |> Maybe.withDefault (meant Reason.NotKnown Schema.toText v))
+
                         _ ->
-                            unsetText lang s said.systemDefault
+                            if SettingsWindow.choosesShell m s then
+                                said.otherCommand
+
+                            else
+                                unsetText lang s said.systemDefault
             in
             (d
                 |> draw noClip
@@ -1512,7 +1524,7 @@ choiceList lang m vx valueW fieldH rowAt area px body d =
                                                 Bytes.empty
                                             )
                                         |> draw
-                                            (if e.v == now then
+                                            (if SettingsWindow.isChosen m s e.v then
                                                 text
                                                     { x = b.x + px 6
                                                     , y = baseline

@@ -1310,6 +1310,8 @@ static int key_message(MSG *msg) {
 
 /* Ghostty's numbers of the buttons held, a bit each. */
 static int buttons_held;
+/* whether Windows was asked to tell when the pointer leaves */
+static int leave_asked;
 static int wheel_v, wheel_h, last_x = INT32_MIN, last_y = INT32_MIN;
 
 static void pointer_record(int action, int button, int x, int y) {
@@ -1355,12 +1357,13 @@ static void wheel(HWND h, int *sum, int delta, int up, int down, LPARAM lp) {
 
 /* pointer_arrow is the shape asked for: 0 the I-beam, 1 the arrow, 2 a
  * width resized, 3 a height, 4 both down and right, 5 down and left, 6 a
- * move (Window.Pointer). */
+ * move, 7 a hand (Window.Pointer). */
 static void set_pointer_shape(void) {
     static const LPCWSTR shapes[] = {(LPCWSTR) IDC_IBEAM, (LPCWSTR) IDC_ARROW, (LPCWSTR) IDC_SIZEWE, (LPCWSTR) IDC_SIZENS,
-                                     (LPCWSTR) IDC_SIZENWSE, (LPCWSTR) IDC_SIZENESW, (LPCWSTR) IDC_SIZEALL};
+                                     (LPCWSTR) IDC_SIZENWSE, (LPCWSTR) IDC_SIZENESW, (LPCWSTR) IDC_SIZEALL,
+                                     (LPCWSTR) IDC_HAND};
     LONG k = pointer_arrow;
-    SetCursor(LoadCursorW(NULL, shapes[k >= 0 && k <= 6 ? k : 0]));
+    SetCursor(LoadCursorW(NULL, shapes[k >= 0 && k <= 7 ? k : 0]));
 }
 
 /* THE IME (WS6) */
@@ -1604,6 +1607,8 @@ static void rescale(int dpi, int x, int y, const RECT *whole) {
     InvalidateRect(win, NULL, FALSE);
 }
 
+static void identify_window(HWND h, int on);
+
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT:
@@ -1675,9 +1680,24 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
         int any = (wp & (MK_LBUTTON | MK_MBUTTON | MK_RBUTTON | MK_XBUTTON1 | MK_XBUTTON2)) != 0;
+        /* WM_MOUSELEAVE comes once for each time it is asked for */
+        if (!leave_asked) {
+            TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+            leave_asked = TrackMouseEvent(&t) != 0;
+        }
         /* Windows sends a motion where there was none (a window shown
          * under the pointer, a button pressed) */
         if ((any || all_motion) && (x != last_x || y != last_y)) pointer_record(2, 0, x, y);
+        return 0;
+    }
+    case WM_MOUSELEAVE: {
+        /* the pointer gone from the window, for what is drawn under it
+         * (docs/claude-code.md CL14); back at the same place it is a
+         * motion again */
+        leave_asked = 0;
+        if (!buttons_held) last_x = last_y = INT32_MIN;
+        uint8_t r[1] = {18};
+        record(r, 1);
         return 0;
     }
     case WM_MOUSEWHEEL:
@@ -1789,6 +1809,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DESTROY: {
         ATOM a = (ATOM) (ULONG_PTR) RemovePropW(h, OPENED_AS);
         if (a) GlobalDeleteAtom(a);
+        identify_window(h, 0);
         PostQuitMessage(0);
         return 0;
     }
@@ -1962,6 +1983,13 @@ geng_cancel puritty_win32_dropped(geng_wait *wait) {
     return (geng_cancel) {0};
 }
 
+/* What the window was started as (docs/windows.md WS43): the exe's icon it
+ * shows, by its resource, and its name to the taskbar; no id for puritty
+ * itself, which Windows names by its exe's path. */
+static int identity_icon = 1;
+static wchar_t *identity_id, *identity_name, *identity_args;
+static void identify_window(HWND h, int on);
+
 static void *window_thread(void *arg) {
     (void) arg;
     WNDCLASSEXW wc;
@@ -1974,9 +2002,9 @@ static void *window_thread(void *arg) {
     /* the exe's icon (app/icon), each size taken from the .ico's own
      * picture of it: the large for Alt+Tab, the small for the title bar and
      * the taskbar; Windows' own where the exe has none */
-    wc.hIcon = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+    wc.hIcon = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(identity_icon), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
                                   GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
-    wc.hIconSm = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+    wc.hIconSm = (HICON) LoadImageW(wc.hInstance, MAKEINTRESOURCEW(identity_icon), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
                                     GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
     if (!wc.hIcon) wc.hIcon = LoadIconW(NULL, (LPCWSTR) IDI_APPLICATION);
     RegisterClassExW(&wc);
@@ -1988,6 +2016,7 @@ static void *window_thread(void *arg) {
     /* the title it opened with, as a property a program in it cannot
      * change as it can the title (W10) */
     if (win) SetPropW(win, OPENED_AS, (HANDLE) (ULONG_PTR) GlobalAddAtomW(title0 ? title0 : L"puritty"));
+    if (win) identify_window(win, 1);
     /* Windows put it on a monitor, the one it was started from: drawn at
      * that monitor's resolution before it is seen, and before the program
      * is answered the cell */
@@ -2782,6 +2811,60 @@ static const GUID jl_IID_IPropertyStore = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x
 /* PKEY_Title: the name the jump list shows for a link */
 static const PROPERTYKEY jl_title = {{0xf29f85e0, 0x4ff9, 0x1068, {0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9}}, 2};
 
+/* THE WINDOW'S NAME TO THE TASKBAR (docs/windows.md WS43) */
+
+/* System.AppUserModel's: what a button pinned from the window starts, its
+ * icon and its name, and the id that groups windows and shortcuts */
+#define AUM {0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}
+static const PROPERTYKEY aum_command = {AUM, 2}, aum_icon = {AUM, 3}, aum_name = {AUM, 4}, aum_id = {AUM, 5};
+
+/* The window's properties set, or taken away before it goes, as Windows
+ * asks; nothing for a window with no id of its own. */
+static void identify_window(HWND h, int on) {
+    IPropertyStore *store = NULL;
+    if (!identity_id || FAILED(SHGetPropertyStoreForWindow(h, &jl_IID_IPropertyStore, (void **) &store))) return;
+    wchar_t exe[MAX_PATH], command[MAX_PATH + 64], icon[MAX_PATH + 16];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    _snwprintf(command, MAX_PATH + 63, L"\"%ls\" %ls", exe, identity_args);
+    command[MAX_PATH + 63] = 0;
+    /* a negative number is a resource's own, not its place */
+    _snwprintf(icon, MAX_PATH + 15, L"%ls,-%d", exe, identity_icon);
+    icon[MAX_PATH + 15] = 0;
+    const PROPERTYKEY *keys[] = {&aum_command, &aum_icon, &aum_name, &aum_id};
+    wchar_t *values[] = {command, icon, identity_name, identity_id};
+    for (int i = 0; i < 4; i++) {
+        PROPVARIANT v;
+        memset(&v, 0, sizeof v);
+        if (on) {
+            v.vt = VT_LPWSTR;
+            v.pwszVal = values[i];
+        }
+        IPropertyStore_SetValue(store, keys[i], &v);
+    }
+    IPropertyStore_Commit(store);
+    IPropertyStore_Release(store);
+}
+
+/* Before the window opens: its icon's resource, and UTF-8 lines, its id,
+ * name and arguments. */
+geng_cancel puritty_win32_identify(int32_t icon, void *lines, geng_wait *wait) {
+    int count;
+    wchar_t *w = menu_text(lines, &count);
+    wchar_t *name = wcschr(w, L'\n');
+    wchar_t *args = name ? wcschr(name + 1, L'\n') : NULL;
+    if (args && !win) {
+        *name++ = 0;
+        *args++ = 0;
+        identity_icon = icon;
+        identity_id = w; /* kept for the program's life */
+        identity_name = name;
+        identity_args = args;
+        SetCurrentProcessExplicitAppUserModelID(w);
+    } else free(w);
+    geng_succeed(wait, geng_slot_I4(0));
+    return (geng_cancel) {0};
+}
+
 /* Whether the user took a link with these arguments off the list, which
  * Windows will not have put back (AppendCategory refuses the whole
  * category) */
@@ -2815,6 +2898,8 @@ geng_cancel puritty_win32_jump_list(void *items_bytes, geng_wait *wait) {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     HRESULT hr = CoCreateInstance(&jl_CLSID_DestinationList, NULL, CLSCTX_INPROC_SERVER, &jl_IID_ICustomDestinationList, (void **) &list);
+    /* the list of the button this window is under (WS43) */
+    if (SUCCEEDED(hr) && identity_id) hr = ICustomDestinationList_SetAppID(list, identity_id);
     if (SUCCEEDED(hr)) hr = ICustomDestinationList_BeginList(list, &slots, &jl_IID_IObjectArray, (void **) &removed);
     if (SUCCEEDED(hr)) hr = CoCreateInstance(&jl_CLSID_EnumerableObjectCollection, NULL, CLSCTX_INPROC_SERVER, &jl_IID_IObjectCollection, (void **) &links);
     wchar_t *category = w;
@@ -2831,7 +2916,8 @@ geng_cancel puritty_win32_jump_list(void *items_bytes, geng_wait *wait) {
             if (!jl_removed(removed, args) && SUCCEEDED(CoCreateInstance(&jl_CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &jl_IID_IShellLinkW, (void **) &link))) {
                 IShellLinkW_SetPath(link, exe);
                 IShellLinkW_SetArguments(link, args);
-                IShellLinkW_SetIconLocation(link, exe, 0);
+                /* a connection each: the exe's ssh icon, its second */
+                IShellLinkW_SetIconLocation(link, exe, 1);
                 IShellLinkW_SetDescription(link, line);
                 IPropertyStore *store = NULL;
                 if (SUCCEEDED(IShellLinkW_QueryInterface(link, &jl_IID_IPropertyStore, (void **) &store))) {
@@ -2938,6 +3024,21 @@ static void text_line_part(Text *t, const char *s) {
     }
 }
 
+/* A text as the answer's bytes, and let go. */
+static geng_cancel text_answer(Text *t, geng_wait *wait) {
+    int n = (int) t->n;
+    geng_bytes *b = geng_alloc_atomic(sizeof *b + (size_t) n, GENG_HEADER_BYTES(sizeof *b + (size_t) n));
+    b->length = n;
+    b->pad = 0;
+    b->data = (uint8_t *) (b + 1);
+    b->buffer = NULL;
+    b->block = NULL;
+    if (n) memcpy(b->data, t->s, (size_t) n);
+    free(t->s);
+    geng_succeed(wait, geng_slot_P(b));
+    return (geng_cancel) {0};
+}
+
 static int hex_value(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -3042,17 +3143,85 @@ geng_cancel puritty_win32_puttySessions(geng_wait *wait) {
         }
         RegCloseKey(sessions);
     }
-    int n = (int) t.n;
-    geng_bytes *b = geng_alloc_atomic(sizeof *b + (size_t) n, GENG_HEADER_BYTES(sizeof *b + (size_t) n));
-    b->length = n;
-    b->pad = 0;
-    b->data = (uint8_t *) (b + 1);
-    b->buffer = NULL;
-    b->block = NULL;
-    if (n) memcpy(b->data, t.s, (size_t) n);
-    free(t.s);
-    geng_succeed(wait, geng_slot_P(b));
-    return (geng_cancel) {0};
+    return text_answer(&t, wait);
+}
+
+/* THE SHELLS (docs/windows.md WS46) */
+
+/* A shell's line: its name, then the words of its command. */
+static void shell_line(Text *t, const char *name, const wchar_t *program, const char *arg, const wchar_t *value) {
+    text_line_part(t, name);
+    text_put(t, "\t", 1);
+    char *p = narrow(program);
+    text_line_part(t, p);
+    free(p);
+    if (arg) {
+        char *v = narrow(value);
+        text_put(t, "\t", 1);
+        text_line_part(t, arg);
+        text_put(t, "\t", 1);
+        text_line_part(t, v);
+        free(v);
+    }
+    text_put(t, "\n", 1);
+}
+
+/* Whether a file is in a folder an environment variable names. By its
+ * attributes, which an app from the Store has and opening it has not. */
+static int file_under(const wchar_t *variable, const wchar_t *rest) {
+    wchar_t path[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(variable, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return 0;
+    wcsncpy(path + n, rest, MAX_PATH * 2 - n - 1);
+    path[MAX_PATH * 2 - 1] = 0;
+    DWORD a = GetFileAttributesW(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+geng_cancel puritty_win32_shells(geng_wait *wait) {
+    Text t = {0};
+    if (file_under(L"ProgramFiles", L"\\PowerShell\\7\\pwsh.exe") || file_under(L"LOCALAPPDATA", L"\\Microsoft\\WindowsApps\\pwsh.exe"))
+        shell_line(&t, "PowerShell 7", L"pwsh.exe", NULL, NULL);
+    if (file_under(L"SystemRoot", L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
+        shell_line(&t, "Windows PowerShell", L"powershell.exe", NULL, NULL);
+    if (file_under(L"SystemRoot", L"\\System32\\cmd.exe")) shell_line(&t, "Command Prompt", L"cmd.exe", NULL, NULL);
+    HKEY lxss;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", 0, KEY_READ, &lxss) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; i++) {
+            wchar_t id[128], name[256];
+            DWORD n = 128, size = sizeof name, state = 0, ss = sizeof state;
+            LONG r = RegEnumKeyExW(lxss, i, id, &n, NULL, NULL, NULL, NULL);
+            if (r == ERROR_NO_MORE_ITEMS) break;
+            if (r != ERROR_SUCCESS) continue;
+            if (RegGetValueW(lxss, id, L"DistributionName", RRF_RT_REG_SZ, NULL, name, &size) != ERROR_SUCCESS) continue;
+            /* 1 is installed: others are being installed or removed */
+            if (RegGetValueW(lxss, id, L"State", RRF_RT_REG_DWORD, NULL, &state, &ss) == ERROR_SUCCESS && state != 1) continue;
+            /* Docker's own, which have no shell for a user */
+            if (wcsncmp(name, L"docker-desktop", 14) == 0) continue;
+            char *distribution = narrow(name);
+            char label[1200];
+            snprintf(label, sizeof label, "%s (WSL)", distribution);
+            free(distribution);
+            shell_line(&t, label, L"wsl.exe", "-d", name);
+        }
+        RegCloseKey(lxss);
+    }
+    /* Git for Windows says where it is, for every user or for this one */
+    HKEY roots[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+    for (int i = 0; i < 2; i++) {
+        wchar_t bash[MAX_PATH * 2];
+        DWORD size = MAX_PATH * sizeof(wchar_t);
+        if (RegGetValueW(roots[i], L"SOFTWARE\\GitForWindows", L"InstallPath", RRF_RT_REG_SZ, NULL, bash, &size) != ERROR_SUCCESS) continue;
+        wcscat(bash, L"\\bin\\bash.exe");
+        if (GetFileAttributesW(bash) == INVALID_FILE_ATTRIBUTES) continue;
+        text_put(&t, "Git Bash\t", 9);
+        char *b = narrow(bash);
+        text_line_part(&t, b);
+        free(b);
+        text_put(&t, "\t-i\t-l\n", 7);
+        break;
+    }
+    return text_answer(&t, wait);
 }
 
 /* SAVED PASSWORDS

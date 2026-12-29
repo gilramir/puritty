@@ -15,14 +15,13 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT/app/linux"
-R=${GENG_LANG:-/home/gram/prj/geng-lang}
-C=$R/compiler
+PURITTY=$ROOT
+. "$ROOT/scripts/geng-toolchain.sh"
 if [ ! -d ../../vendor/xcb-imdkit/puritty/lib/pkgconfig ]; then
     echo "checks: vendor/xcb-imdkit is not built yet: run app/build.sh first" >&2
     exit 1
 fi
 I=$(realpath ../../vendor/xcb-imdkit/puritty/lib/pkgconfig)
-PATH=$R/.devbox/nix/profile/default/bin:$PATH \
-GENG_BIN=$C/geng GENG_STD=$R/std GENG_DEP_ERRORS=1 \
+GENG_DEP_ERRORS=1 \
 GENG_PKG_CONFIG=$(command -v pkg-config) PKG_CONFIG_PATH=$I:$PKG_CONFIG_PATH \
-    exec node $C/app report proofs Main --baseline ../../corpus/checks/baseline.tsv "$@"
+    geng report proofs Main --baseline ../../corpus/checks/baseline.tsv "$@"

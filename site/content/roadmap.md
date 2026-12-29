@@ -2,7 +2,7 @@
 title = "Roadmap"
 +++
 
-puritty is at 0.5.1: its author's daily terminal, with builds for
+puritty is at 0.6.0: its author's daily terminal, with builds for
 Windows, RHEL 8, 9 and 10, Ubuntu 24.04 (and Linux Mint), and Debian 13. This is where it
 stands, and what comes next.
 
@@ -39,6 +39,8 @@ stands, and what comes next.
   waiting.
 - **Copy and paste** with both of X's clipboards, and OSC 52 for programs
   that copy for you.
+- **Links**: a program's own, and web addresses in its text, opened with
+  Ctrl+click, underlined under the pointer, with the address shown first.
 - **The settings window** and the folder picker, in English, Korean and Thai, with every change taken
   by every open window at once: fonts, color schemes, your own keys,
   bells and key sounds and their volume.
@@ -49,7 +51,11 @@ stands, and what comes next.
 - **Windows**: the same terminal, with the ssh client built in, jump hosts,
   keys and agents (a key unlocked by its passphrase can be added to the
   agent), a changed host key asked about, and passwords and
-  passphrases remembered in Windows' Credential Manager when you ask.
+  passphrases remembered in Windows' Credential Manager when you ask, and
+  a choice of shell, PowerShell, the Command Prompt, WSL or Git Bash, for
+  each tab.
+- **Three icons** in the Start menu and the desktop's: a terminal, ssh, and
+  SFTP.
 - **The diagnostic log**, to see what a program sent when something looks
   wrong.
 - **Builds** for Windows, an installer or a zip (signed with the author's

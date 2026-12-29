@@ -37,6 +37,7 @@ import I18Next
 import Int64
 import Josa
 import LastWindow
+import LinkHover
 import Links
 import MapTests
 import Math
@@ -59,6 +60,7 @@ import Search
 import Selecting
 import SettingsGui
 import SettingsWindow
+import Shells
 import SshSuites
 import TabBar
 import TabOrder
@@ -615,6 +617,7 @@ remembered =
                 \_ ->
                     Expect.equal
                         { default = True
+                        , show = [ "hover", "ctrl" ]
                         , off = False
                         , https = [ "firefox", "--new-tab", "{url}" ]
                         , http = []
@@ -622,12 +625,46 @@ remembered =
                         , wrong = [ "2: links.open_http: not a list of strings, the program and its arguments; [] is used" ]
                         }
                         { default = (decoded "").findLinks
+                        , show = [ (decoded "").showLinks, (decoded "[links]\nshow = \"ctrl\"\n").showLinks ]
                         , off = (decoded "[links]\nfind = false\n").findLinks
                         , https = (decoded "[links]\nopen_https = [\"firefox\", \"--new-tab\", \"{url}\"]\n").openHttps
                         , http = (decoded "[links]\nopen_https = [\"firefox\"]\n").openHttp
                         , example = (decoded Schema.example).openHttps
                         , wrong = reported "[links]\nopen_http = \"firefox\"\n"
                         }
+          }
+        , { name = "a link's address says where it goes: its host apart, past a user's name written to look like one, a \\ ending it (CL14)"
+          , test =
+                \_ ->
+                    let
+                        read uri =
+                            LinkHover.parts uri |> (\p -> [ p.before, p.name, p.after ])
+                    in
+                    Expect.equal
+                        [ [ "https://", "example.com", "/build/42?q=1" ]
+                        , [ "https://github.com@", "evil.example", "/x@y" ]
+                        , [ "HTTP://", "evil.example", "\\@github.com/" ]
+                        , [ "https://", "example.com:8080", "" ]
+                        , [ "mailto:", "a@b.example", "?subject=x" ]
+                        , [ "", "file:///tmp/a", "" ]
+                        ]
+                        (Array.map read [ "https://example.com/build/42?q=1", "https://github.com@evil.example/x@y", "HTTP://evil.example\\@github.com/", "https://example.com:8080", "mailto:a@b.example?subject=x", "file:///tmp/a" ])
+          }
+        , { name = "a link's address is at the window's bottom left over the tab bar, at the right when the link is there, at the top when it is in both (CL14)"
+          , test =
+                \_ ->
+                    let
+                        at below runs =
+                            LinkHover.place { cols = 80, rows = 24, cellWidth = 10, cellHeight = 20 } { below = below, w = 300, h = 28 } runs
+                    in
+                    Expect.equal
+                        [ { x = 0, y = 452 }, { x = 0, y = 432 }, { x = 500, y = 452 }, { x = 0, y = 0 }, { x = 0, y = 452 } ]
+                        [ at 0 [ { row = 3, from = 0, to = 10 } ]
+                        , at 1 []
+                        , at 0 [ { row = 23, from = 5, to = 12 } ]
+                        , at 0 [ { row = 22, from = 60, to = 80 }, { row = 23, from = 0, to = 12 } ]
+                        , at 0 [ { row = 23, from = 40, to = 80 } ]
+                        ]
           }
         , { name = "a file link is shown first and opened by a second Ctrl+click on it within the note's time; a web link at once (review W1)"
           , test =
@@ -1929,6 +1966,42 @@ window =
         , { name = "a click on a page shows it"
           , test = \_ -> Expect.equal { page = 1, first = "window.columns = 80" } ((after [ click (SettingsWindow.OnPage 1) 1 ]).model |> (\m -> { page = m.page, first = Maybe.withDefault "" (Array.get 0 (rowsShown m)) }))
           }
+        , { name = "the program a window runs is chosen among the shells, and Other… types one (WS46)"
+          , test =
+                \_ ->
+                    let
+                        config =
+                            opened.config
+
+                        having command shells =
+                            { opened | config = { config | command = command }, focus = SettingsWindow.OnSearch }
+                                |> SettingsWindow.withShells shells
+                                |> told (typeIn "program.command" ++ [ k.down, k.enter ])
+
+                        told inputs m =
+                            Array.foldl (\i acc -> (SettingsWindow.update i acc).model) m inputs
+
+                        typed m =
+                            Maybe.map (\t -> String.fromArray t.chars) m.typing
+                    in
+                    Expect.equal
+                        { opens = [ Just 0, Just 2, Just 4, Nothing ]
+                        , cmd = [ "cmd.exe" ]
+                        , system = []
+                        , other = { typed = Just "", open = Nothing }
+                        , custom = Just "nu.exe -l"
+                        , wrote = [ "nu" ]
+                        , none = Just "cmd.exe"
+                        }
+                        { opens = Array.map .choosing [ having [] shellsHere, having [ "CMD" ] shellsHere, having [ "nu.exe", "-l" ] shellsHere, having [] [] ]
+                        , cmd = (told [ k.down, k.down, k.enter ] (having [] shellsHere)).config.command
+                        , system = (told [ k.up, k.up, k.enter ] (having [ "cmd.exe" ] shellsHere)).config.command
+                        , other = told [ press 0xFF57, k.enter ] (having [] shellsHere) |> (\m -> { typed = typed m, open = m.choosing })
+                        , custom = typed (told [ k.enter ] (having [ "nu.exe", "-l" ] shellsHere))
+                        , wrote = (told ([ press 0xFF57, k.enter ] ++ typeIn "nu" ++ [ k.enter ]) (having [] shellsHere)).config.command
+                        , none = typed (having [ "cmd.exe" ] [])
+                        }
+          }
         , { name = "a font typed is offered the system's that hold its name"
           , test =
                 \_ ->
@@ -2827,9 +2900,9 @@ restoring =
                             , maximized = True
                             , shown = 1
                             , tabs =
-                                [ { name = "dm", color = Picked 0xC62828, directory = Just "/home/me/src \"a\"", files = True }
-                                , { name = "", color = HostsColor, directory = Just "/tmp", files = False }
-                                , { name = "\u{D55C}", color = NoColor, directory = Nothing, files = False }
+                                [ { name = "dm", color = Picked 0xC62828, directory = Just "/home/me/src \"a\"", files = True, shell = [] }
+                                , { name = "", color = HostsColor, directory = Just "/tmp", files = False, shell = [ "wsl.exe", "-d", "My \"box\"" ] }
+                                , { name = "\u{D55C}", color = NoColor, directory = Nothing, files = False, shell = [] }
                                 ]
                             }
                     in
@@ -2847,7 +2920,7 @@ restoring =
                 \_ ->
                     let
                         saved =
-                            RestoreFile.encode { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = [ { name = "a", color = NoColor, directory = Nothing, files = False } ] }
+                            RestoreFile.encode { host = Nothing, columns = 80, rows = 24, maximized = True, shown = 0, tabs = [ { name = "a", color = NoColor, directory = Nothing, files = False, shell = [] } ] }
                     in
                     Expect.equal [ Ok True, Ok False ]
                         [ RestoreFile.decode saved |> Result.map .maximized, RestoreFile.decode (String.replace "maximized = true\n" "" saved) |> Result.map .maximized ]
@@ -2856,7 +2929,7 @@ restoring =
           , test =
                 \_ ->
                     Expect.equal "host = \"prod\"\ncolumns = 80\nrows = 24\nshown = 0\n\n[[tabs]]\nname = \"a\"\ncolor = \"#2e7d32\"\n\n[[tabs]]\nname = \"b\"\ncolor = \"none\"\n"
-                        (RestoreFile.encode { host = Just "prod", columns = 80, rows = 24, maximized = False, shown = 0, tabs = [ { name = "a", color = Picked 0x2E7D32, directory = Nothing, files = False }, { name = "b", color = NoColor, directory = Nothing, files = False } ] })
+                        (RestoreFile.encode { host = Just "prod", columns = 80, rows = 24, maximized = False, shown = 0, tabs = [ { name = "a", color = Picked 0x2E7D32, directory = Nothing, files = False, shell = [] }, { name = "b", color = NoColor, directory = Nothing, files = False, shell = [] } ] })
           }
         , { name = "a saved window with no tabs, or not TOML, is none"
           , test =
@@ -3329,7 +3402,7 @@ menu =
     in
     run "Menu"
         [ { name = "the recent connections come newest first, and a host of the settings once, after them"
-          , test = \_ -> Expect.equal [ "-", "Connect to db", "Connect to me@there", "Connect to web" ] (Array.dropFirst 7 (labels plain))
+          , test = \_ -> Expect.equal [ "-", "Connect to db", "Connect to me@there", "Connect to web" ] (Array.dropFirst 8 (labels plain))
           }
         , { name = "a line comes before the connections, none without any, and the keys and a press pass it by (SG34)"
           , test =
@@ -3342,39 +3415,69 @@ menu =
                             Menu.at 0 0 plain
 
                         p =
-                            { x = 15, y = 8 * 20 + 5, button = 1, cellWidth = 10, cellHeight = 20 }
+                            { x = 15, y = 9 * 20 + 5, button = 1, cellWidth = 10, cellHeight = 20 }
                     in
-                    Expect.equal { none = False, down = "moved to 8", back = "moved to 6", pressed = "moved to 0", drawn = True }
+                    Expect.equal { none = False, down = "moved to 9", back = "moved to 7", pressed = "moved to 0", drawn = True }
                         { none = Array.member "-" none
-                        , down = picked (Menu.key 0xFF54 { whole | selected = 6 })
-                        , back = picked (Menu.key 0xFF52 { whole | selected = 8 })
+                        , down = picked (Menu.key 0xFF54 { whole | selected = 7 })
+                        , back = picked (Menu.key 0xFF52 { whole | selected = 9 })
                         , pressed = picked (Menu.press p 80 24 whole)
-                        , drawn = Array.any (\l -> l.row == 8 && String.startsWith "├─" l.text && String.endsWith "─┤" l.text) (Menu.paints whole 80 24)
+                        , drawn = Array.any (\l -> l.row == 9 && String.startsWith "├─" l.text && String.endsWith "─┤" l.text) (Menu.paints whole 80 24)
+                        }
+          }
+        , { name = "a new tab for each shell comes after New tab, none for one shell alone (WS46)"
+          , test =
+                \_ ->
+                    let
+                        with n =
+                            Menu.withShells (Array.takeFirst n shellsHere) plain
+                    in
+                    Expect.equal
+                        { some = [ "New tab", "New tab: Windows PowerShell", "New tab: Command Prompt", "New tab: Ubuntu (WSL)", "New local window" ]
+                        , does = Just (Menu.OpensShell [ "wsl.exe", "-d", "Ubuntu" ])
+                        , one = labels plain
+                        }
+                        { some = Array.slice 3 8 (labels (with 3))
+                        , does = Array.get 6 (with 3) |> Maybe.map .does
+                        , one = labels (with 1)
                         }
           }
         , { name = "under tmux -CC, Customize tmux comes after New local window, not at the end (TM62)"
           , test =
                 \_ ->
                     Expect.equal { on = [ "New tab", "New local window", "Customize tmux…", "Rename tab…" ], off = labels plain }
-                        { on = Array.slice 2 6 (labels (Menu.popup { tmux = True, files = False, hosted = False } plain)), off = labels (Menu.popup { tmux = False, files = False, hosted = False } plain) }
+                        { on = Array.slice 3 7 (labels (Menu.popup { tmux = True, files = False, hosted = False } plain)), off = labels (Menu.popup { tmux = False, files = False, hosted = False } plain) }
           }
         , { name = "over a file tab, Close this tab comes after the tab's color, under tmux -CC too (FT58)"
           , test =
                 \_ ->
                     let
                         closing over =
-                            Array.slice 5 7 (labels (Menu.popup over plain))
+                            Array.slice 6 8 (labels (Menu.popup over plain))
                     in
                     Expect.equal { files = [ "Tab color…", "Close this tab" ], both = [ "Rename tab…", "Tab color…", "Close this tab" ] }
                         { files = closing { tmux = False, files = True, hosted = False }
-                        , both = Array.slice 5 8 (labels (Menu.popup { tmux = True, files = True, hosted = False } plain))
+                        , both = Array.slice 6 9 (labels (Menu.popup { tmux = True, files = True, hosted = False } plain))
                         }
           }
-        , { name = "over an ssh tab that can show its files, Files of this host comes after the tab's color (FT61)"
+        , { name = "over an ssh tab that can show its files, Files on this host comes before Open SFTP…, which every menu has (FT68)"
           , test =
                 \_ ->
-                    Expect.equal [ "Tab color…", "Files of this host", "Reopen closed tab" ]
-                        (Array.slice 5 8 (labels (Menu.popup { tmux = False, files = False, hosted = True } plain)))
+                    let
+                        first over =
+                            Array.takeFirst 4 (labels (Menu.popup over plain))
+                    in
+                    Expect.equal
+                        { ssh = [ "Settings…", "Hosts…", "Files on this host", "Open SFTP…" ]
+                        , shows = Just Menu.OpensFiles
+                        , shell = [ "Settings…", "Hosts…", "Open SFTP…", "New tab" ]
+                        , files = [ "Settings…", "Hosts…", "Open SFTP…", "New tab" ]
+                        }
+                        { ssh = first { tmux = False, files = False, hosted = True }
+                        , shows = Array.get 2 (Menu.popup { tmux = False, files = False, hosted = True } plain) |> Maybe.map .does
+                        , shell = first { tmux = False, files = False, hosted = False }
+                        , files = first { tmux = False, files = True, hosted = True }
+                        }
           }
         , { name = "Up from the first marks the last, Down from the last the first, Enter chooses, any other key closes"
           , test =
@@ -3394,7 +3497,7 @@ menu =
                         [ picked (Menu.press (p 15 45 1) 80 24 three), picked (Menu.press (p 15 5 1) 80 24 three), picked (Menu.press (p 500 45 1) 80 24 three), picked (Menu.press (p 15 45 3) 80 24 three) ]
           }
         , { name = "a menu opened near the bottom right is moved up and left to stay on the screen"
-          , test = \_ -> Expect.equal { row = 19, col = 65, width = 15, height = 5 } (Menu.box (Menu.at 23 79 (Array.takeFirst 3 plain)) 80 24)
+          , test = \_ -> Expect.equal { row = 19, col = 64, width = 16, height = 5 } (Menu.box (Menu.at 23 79 (Array.takeFirst 3 plain)) 80 24)
           }
         ]
 
@@ -3589,7 +3692,7 @@ saving =
             Saving.saved 1000 (Just "text") owned
 
         tabs =
-            [ { name = "a", color = HostsColor, directory = Just "/tmp", files = False } ]
+            [ { name = "a", color = HostsColor, directory = Just "/tmp", files = False, shell = [] } ]
 
         target =
             Just { dir = "state", window = "w1" }
@@ -4146,3 +4249,9 @@ searching =
                         }
           }
         ]
+
+
+{-| A Windows computer's shells, as `Registry.shells` gives them. -}
+shellsHere : Array Shells.Shell
+shellsHere =
+    Shells.parse "Windows PowerShell\tpowershell.exe\nCommand Prompt\tcmd.exe\nUbuntu (WSL)\twsl.exe\t-d\tUbuntu\n\nno command\n"

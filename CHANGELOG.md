@@ -5,7 +5,54 @@ release's downloads and checksums are on its
 [GitHub release](https://github.com/gilramir/puritty/releases) page; the
 dated previews before and between them are not listed here.
 
-## Unreleased
+## 0.6.0 — 2026-12-28
+
+Three icons, for a terminal, ssh and SFTP; on Windows, a choice of shell
+for new windows and tabs; SFTP straight from the menu or the command line;
+and web addresses in the text that open with Ctrl+click, with links
+underlined under the pointer.
+
+**Icons and installing**
+
+- New: three icons in the Start menu and the desktop's menu: **puritty**, a
+  terminal on this computer; **puritty ssh**, the list of your hosts; and
+  **puritty SFTP**, a host's files. The MSI and the `.deb`s add them.
+- New: the Windows `.zip` has `install-shortcuts.cmd`, and the `.tar.gz`
+  `install-desktop.sh`, which add the same three for you alone, and take
+  them away again with `-Remove` and `--remove`.
+- New: ssh and SFTP windows show their own icon in the taskbar or the dock,
+  each kind under a button of its own. On Linux their window class is
+  `Puritty-ssh` or `Puritty-sftp`, which a window manager's rule for
+  exactly `Puritty` no longer matches.
+- Changed: on Windows the Start menu's **puritty** opens a terminal on this
+  computer. It used to open the host list, which is **puritty ssh** now;
+  running `puritty.exe` itself still opens the list.
+- New: `puritty terminal`, what the first icon runs: your shell, whatever
+  `start` says.
+
+**Shells on Windows**
+
+- New: **Command** on the settings' Program page lists the shells this
+  computer has: PowerShell 7, Windows PowerShell, the Command Prompt, each
+  WSL distribution and Git Bash. **Other…** types a command, as before.
+- New: the menu opens a new tab with any of them, beside a tab of another.
+  A tab opened so keeps its shell when it is reopened or restored.
+
+**The file view**
+
+- New: **Open SFTP…** in the menu asks for a host and opens its files in a
+  window of their own.
+- Changed: on an ssh tab, the menu's **Files on this host** shows that
+  host's files over the connection you have. It was called Files of this
+  host.
+- New: a round × at the top right of the files beside an ssh session closes
+  them alone. The ssh tab stays.
+- Fixed: on Windows, the menu of the title bar's icon has the same items as
+  the one Ctrl and the right button open. It left out those for the tab
+  shown, such as the host's files.
+- New: `puritty sftp` opens the host list, and the host you choose with its
+  files showing; `puritty sftp HOST` goes straight to one, by its name in
+  the settings or as `user@host:port`.
 
 **Links**
 
@@ -13,6 +60,10 @@ dated previews before and between them are not listed here.
   with Ctrl+click as programs' own links do (Ctrl+Shift+click where a
   program has the mouse), in tmux panes too. The period or bracket after
   it is left off. On by default; `[links] find = false` turns it off.
+- New: a link is underlined while the pointer is on it. With Ctrl held the
+  pointer turns to a hand and the address it opens shows in the window's
+  corner, since a link's text can say something else. `[links] show =
+  "ctrl"` keeps all of it until Ctrl is held; `"never"` turns it off.
 - New: `[links] open_https`, `open_http`, `open_mailto` and `open_file`
   open that kind of link with a program of your choosing, such as a
   browser that isn't your default: `open_https = ["firefox", "--new-tab",
@@ -24,6 +75,21 @@ dated previews before and between them are not listed here.
   program copies to your clipboard (OSC 52, as tmux and nvim do over
   ssh), and **Copy blocked** when puritty refuses one. `[clipboard]
   copy_flash = false` turns it off.
+- New: under `tmux -CC`, what a program in a pane of the window shown
+  copies reaches your clipboard. It used to be lost.
+
+**tmux integration (`tmux -CC`)**
+
+- Changed: in **Customize tmux…**, a double click on a heading such as
+  Server Options opens or folds it. It asked for a new option's name, as
+  tmux does; Enter on the heading still does.
+- Changed: the line at the foot of that screen names the keys of the row
+  you're on: how to open a heading, change an option, and find one.
+- New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key
+  typed that soon after the prefix with Ctrl still down from it goes
+  without the Ctrl when only the plain key is bound there, so `prefix [`
+  typed quickly enters copy mode instead of sending `prefix Ctrl+[`,
+  which does nothing.
 
 **Pictures**
 
@@ -34,14 +100,6 @@ dated previews before and between them are not listed here.
 - Faster: the checksum of a picture sent compressed (Kitty's `o=z`, and
   PNG) takes several times less, so an animated PixelGUI window sent the
   ordinary way costs puritty about 40% less.
-
-**tmux integration (`tmux -CC`)**
-
-- New: `[tmux] ctrl_overlap_ms`, off by default. Set to, say, 200, a key
-  typed that soon after the prefix with Ctrl still down from it goes
-  without the Ctrl when only the plain key is bound there, so `prefix [`
-  typed quickly enters copy mode instead of sending `prefix Ctrl+[`,
-  which does nothing.
 
 ## 0.5.1 — 2026-12-13
 

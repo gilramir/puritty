@@ -485,3 +485,36 @@ puritty fix for handling keystroke while a long "tar zxvf" output stream
 is scrolling by, and the fix works". On his VDI desktop, the case SC51
 began with, a key typed during `tar zxvf`'s output is no longer held
 behind it.
+
+## RL21 · 0.6.0 (2026-12-28)
+
+What is new is in `CHANGELOG.md`: three icons (`puritty`, `puritty ssh`,
+`puritty SFTP`), in the MSI and the `.deb`s and, for the zip and the
+`.tar.gz`s, by a script each now carries; a choice of shell on Windows;
+SFTP from the menu and the command line; links found in the text, and
+shown under the pointer (`claude-code.md` CL14).
+
+Gilbert tried three signed previews for Windows on another computer first,
+`preview-0.6.0`, `b` and `c`; what he found in the first two was changed in
+the next (the file view's ×, the title bar's menu, FT68; customize-mode's
+headings, TM182). Of the third, 2026-12-28: "it works on the laptop; go
+ahead and release 0.6.0". The previews' MSIs all have the version 0.6.0,
+as the release's has, so one of them is uninstalled before the release is
+installed; installing over one was not tried.
+
+He also saw that the end of the site's front page still said 0.4.0. It and
+the line at the top say 0.6.0 now, and `scripts/prerelease.sh` refuses a
+release while the front page or the roadmap names any other version (1.0.0,
+the roadmap's last, aside).
+
+Measured from `7c6dbe60`, whose program is the release's: the unit gate
+passed 21 of 21 runs in 1,143 s; `puppet.py --all` every tmux release from
+2.7 to 3.8, 24 of them (3.7 with its broken `break-pane` left out); and
+`puppet-trials.py` on RL6's six releases 138 of 138 trials.
+
+From `d889c76`, `scripts/prerelease.sh --sign 0.6.0` built all six targets
+in 979 s, puritty.exe and the MSI signed. `main` was pushed once they were
+built, so that the site did not name a release that could not be
+downloaded yet. The release is GitHub's latest, with ten files: each of
+the nine `SHA256SUMS` lists, downloaded back, matched it, both signatures
+were valid on beelink1, and the site's front page and roadmap said 0.6.0.

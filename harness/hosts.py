@@ -15,6 +15,7 @@ usage (from puritty's devbox, after app/build.sh):
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -74,11 +75,11 @@ CASES = [
     # the tab's name and color, TB9, and reopening one, docs/tabs.md TB11),
     # the first host, started in a window of its own
     ("menu-connects", None, ["--title", "term", "--", "sh", "-c", "exec sleep 600"],
-     # "Connect to bastion" is the menu's eighth: Settings…, Hosts…, New
+     # "Connect to bastion" is the menu's ninth: Settings…, Hosts…, Open SFTP…, New
      # tab, New local window, Rename tab…, Tab color…, Reopen closed tab
      # (docs/tabs.md), then a line, which Down passes by,
      # and the connections (docs/settings-gui.md SG19, SG34)
-     ("term", ["ctrl+button3"] + ["Down"] * 7 + ["Return"])),
+     ("term", ["ctrl+button3"] + ["Down"] * 8 + ["Return"])),
     # a double click on a host in the settings window (ST27): the Hosts page
     # clicked, then the first host's row twice, at pixels of the drawn
     # window (settings.py's click cases say where things are)
@@ -105,7 +106,7 @@ XDO = None
 
 def windows(env):
     out = subprocess.run(["xwininfo", "-root", "-tree"], env=env, capture_output=True, text=True).stdout
-    return sorted(l.split('"')[1] for l in out.splitlines() if '("puritty"' in l)
+    return sorted(l.split('"')[1] for l in out.splitlines() if re.search(r'\("puritty(-\w+)?"', l))
 
 
 def run_case(env0, name, start, args, keys=None):

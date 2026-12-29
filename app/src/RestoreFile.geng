@@ -37,6 +37,9 @@ type alias SavedTab =
     , directory : Maybe String
     -- whether it had its file view, a tab of its own (docs/sftp.md FT64)
     , files : Bool
+    -- the shell it was opened with from the menu, none for the window's
+    -- own (docs/windows.md WS46)
+    , shell : Array String
     }
 
 
@@ -72,6 +75,12 @@ encode s =
 
                     else
                         []
+                   )
+                ++ (if Array.isEmpty t.shell then
+                        []
+
+                    else
+                        [ Encode.field "shell" (Encode.array (Array.map Encode.string t.shell)) ]
                    )
     in
     Encode.toString
@@ -126,11 +135,12 @@ state =
 
 savedTab : Decoder SavedTab
 savedTab =
-    Decode.succeed (\name color directory files -> { name = name, color = color, directory = directory, files = files })
+    Decode.succeed (\name color directory files shell -> { name = name, color = color, directory = directory, files = files, shell = shell })
         |> Decode.andMap (Decode.optionalField "name" Decode.string |> Decode.map (Maybe.withDefault ""))
         |> Decode.andMap (Decode.optionalField "color" Decode.string |> Decode.map (Maybe.map colorOf >> Maybe.withDefault HostsColor))
         |> Decode.andMap (Decode.optionalField "directory" Decode.string)
         |> Decode.andMap (Decode.optionalField "files" Decode.bool |> Decode.map (Maybe.withDefault False))
+        |> Decode.andMap (Decode.optionalField "shell" (Decode.array Decode.string) |> Decode.map (Maybe.withDefault []))
 
 
 colorOf : String -> TabColor

@@ -19,6 +19,12 @@ at row col t =
     Vt.linkAt 0 { row = row, col = col } t |> Maybe.withDefault "-"
 
 
+{-| The link at a place, and its cells: each run its row, first and end. -}
+span : Int -> Int -> Vt.Term -> Maybe { uri : String, runs : Array (Array Int) }
+span row col t =
+    Vt.linkSpan { find = False } 0 { row = row, col = col } t |> Maybe.map (\l -> { uri = l.uri, runs = Array.map (\r -> [ r.row, r.from, r.to ]) l.runs })
+
+
 suite : Test.Suite
 suite =
     Support.run "Hyperlinks"
@@ -78,5 +84,20 @@ suite =
           , test =
                 \_ ->
                     Expect.equal "-" (at 0 0 (feed ("\u{001B}c" ++ "x") (feed "\u{001B}]8;;https://a.example\u{001B}\\" (term 20 4))))
+          }
+        , { name = "a link's cells: those that touch, over a row's end, and not another place with the same link (CL14)"
+          , test =
+                \_ ->
+                    let
+                        t =
+                            feed ("see " ++ link "https://a.example" "click here" ++ " or " ++ link "https://a.example" "a longer one") (term 20 4)
+                    in
+                    Expect.equal
+                        [ Just { uri = "https://a.example", runs = [ [ 0, 4, 14 ] ] }
+                        , Nothing
+                        , Just { uri = "https://a.example", runs = [ [ 0, 18, 20 ], [ 1, 0, 10 ] ] }
+                        , Just { uri = "https://a.example", runs = [ [ 0, 18, 20 ], [ 1, 0, 10 ] ] }
+                        ]
+                        [ span 0 9 t, span 0 15 t, span 0 18 t, span 1 3 t ]
           }
         ]

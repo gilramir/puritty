@@ -6364,3 +6364,30 @@ does a prefix key, typed again.
 after the prefix, or with `prefix Escape` bound, it does not; `Ctrl+O`,
 bound, does not send what `o` does. With the time check taken out, it
 fails on every version. App suite: 1004 passed. fmt clean.
+
+## TM182 · customize-mode's headings under the mouse (2026-12-28)
+
+Gilbert, trying "Customize tmux…" from the menu for the first time, under
+`tmux -CC` from Windows: a double click on Server Options asked for a "New
+user option", and he could not tell what the screen was for.
+
+That is tmux's: `mode_tree_key` makes a double click `\r`, and on 3.8 Enter
+on a section's title is `window_customize_add_current`. But puritty offers
+the mode from a menu to someone who has not read tmux's manual, and all of
+it is folded at first.
+
+- **A double click on a section's title, or on a key's row**, opens it when
+  folded and folds it when open: Right or Left in Enter's place
+  (`TmuxCustomize.customizeFolds`). Before 3.8, and on a key's row, Enter
+  did nothing there. Enter typed is tmux's still, and so is a double click
+  on an option. This is a difference from tmux in both looks.
+- **The foot** of puritty's look names the chosen row's keys (`footOf`):
+  Right or Left where there is something to open, what Enter does there,
+  `/` and F1; as many as fit, and always `q`. It said Enter, d, u, C-h and q
+  on every row. In tmux's look nothing is added, as it is compared with
+  tmux's own screen.
+
+**Tested**: a `TmuxTests` case on each version, and
+`harness/tmuxcustomize.py` (new), real double clicks with tmux 3.2a, 3.4,
+3.6a and 3.8 at once; the pictures looked at on 3.8. The app's suite is
+1028.

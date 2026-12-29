@@ -2,8 +2,8 @@
 # Builds puritty for Linux (docs/renderer.md §R10; app/linux is its
 # manifest over app/src, docs/windows.md V55), with the passes
 # harness/bench/build.sh builds the core with, which are the native
-# default. The Geng is scripts/geng-toolchain.sh's: a geng-lang checkout
-# with its devbox's clang, or an installed release with the system's C
+# default. The Geng is scripts/geng-toolchain.sh's: an installed release, or
+# a geng-lang checkout's, with a checkout's clang or the system's C
 # compiler. The C libraries packages/x11 links come from puritty's devbox,
 # or from the system's development packages (README.md, Building).
 set -e

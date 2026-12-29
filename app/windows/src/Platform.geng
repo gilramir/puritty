@@ -1,4 +1,4 @@
-module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedMemoryFolder, sharedPrimary, sshConfig, start, stateDirectory, stateFolder, variable)
+module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedMemoryFolder, sharedPrimary, shells, sshConfig, start, stateDirectory, stateFolder, variable)
 
 {-| What puritty does differently on Windows and on Linux, other than its
 window (`docs/windows.md` WS10, V55): this module is `app/windows`'s, and
@@ -11,6 +11,8 @@ are looked for without it.
 import Dict exposing (Dict)
 import Drives
 import Locale
+import Registry
+import Shells
 import Task exposing (Task)
 
 
@@ -89,6 +91,13 @@ PowerShell, then `%ComSpec%`. -}
 programs : Dict String String -> Array String
 programs vars =
     [ "pwsh.exe", "powershell.exe", Maybe.withDefault "cmd.exe" (variable "ComSpec" vars) ]
+
+
+{-| The shells the settings and the menu offer (docs/windows.md WS46):
+those installed. -}
+shells : Task x (Array Shells.Shell)
+shells =
+    Registry.shells |> Task.map Shells.parse
 
 
 {-| The font drawn when the settings name none: Cascadia Mono, Windows

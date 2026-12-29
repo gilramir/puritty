@@ -7,6 +7,8 @@ started again: its ssh tab connects, and its file tab is in the bar, the
 ssh tab shown. Pictures in .harness-work/filerestore/.
 
     harness/filerestore.py            (from puritty's devbox, after app/build.sh)
+    harness/filerestore.py --terminal  started again as `puritty terminal`,
+                                      as its icon does (docs/windows.md WS42)
 """
 import getpass, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -110,7 +112,7 @@ def main():
         need("files = true" in saved, "the saved window says its tab had its file view")
         print(saved)
         before = opened()
-        p = subprocess.Popen([str(ROOT / "app" / "puritty")], env=env, stdout=subprocess.DEVNULL, stderr=open(OUT / "err2.txt", "w"))
+        p = subprocess.Popen([str(ROOT / "app" / "puritty"), *(["terminal"] if "--terminal" in sys.argv else [])], env=env, stdout=subprocess.DEVNULL, stderr=open(OUT / "err2.txt", "w"))
         time.sleep(6)
         window()
         save("04-restored", 1.0)

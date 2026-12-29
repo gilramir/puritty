@@ -1,4 +1,4 @@
-module Menu exposing (Does(..), Item, Menu, Picked(..), at, box, items, key, paints, popup, press)
+module Menu exposing (Does(..), Item, Menu, Picked(..), at, box, items, key, paints, popup, press, withShells)
 
 {-| puritty's menu (docs/settings.md ST26, docs/settings-gui.md SG19): its
 items, the pop-up's under tmux -CC (docs/tmux.md TM62), the box drawn over
@@ -9,6 +9,7 @@ code review's MA12, docs/tabs.md TB33). -}
 import Config exposing (Config)
 import Reason
 import Recent exposing (Recent)
+import Shells exposing (Shell)
 
 
 {-| A menu over the screen: its items, where its box is, and the item
@@ -30,9 +31,10 @@ type alias Item =
 
 {-| This program started again with these arguments, the shown tab
 renamed or colored (docs/tabs.md TB9), the closed tab opened again, the
-diagnostic log marked, a new tab opened, tmux's customize-mode, the
+diagnostic log marked, a new tab opened, one opened with a shell
+(docs/windows.md WS46), tmux's customize-mode, the
 shown file tab closed (docs/sftp.md FT58), an ssh tab's file view shown
-(FT61), or nothing: a line between two
+(FT61, FT67), or nothing: a line between two
 kinds of item (SG34), whose `-` is what Windows' menus are told. -}
 type Does
     = Starts (Array String)
@@ -41,6 +43,7 @@ type Does
     | Reopens
     | Marks
     | OpensTab
+    | OpensShell (Array String)
     | Customizes
     | ClosesFiles
     | OpensFiles
@@ -55,8 +58,8 @@ type Picked
     | Closed
 
 
-{-| The menu's items: the settings window, the host list, a new tab, a
-window of its own, the shown tab's name and color, reopening a closed
+{-| The menu's items: the settings window, the host list, the same list to
+open a host's files (docs/sftp.md FT67), a new tab, a window of its own, the shown tab's name and color, reopening a closed
 tab, then, after a line (SG34), the recent connections, newest first, and
 each host of the settings not among them (SG19). -}
 items : Config -> Array Recent -> Array Item
@@ -71,6 +74,7 @@ items config recents =
     in
     [ { label = "Settings…", does = Starts [ "settings" ] }
     , { label = "Hosts…", does = Starts [ "hosts" ] }
+    , { label = "Open SFTP…", does = Starts [ "sftp" ] }
     , { label = "New tab", does = OpensTab }
     , { label = "New local window", does = Starts [ "shell" ] }
     , { label = "Rename tab…", does = Renames }
@@ -91,14 +95,26 @@ items config recents =
            )
 
 
+{-| The items with a new tab for each shell, after "New tab", which opens
+the window's own (docs/windows.md WS46); none for a single shell, which
+is no choice. -}
+withShells : Array Shell -> Array Item -> Array Item
+withShells shells menuItems =
+    if Array.length shells < 2 then
+        menuItems
+
+    else
+        Array.foldr (\s -> after OpensTab { label = "New tab: " ++ s.name, does = OpensShell s.command }) menuItems shells
+
+
 {-| The pop-up menu's items: the menu's, and under tmux -CC "Customize
 tmux…" after the local window's, which opens tmux's customize-mode
-(TM62). The system menu keeps the menu's own, whose places are fixed when
-it is made. The place is found by what the item does: found by its words,
+(TM62). The system menu has the same (FT68). The place is found by what the item does: found by its words,
 it was lost when "New window" became "New local window", and the item
 went to the end, after every host. Over a file tab, "Close this tab" comes
-after the tab's color (docs/sftp.md FT58); over an ssh tab that can show
-its host's files, "Files of this host" does (FT61). -}
+after the tab's color (docs/sftp.md FT58). Over an ssh tab that can show
+its host's files, "Files on this host" shows them, before "Open SFTP…",
+which asks for a host (FT68). -}
 popup : { tmux : Bool, files : Bool, hosted : Bool } -> Array Item -> Array Item
 popup over menuItems =
     let
@@ -107,7 +123,7 @@ popup over menuItems =
                 after Colors { label = "Close this tab", does = ClosesFiles } menuItems
 
             else if over.hosted then
-                after Colors { label = "Files of this host", does = OpensFiles } menuItems
+                after (Starts [ "hosts" ]) { label = "Files on this host", does = OpensFiles } menuItems
 
             else
                 menuItems

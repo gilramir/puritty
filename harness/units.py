@@ -123,7 +123,7 @@ SUITES = [
     # since docs/claude-code.md CL13: web addresses found in the text; 269
     # since images-kitty.md KG10 and pixelgui.md PX5: shared memory's
     # medium, its size and PixelGUI's probe, and adler32 over its blocks
-    Suite("vt", 269, runs_of("vt/tests")),
+    Suite("vt", 271, runs_of("vt/tests")),
     # 100 since VC63: a choice moved on from the last; 114 since TM72:
     # what a tmux takes, and its 2.x keys, fourteen; 117 since TK2: the
     # catalog held to every dumped tmux, three; 121 since TK9: the 2.x keys
@@ -332,8 +332,11 @@ SUITES = [
         # 1011: the copy flash, its timing, copy_flash and the badge (§34);
         # 1017: a pane's OSC 52 write under tmux -CC, on each tmux (§35);
         # 1019: [images] read_shared_memory off by default, and a shared
-        # memory object read and unlinked, its link refused (KG10, Dnene168)
-        1019,
+        # memory object read and unlinked, its link refused (KG10, Dnene168);
+        # 1022: the file view's × (docs/sftp.md FT68) and the shells' list and menu (docs/windows.md WS46);
+        # 1028: a double click on customize-mode's headings, on each tmux (TM182);
+        # 1030: a link's address, and where it is shown (docs/claude-code.md CL14)
+        1030,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

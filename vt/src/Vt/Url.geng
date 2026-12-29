@@ -1,11 +1,11 @@
-module Vt.Url exposing (around, boundaries)
+module Vt.Url exposing (around, boundaries, placed)
 
 {-| The web addresses written in a terminal's text, which a Ctrl+click opens
 as it does an OSC 8 link (puritty `docs/claude-code.md` CL13): `http://` or
 `https://` and what follows, up to a blank or a character an address never
 holds unescaped, less the punctuation a sentence puts after one.
 
-@docs boundaries, around
+@docs boundaries, around, placed
 -}
 
 import Array
@@ -43,6 +43,13 @@ something after the `//`.
 -}
 around : String -> Int -> Maybe String
 around text at =
+    Maybe.map .url (placed text at)
+
+
+{-| `around`'s address, and the code point of `text` it starts at, which
+says the cells it is written in (`Vt.linkSpan`). -}
+placed : String -> Int -> Maybe { url : String, start : Int }
+placed text at =
     let
         lower =
             String.map asciiLower text
@@ -78,7 +85,7 @@ around text at =
                         7
             in
             if String.count url > scheme && at < start + String.count url then
-                Just url
+                Just { url = url, start = start }
 
             else
                 Nothing

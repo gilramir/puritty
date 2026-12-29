@@ -11,8 +11,8 @@ on GitHub. Take the file for your system:
 
 | system | file | then |
 |---|---|---|
-| Windows 10 or 11 | `puritty-VERSION-windows-x64.msi` (0.4.0 and later) | Run it. It asks whether puritty is for you alone (no administrator rights needed) or for everyone who uses the computer, and whether to put it on PATH; it adds puritty to the Start menu, and Settings, Apps removes it. A later version's MSI replaces it. |
-| | `puritty-VERSION-windows-x64.zip` | Or unzip this anywhere and run `puritty.exe`. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**. |
+| Windows 10 or 11 | `puritty-VERSION-windows-x64.msi` (0.4.0 and later) | Run it. It asks whether puritty is for you alone (no administrator rights needed) or for everyone who uses the computer, and whether to put it on PATH; it adds puritty, puritty ssh and puritty SFTP to the Start menu, and Settings, Apps removes it. A later version's MSI replaces it. |
+| | `puritty-VERSION-windows-x64.zip` | Or unzip this anywhere and run `puritty.exe`; `install-shortcuts.cmd` adds it to the Start menu. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**. |
 | Ubuntu 24.04, Linux Mint 22 | `puritty_VERSION_ubuntu24.04_amd64.deb` | `sudo apt install ./puritty_*_ubuntu24.04_amd64.deb`, which adds it to the desktop's menu. Or the `.tar.gz` beside it, to unpack anywhere. |
 | Debian 13 | `puritty_VERSION_debian13_amd64.deb` | `sudo apt install ./puritty_*_debian13_amd64.deb`. Or the `.tar.gz` beside it, to unpack anywhere. |
 | RHEL 9 or 10 | `puritty-VERSION-rhel9-x64.tar.gz`, `puritty-VERSION-rhel10-x64.tar.gz` | Unpack it anywhere and run `./puritty`. |
@@ -24,6 +24,24 @@ needs the X libraries every desktop has (xcb, xcb-util, xcb-util-image,
 xcb-util-renderutil, libxkbcommon-x11 and fontconfig);
 `ldd puritty | grep "not found"` lists any that are missing. On RHEL, see
 [Fonts for symbols](symbol-fonts.md) too.
+
+### The three icons
+
+The desktop's menu, or the Start menu, gets three entries:
+
+| entry | opens | the same as |
+|---|---|---|
+| puritty | a terminal on this computer | `puritty terminal` |
+| puritty ssh | the list of your hosts, to connect to one | `puritty hosts` |
+| puritty SFTP | the same list, to open a host's [files](file-view.md) | `puritty sftp` |
+
+The MSI and the `.deb` add them. From a `.tar.gz`, run
+`./install-desktop.sh` in the unpacked folder; from the `.zip`, double-click
+`install-shortcuts.cmd`, or run it with `-Desktop` to have them on the
+desktop too. Both are for you alone and need no administrator's rights. The
+entries start puritty where it is, so run the script again after moving the
+folder. `./install-desktop.sh --remove` and `install-shortcuts.cmd -Remove`
+take them away.
 
 ## Building
 
@@ -56,7 +74,10 @@ puritty --config ~/work.toml    # another settings file
 puritty --host build-box        # a host from your settings, over ssh
 puritty ssh user@host:port      # a host you haven't saved
 puritty hosts                   # the list of your hosts, to choose one
+puritty sftp                    # the same list, to open a host's files
+puritty sftp build-box          # a host's files; or user@host:port
 puritty settings                # the settings window
+puritty terminal                # your shell, whatever `start` says
 ```
 
 On Windows, plain `puritty` opens the list of hosts, with a quick-connect

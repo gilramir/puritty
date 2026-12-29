@@ -3,4 +3,4 @@
 set -e
 PATH=/home/gram/prj/geng-lang/.devbox/nix/profile/default/bin:$PATH GENG_BIN=/home/gram/prj/geng-lang/compiler/geng GENG_STD=/home/gram/prj/geng-lang/std GENG_CC=/home/gram/prj/geng-lang/.devbox/nix/profile/default/bin/clang NIX_HARDENING_ENABLE= \
 GENG_CORE_PASSES=specialize,foldspec,transient,arraypop,mono,inline,float,floatin,mutual,case,tailcall \
-  exec node /home/gram/prj/geng-lang/compiler/app make Main --output=probe "$@"
+  exec /home/gram/prj/geng-lang/compiler/app make Main --output=probe "$@"

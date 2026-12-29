@@ -12,6 +12,7 @@ module Window exposing
     , events
     , fontUsed
     , fonts
+    , identify
     , isMaximized
     , jumpList
     , menu
@@ -134,6 +135,20 @@ draw list =
 drawExtern : Bytes -> Task x Bytes
 
 
+{-| What the window is started as (`docs/windows.md` WS43), said before
+`open`: which of the exe's icons it shows, by its resource; the id Windows'
+taskbar groups it and its shortcut by; and what a button pinned from it is
+called and starts, puritty with `arguments`. Not said, it is puritty
+itself. -}
+identify : { icon : Int, id : String, name : String, arguments : String } -> Task x {}
+identify as_ =
+    identifyExtern as_.icon (Bytes.fromString (String.join "\n" [ as_.id, as_.name, as_.arguments ])) |> Task.map (\_ -> {})
+
+
+@extern(c, "puritty_win32_identify")
+identifyExtern : Int -> Bytes -> Task x Int
+
+
 {-| Whether the window is maximized (`docs/window-state.md` WP8). Before
 `open`, how it will open; after, asked of the system. -}
 startMaximized : Bool -> Task x {}
@@ -243,6 +258,7 @@ type Pointer
     | ResizeDownRightPointer
     | ResizeDownLeftPointer
     | MovePointer
+    | HandPointer
 
 
 {-| The window owns a selection with this text (V53, WS12): the clipboard,
@@ -514,6 +530,9 @@ setPointer p =
 
             MovePointer ->
                 6
+
+            HandPointer ->
+                7
         )
         |> Task.map (\_ -> {})
 
@@ -622,6 +641,8 @@ type Event
     | PastedImage Bool
     | DragOver DragPosition
     | DragLeft
+    -- the pointer left the window (puritty docs/claude-code.md CL14)
+    | PointerLeft
     | Dropped Bool
     | MenuChosen { menu : Int, index : Int }
     | Rescaled Cell
@@ -827,6 +848,9 @@ decode b at acc =
 
             16 ->
                 decode b (advance b at 1) (Array.pushLast DragLeft acc)
+
+            18 ->
+                decode b (advance b at 1) (Array.pushLast PointerLeft acc)
 
             17 ->
                 decode b (advance b at 2) (Array.pushLast (Dropped (byte 1 == 1)) acc)

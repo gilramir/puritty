@@ -136,6 +136,16 @@ the window's close button can be answered with the mouse too. An idle shell clos
 window asks the same way, listing every busy tab, shown or not. `[tabs]
 ask_before_closing = false` never asks.
 
+## A tab with another shell, on Windows
+
+The menu (Ctrl+right-click, or the title bar's icon) has, after **New
+tab**, a new tab for each shell the computer has: PowerShell 7, Windows
+PowerShell, the Command Prompt, each WSL distribution and Git Bash. **New
+tab** and its key open the usual one, which **Command** on the settings'
+**Program** page chooses. A tab opened with another shell has it again
+when you reopen it or when puritty restores its window. A window of a
+host's has no such items, and neither has the menu over `tmux -CC`.
+
 ## Where a new tab starts
 
 A new tab starts in the directory the shown tab's shell is in, as `cd`

@@ -23,6 +23,7 @@ module Vt exposing
     , keyOptions
     , lineAt
     , linkAt
+    , linkSpan
     , listen
     , mouseModes
     , new
@@ -2487,3 +2488,193 @@ linkAt back0 p t =
                 else
                     Nothing
             )
+
+
+{-| The link at `p` in the view `back` rows scrolled back, an OSC 8 one or
+with `find` a web address in the text, with the cells of the view it is
+written in (puritty `docs/claude-code.md` CL14): on each row a run from
+`from` to before `to`. An OSC 8 link's cells are those that touch, across
+a row's end; another place with the same link is not part of it. -}
+linkSpan : { find : Bool } -> Int -> Point -> Term -> Maybe { uri : String, runs : Array { row : Int, from : Int, to : Int } }
+linkSpan how back0 p t =
+    let
+        back =
+            clamp 0 (scrollbackRows t) back0
+    in
+    when linkAt back p t is
+        Just uri ->
+            Just { uri = uri, runs = linkedRuns back p t }
+
+        Nothing ->
+            -- no OSC 8 link there
+            meant Reason.NotSet
+                (if how.find then
+                    urlSpan back p t
+
+                 else
+                    Nothing
+                )
+
+
+linkedRuns : Int -> Point -> Term -> Array { row : Int, from : Int, to : Int }
+linkedRuns back0 p t =
+    let
+        back =
+            clamp 0 (scrollbackRows t) back0
+
+        rows =
+            (rowsBetween (0 - back) t.rows t).rows
+
+        cols =
+            t.cols
+
+        count =
+            t.rows
+
+        row =
+            clamp 0 (max 0 (t.rows - 1)) p.row
+
+        -- each row's cells' links, read before the walk along them
+        numbers =
+            Array.map (\r -> Array.map (\c -> (styleOf (cellStyle c) t.styles).link) r.cells) rows
+
+        linkOf y x =
+            Array.get y numbers
+                |> Maybe.andThen (\r -> Array.get x r)
+                |> Maybe.withDefault (meant Reason.OutOfRange 0)
+
+        link =
+            linkOf row p.col
+
+        leftOf y x =
+            if x > 0 && linkOf y (x - 1) == link then
+                leftOf y (x - 1)
+
+            else
+                x
+
+        rightOf y x =
+            if x < cols && linkOf y x == link then
+                rightOf y (x + 1)
+
+            else
+                x
+
+        above y from acc =
+            if from == 0 && y > 0 && linkOf (y - 1) (cols - 1) == link then
+                let
+                    start =
+                        leftOf (y - 1) (cols - 1)
+                in
+                above (y - 1) start (Array.pushFirst { row = y - 1, from = start, to = cols } acc)
+
+            else
+                acc
+
+        below y to acc =
+            if to == cols && y < count - 1 && linkOf (y + 1) 0 == link then
+                let
+                    end =
+                        rightOf (y + 1) 0
+                in
+                below (y + 1) end (Array.pushLast { row = y + 1, from = 0, to = end } acc)
+
+            else
+                acc
+
+        here =
+            { row = row, from = leftOf row p.col, to = rightOf row p.col }
+    in
+    above row here.from [] ++ below row here.to [ here ]
+
+
+urlSpan : Int -> Point -> Term -> Maybe { uri : String, runs : Array { row : Int, from : Int, to : Int } }
+urlSpan back p t =
+    let
+        pushed =
+            rowsPushed t
+
+        at =
+            { row = pushed + clamp 0 (max 0 (t.rows - 1)) p.row - back
+            , col = clamp 0 (max 0 (t.cols - 1)) p.col
+            }
+
+        cols =
+            max 1 t.cols
+    in
+    wordAt Url.boundaries at t
+        |> Maybe.andThen
+            (\w ->
+                let
+                    text =
+                        selectionText w.start w.end t
+                in
+                Url.placed text (String.count (selectionText w.start at t) - 1)
+                    |> Maybe.map
+                        (\u ->
+                            let
+                                -- the run's cells counted from the start
+                                -- of its first row
+                                lo =
+                                    w.start.col
+
+                                hi =
+                                    (w.end.row - w.start.row) * cols + w.end.col
+
+                                first =
+                                    cellReaching u.start w.start cols lo hi t
+
+                                past =
+                                    u.start + String.count u.url
+
+                                end =
+                                    if past >= String.count text then
+                                        hi
+
+                                    else
+                                        cellReaching past w.start cols lo hi t - 1
+                            in
+                            { uri = u.url
+                            , runs =
+                                Array.range (first // cols) (end // cols)
+                                    |> Array.map
+                                        (\r ->
+                                            { row = w.start.row + r - pushed + back
+                                            , from =
+                                                if r == first // cols then
+                                                    modBy cols first
+
+                                                else
+                                                    0
+                                            , to =
+                                                if r == end // cols then
+                                                    modBy cols end + 1
+
+                                                else
+                                                    cols
+                                            }
+                                        )
+                                    |> Array.keepIf (\r -> r.row >= 0 && r.row < t.rows)
+                            }
+                        )
+            )
+
+
+{-| The first cell from `a` to `b`, counted from the start of `start`'s row,
+at which the text from `start` holds more than `n` characters: the cell of
+the character `n`, found by halves, since a wide one has two cells. -}
+cellReaching : Int -> Point -> (cols : Int where 1 <= cols) -> Int -> Int -> Term -> Int
+cellReaching n start cols a b t =
+    if a >= b then
+        a
+
+    else
+        let
+            mid =
+                a + (b - a) // 2
+        in
+        if String.count (selectionText start { row = start.row + mid // cols, col = modBy cols mid } t) > n then
+            cellReaching n start cols a mid t
+
+        else
+            cellReaching n start cols (mid + 1) b t

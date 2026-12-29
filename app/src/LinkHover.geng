@@ -1,0 +1,235 @@
+module LinkHover exposing (Run, Shown, Size, box, parts, place, underline)
+
+{-| A link under the pointer (puritty `docs/claude-code.md` CL14): the line
+under its text, and with Ctrl held its address in a box in the window's
+corner, since a link's text is the program's and need not say where it
+goes. What is drawn is over the cells, so that the program's text is as it
+wrote it.
+-}
+
+import Bytes exposing (Bytes)
+import Math
+import Picker
+import Reason
+import SettingsGui exposing (framed, look, text)
+import Text
+
+
+{-| The window's cells, and a cell's size in pixels. -}
+type alias Size =
+    { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int }
+
+
+{-| Cells of a row the link is written in, from `from` to before `to`. -}
+type alias Run =
+    { row : Int, from : Int, to : Int }
+
+
+{-| The link shown: its address, its cells, and whether a click now opens
+it. -}
+type alias Shown =
+    { uri : String, runs : Array Run, ready : Bool }
+
+
+{-| `n` of the design's pixels, at a cell 17 high, in the window's. -}
+px : Size -> Int -> Int
+px size n =
+    max 1 (Math.round (toFloat n * toFloat size.cellHeight / 17))
+
+
+underline : Size -> Array Run -> Bytes
+underline size runs =
+    let
+        thick =
+            px size 1
+    in
+    runs
+        |> Array.map (\r -> SettingsGui.box { x = r.from * size.cellWidth, y = (r.row + 1) * size.cellHeight - thick, w = (r.to - r.from) * size.cellWidth, h = thick, r = 0, color = look.accent })
+        |> Bytes.flatten
+
+
+{-| An address in three: what is before the name of where it goes, that
+name, and the rest. The name is what says whose it is: a web address's
+host, without the user's name some write before it to look like one
+(`https://github.com@evil.example/`); a mail's address; a file's path. A
+`\` ends a host as `/` does, as browsers read it. -}
+parts : String -> { before : String, name : String, after : String }
+parts uri =
+    let
+        upTo ends s =
+            String.toArray s
+                |> Array.findFirst (\c -> Array.member c (String.toArray ends))
+                |> Maybe.map .index
+                |> Maybe.withDefault (meant Reason.NoMore (String.count s))
+
+        cut at s =
+            { head = String.takeFirst at s, tail = String.dropFirst at s }
+
+        lower =
+            String.toLower uri
+    in
+    if String.startsWith "http://" lower || String.startsWith "https://" lower then
+        let
+            scheme =
+                if String.startsWith "https" lower then
+                    8
+
+                else
+                    7
+
+            rest =
+                String.dropFirst scheme uri
+
+            authority =
+                cut (upTo "/\\?#" rest) rest
+
+            -- past the last @
+            user =
+                Array.last (String.indices "@" authority.head)
+                    |> Maybe.map (\i -> i + 1)
+                    |> Maybe.withDefault (meant Reason.NoMore 0)
+        in
+        { before = String.takeFirst scheme uri ++ String.takeFirst user authority.head
+        , name = String.dropFirst user authority.head
+        , after = authority.tail
+        }
+
+    else if String.startsWith "mailto:" lower then
+        let
+            address =
+                cut (upTo "?" (String.dropFirst 7 uri)) (String.dropFirst 7 uri)
+        in
+        { before = String.takeFirst 7 uri, name = address.head, after = address.tail }
+
+    else
+        { before = "", name = uri, after = "" }
+
+
+{-| `s` cut at its start to `width` pixels, its end kept: a host's end is
+whose it is. -}
+endOf : Int -> Int -> String -> String
+endOf size width s =
+    if s == "" || Text.width size s <= width then
+        s
+
+    else
+        let
+            least lo hi =
+                -- the fewest characters dropped for the rest to fit
+                if lo >= hi then
+                    lo
+
+                else
+                    let
+                        mid =
+                            lo + (hi - lo) // 2
+                    in
+                    if Text.width size ("…" ++ String.dropFirst mid s) <= width then
+                        least lo mid
+
+                    else
+                        least (mid + 1) hi
+        in
+        "…" ++ String.dropFirst (least 1 (String.count s)) s
+
+
+{-| Where the box goes, `w` by `h`: the window's bottom left, over the tab
+bar's `below` rows; the bottom right when the link is there; the top left
+when it is in both. -}
+place : Size -> { below : Int, w : Int, h : Int } -> Array Run -> { x : Int, y : Int }
+place size b runs =
+    let
+        width =
+            size.cols * size.cellWidth
+
+        low =
+            max 0 ((size.rows - b.below) * size.cellHeight - b.h)
+
+        over at =
+            Array.any
+                (\r ->
+                    (r.from * size.cellWidth < at.x + b.w)
+                        && (r.to * size.cellWidth > at.x)
+                        && (r.row * size.cellHeight < at.y + b.h)
+                        && ((r.row + 1) * size.cellHeight > at.y)
+                )
+                runs
+
+        left =
+            { x = 0, y = low }
+
+        right =
+            { x = max 0 (width - b.w), y = low }
+    in
+    if not (over left) then
+        left
+
+    else if not (over right) then
+        right
+
+    else
+        { x = 0, y = 0 }
+
+
+{-| The box: the address on one line, the name in it bright and whole, the
+rest dim and cut in the middle when it does not fit. -}
+box : Size -> Int -> Shown -> Bytes
+box size below shown =
+    let
+        body =
+            px size 13
+
+        pad =
+            px size 10
+
+        h =
+            px size 24
+
+        room =
+            max body (size.cols * size.cellWidth - 2 * pad)
+
+        p =
+            parts shown.uri
+
+        name =
+            endOf body room p.name
+
+        nameW =
+            Text.width body name
+
+        -- a long user's name before the host is not worth its room
+        before =
+            if p.before == "" || Text.width body p.before > (room - nameW) // 2 then
+                ""
+
+            else
+                p.before
+
+        beforeW =
+            Text.width body before
+
+        left =
+            room - nameW - beforeW
+
+        after =
+            if p.after == "" || left < 3 * body then
+                ""
+
+            else
+                Picker.middle body left p.after
+
+        w =
+            beforeW + nameW + Text.width body after + 2 * pad
+
+        at =
+            place size { below = below, w = w, h = h } shown.runs
+
+        base =
+            at.y + h // 2 + body // 3
+    in
+    Bytes.flatten
+        [ framed { x = at.x, y = at.y, w = w, h = h, r = px size 5, color = look.bg, border = look.fieldLine }
+        , text { x = at.x + pad, y = base, size = body, color = look.dim, text = before }
+        , text { x = at.x + pad + beforeW, y = base, size = body, color = look.strong, text = name }
+        , text { x = at.x + pad + beforeW + nameW, y = base, size = body, color = look.dim, text = after }
+        ]

@@ -8,6 +8,7 @@ module SettingsWindow exposing
     , Typing
     , changed
     , choicesOf
+    , choosesShell
     , descriptionIn
     , fileRead
     , focused
@@ -16,6 +17,7 @@ module SettingsWindow exposing
     , hostsPage
     , inList
     , init
+    , isChosen
     , isFamily
     , isSystemFont
     , labelIn
@@ -36,6 +38,7 @@ module SettingsWindow exposing
     , withPageNamed
     , withRecents
     , withRowLines
+    , withShells
     )
 
 {-| The settings window's model (`docs/settings.md` ST7, `settings-gui.md`
@@ -62,6 +65,7 @@ import Hosts
 import Reason
 import Recent exposing (Recent(..))
 import Schema exposing (Kind(..), Setting, Value(..))
+import Shells exposing (Shell)
 import TextEdit
 import Words exposing (Message)
 
@@ -120,6 +124,8 @@ type alias Model =
     -- problems, which a clean read clears (PS20)
     , fileProblem : Bool
     , fonts : Array String
+    -- the shells the Program page's Command lists (docs/windows.md WS46)
+    , shells : Array Shell
     -- the family the terminal shows for the font the file named when the
     -- window opened (ST35): its own, or the one in its place
     , fontUsed : { name : String, used : String }
@@ -234,6 +240,7 @@ init r =
             Nothing
     , undo = []
     , fonts = r.fonts
+    , shells = []
     , fontUsed = { name = "", used = "" }
     , aliases = r.aliases
     , putty = r.putty
@@ -540,6 +547,12 @@ withPageNamed name m =
 withRecents : Array Recent -> Model -> Model
 withRecents recents m =
     { m | recents = recents }
+
+
+{-| The shells this computer has (docs/windows.md WS46). -}
+withShells : Array Shell -> Model -> Model
+withShells shells m =
+    { m | shells = shells }
 
 
 {-| The family the terminal shows for the font `name` names (ST35). -}
@@ -1402,9 +1415,52 @@ printable text =
 
 
 {-| What a choice setting can be: its names, and "the default" first when
-it may be left unset. -}
-choicesOf : Setting -> Array Value
-choicesOf s =
+it may be left unset; and for the program a window runs, where the shells
+are known, the system's, each of them, and last `Unset`, which is "Other…",
+a command typed (docs/windows.md WS46). -}
+choicesOf : Model -> Setting -> Array Value
+choicesOf m s =
+    if choosesShell m s then
+        [ Words [] ] ++ Array.map (\shell -> Words shell.command) m.shells ++ [ Unset ]
+
+    else
+        namesOf s
+
+
+{-| Whether a setting is the program a window runs, chosen from a list. -}
+choosesShell : Model -> Setting -> Bool
+choosesShell m s =
+    s.key == [ "program", "command" ] && not (Array.isEmpty m.shells)
+
+
+{-| Whether a choice of a setting's list is the one it has: a shell however
+its command is written, and "Other…" for a command that is none of them. -}
+isChosen : Model -> Setting -> Value -> Bool
+isChosen m s v =
+    let
+        now =
+            s.get m.config
+    in
+    if choosesShell m s then
+        when { choice = v, now = now } is
+            { choice = Words [], now = Words had } ->
+                Array.isEmpty had
+
+            { choice = Words shell, now = Words had } ->
+                not (Array.isEmpty had) && Shells.same shell had
+
+            { choice = Unset, now = Words had } ->
+                not (Array.isEmpty had) && Shells.find had m.shells == Nothing
+
+            _ ->
+                False
+
+    else
+        v == now
+
+
+namesOf : Setting -> Array Value
+namesOf s =
     when s.kind is
         OneOf names ->
             (if s.optional then
@@ -1429,7 +1485,7 @@ choosingKey k pick m =
         Just s ->
             let
                 count =
-                    Array.length (choicesOf s)
+                    Array.length (choicesOf m s)
 
                 -- the pick held to the list, so its moves stay inside `Int`
                 at0 =
@@ -1448,7 +1504,7 @@ choosingKey k pick m =
                             []
 
                         else
-                            when Array.get at (choicesOf s) is
+                            when Array.get at (choicesOf m s) is
                                 Just v ->
                                     heard s v
 
@@ -1503,11 +1559,15 @@ chosen i m =
     in
     when focused closed is
         Just s ->
-            when Array.get i (choicesOf s) is
+            when Array.get i (choicesOf m s) is
                 Just v ->
                     let
                         taken =
-                            set s v closed
+                            if v == Unset && choosesShell m s then
+                                done (typingInto s closed)
+
+                            else
+                                set s v closed
                     in
                     -- a click on a choice the pick was not on plays it; one
                     -- the pick reached was heard as it got there
@@ -1532,7 +1592,13 @@ change s m =
         now =
             s.get m.config
     in
-    when s.kind is
+    when
+        if choosesShell m s then
+            OneOf []
+
+        else
+            s.kind
+    is
         OnOff ->
             let
                 on =
@@ -1550,16 +1616,25 @@ change s m =
         OneOf _ ->
             let
                 at =
-                    Array.findFirst (\c -> c == now) (choicesOf s) |> Maybe.map .index |> Maybe.withDefault (meant Reason.NotKnown 0)
+                    Array.findFirst (isChosen m s) (choicesOf m s) |> Maybe.map .index |> Maybe.withDefault (meant Reason.NotKnown 0)
             in
             done { m | choosing = Just at, message = Nothing }
 
         _ ->
-            let
-                chars =
-                    String.toArray (Schema.toText now)
-            in
-            done { m | typing = Just { key = s.key, chars = chars, caret = Array.length chars, anchor = Array.length chars, before = now, problem = Nothing, pick = -1, recall = -1 }, message = Nothing }
+            done (typingInto s m)
+
+
+{-| A setting's value being typed, from what it is now. -}
+typingInto : Setting -> Model -> Model
+typingInto s m =
+    let
+        now =
+            s.get m.config
+
+        chars =
+            String.toArray (Schema.toText now)
+    in
+    { m | typing = Just { key = s.key, chars = chars, caret = Array.length chars, anchor = Array.length chars, before = now, problem = Nothing, pick = -1, recall = -1 }, message = Nothing }
 
 
 {-| A sound setting's value played as it is chosen (`docs/sounds.md` SN7):

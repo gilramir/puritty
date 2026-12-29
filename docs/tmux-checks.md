@@ -104,7 +104,10 @@ sent as they are.
     == Bytes.slice 0 (the turns) bytes`. A control run is still sent by its
     key's name, so `sendBytesPlain`'s commands are what they were.
   - It needs geng-lang's `proofs` branch: a checker without §LM42 to
-    §LM46 cannot show the refinements, and refuses the build.
+    §LM46 cannot show the refinements, and refuses the build. Since the
+    scripts build with the installed release by default (Geng 0.1.1,
+    `scripts/geng-toolchain.sh`), set `GENG_LANG` to a geng-lang checkout
+    of that branch, its compiler built.
   - `deliver27 out == b` itself is still the exhaustive cases' (TK3.1,
     TK3.3). Stating it needs a measure of the bytes 2.7 delivers.
 

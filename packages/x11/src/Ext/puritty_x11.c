@@ -122,11 +122,26 @@ static xcb_screen_t *screen;
 static xcb_window_t window;
 /* how the window opens, maximized or not (window-state.md WP8) */
 static int start_maximized;
+
+/* What the window is started as (docs/windows.md WS43, WS44), by the number
+ * `Window.identify` gives: its WM_CLASS, which the StartupWMClass of
+ * app/linux's desktop entries name, and its icon. The first is puritty
+ * itself. */
+static const struct {
+    const char *cls;
+    uint32_t cls_len;
+    const uint32_t *icon;
+} kinds[] = {
+    {"puritty\0Puritty", sizeof "puritty\0Puritty", puritty_icon},
+    {"puritty-ssh\0Puritty-ssh", sizeof "puritty-ssh\0Puritty-ssh", puritty_icon_ssh},
+    {"puritty-sftp\0Puritty-sftp", sizeof "puritty-sftp\0Puritty-sftp", puritty_icon_sftp},
+};
+static int kind;
 /* The pointer over the window: the theme's I-beam over text, and its arrow
  * while the program takes the mouse (docs/phase3-select.md §21). */
 static xcb_cursor_t pointer_text, pointer_arrow;
 /* the shapes for what is dragged, Window.Pointer's 2 to 6 */
-static xcb_cursor_t pointer_drag[5];
+static xcb_cursor_t pointer_drag[6];
 static xcb_pixmap_t pixmap;
 static xcb_gcontext_t gc;
 static xcb_render_picture_t target;
@@ -582,7 +597,8 @@ static void at_exit(void) {
 #define BASE_EVENTS                                                                                                  \
     (XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_FOCUS_CHANGE | \
      XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |                \
-     XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_VISIBILITY_CHANGE)
+     XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_VISIBILITY_CHANGE |                \
+     XCB_EVENT_MASK_LEAVE_WINDOW)
 static int all_motion;
 
 /* The records since Geng last took them. It grows rather than drop one:
@@ -1119,6 +1135,15 @@ static void drain(void) {
             xcb_motion_notify_event_t *mo = (xcb_motion_notify_event_t *) e;
             last_time = mo->time;
             pointer_event(2, 0, mo->event_x, mo->event_y, mo->state);
+        } else if (type == XCB_LEAVE_NOTIFY) {
+            /* the pointer gone from the window, for what is drawn under it
+             * (docs/claude-code.md CL14); not a grab's own, a button's
+             * press or a window manager's key, which the pointer stays for */
+            xcb_leave_notify_event_t *lv = (xcb_leave_notify_event_t *) e;
+            if (lv->mode == XCB_NOTIFY_MODE_NORMAL && lv->detail != XCB_NOTIFY_DETAIL_INFERIOR) {
+                uint8_t r[1] = {18};
+                record(r, 1);
+            }
         }
         else if (type == XCB_MAP_NOTIFY) {
             xcb_map_notify_event_t *mn = (xcb_map_notify_event_t *) e;
@@ -1299,10 +1324,11 @@ static void pointers_setup(void) {
         pointer_arrow = xcb_cursor_load_cursor(ctx, "default");
         if (pointer_arrow == XCB_CURSOR_NONE) pointer_arrow = xcb_cursor_load_cursor(ctx, "left_ptr");
         /* the CSS names first, then the X core ones themes alias */
-        static const char *names[5][2] = {
+        static const char *names[6][2] = {
             {"ew-resize", "sb_h_double_arrow"}, {"ns-resize", "sb_v_double_arrow"},
-            {"nwse-resize", "bottom_right_corner"}, {"nesw-resize", "bottom_left_corner"}, {"move", "fleur"}};
-        for (int i = 0; i < 5; i++) {
+            {"nwse-resize", "bottom_right_corner"}, {"nesw-resize", "bottom_left_corner"}, {"move", "fleur"},
+            {"pointer", "hand2"}};
+        for (int i = 0; i < 6; i++) {
             pointer_drag[i] = xcb_cursor_load_cursor(ctx, names[i][0]);
             if (pointer_drag[i] == XCB_CURSOR_NONE) pointer_drag[i] = xcb_cursor_load_cursor(ctx, names[i][1]);
         }
@@ -1312,9 +1338,9 @@ static void pointers_setup(void) {
     if (pointer_text == XCB_CURSOR_NONE) pointer_text = font_cursor(152);
     if (pointer_arrow == XCB_CURSOR_NONE) pointer_arrow = font_cursor(68);
     /* the cursor font's: sb_h_double_arrow, sb_v_double_arrow,
-     * bottom_right_corner, bottom_left_corner, fleur */
-    static const uint16_t glyphs[5] = {108, 116, 14, 12, 52};
-    for (int i = 0; i < 5; i++)
+     * bottom_right_corner, bottom_left_corner, fleur, hand2 */
+    static const uint16_t glyphs[6] = {108, 116, 14, 12, 52, 60};
+    for (int i = 0; i < 6; i++)
         if (pointer_drag[i] == XCB_CURSOR_NONE) pointer_drag[i] = font_cursor(glyphs[i]);
     xcb_change_window_attributes(conn, window, XCB_CW_CURSOR, &pointer_text);
 }
@@ -1384,11 +1410,12 @@ geng_cancel puritty_x11_open(int32_t c, int32_t r, int32_t points, void *font_by
     selection_atoms();
     xdnd_setup();
     xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, wm_protocols, XCB_ATOM_ATOM, 32, 1, &wm_delete);
-    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, 16, "puritty\0Puritty\0");
+    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, kinds[kind].cls_len,
+                        kinds[kind].cls);
     /* the icon a dock or a taskbar shows (docs/windows.md WS25), 16 to 64
      * px: 33 KB, sent with each window, over ssh -X too */
     xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, atom("_NET_WM_ICON"), XCB_ATOM_CARDINAL, 32,
-                        (uint32_t) (sizeof puritty_icon / sizeof puritty_icon[0]), puritty_icon);
+                        (uint32_t) (sizeof puritty_icon / sizeof puritty_icon[0]), kinds[kind].icon);
     size_hints();
     geng_bytes *t = title_bytes;
     set_title(t->data, (int) t->length);
@@ -1579,6 +1606,13 @@ geng_cancel puritty_x11_zoom(int32_t points, geng_wait *wait) {
 }
 
 int puritty_sound_play(int id, int volume);
+
+/* Before the window opens: which of `kinds` it is, from 1. */
+geng_cancel puritty_x11_identify(int32_t icon, geng_wait *wait) {
+    if (icon >= 1 && icon <= (int32_t) (sizeof kinds / sizeof kinds[0])) kind = icon - 1;
+    geng_succeed(wait, geng_slot_I4(0));
+    return (geng_cancel) {0};
+}
 
 /* Maximized (docs/window-state.md WP8): `want` -1 asks, 0 or 1 sets.
  * Before the window is open it is how the window will open; after, a
@@ -2334,7 +2368,7 @@ geng_cancel puritty_x11_spot(int32_t x, int32_t y, geng_wait *wait) {
 /* The pointer over the window: 0 the I-beam, 1 the arrow, 2 to 6 the
  * shapes for what is dragged (Window.Pointer). */
 geng_cancel puritty_x11_pointer(int32_t arrow, geng_wait *wait) {
-    xcb_cursor_t c = arrow >= 2 && arrow <= 6 ? pointer_drag[arrow - 2] : arrow ? pointer_arrow : pointer_text;
+    xcb_cursor_t c = arrow >= 2 && arrow <= 7 ? pointer_drag[arrow - 2] : arrow ? pointer_arrow : pointer_text;
     xcb_change_window_attributes(conn, window, XCB_CW_CURSOR, &c);
     xcb_flush(conn);
     geng_succeed(wait, geng_slot_I4(0));

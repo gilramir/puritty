@@ -251,10 +251,12 @@ app/tests/run.sh    # the application's unit tests, on Node.js
 program to it by its full path, so the program finds it there: leave the
 repository where it is, or install a release's package instead.
 
-Working on Geng and puritty together, the scripts take a geng-lang
-checkout with its compiler built instead: the one `GENG_LANG` names, or a
-`geng-lang` directory beside this repository, whichever comes first, and
-then they want the libraries in this repository's `devbox.json`:
+The scripts take the release in the folder `GENG_RELEASE` names
+(`/opt/geng-0.1.1` when it is not set), or else the `geng` on `PATH`. With a
+geng-lang checkout beside this repository, node and clang come from its
+devbox, and then they want the libraries in this repository's
+`devbox.json`. To work on Geng and puritty together, set `GENG_LANG` to a
+checkout with its compiler built, and that compiler is used:
 
 ```sh
 devbox shell
@@ -264,7 +266,7 @@ harness/units.py    # the unit suites, fmt and the checks list
 
 `scripts/geng-toolchain.sh` is where the scripts choose. The Windows build,
 `app/build-windows.sh`, takes its cross toolchain from a checkout, so it
-needs one.
+needs one beside the release.
 
 In a fresh checkout, run `app/build.sh` first: it builds puritty's
 patched xcb-imdkit into `vendor/xcb-imdkit`, and the checks list

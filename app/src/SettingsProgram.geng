@@ -36,6 +36,7 @@ import SettingsFile exposing (Store)
 import SettingsGui
 import SettingsSource exposing (Given, Read(..))
 import SettingsWindow
+import Shells
 import Source exposing (Source)
 import SshConfig
 import Task exposing (Task)
@@ -105,6 +106,8 @@ type alias Asked =
     , vars : Dict String String
     , config : Maybe Path.Path
     , launcher : Bool
+    -- the host list of `puritty sftp` (docs/sftp.md FT67)
+    , sftp : Bool
     , opener : Maybe Opener
     }
 
@@ -113,7 +116,7 @@ run : Asked -> Task String Outcome
 run r =
     let
         given =
-            { file = SettingsSource.settingsFile r.vars r.config, fs = r.fs, title = Nothing, program = [], tryPicker = False, tryFiles = False }
+            { file = SettingsSource.settingsFile r.vars r.config, fs = r.fs, title = Nothing, program = [], tryPicker = False, tryFiles = False, sftp = r.sftp }
     in
     -- the window's language: the settings' `[window] language`, else the
     -- system's (docs/settings-gui.md SG4)
@@ -147,6 +150,20 @@ run r =
             )
 
 
+{-| The window's title: the settings window's, or the host list's, which
+says when it is for SFTP (docs/sftp.md FT67). -}
+titleOf : { launcher : Bool, sftp : Bool } -> Words.Words -> String
+titleOf window said =
+    if window.launcher && window.sftp then
+        said.hostsTitle ++ " · SFTP"
+
+    else if window.launcher then
+        said.hostsTitle
+
+    else
+        said.title
+
+
 openWindow : Asked -> Given -> Platform.Locale -> Read -> Words.Lang -> Task String Outcome
 openWindow r given locale read lang =
     let
@@ -161,12 +178,7 @@ openWindow r given locale read lang =
         , lang = locale.language
         , glyphCap = Config.defaults.glyphCacheMb * 1024 * 1024
         , padding = { x = 0, y = 0 }
-        , title =
-            if r.launcher then
-                said.hostsTitle
-
-            else
-                said.title
+        , title = titleOf { launcher = r.launcher, sftp = r.sftp } said
         }
         |> Task.andThen
             (\opened ->
@@ -189,6 +201,8 @@ openWindow r given locale read lang =
                             -- the family the terminal shows for the file's font,
                             -- when it is not the system's (ST35)
                             |> Task.andThen (\w -> Window.fontUsed (fontOf read) |> Task.map (\used -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = w.page, used = used }))
+                            -- the shells its Command lists (docs/windows.md WS46)
+                            |> Task.andThen (\w -> Platform.shells |> Task.map (\shells -> { events = w.events, fonts = w.fonts, aliases = w.aliases, putty = w.putty, recents = w.recents, page = w.page, used = w.used, shells = shells }))
                             -- an arrow over a window of choices, not the
                             -- terminal's I-beam (Gilbert, 2026-11-10)
                             |> Task.andThen (\w -> Window.setPointer Window.ArrowPointer |> Task.map (\_ -> w))
@@ -291,7 +305,7 @@ sshAliases r =
             meant Reason.NotSet Task.succeed []
 
 
-first : Asked -> Given -> Read -> Window.Cell -> { events : Maybe (Source Directory.Change), fonts : Array String, aliases : Array String, putty : Array Config.Host, recents : Array Recent, page : Maybe String, used : String } -> Maybe String -> String -> Words.Lang -> State
+first : Asked -> Given -> Read -> Window.Cell -> { events : Maybe (Source Directory.Change), fonts : Array String, aliases : Array String, putty : Array Config.Host, recents : Array Recent, page : Maybe String, used : String, shells : Array Shells.Shell } -> Maybe String -> String -> Words.Lang -> State
 first r given read cell w shotPath system lang =
     let
         got =
@@ -319,6 +333,7 @@ first r given read cell w shotPath system lang =
             , launcher = r.launcher
             }
             |> SettingsWindow.withRecents w.recents
+            |> SettingsWindow.withShells w.shells
             |> SettingsWindow.withFontUsed { name = got.config.font, used = w.used }
             |> (\m ->
                     -- the start screen opens on the hosts, as it always has
@@ -426,13 +441,7 @@ retitled s =
             said =
                 Words.words lang
         in
-        Window.setTitle
-            (if s.launcher then
-                said.hostsTitle
-
-             else
-                said.title
-            )
+        Window.setTitle (titleOf { launcher = s.launcher, sftp = s.given.sftp } said)
             |> Task.map (\_ -> { s | titled = lang })
 
 

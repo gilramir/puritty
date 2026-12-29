@@ -52,7 +52,7 @@ type alias Run =
 {-| How a tab is started: a local program at a size, with the character set
 of a local tab; or a session to a host, as the window's first was. -}
 type alias Starter =
-    { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path } -> Task String Backend
+    { local : { columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, directory : Maybe Path.Path, shell : Array String, orElse : Bool } -> Task String Backend
     , ssh : Config.Host -> Task String { remote : Backend, problems : Array String }
     , charset : Charset
     }
@@ -70,13 +70,19 @@ type Command
 
 
 {-| What the first word asked for (`docs/settings.md` ST11, V64): nothing
-(the settings' `start`), a local shell, or a quick connect. -}
+(the settings' `start`), a local shell, a local shell as the launcher's icon
+opens it (`puritty terminal`, docs/windows.md WS42), a quick connect, the host list, a
+saved window, or a host's files (`puritty sftp`, docs/sftp.md FT67), the
+host chosen in the list or named. -}
 type Mode
     = Plain
     | Shell
     | Ssh String
+    | LocalTerminal
     | HostList
     | RestoreOne
+    | SftpList
+    | SftpTo String
 
 
 cli : Argparse.Parser.Command (Array String) { config : Maybe Path.Path, title : Maybe String, host : Maybe String, tryPicker : Bool, tryFiles : Bool } Command
@@ -106,7 +112,7 @@ must be it (`scripts/prerelease.sh` refuses one that is not; 0.1.1 went
 out saying 0.1.0, `docs/releasing.md` RL10). -}
 purittyVersion : String
 purittyVersion =
-    "0.5.1"
+    "0.6.0"
 
 
 settingsMain : Os.Env.Environment -> Task Never {}
@@ -131,6 +137,7 @@ settingsMain env =
                     , vars = ctx.vars
                     , config = asked
                     , launcher = False
+                    , sftp = False
                     , opener = Maybe.map (\self -> { cp = ctx.cp, program = Path.toString self, config = Maybe.map Path.toString asked }) ctx.self
                     }
                     |> Task.map (\_ -> {})
@@ -175,9 +182,11 @@ terminalMain run mode env =
                         , program = asked.program
                         , tryPicker = asked.tryPicker
                         , tryFiles = asked.tryFiles
+                        , sftp = isSftp mode
                         }
                 in
-                readSettings given
+                identified mode asked
+                    |> Task.andThen (\_ -> readSettings given)
                     |> Task.andThen
                         (\read ->
                             let
@@ -195,7 +204,7 @@ terminalMain run mode env =
                                 listing =
                                     Array.isEmpty asked.program
                                         && asked.host == Nothing
-                                        && (mode == HostList || (mode == Plain && got.config.start == "hosts"))
+                                        && (mode == HostList || mode == SftpList || (mode == Plain && got.config.start == "hosts"))
 
                                 -- the state directory, for a window whose tabs can
                                 -- be restored: not one started with a program
@@ -207,12 +216,12 @@ terminalMain run mode env =
                                     else
                                         Nothing
 
-                                -- a plain start with restoring on, or `puritty
+                                -- a plain start, or the icon's, with restoring on, or `puritty
                                 -- restore`, claims a saved window
                                 claiming =
                                     when stateDir is
                                         Just dir ->
-                                            if asked.host == Nothing && (mode == RestoreOne || (mode == Plain && got.config.tabsRestore)) then
+                                            if asked.host == Nothing && (mode == RestoreOne || ((mode == Plain || mode == LocalTerminal) && got.config.tabsRestore)) then
                                                 Restore.claim ctx.fs dir
 
                                             else
@@ -297,6 +306,19 @@ recentOf mode asked config =
             Ssh target ->
                 Just (Recent.Quick (String.trim target))
 
+            SftpTo target ->
+                Just
+                    (if isSaved (String.trim target) config then
+                        Recent.Saved (String.trim target)
+
+                     else
+                        Recent.Quick (String.trim target)
+                    )
+
+            SftpList ->
+                -- with --host; a host chosen in the list is remembered there
+                Maybe.map Recent.Saved asked.host
+
             Plain ->
                 when asked.host is
                     Just name ->
@@ -325,6 +347,59 @@ rememberStart fs dir config recent =
             Task.succeed {}
 
 
+{-| The window told what it is started as, for its icon and its place in
+Windows' taskbar and Linux's docks (docs/windows.md WS43, WS44): the host list and a connection are
+puritty ssh, a host's files puritty SFTP, and anything else puritty itself,
+as plain `puritty` is whatever `start` makes it. The ids are the shortcuts'
+too, in app/windows. -}
+identified : Mode -> { r | host : Maybe String, program : Array String } -> Task x {}
+identified mode asked =
+    if isSftp mode then
+        Window.identify { icon = 3, id = "GilbertRamirez.puritty.sftp", name = "puritty SFTP", arguments = "sftp" }
+
+    else if not (Array.isEmpty asked.program) then
+        Task.succeed {}
+
+    else
+        when { mode = mode, host = asked.host } is
+            { mode = HostList } ->
+                Window.identify sshIdentity
+
+            { mode = Ssh _ } ->
+                Window.identify sshIdentity
+
+            { mode = Plain, host = Just _ } ->
+                Window.identify sshIdentity
+
+            _ ->
+                Task.succeed {}
+
+
+sshIdentity : { icon : Int, id : String, name : String, arguments : String }
+sshIdentity =
+    { icon = 2, id = "GilbertRamirez.puritty.ssh", name = "puritty ssh", arguments = "hosts" }
+
+
+{-| Whether the settings have a host of this name. -}
+isSaved : String -> Config -> Bool
+isSaved name config =
+    Array.any (\h -> h.name == name) config.hosts
+
+
+{-| Whether the window was started for a host's files (docs/sftp.md FT67). -}
+isSftp : Mode -> Bool
+isSftp mode =
+    when mode is
+        SftpList ->
+            True
+
+        SftpTo _ ->
+            True
+
+        _ ->
+            False
+
+
 {-| What the window runs (`docs/settings.md` ST11, V64): a program on the
 command line, else what the first word or `--host` asked, else what
 `start` says. A host's session takes its look and title (`Hosts.session`),
@@ -337,6 +412,14 @@ choose mode asked config =
 
         to h =
             { config = Ok (titled (Hosts.session config h)), problems = [] }
+
+        quick target =
+            when Hosts.quick target is
+                Just h ->
+                    to h
+
+                Nothing ->
+                    meant Reason.FromOutside { config = Err ("\"" ++ target ++ "\" is not where to connect, as user@host:port"), problems = [] }
     in
     if not (Array.isEmpty asked.program) then
         { config = Ok config, problems = [] }
@@ -346,13 +429,28 @@ choose mode asked config =
             Shell ->
                 { config = Ok config, problems = [] }
 
+            LocalTerminal ->
+                { config = Ok config, problems = [] }
+
             Ssh target ->
-                when Hosts.quick target is
-                    Just h ->
-                        to h
+                quick target
+
+            SftpTo target ->
+                -- a host of the settings by its name, else where to connect
+                if isSaved (String.trim target) config then
+                    to (Hosts.named (String.trim target) config)
+
+                else
+                    quick target
+
+            SftpList ->
+                when asked.host is
+                    Just name ->
+                        to (Hosts.named name config)
 
                     Nothing ->
-                        meant Reason.FromOutside { config = Err ("\"" ++ target ++ "\" is not where to connect, as user@host:port"), problems = [] }
+                        -- the list is shown instead
+                        meant Reason.NotSet { config = Ok config, problems = [] }
 
             Plain ->
                 when asked.host is
@@ -379,7 +477,7 @@ choose mode asked config =
 Connect makes the same window the host's session, its font the host's. -}
 hostList : Run -> Process.Permission -> File.Permission -> Dict String String -> Given -> { config : Maybe Path.Path, title : Maybe String, host : Maybe String, program : Array String, tryPicker : Bool, tryFiles : Bool } -> { config : Config, problems : Array String } -> Task String {}
 hostList run cp fs vars given asked got =
-    SettingsProgram.run { fs = fs, vars = vars, config = asked.config, launcher = True, opener = Nothing }
+    SettingsProgram.run { fs = fs, vars = vars, config = asked.config, launcher = True, sftp = given.sftp, opener = Nothing }
         |> Task.andThen
             (\outcome ->
                 when outcome is
@@ -587,7 +685,7 @@ begin run cp vars given problems locale config cell restoring =
 
                     Nothing ->
                         meant Reason.NotSet
-                            ptyBackend cp vars config commands { options | environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) }
+                            ptyBackend cp vars config (Array.map .shell (firstTab restoring) |> Array.keepIf (\s -> not (Array.isEmpty s)) |> (\own -> own ++ commands)) { options | environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) }
                                 |> Task.map (\remote -> { remote = remote, problems = [] })
                 )
                     |> Task.andThen
@@ -605,7 +703,15 @@ begin run cp vars given problems locale config cell restoring =
                                             ptyBackend cp
                                                 vars
                                                 config
-                                                commands
+                                                (if Array.isEmpty size.shell then
+                                                    commands
+
+                                                 else if size.orElse then
+                                                    Array.pushFirst size.shell commands
+
+                                                 else
+                                                    [ size.shell ]
+                                                )
                                                 (Process.defaultSpawnOptions (Terminal { columns = size.columns, rows = size.rows, widthInPixels = size.widthInPixels, heightInPixels = size.heightInPixels, utf8 = localCharset == Charset.Utf8 })
                                                     |> (\o -> { o | workingDirectory = size.directory, environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) })
                                                 )
@@ -862,18 +968,25 @@ pixelsOf cells cell =
     clamp 0 65535 (clamp 0 32767 cells * clamp 0 4096 cell)
 
 
+{-| The first tab of a restored local window, as it was saved. -}
+firstTab : Restoring -> Array RestoreFile.SavedTab
+firstTab restoring =
+    when restoring.claimed is
+        Just c ->
+            if c.state.host == Nothing then
+                Array.takeFirst 1 c.state.tabs
+
+            else
+                []
+
+        Nothing ->
+            meant Reason.NotSet []
+
+
 {-| Where the first tab of a restored local window starts. -}
 firstDirectory : Restoring -> Maybe Path.Path
 firstDirectory restoring =
-    restoring.claimed
-        |> Maybe.andThen
-            (\c ->
-                if c.state.host == Nothing then
-                    Array.first c.state.tabs
-
-                else
-                    Nothing
-            )
+    Array.first (firstTab restoring)
         |> Maybe.andThen .directory
         |> Maybe.map Path.fromString
 

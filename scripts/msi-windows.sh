@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds puritty's MSI (docs/windows.md WS39) from a folder holding what the
 # zip holds: puritty.exe, LICENSE, THIRD-PARTY-NOTICES.md and LICENSES/ (a
-# README.txt there is left out). WiX v7 builds it on the signing machine,
+# README.txt and the zip's install-shortcuts there are left out). WiX v7 builds it on the signing machine,
 # beelink1, which has it (C:\Program Files\WiX Toolset v7.0, with the UI and
 # Util extensions added globally); the MSI comes back to OUT. Signing it is
 # scripts/sign-windows.sh's, after; the exe in it is signed before, when it
@@ -34,7 +34,7 @@ mkdir -p "$work/src/stage"
 cp "$stage/puritty.exe" "$stage/LICENSE" "$stage/THIRD-PARTY-NOTICES.md" "$work/src/stage/"
 cp -r "$stage/LICENSES" "$work/src/stage/LICENSES"
 cp "$root/app/windows/msi/puritty.wxs" "$root/app/windows/msi/banner.jpg" "$root/app/windows/msi/dialog.jpg" \
-   "$root/app/icon/puritty.ico" "$work/src/"
+   "$root/app/icon/puritty.ico" "$root/app/icon/puritty-ssh.ico" "$root/app/icon/puritty-sftp.ico" "$work/src/"
 # the license screen's text: LICENSE as RTF, one paragraph a line
 python3 - "$stage/LICENSE" "$work/src/stage/License.rtf" <<'EOF'
 import sys
