@@ -22,7 +22,7 @@ spec = importlib.util.spec_from_file_location("transfer", HERE / "transfer.py")
 transfer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(transfer)
 
-CLIENT = HERE / "ssh-tests"
+CLIENT = Path(os.environ.get("SSH_TESTS", HERE / "ssh-tests"))
 PINS = HERE / "expected" / "shell-transfer"
 WORK = sshd.WORK / "shell-transfer"
 SFTP_SERVER = "/usr/lib/openssh/sftp-server"

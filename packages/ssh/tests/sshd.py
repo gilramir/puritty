@@ -32,10 +32,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-WORK = ROOT / ".harness-work" / "ssh"
+# SSH_WORK, so that two of these scripts can run at once
+WORK = Path(os.environ.get("SSH_WORK", ROOT / ".harness-work" / "ssh"))
 PINS = HERE / "expected"
 REPLAYS = HERE / "replays"
-CLIENT = HERE / "ssh-tests"
+CLIENT = Path(os.environ.get("SSH_TESTS", HERE / "ssh-tests"))
 SSHD = "/usr/sbin/sshd"
 
 CIPHERS = ["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com"]
@@ -427,6 +428,12 @@ class ResetProxy:
         self.listener.close()
 
 
+def pin_of(name):
+    """What a case is held to: the client's own on Java, where it has one."""
+    own = CLIENT.parent / "expected" / f"{name}.txt"
+    return own if own.exists() else PINS / f"{name}.txt"
+
+
 def run_client(args, timeout=30):
     out = subprocess.run([str(CLIENT), *args], capture_output=True, text=True, timeout=timeout)
     return out.stdout + (f"[exit {out.returncode}]\n" if out.returncode else "")
@@ -439,6 +446,8 @@ def main():
     a = ap.parse_args()
     if not CLIENT.exists():
         sys.exit("sshd.py: build ssh-tests first (tests/build.sh)")
+    if a.update and "SSH_TESTS" in os.environ:
+        sys.exit("sshd.py: --update writes the native client's pins, and SSH_TESTS names another")
     fails = 0
     for name, options, extra in CASES:
         server = Server(extra)
@@ -446,7 +455,7 @@ def main():
             got = run_client(["connect", "127.0.0.1", str(server.port), *options])
         finally:
             server.stop()
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             PINS.mkdir(exist_ok=True)
             pin.write_text(got)
@@ -464,7 +473,7 @@ def main():
                               *(o.format(**keys) for o in options)])
         finally:
             server.stop()
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
@@ -479,7 +488,7 @@ def main():
             got = run_client(["login", "127.0.0.1", str(server.port), "--user", getpass.getuser(), "--identity", keys["ed"], *options])
         finally:
             server.stop()
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
@@ -547,7 +556,7 @@ def main():
             server.stop()
         got = re.sub(r"SHA256:[A-Za-z0-9+/]+", "SHA256:FINGERPRINT", got.replace(str(kh), "KNOWN_HOSTS").replace(str(server.port), "PORT"))
         got = got.replace(f"as {getpass.getuser()}", "as USER").replace(str(WORK), "WORK")
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
@@ -568,7 +577,7 @@ def main():
             server.stop()
         got = re.sub(r"SHA256:[A-Za-z0-9+/]+", "SHA256:FINGERPRINT", got.replace(str(kh), "KNOWN_HOSTS").replace(str(server.port), "PORT"))
         got = got.replace(f"as {getpass.getuser()}", "as USER")
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
@@ -593,7 +602,7 @@ def main():
         got = got.replace(str(port), "PORT").replace(f"as {getpass.getuser()}", "as USER")
         # where a reset lands, and so what came before it, varies by run
         got = re.sub(r"held: \d+ bytes came in all", "held: N bytes came in all", got) if reset is not None else got
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
@@ -624,7 +633,7 @@ def main():
         for i, j in enumerate(jumps):
             got = got.replace(str(j.port), f"JUMP{i + 1}")
         got = got.replace(str(ports[0]), "PORT").replace(f"as {getpass.getuser()}", "as USER")
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
@@ -641,7 +650,7 @@ def main():
         finally:
             agent.stop()
             server.stop()
-        pin = PINS / f"{name}.txt"
+        pin = pin_of(name)
         if a.update:
             pin.write_text(got)
             print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))

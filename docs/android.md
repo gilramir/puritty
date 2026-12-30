@@ -208,9 +208,8 @@ came then, in part. Our floor is Android 8 (API 26), and
   (general knowledge).
 - **3. Writing it in Geng.** Not proposed: nothing holds Java to constant time.
 
-**Decided: 1**, with AES-GCM from Android, which is faster. Whether Bouncy
-Castle's X25519 and Ed25519 avoid timing that depends on secrets is to be read
-before it is taken.
+**Decided: 1**, with AES-GCM from Android, which is faster. *Built (AN13)*, with less
+of Bouncy Castle than this says: its X25519 and Ed25519, which were read first.
 
 ## AN7 · Building and testing
 
@@ -246,7 +245,7 @@ Each step ends in something that runs.
    core is a library with `runtime = "host"`, and the app's shell is Java. Geng's
    `android` runtime waits for a step that needs it.
 3. **ssh on a desktop's Java**: `SshCrypto` in Java, against the real `sshd` the
-   Linux tests use.
+   Linux tests use. *Done 2026-12-30* (AN13), and its cryptography on Android 13.
 4. **The window**: the display list drawn, the Chromebook's keyboard and
    touchpad, resizing, one connection. The first build Gilbert can use.
 5. **Staying alive**: the service, reconnecting, Keystore, permissions.
@@ -254,8 +253,6 @@ Each step ends in something that runs.
    real keyboard, a user guide, an icon. The first build for others.
 7. **Google Play**: the bundle, the declarations, the closed test.
 8. **Tablets, then phones** (AN11): the screen's keyboard, touch, small screens.
-
-Step 3 needs nothing from Android and can start now.
 
 ## AN9 · The questions, and Gilbert's answers
 
@@ -340,3 +337,64 @@ emulator's speed, and native was not timed there.
 
 The emulator needs `/dev/kvm`. A login from before its user joined the group `kvm`
 runs it with `sg kvm -c`.
+
+## AN13 · ssh on Java
+
+*Built 2026-12-30.* `packages/ssh` and `packages/ssh-crypto` serve `jdk` as well as
+`os`, and the whole ssh client runs on a desktop's Java.
+
+### Where each piece comes from
+
+| what | on Java |
+|---|---|
+| hashes, HMAC, AES-GCM, AES-CTR, ECDSA, RSA signing | Java's own, so Android's own there |
+| X25519, Ed25519 | Bouncy Castle 1.87, 17 files copied by `vendor-bc.sh` |
+| ChaCha20-Poly1305 as OpenSSH joins them, `bcrypt_pbkdf`, key files | ours: `ChaChaPoly`, `BcryptPbkdf`, `Keys` |
+| checking an RSA signature | ours, in `BigInteger`: all of it is public |
+
+It is in `src/Ext/org/puritty/crypto`. Bouncy Castle's `SHA512Digest` would bring 230
+more files, so ours of that name uses Java's. The copies are changed only in their
+package's name.
+
+**What was read for timing** in Bouncy Castle: X25519's ladder takes
+the same steps for every secret and swaps by a mask; the base point's table is
+read whole at each look; inversion runs a fixed number of steps; Ed25519's
+arithmetic on the secret scalar has no branch.
+**Nothing was found that depends on a secret.** That is a reading of its source: what
+a Java compiler makes of it is not held by anything, and was not measured. ECDSA's
+and RSA's are the platform's, and were not read.
+
+### What differs from native
+
+- **A forgotten key may leave copies.** `forget` clears the bytes that are kept, but
+  Java's collector moves what it keeps, and a `BigInteger` cannot be cleared.
+- **No agent takes a key from Java.** Whose a socket is has to be asked first, and
+  Java alone cannot. It is `Unreachable`. Signing by an agent on a Unix socket works.
+- **A pipe's agent is native's only.** `AgentPath`'s `Pipe` is marked
+  `@targets(native)`, and `optionsFor` is handed `agentPipe`, what the platform has for
+  an `IdentityAgent` that names one.
+- An RSA key under 1,024 bits is `UnsupportedKey`; native signs with one.
+
+### How it is held
+
+`packages/ssh/tests/jvm/gate.sh` runs `gate.sh`'s checks on Java, side by side, in 67
+seconds: the 2,720 vectors, 20,000 rounds of the fuzzer, 90 cases against `sshd` (one with an
+answer of Java's own, above), 29 against the scripted server, SFTP and both
+kinds of transfer, and 15,000 damaged replays. The vectors were seen to fail with an
+RSA check and Poly1305's last step taken out.
+
+**On Android 13**, in the emulator, by `dalvikvm64`: all vectors pass with Android's own
+provider. The ssh client itself has not run there.
+
+| MB sealed a second | native | desktop Java | Android 13, emulator |
+|---|---|---|---|
+| ChaCha20-Poly1305 | 489 | 430 | 351 |
+| AES-128-GCM | 1,560 | 217, warming up | 599 |
+| AES-256-GCM | 1,598 | 2,097 | 621 |
+
+### Found in Geng
+
+- **`String.popFirst` in a loop was quadratic on Java**: `trimLeft` of 8 MB of line
+  ends did not finish. Mended (geng-lang `m6-jvm.md` §JV31).
+- **`Os.File` calls `Path.of`**, which Android has only since 14. The vectors ran on 13
+  with `Paths.get` in its place. What else is missing there is to be looked for.

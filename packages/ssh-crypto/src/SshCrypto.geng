@@ -251,7 +251,8 @@ nonEmpty b =
 -- PRIVATE KEYS
 
 
-{-| A private key, made from an OpenSSH key file's text and held in C until
+{-| A private key, made from an OpenSSH key file's text and held in C (in Java, on
+Android) until
 [`forget`](#forget) clears it (`ssh-client.md` SC12 question 7). The file's
 text is the caller's, in Geng's memory: a file with no passphrase is the
 private key itself, so a caller keeps it no longer than it signs
@@ -379,7 +380,7 @@ gives it, with `comment`: `pipe` a Windows named pipe's path, else a
 Unix-domain socket's. The message carries the key's private numbers, so it
 is made and written in C, and never becomes Geng bytes (`ssh-client.md`
 SC12 question 7, puritty `docs/saved-secrets.md` PW12). An agent that does
-not answer within 10 s fails it.
+not answer within 10 s fails it. On Java every agent is `Unreachable`.
 -}
 addToAgent : Key -> { pipe : Bool, path : String, comment : String } -> Task AgentProblem {}
 addToAgent (Key handle) to =
@@ -416,72 +417,90 @@ addToAgent (Key handle) to =
 
 
 @externPure(c, "ssh_crypto_hash")
+@externPure(java, "org.puritty.crypto.Rows", "hash")
 hashExtern : Int -> Bytes -> Bytes
 
 
 @externPure(c, "ssh_crypto_hmac")
+@externPure(java, "org.puritty.crypto.Rows", "hmac")
 hmacExtern : Int -> Bytes -> Bytes -> Bytes
 
 
 @externPure(c, "ssh_crypto_equal")
+@externPure(java, "org.puritty.crypto.Rows", "equal")
 equalExtern : Bytes -> Bytes -> Int
 
 
 @externPure(c, "ssh_crypto_x25519Public")
+@externPure(java, "org.puritty.crypto.Rows", "x25519Public")
 x25519PublicExtern : Bytes -> Bytes
 
 
 @externPure(c, "ssh_crypto_x25519Shared")
+@externPure(java, "org.puritty.crypto.Rows", "x25519Shared")
 x25519SharedExtern : Bytes -> Bytes -> Bytes
 
 
 @externPure(c, "ssh_crypto_verify")
+@externPure(java, "org.puritty.crypto.Rows", "verify")
 verifyExtern : Bytes -> Bytes -> Bytes -> Bytes -> Int
 
 
 @externPure(c, "ssh_crypto_tagLength")
+@externPure(java, "org.puritty.crypto.Rows", "tagLength")
 tagLengthExtern : Int -> Int
 
 
 @externPure(c, "ssh_crypto_blockSize")
+@externPure(java, "org.puritty.crypto.Rows", "blockSize")
 blockSizeExtern : Int -> Int
 
 
 @externPure(c, "ssh_crypto_seal")
+@externPure(java, "org.puritty.crypto.Rows", "seal")
 sealExtern : Int -> Bytes -> Bytes -> Int -> Int -> Bytes -> Bytes
 
 
 @externPure(c, "ssh_crypto_openLength")
+@externPure(java, "org.puritty.crypto.Rows", "openLength")
 openLengthExtern : Int -> Bytes -> Int -> Bytes -> Int
 
 
 @externPure(c, "ssh_crypto_open")
+@externPure(java, "org.puritty.crypto.Rows", "open")
 openExtern : Int -> Bytes -> Bytes -> Int -> Int -> Bytes -> Bytes
 
 
 @externPure(c, "ssh_crypto_keyFileInfo")
+@externPure(java, "org.puritty.crypto.Keys", "keyFileInfo")
 keyFileInfoExtern : Bytes -> Bytes
 
 
 @extern(c, "ssh_crypto_loadKey")
+@extern(java, "org.puritty.crypto.Keys", "loadKey")
 loadKeyExtern : Bytes -> Bytes -> Task Int Extern.Handle
 
 
 @extern(c, "ssh_crypto_keyPublicBlob")
+@extern(java, "org.puritty.crypto.Keys", "keyPublicBlob")
 keyPublicBlobExtern : Extern.Handle -> Task Int Bytes
 
 
 @extern(c, "ssh_crypto_sign")
+@extern(java, "org.puritty.crypto.Keys", "signKey")
 signExtern : Extern.Handle -> Bytes -> Bytes -> Task Int Bytes
 
 
 @extern(c, "ssh_crypto_signOnce")
+@extern(java, "org.puritty.crypto.Keys", "signOnce")
 signOnceExtern : Extern.Handle -> Bytes -> Bytes -> Task Int Bytes
 
 
 @extern(c, "ssh_crypto_forgetKey")
+@extern(java, "org.puritty.crypto.Keys", "forgetKey")
 forgetKeyExtern : Extern.Handle -> Task x {}
 
 
 @extern(c, "ssh_crypto_addToAgent")
+@extern(java, "org.puritty.crypto.Keys", "addToAgent")
 addToAgentExtern : Extern.Handle -> Int -> Bytes -> Bytes -> Task Int {}

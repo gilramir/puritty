@@ -20,6 +20,7 @@ import argparse, getpass, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+CLIENT = Path(os.environ.get("SSH_TESTS", HERE / "ssh-tests"))
 sys.path.insert(0, str(HERE))
 import sshd  # noqa: E402
 
@@ -44,7 +45,7 @@ def main():
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
     # sftp-server's files take its umask: 022, as sshd gives it, wherever this runs
-    results["sftp-local"] = normalized(subprocess.run([str(HERE / "ssh-tests"), "sftp-local", SERVER, str(d)], capture_output=True, text=True, timeout=120,
+    results["sftp-local"] = normalized(subprocess.run([str(CLIENT), "sftp-local", SERVER, str(d)], capture_output=True, text=True, timeout=120,
                                                       preexec_fn=lambda: os.umask(0o022)).stdout, d)
     keys = sshd.user_keys()[0]
     server = sshd.Server([f"Subsystem sftp {SERVER}"])
@@ -55,7 +56,7 @@ def main():
     pub = (sshd.WORK / "keys" / "ssh_host_ed25519_key.pub").read_text().split()[:2]
     kh.write_text(f"[127.0.0.1]:{server.port} {' '.join(pub)}\n")
     try:
-        got = subprocess.run([str(HERE / "ssh-tests"), "session", "127.0.0.1", str(server.port), "--user", getpass.getuser(), "--identity", keys["ed"],
+        got = subprocess.run([str(CLIENT), "session", "127.0.0.1", str(server.port), "--user", getpass.getuser(), "--identity", keys["ed"],
                               "--known-hosts", str(kh), "--strict", "yes", "--exec", "read x", "--sftp", str(d)], capture_output=True, text=True, timeout=120).stdout
     finally:
         server.stop()

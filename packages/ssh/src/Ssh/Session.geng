@@ -138,10 +138,11 @@ pacing =
 {-| Where an agent listens: a Unix-domain socket (`SSH_AUTH_SOCK` on
 Linux), or a named pipe (Windows' OpenSSH agent's
 `\\.\pipe\openssh-ssh-agent`, Pageant's). The first of the options'
-that answers is used. -}
+that answers is used. A pipe is only native's: whose it is has to be asked,
+and Java cannot. -}
 type AgentPath
     = LocalSocket String
-    | Pipe String
+    | @targets(native) Pipe String
 
 
 {-| What the user is asked. -}
@@ -1887,7 +1888,8 @@ isJust m =
 user's `~/.ssh/config` and what it includes, with the puritty host entry's
 user, port and key before the file's lines, as `ssh -l -p -i` put theirs
 (SC12 question 9). `home` and `localUser` stand for `~` and `%u`; `agents`
-are the platform's, tried in turn unless `IdentityAgent` names one. The settings' problems
+are the platform's, tried in turn unless `IdentityAgent` names one, and
+`agentPipe` is what it has for one that names a Windows pipe. The settings' problems
 (a line that does not read, a `Match` this client cannot judge) come back
 beside the options.
 
@@ -1899,7 +1901,7 @@ followed.
 -}
 optionsFor :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
     -> Task x { options : Options, jumps : Array Options, problems : Array String }
 optionsFor permissions given =
     resolveOne permissions given
@@ -1985,7 +1987,7 @@ jumpSpecs value =
 it (`none` when neither does). -}
 resolveOne :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
     -> Task x { options : Options, proxyJump : String, problems : Array String }
 resolveOne permissions given =
     let
@@ -2075,7 +2077,7 @@ resolveOne permissions given =
 
                                         Just path ->
                                             if String.startsWith "\\\\.\\pipe\\" path || String.startsWith "//./pipe/" path then
-                                                [ Pipe path ]
+                                                [ given.agentPipe path ]
 
                                             else
                                                 [ LocalSocket (expand path) ]

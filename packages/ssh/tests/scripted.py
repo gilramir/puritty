@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives.poly1305 import Poly1305
 
 HERE = Path(__file__).resolve().parent
 PINS = HERE / "expected"
-CLIENT = HERE / "ssh-tests"
+CLIENT = Path(os.environ.get("SSH_TESTS", HERE / "ssh-tests"))
 VERSION = b"SSH-2.0-scripted_1"
 
 

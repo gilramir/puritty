@@ -10,6 +10,7 @@ of puritty carries this file and that folder.
 | component | what of it | licence (`LICENSES/`) | platforms |
 |---|---|---|---|
 | [PuTTY](https://www.chiark.greenend.org.uk/~sgtatham/putty/) | its cryptography, for puritty's own ssh client (`packages/ssh-crypto`) | MIT (`PuTTY.txt`) | Linux, Windows |
+| [Bouncy Castle](https://www.bouncycastle.org) 1.87 | X25519 and Ed25519 for the same client on Java (`packages/ssh-crypto`) | MIT (`Bouncy-Castle.txt`) | Android |
 | [FreeType](https://freetype.org) 2.14.3 | glyph rasterizing | FreeType License (`FreeType.txt`) | Linux, Windows |
 | [HarfBuzz](https://harfbuzz.github.io) 13.2.1 | text shaping | "Old MIT" (`HarfBuzz.txt`) | Linux, Windows |
 | [Boehm-Demers-Weiser GC](https://github.com/ivmai/bdwgc) 8.2.12 | Geng's garbage collector, unmodified | its own (`Boehm-GC.txt`) | Linux, Windows |
@@ -64,6 +65,12 @@ nothing, or a licence file that is missing or unused.
 ```paths
 packages/ssh-crypto/src/Ext/putty/*	PuTTY.txt
 packages/ssh-crypto/src/Ext/pc_*	PuTTY.txt
+packages/ssh-crypto/src/Ext/org/puritty/crypto/bc/*	Bouncy-Castle.txt
+packages/ssh-crypto/src/Ext/org/puritty/crypto/BcryptPbkdf.java	own
+packages/ssh-crypto/src/Ext/org/puritty/crypto/ChaChaPoly.java	own
+packages/ssh-crypto/src/Ext/org/puritty/crypto/Keys.java	own
+packages/ssh-crypto/src/Ext/org/puritty/crypto/Rows.java	own
+packages/ssh-crypto/src/Ext/org/puritty/crypto/Wire.java	own
 src:freetype	FreeType.txt
 src:harfbuzz	HarfBuzz.txt
 src:xcb-util-cursor	xcb-util-cursor.txt

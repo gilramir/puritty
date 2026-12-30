@@ -13,7 +13,7 @@ import argparse, os, shutil, stat, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CLIENT = HERE / "ssh-tests"
+CLIENT = Path(os.environ.get("SSH_TESTS", HERE / "ssh-tests"))
 SERVER = "/usr/lib/openssh/sftp-server"
 PINS = HERE / "expected" / "transfer"
 WORK = HERE.parent.parent.parent / ".harness-work" / "transfer"
