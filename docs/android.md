@@ -262,8 +262,9 @@ Answered 2026-12-30.
 
 1. **Bytecode or C** (AN4)? *Bytecode, held to step 2's times.*
 2. **The SDK's license**: *accepted, and installed.*
-3. **Which device?** *A Chromebook. Its model, its processor and its Android
-   version are still to be written here.*
+3. **Which device?** *A Lenovo Chromebook, code name "beetley": an Intel Pentium
+   Silver N6000 (4 threads, 1.1 GHz, 3.3 at most), 8 GB of memory, ChromeOS
+   158.0.8127.98, and Android 13 (API 33).*
 4. **The cryptography** (AN6)? *Bouncy Castle, with Android's AES-GCM.*
 5. **A local shell?** *No: ssh only, and not just at first.*
 6. **Is Play a goal?** *Yes, to release there.*
@@ -289,6 +290,9 @@ desktop puritty was made for, so the first builds keep puritty's design:
 - **The pointer** hovers, right-clicks and scrolls, as a mouse does.
 - **A resize must not restart the `Activity`**, which Android does unless the app
   says it handles one, and a connection must not hang on an `Activity` at all.
+- **It has Android 13**, well over the floor of 8 (API 26). What came later has to
+  be asked for only where it is: a foreground service's `specialUse` type is
+  Android 14's (AN5). nene's emulator has Android 13 as well as 16, to try both.
 - **`android.hardware.touchscreen` must be declared as not required**, or Play
   does not offer the app to a Chromebook without one.
 
