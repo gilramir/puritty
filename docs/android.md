@@ -9,7 +9,8 @@ a leaning.
 
 What was measured is marked so. Facts read in a source name it. "General
 knowledge" was not checked here, and "inferred" was reasoned and not run.
-**Nothing here ran on Android**: there is no phone, emulator or SDK on nene.
+The survey was written before anything ran on Android; the terminal core has since,
+in an emulator (AN3).
 
 **Decided the same day** (AN9): Java's bytecode, Bouncy Castle, ssh only, and
 Google Play as the goal. **The first machine is Gilbert's Chromebook**, which has
@@ -117,8 +118,27 @@ found.
 51 files of `ssh-crypto` compile for arm64, against musl. FreeType, HarfBuzz and
 Android's own C library were not tried.
 
-**Not measured, and it decides the most: speed on a phone.** ART is not
-HotSpot, and a phone's processor is not nene's.
+**The core runs on Android** (2026-12-30, after the license was accepted): Android
+16 in the emulator on nene, with KVM and 4 of its cores, other work running beside
+it. The benchmark's DEX was run by `dalvikvm64`, with no app around it, and gave
+desktop Java's `historyBound` on the two inputs whose answers were compared, gitlog
+and cup. Milliseconds a pass, the median of 12, compiled ahead of time by
+`dex2oat64` at `speed`:
+
+| input | native, on nene itself | Android, cut | Android, not cut | Android, cut, a second |
+|---|---|---|---|---|
+| gitlog | 72 | 500 | 461 | 52 MB |
+| cup | 57 | 377 | 369 | 49 MB |
+| ls | 41 | 305 | 295 | 80 MB |
+| dense cells | 22 | 180 | 204 | 62 MB |
+
+- It is 5 to 8 times native's time, where desktop Java is under 2 on these. Why was not
+  looked at. An emulator is part of it, and native was not run inside one.
+- Cutting functions makes little difference here. ART compiled them long or short.
+- Some 50 MB a second is still far more than an ssh connection brings.
+
+**Not measured, and it decides the most: speed on the Chromebook**, whose processor
+is not nene's.
 
 ## AN4 · The main decision: Java's bytecode, or C
 
@@ -197,9 +217,9 @@ before it is taken.
 
 - **The APK** is made without Gradle: `javac`, D8, `aapt2`, zip and signing, under
   2 s in the probe (geng-lang `docs/m6-jvm.md` §JV5).
-- **The SDK's license is Gilbert's to accept**, at
-  https://developer.android.com/studio/terms. `android.jar`, the emulator and
-  the NDK all need it. nene has `/dev/kvm`, so an emulator can run here. Geng
+- **The SDK's license** is at https://developer.android.com/studio/terms. Gilbert
+  accepted it on 2026-12-30, and the SDK is in `~/Android/Sdk` on nene. `android.jar`, the emulator and
+  the NDK all need it. The emulator boots Android 16 on nene in 39 s. Geng
   uses the SDK and carries none of it: `android.jar` is only compiled against,
   and whoever builds an app installs their own SDK.
 - **Most of it can be tested on a desktop's Java**: the core's 13 dumps, ssh
@@ -241,8 +261,7 @@ Step 3 needs nothing from Android and can start now.
 Answered 2026-12-30.
 
 1. **Bytecode or C** (AN4)? *Bytecode, held to step 2's times.*
-2. **The SDK's license**: *Gilbert is to read it. Nothing that needs it has been
-   downloaded.*
+2. **The SDK's license**: *accepted, and installed.*
 3. **Which device?** *A Chromebook. Its model, its processor and its Android
    version are still to be written here.*
 4. **The cryptography** (AN6)? *Bouncy Castle, with Android's AES-GCM.*
