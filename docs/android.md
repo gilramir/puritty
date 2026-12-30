@@ -242,8 +242,10 @@ Each step ends in something that runs.
 
 1. **Geng: split long functions.** *Done 2026-12-30* (AN3).
 2. **The core on the Chromebook.** An APK that only runs the 13 inputs and shows
-   the times. This needs the license, and it settles AN4. It includes Geng's
-   `android` runtime, as far as a program without a window needs it.
+   the times. It settles AN4. *The app is built and runs in the emulator (AN12);
+   the Chromebook's times are still to come.* It needed nothing new of Geng: the
+   core is a library with `runtime = "host"`, and the app's shell is Java. Geng's
+   `android` runtime waits for a step that needs it.
 3. **ssh on a desktop's Java**: `SshCrypto` in Java, against the real `sshd` the
    Linux tests use.
 4. **The window**: the display list drawn, the Chromebook's keyboard and
@@ -300,3 +302,35 @@ Left for later, and open: the screen's keyboard and its missing keys, a finger's
 gestures, and a layout for a phone (AN5). Nothing before step 8 should assume a
 keyboard so deeply that they cannot be added: the `View` answers an input method
 from the start, since Korean needs one on a Chromebook too.
+
+## AN12 · The timing app
+
+`harness/android` is step 2's app: `build.sh` makes
+`.harness-work/android/puritty-timing.apk`, 4.7 MB. `Core.geng` is the core as a Java
+library, and `Timing.java` a button and a text. It feeds the first 4 MB of each of
+`harness/perf.py`'s 13 inputs to a new terminal 12 times and shows the median, then
+holds the screen and scrollback, as `Vt.dump` has them, to the hash native's
+`core-bench` gives. It asks for no permission. `build.sh desktop` runs the same on
+this machine's Java.
+
+There is no Gradle: `geng make`, `javac`, `d8`, `aapt2`, `zipalign` and `apksigner`.
+The key it signs with is made on the machine that builds, and is for `adb` only.
+
+In the emulator, 2026-12-30: Android 13, 4 of nene's cores, with gates running
+beside it. All 13 screens were right on both. MB a second, at the median:
+
+| input | desktop Java | Android 13 |
+|---|---|---|
+| cup | 137 | 45 |
+| gitlog | 125 | 52 |
+| ls | 312 | 70 |
+| cursor motion | 134 | 45 |
+| dense cells | 188 | 64 |
+| light cells | 488 | 134 |
+| scrolling | 99 | 38 |
+| scrolling, full screen | 436 | 108 |
+| scrolling in a region, four inputs | 131 to 134 | 61 to 64 |
+| unicode | 243 | 74 |
+
+The emulator needs `/dev/kvm`. A login from before its user joined the group `kvm`
+runs it with `sg kvm -c`.
