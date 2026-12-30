@@ -94,6 +94,11 @@ chunks data n at acc =
             len =
                 u32 data at
 
+            -- of it, what the data has: a length is the file's word, up to
+            -- 2^31 - 1, and one past the data is refused below
+            held =
+                clamp 0 (n - at - 12) len
+
             kind =
                 Bytes.slice (at + 4) (at + 8) data
 
@@ -101,7 +106,7 @@ chunks data n at acc =
                 Maybe.withDefault (meant Reason.FromOutside "") (Bytes.toString kind)
 
             body =
-                Bytes.slice (at + 8) (at + 8 + len) data
+                Bytes.slice (at + 8) (at + 8 + held) data
 
             critical =
                 Bitwise.and 0x20 (byteAt data (at + 4)) == 0
@@ -109,11 +114,10 @@ chunks data n at acc =
             -- worked only for a critical chunk, whose CRC is checked (the
             -- code review's VI18)
             crcBad =
-                critical && crc32 (Bytes.slice (at + 4) (at + 8 + len) data) /= u32 data (at + 8 + len)
+                critical && crc32 (Bytes.slice (at + 4) (at + 8 + held) data) /= u32 data (at + 8 + held)
 
-            -- the chunk's end; checked within the data below
             next =
-                clamp 0 n (at + 12 + clamp 0 419430400 len)
+                at + 12 + held
         in
         if len < 0 || len > n - at - 12 then
             Err "truncated"

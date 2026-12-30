@@ -1490,3 +1490,35 @@ aGVsbG8=` after 4 s): by default the clipboard holds `hello` and the
 badge's accent border is there just after and gone 2 s later; with
 `osc52_write = "deny"` the clipboard keeps what it had and the badge is
 red.
+
+## 36. The output queue's count is proved (2026-12-30)
+
+§20's queue keeps its size beside its pieces, and `feed`'s `replyCap` and the
+loop's tests read the one and send the other. Nothing held the two together
+but care. `Outbox.Queue` says it now, `size == total front + total back`, where
+`total` is a `@measure` that adds up a list's bytes, and Geng's checker proves
+it of every operation. The functions that move pieces promise that none is
+lost: `reverseOnto`'s answer holds what its two lists did, `leading`'s and
+`joined`'s what they were given, `settled`'s the size. A byte dropped, or a
+piece counted twice, is a build refused. It is puritty's first use of a
+measure that calls itself, and it needs no lemma: Geng knows that sizes added up
+are at least 0 (geng-lang m4-lemmas.md §LM54), and since §LM55 how long a slice
+and joined bytes are.
+
+What changed in the code:
+
+- `written` takes from the first piece alone, which is what `offer` gave, and at
+  most all of it. It dropped through as many pieces as `n` covered, and took a
+  count below 0, or past what was offered, off the size as it was.
+- `push` leaves out what would take the queue past 2 GB, where the count would
+  wrap below 0.
+
+The proof is of how many bytes, not of which: `OutboxTests` holds the order, a
+random run of pieces and short writes against one `Bytes`.
+
+**On the way**, two sums that `Bytes.slice`'s promise has the checker ask of,
+each true only of damaged or very large data and refused by a test further
+down, so nothing misbehaved: `Vt.Png.chunks` added a chunk's length, up to
+2^31 - 1 by the file's word, to its place; `Tmux.Command.quoteFrom` a
+character's length to a place at the end of 2 GB. Each slice ends where the
+data does.

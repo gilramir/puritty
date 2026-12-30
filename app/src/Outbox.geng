@@ -23,18 +23,41 @@ Before a write, a small first piece is joined with the pieces after it, up
 to 64 KB, and the joined piece kept, so that a queue of 12-byte reports is
 written in one call and each byte is joined once. The rest of a piece the pty
 took part of goes back on `front`, which a cons list does in O(1).
+
+`size` is what the pieces hold, `total`, and Geng's checker proves that of
+every operation here: a piece moved, joined or cut in two loses no byte and
+counts none twice, so the queue is empty exactly when nothing waits.
 -}
 
 import Bytes exposing (Bytes)
 
 
 type Outbox
-    = Outbox { front : Pieces, back : Pieces, size : Int }
+    = Outbox Queue
+
+
+type alias Queue =
+    { front : Pieces
+    , back : Pieces
+    , size : Int where size == total front + total back
+    }
 
 
 type Pieces
     = Nil
     | Cons { head : Bytes, tail : Pieces }
+
+
+{-| The bytes in the pieces. Only the proofs read it: `size` is it, kept. -}
+@measure
+total : Pieces -> Int
+total pieces =
+    when pieces is
+        Nil ->
+            0
+
+        Cons { head, tail } ->
+            Bytes.length head + total tail
 
 
 empty : Outbox
@@ -53,14 +76,15 @@ size (Outbox o) =
     o.size
 
 
-{-| `bytes` queued after the rest. -}
+{-| `bytes` queued after the rest. What would take the queue past an `Int`, 2
+GB, is not: the count would wrap, and the queue seem empty. -}
 push : Bytes -> Outbox -> Outbox
 push bytes (Outbox o) =
-    if Bytes.isEmpty bytes then
+    if Bytes.isEmpty bytes || o.size > 2147483647 - Bytes.length bytes then
         Outbox o
 
     else
-        Outbox { o | back = Cons { head = bytes, tail = o.back }, size = o.size + Bytes.length bytes }
+        Outbox { front = o.front, back = Cons { head = bytes, tail = o.back }, size = o.size + Bytes.length bytes }
 
 
 {-| The bytes to offer the pty next, and the queue to hand `written` after:
@@ -68,59 +92,80 @@ the first piece, joined first with those after it when it is under 4 KB. -}
 offer : Outbox -> { bytes : Bytes, outbox : Outbox }
 offer (Outbox o) =
     let
-        -- back moved over, each piece once, when front is empty or is one
-        -- small piece that wants what comes after it
-        settled =
-            when o.front is
-                Nil ->
-                    { front = reverseOnto o.back Nil, back = Nil }
-
-                Cons c ->
-                    when c.tail is
-                        Nil ->
-                            if Bytes.length c.head < smallPiece then
-                                { front = Cons { head = c.head, tail = reverseOnto o.back Nil }, back = Nil }
-
-                            else
-                                { front = o.front, back = o.back }
-
-                        _ ->
-                            { front = o.front, back = o.back }
+        moved =
+            settled o
 
         front =
-            settled.front
-
-        joined =
-            when front is
-                Cons c ->
-                    if Bytes.length c.head >= smallPiece then
-                        front
-
-                    else
-                        let
-                            t =
-                                leading front 0 []
-                        in
-                        Cons { head = Bytes.flatten t.taken, tail = t.rest }
-
-                Nil ->
-                    front
+            joined moved.front
     in
     { bytes =
-        when joined is
+        when front is
             Cons c ->
                 c.head
 
             Nil ->
                 Bytes.empty
-    , outbox = Outbox { front = joined, back = settled.back, size = o.size }
+    , outbox = Outbox { front = front, back = moved.back, size = o.size }
     }
 
 
-{-| The queue once the pty has taken `n` bytes of what `offer` gave. -}
+{-| The queue once the pty has taken `n` bytes of what `offer` gave, which is
+the first piece. -}
 written : Int -> Outbox -> Outbox
 written n (Outbox o) =
-    Outbox { o | front = drop n o.front, size = o.size - n }
+    when o.front is
+        Cons c ->
+            if n >= Bytes.length c.head then
+                Outbox { front = c.tail, back = o.back, size = o.size - Bytes.length c.head }
+
+            else if n > 0 then
+                Outbox { front = Cons { head = Bytes.slice n (Bytes.length c.head) c.head, tail = c.tail }, back = o.back, size = o.size - n }
+
+            else
+                Outbox o
+
+        Nil ->
+            Outbox o
+
+
+{-| `back` moved over, each piece once, when `front` is empty or is one small
+piece that wants what comes after it. -}
+settled : (o : Queue) -> (r : { front : Pieces, back : Pieces } where total r.front + total r.back == o.size)
+settled o =
+    when o.front is
+        Nil ->
+            { front = reverseOnto o.back Nil, back = Nil }
+
+        Cons c ->
+            when c.tail is
+                Nil ->
+                    if Bytes.length c.head < smallPiece then
+                        { front = Cons { head = c.head, tail = reverseOnto o.back c.tail }, back = Nil }
+
+                    else
+                        { front = o.front, back = o.back }
+
+                _ ->
+                    { front = o.front, back = o.back }
+
+
+{-| The first piece, when it is small, joined with those after it. -}
+joined : (front : Pieces) -> (r : Pieces where total r == total front)
+joined front =
+    when front is
+        Cons c ->
+            if Bytes.length c.head >= smallPiece then
+                front
+
+            else
+                let
+                    t =
+                        leading front 0 []
+                in
+                Cons { head = Bytes.flatten t.taken, tail = t.rest }
+
+        Nil ->
+            front
 
 
 smallPiece : Int
@@ -130,7 +175,11 @@ smallPiece =
 
 {-| The leading pieces, up to 64 KB (the first always), and what is left.
 `count` is the bytes taken, 65,537 once past the 65,536. -}
-leading : Pieces -> (count : Int where 0 <= count && count <= 65537) -> Array Bytes -> { taken : Array Bytes, rest : Pieces }
+leading :
+    (pieces : Pieces)
+    -> (count : Int where 0 <= count && count <= 65537)
+    -> (acc : Array Bytes)
+    -> (r : { taken : Array Bytes, rest : Pieces } where Bytes.totalLength r.taken + total r.rest == Bytes.totalLength acc + total pieces)
 leading pieces count acc =
     when pieces is
         Cons c ->
@@ -153,25 +202,7 @@ leading pieces count acc =
             { taken = acc, rest = pieces }
 
 
-drop : Int -> Pieces -> Pieces
-drop n pieces =
-    if n <= 0 then
-        pieces
-
-    else
-        when pieces is
-            Cons c ->
-                if Bytes.length c.head <= n then
-                    drop (n - Bytes.length c.head) c.tail
-
-                else
-                    Cons { head = Bytes.slice n (Bytes.length c.head) c.head, tail = c.tail }
-
-            Nil ->
-                pieces
-
-
-reverseOnto : Pieces -> Pieces -> Pieces
+reverseOnto : (from : Pieces) -> (onto : Pieces) -> (r : Pieces where total r == total from + total onto)
 reverseOnto from onto =
     when from is
         Nil ->
