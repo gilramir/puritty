@@ -137,8 +137,7 @@ and cup. Milliseconds a pass, the median of 12, compiled ahead of time by
 - Cutting functions makes little difference here. ART compiled them long or short.
 - Some 50 MB a second is still far more than an ssh connection brings.
 
-**Not measured, and it decides the most: speed on the Chromebook**, whose processor
-is not nene's.
+**On the Chromebook** it is 10 to 52 MB a second (AN12).
 
 ## AN4 · The main decision: Java's bytecode, or C
 
@@ -242,8 +241,8 @@ Each step ends in something that runs.
 
 1. **Geng: split long functions.** *Done 2026-12-30* (AN3).
 2. **The core on the Chromebook.** An APK that only runs the 13 inputs and shows
-   the times. It settles AN4. *The app is built and runs in the emulator (AN12);
-   the Chromebook's times are still to come.* It needed nothing new of Geng: the
+   the times. It settles AN4. *Done 2026-12-30* (AN12): 10 to 52 MB a second on the
+   Chromebook, so it is bytecode. It needed nothing new of Geng: the
    core is a library with `runtime = "host"`, and the app's shell is Java. Geng's
    `android` runtime waits for a step that needs it.
 3. **ssh on a desktop's Java**: `SshCrypto` in Java, against the real `sshd` the
@@ -317,20 +316,27 @@ There is no Gradle: `geng make`, `javac`, `d8`, `aapt2`, `zipalign` and `apksign
 The key it signs with is made on the machine that builds, and is for `adb` only.
 
 In the emulator, 2026-12-30: Android 13, 4 of nene's cores, with gates running
-beside it. All 13 screens were right on both. MB a second, at the median:
+beside it. All 13 screens were right everywhere. MB a second, at the median:
 
-| input | desktop Java | Android 13 |
-|---|---|---|
-| cup | 137 | 45 |
-| gitlog | 125 | 52 |
-| ls | 312 | 70 |
-| cursor motion | 134 | 45 |
-| dense cells | 188 | 64 |
-| light cells | 488 | 134 |
-| scrolling | 99 | 38 |
-| scrolling, full screen | 436 | 108 |
-| scrolling in a region, four inputs | 131 to 134 | 61 to 64 |
-| unicode | 243 | 74 |
+| input | desktop Java | Android 13, emulator | Android 13, Chromebook |
+|---|---|---|---|
+| cup | 137 | 45 | 15 |
+| gitlog | 125 | 52 | 18 |
+| ls | 312 | 70 | 26 |
+| cursor motion | 134 | 45 | 16 |
+| dense cells | 188 | 64 | 21 |
+| light cells | 488 | 134 | 52 |
+| scrolling | 99 | 38 | 10 |
+| scrolling, full screen | 436 | 108 | 37 |
+| scrolling in a region, four inputs | 131 to 134 | 61 to 64 | 20 |
+| unicode | 243 | 74 | 21 |
+
+**The Chromebook settles AN4 for bytecode.** Gilbert ran it there the same day, and all
+13 screens were right. The slowest, scrolling, is 10.5 MB a second: 84 megabits, or
+some 170 KB in a frame of 16 ms. That is the core alone. Decrypting and drawing come
+on top, on 4 slow threads, and are measured in steps 3 and 4. Whether ART had
+compiled the app ahead of time there is not known. It is about a third of the
+emulator's speed, and native was not timed there.
 
 The emulator needs `/dev/kvm`. A login from before its user joined the group `kvm`
 runs it with `sg kvm -c`.
