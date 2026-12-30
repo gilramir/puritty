@@ -13,6 +13,7 @@ file; a symlink's file written, the link kept; the file's mode kept
 -}
 
 import Bytes exposing (Bytes)
+import Machine
 import Os.Directory as Directory
 import Os.Error
 import Os.File as File
@@ -97,7 +98,7 @@ locked fs target work =
 
 lockWithin : Int -> File.Handle -> Task String Bool
 lockWithin tries handle =
-    File.tryLock handle
+    Machine.tryLock handle
         |> Task.mapError Os.Error.toString
         |> Task.andThen
             (\taken ->

@@ -757,7 +757,10 @@ effect e s =
         SettingsWindow.OpenLocal ->
             -- the local shell (SG15): this window's session in the host
             -- list, or a window of its own
-            if s.launcher then
+            if not Platform.localShell then
+                Task.succeed s
+
+            else if s.launcher then
                 Task.succeed { s | outcome = LocalShell, closed = True }
 
             else

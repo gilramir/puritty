@@ -1,0 +1,58 @@
+module Phone exposing (environment, notify, open)
+
+{-| What puritty asks of Android beside its window (`docs/android.md` AN14).
+
+@docs environment, notify, open
+
+-}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Task exposing (Task)
+
+
+{-| The variables an app is not given: `HOME`, which is its own folder, and
+`LANG` from the system's language. -}
+environment : Task x (Dict String String)
+environment =
+    environmentExtern |> Task.map (\all -> pairs (Array.map Bytes.toStringLossy all) Dict.empty)
+
+
+pairs : Array String -> Dict String String -> Dict String String
+pairs all found =
+    when all is
+        [] ->
+            found
+
+        _ ->
+            when { name = Array.get 0 all, value = Array.get 1 all } is
+                { name = Just name, value = Just value } ->
+                    pairs (Array.dropFirst 2 all) (Dict.set name value found)
+
+                _ ->
+                    found
+
+
+@extern(java, "org.puritty.window.Window", "environment")
+environmentExtern : Task x (Array Bytes)
+
+
+{-| A notification shown. Answers whether Android let it be. -}
+notify : { title : String, body : String } -> Task x Bool
+notify n =
+    notifyExtern (Bytes.fromString n.title) (Bytes.fromString n.body) |> Task.map (\r -> r == 1)
+
+
+@extern(java, "org.puritty.window.Window", "notify")
+notifyExtern : Bytes -> Bytes -> Task x Int
+
+
+{-| A link opened by the app that opens such links. Answers whether there was
+one. -}
+open : String -> Task x Bool
+open link =
+    openExtern (Bytes.fromString link) |> Task.map (\r -> r == 1)
+
+
+@extern(java, "org.puritty.window.Window", "openLink")
+openExtern : Bytes -> Task x Int

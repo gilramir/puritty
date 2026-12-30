@@ -232,7 +232,9 @@ of Bouncy Castle than this says: its X25519 and Ed25519, which were read first.
   of each foreground service, with a description of what it is for. Developers
   are to be verified (§JV5). **A personal account made after 2023-11-13 must run a
   closed test first, with at least 12 testers for 14 days without a break.** That
-  takes people as well as time, so it is worth starting early.
+  takes people as well as time, so it is worth starting early. Gilbert has no
+  developer account yet (2026-12-30), so a personal one would be new and this
+  applies to it.
 
 ## AN8 · The order
 
@@ -248,6 +250,7 @@ Each step ends in something that runs.
    Linux tests use. *Done 2026-12-30* (AN13), and its cryptography on Android 13.
 4. **The window**: the display list drawn, the Chromebook's keyboard and
    touchpad, resizing, one connection. The first build Gilbert can use.
+   *Done 2026-12-30* (AN14) in the emulator; the Chromebook has yet to run it.
 5. **Staying alive**: the service, reconnecting, Keystore, permissions.
 6. **Settings in the same process**, the host list, copy and paste, Korean by a
    real keyboard, a user guide, an icon. The first build for others.
@@ -397,4 +400,61 @@ provider. The ssh client itself has not run there.
 - **`String.popFirst` in a loop was quadratic on Java**: `trimLeft` of 8 MB of line
   ends did not finish. Mended (geng-lang `m6-jvm.md` §JV31).
 - **`Os.File` calls `Path.of`**, which Android has only since 14. The vectors ran on 13
-  with `Paths.get` in its place. What else is missing there is to be looked for.
+  with `Paths.get` in its place. Mended, with what else puritty met there (AN14).
+
+## AN14 · The window
+
+The whole app runs on Android: `app/build-android.sh` makes `app/puritty.apk`, 2.2 MB,
+from the same `app/src` as Linux's and Windows's.
+
+### The pieces
+
+| where | what |
+|---|---|
+| `app/android` | the platform's modules, as `app/linux` and `app/windows` have them |
+| `app/desktop/src/Machine.geng` | what only a computer has (a local terminal, a lock on a file, the program's own path), shared by Linux and Windows; `app/android` has its own |
+| `packages/android` | the window in Geng, with the names `packages/x11` has, and in plain Java what needs no Android: the display list's decoder, the box characters, the keys' table, the events' queue |
+| `app/android/shell` | what does need Android: an Activity, one View, the drawing on a Bitmap, the clipboard |
+
+The window's Java names no class of Android's, so Geng needs no `android` runtime for it.
+
+### How it behaves
+
+- **Text** is drawn by Android with its own monospace font, at the size nearest the one
+  asked whose cells are a whole number of pixels wide. A font asked for by a name whose
+  letters are not all as wide is not used. A character wider than its cells is made
+  to fit them.
+- **An inch** is 96 pixels times the display's scale, so 12 points look as on a desktop.
+- **Keys** go by the keyboard's own codes and Android's layout. The search key, volume and
+  power stay Android's. Back leaves puritty running.
+- **A finger**, until step 8: a tap is a click and a drag is the wheel.
+- **No local shell**: its row in the host list says "not on this device", and does nothing.
+- **When the shell ends, so does the app**, as a window does elsewhere.
+
+### How it is held
+
+`harness/android/window.py`, 50 seconds, on the Android 13 emulator with a simulated USB
+keyboard and mouse, against a real `sshd`: 27 keys by their bytes, 5 by kitty's
+protocol, the mouse's reports, and the screen after 120 random scrolls and edits, three
+times, equal to a whole redraw within 4 parts in 255 a pixel: the emulator's own screen
+differs by up to 3 at letters' edges from one time to another. By eye: colors, styles, boxes,
+Korean, Japanese, Chinese, emoji; selecting by drag and by word, copy and paste, the wheel in the
+history, resizing (the server is told), Back, and `exit`.
+
+15.7 MB of colored lines took 2.6 seconds through ssh in the emulator, and the app then held
+86 MB.
+
+### Found on the way
+
+- **A scroll moved too few rows**: the list's `bottom` is the last row filled, and the
+  Java took it for the last row moved. The C had it right.
+- **Two of Android's gaps ended the program** (geng-lang `m6-jvm.md` §JV32): the
+  process's own number, asked for when a file is written, and opening a TCP connection.
+
+### Not there yet
+
+- **A key file has to be brought in**, and nothing does that yet: a password works, and so
+  does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
+- The connection does not outlive Android closing the app (step 5).
+- Settings that open another window, notifications, Korean by a real keyboard (steps 5 and 6).
+- Which of ChromeOS's own shortcuts reach the app is not known until it runs there.

@@ -1,0 +1,69 @@
+module Machine exposing (Screen, directory, environment, executable, foreground, onTerminal, openedMetadata, resize, tryLock)
+
+{-| What puritty asks of a computer, on Android (`docs/android.md` AN14): the
+functions of `app/desktop`'s module of this name. There is no local shell, one
+puritty at a time, and no program of its own to start again.
+-}
+
+import Dict exposing (Dict)
+import Os.Error exposing (Error)
+import Os.File as File
+import Os.Path exposing (Path)
+import Os.Process as Process
+import Phone
+import Task exposing (Task)
+
+
+{-| A terminal's size, and whether what goes over it is UTF-8. -}
+type alias Screen =
+    { columns : Int
+    , rows : Int
+    , widthInPixels : Int
+    , heightInPixels : Int
+    , utf8 : Bool
+    }
+
+
+{-| Never reached: `Platform.programs` has none to start. -}
+onTerminal : Screen -> Process.SpawnOptions
+onTerminal _ =
+    Process.defaultSpawnOptions Process.Ignored
+
+
+resize : Process.Terminal -> Process.TerminalSize -> Task Error {}
+resize _ _ =
+    Task.succeed {}
+
+
+foreground : Process.Terminal -> Task Error (Maybe String)
+foreground _ =
+    Task.succeed Nothing
+
+
+directory : Process.Terminal -> Task Error (Maybe Path)
+directory _ =
+    Task.succeed Nothing
+
+
+{-| The variables puritty is to have, which an app is not started with. -}
+environment : Task x (Dict String String)
+environment =
+    Phone.environment
+
+
+executable : Task x (Maybe Path)
+executable =
+    Task.succeed Nothing
+
+
+{-| Always taken: Android runs one puritty. -}
+tryLock : File.Handle -> Task Error Bool
+tryLock _ =
+    Task.succeed True
+
+
+{-| Refused: only a program on this device names a file for puritty to read
+(`docs/images-kitty.md` KG9), and none runs in it. -}
+openedMetadata : File.Handle -> Task Error File.Metadata
+openedMetadata _ =
+    Task.fail { kind = Os.Error.PermissionDenied, operation = "metadata", path = Nothing, detail = "no pictures from files on Android" }

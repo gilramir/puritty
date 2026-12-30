@@ -23,6 +23,7 @@ on the file system, one `Task` a file operation.
 -}
 
 import Bytes
+import Machine
 import Os.Directory as Directory
 import Os.Error
 import Os.File as File exposing (Access(..))
@@ -74,7 +75,7 @@ perform fs dir op =
                 |> Task.onError (\e -> Task.succeed (Opened (Err { notFound = e.kind == Os.Error.NotFound, error = e })))
 
         TryLock handle ->
-            File.tryLock handle |> answered Locked
+            Machine.tryLock handle |> answered Locked
 
         Close handle ->
             File.close handle |> quietly |> answered Did

@@ -1,0 +1,73 @@
+module Machine exposing (Screen, directory, environment, executable, foreground, onTerminal, openedMetadata, resize, tryLock)
+
+{-| What puritty asks of a computer that Android has no answer to
+(`docs/android.md` AN14): a program on a terminal, a file's lock, an open
+file's metadata, and puritty's own program. This module is Linux's and
+Windows', which share it; `app/android` has its own with the same functions.
+-}
+
+import Dict exposing (Dict)
+import Os.Env
+import Os.Error exposing (Error)
+import Os.File as File
+import Os.Path exposing (Path)
+import Os.Process as Process exposing (Connection(..))
+import Task exposing (Task)
+
+
+{-| A terminal's size, and whether what goes over it is UTF-8. -}
+type alias Screen =
+    { columns : Int
+    , rows : Int
+    , widthInPixels : Int
+    , heightInPixels : Int
+    , utf8 : Bool
+    }
+
+
+{-| How a program is started on a terminal of its own. -}
+onTerminal : Screen -> Process.SpawnOptions
+onTerminal screen =
+    Process.defaultSpawnOptions (Terminal screen)
+
+
+{-| The terminal given a new size. -}
+resize : Process.Terminal -> Process.TerminalSize -> Task Error {}
+resize =
+    Process.resize
+
+
+{-| What runs in front of the program started on the terminal. -}
+foreground : Process.Terminal -> Task Error (Maybe String)
+foreground =
+    Process.foreground
+
+
+{-| Where the program started on the terminal is. -}
+directory : Process.Terminal -> Task Error (Maybe Path)
+directory =
+    Process.directory
+
+
+{-| The variables puritty was started with. -}
+environment : Task x (Dict String String)
+environment =
+    Os.Env.getEnvironmentVariables
+
+
+{-| puritty's own program, to start another window with. -}
+executable : Task x (Maybe Path)
+executable =
+    Os.Env.executable |> Task.map Just |> Task.onError (\_ -> Task.succeed Nothing)
+
+
+{-| Whether the file's lock was taken: another puritty's has it when not. -}
+tryLock : File.Handle -> Task Error Bool
+tryLock =
+    File.tryLock
+
+
+{-| An open file's metadata, which no file put in its place since has. -}
+openedMetadata : File.Handle -> Task Error File.Metadata
+openedMetadata =
+    File.handleMetadata

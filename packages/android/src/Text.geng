@@ -1,0 +1,51 @@
+module Text exposing (interfaceFont, ligatures, width)
+
+{-| What Geng asks of the text renderer, as `packages/text`'s module of this
+name does for the desktops: on Android the fonts, the shaping and the drawing
+are Android's (`docs/android.md` AN5, AN14).
+
+@docs interfaceFont, ligatures, width
+
+-}
+
+import Bytes exposing (Bytes)
+import Task exposing (Task)
+
+
+{-| The interface's font, a family as Android names one (`sans-serif`). -}
+interfaceFont : String -> Task x {}
+interfaceFont name =
+    interfaceFontExtern (Bytes.fromString name) |> Task.map (\_ -> {})
+
+
+{-| Whether the terminal's runs are drawn with the font's ligatures. Every
+cell must be drawn again after a change. -}
+ligatures : Bool -> Task x {}
+ligatures on =
+    ligaturesExtern
+        (if on then
+            1
+
+         else
+            0
+        )
+        |> Task.map (\_ -> {})
+
+
+{-| A text's width in pixels in the interface font at `size` pixels an em. A
+pure function, since the interface's font is chosen once when the window opens. -}
+width : Int -> String -> Int
+width size text =
+    widthExtern (Bytes.fromString text) size
+
+
+@extern(java, "org.puritty.window.Window", "interfaceFont")
+interfaceFontExtern : Bytes -> Task x Int
+
+
+@extern(java, "org.puritty.window.Window", "ligatures")
+ligaturesExtern : Int -> Task x Int
+
+
+@externPure(java, "org.puritty.window.Window", "width")
+widthExtern : Bytes -> Int -> Int

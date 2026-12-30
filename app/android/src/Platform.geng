@@ -1,0 +1,289 @@
+module Platform exposing (Locale, copyToClipboard, defaultClient, font, interfaceFont, localDrive, localShell, locale, logsIn, machineName, menuOnRelease, pasteDirectory, pathSeparator, programs, settingsDirectory, sharedMemoryFolder, sharedPrimary, shells, sshConfig, start, stateDirectory, stateFolder)
+
+{-| What puritty does differently on Android, other than its window
+(`docs/android.md` AN14): the functions of `app/linux`'s module of this name.
+Its files are in the app's own folder, laid out as in a home folder on Linux.
+-}
+
+import Dict exposing (Dict)
+import Reason
+import Shells
+import Task exposing (Task)
+
+
+{-| Whether a path a remote program named is on a drive of this machine:
+on Linux every absolute path is, network mounts being the system's to
+make (Windows asks its drive's type, the code review's VI11). -}
+localDrive : String -> Task x Bool
+localDrive _ =
+    Task.succeed True
+
+
+{-| Where this computer's name is, which the file view says over its own
+side (`docs/sftp.md` FT56): Android has none to give an app. -}
+machineName : Dict String String -> { name : Maybe String, file : Maybe String }
+machineName _ =
+    { name = Nothing, file = Nothing }
+
+
+{-| The directory of the settings file: `$XDG_CONFIG_HOME/puritty`, or
+`~/.config/puritty`. -}
+settingsDirectory : Dict String String -> Maybe String
+settingsDirectory vars =
+    let
+        set name =
+            Dict.get name vars
+                |> Maybe.andThen
+                    (\v ->
+                        if v == "" then
+                            Nothing
+
+                        else
+                            Just v
+                    )
+    in
+    when set "XDG_CONFIG_HOME" is
+        Just d ->
+            Just (d ++ "/puritty")
+
+        Nothing ->
+            meant Reason.NotSet Maybe.map (\h -> h ++ "/.config/puritty") (set "HOME")
+
+
+{-| puritty's state folder, which the others are in (the code review's
+MA12): `$XDG_STATE_HOME/puritty`, or `~/.local/state/puritty`. -}
+stateFolder : Dict String String -> Maybe String
+stateFolder vars =
+    let
+        set name =
+            Dict.get name vars
+                |> Maybe.andThen
+                    (\v ->
+                        if v == "" then
+                            Nothing
+
+                        else
+                            Just v
+                    )
+    in
+    when set "XDG_STATE_HOME" is
+        Just d ->
+            Just (d ++ "/puritty")
+
+        Nothing ->
+            meant Reason.NotSet Maybe.map (\h -> h ++ "/.local/state/puritty") (set "HOME")
+
+
+{-| Where each window's tabs are kept to restore them (docs/tabs.md TB10):
+the state folder's `windows`. -}
+stateDirectory : Dict String String -> Maybe String
+stateDirectory vars =
+    Maybe.map (\d -> d ++ "/windows") (stateFolder vars)
+
+
+{-| Where the diagnostic logs are written (docs/diagnostics.md DG1): the
+state folder's `logs`. -}
+logsIn : String -> String
+logsIn folder =
+    folder ++ "/logs"
+
+
+{-| None: no program on this device draws in puritty. -}
+sharedMemoryFolder : Maybe String
+sharedMemoryFolder =
+    Nothing
+
+
+pathSeparator : String
+pathSeparator =
+    "/"
+
+
+{-| None: there is no local shell (`docs/android.md` AN1). -}
+programs : Dict String String -> Array String
+programs _ =
+    []
+
+
+{-| Whether puritty can open a shell on this computer: an app is given none (`docs/android.md` AN1). -}
+localShell : Bool
+localShell =
+    False
+
+
+{-| The shells the settings and the menu offer: none. -}
+shells : Task x (Array Shells.Shell)
+shells =
+    Task.succeed []
+
+
+{-| The font drawn when the settings name none. -}
+font : String
+font =
+    "monospace"
+
+
+{-| What the locale says: the language fallback fonts are asked for (V25;
+empty for none), and the character set of a local program's bytes. -}
+type alias Locale =
+    { language : String
+    , charset : String
+    }
+
+
+{-| The locale, from `LC_ALL`, `LC_CTYPE` or `LANG`, the first one set. -}
+locale : Dict String String -> Task x Locale
+locale vars =
+    Task.succeed { language = languageOf vars, charset = charsetOf vars }
+
+
+{-| The remote character set a local program uses, from the locale's
+codeset (`ko_KR.euckr`, `ko_KR.EUC-KR`, `ko_KR.CP949`, `ko_KR.UHC`):
+`euc-kr`, `cp949`, else `utf-8` (`cjk-and-thai.md` §10.3 rule 1). -}
+charsetOf : Dict String String -> String
+charsetOf vars =
+    let
+        posix =
+            [ "LC_ALL", "LC_CTYPE", "LANG" ]
+                |> Array.mapAndKeepJust (\name -> Dict.get name vars)
+                |> Array.findFirst (\v -> v /= "")
+                |> Maybe.map .value
+                |> Maybe.withDefault (meant Reason.NotSet "")
+
+        codeset =
+            String.split "." posix
+                |> Array.get 1
+                |> Maybe.withDefault (meant Reason.NotSet "")
+                |> String.split "@"
+                |> Array.getProven 0
+                |> String.toLower
+                |> String.replace "-" ""
+                |> String.replace "_" ""
+    in
+    if codeset == "euckr" then
+        "euc-kr"
+
+    else if codeset == "cp949" || codeset == "uhc" then
+        "cp949"
+
+    else
+        "utf-8"
+
+
+{-| The language fallback fonts are asked for when the file names none
+(V25): the locale's, from `LC_ALL`, `LC_CTYPE` or `LANG` in that order,
+as fontconfig names a language (`ja`, `ko`, `zh-tw`); none for `C` and
+`POSIX`. -}
+languageOf : Dict String String -> String
+languageOf vars =
+    let
+        posix =
+            [ "LC_ALL", "LC_CTYPE", "LANG" ]
+                |> Array.mapAndKeepJust (\name -> Dict.get name vars)
+                |> Array.findFirst (\v -> v /= "")
+                |> Maybe.map .value
+                |> Maybe.withDefault (meant Reason.NotSet "")
+
+        base =
+            posix
+                |> String.split "."
+                |> Array.getProven 0
+                |> String.split "@"
+                |> Array.getProven 0
+
+        parts =
+            String.split "_" base
+    in
+    when parts is
+        [ lang, region ] ->
+            if lang == "zh" then
+                "zh-" ++ String.toLower region
+
+            else
+                String.toLower lang
+
+        [ lang ] ->
+            if lang == "C" || lang == "POSIX" then
+                ""
+
+            else
+                String.toLower lang
+
+        _ ->
+            ""
+
+
+{-| Where OpenSSH's own settings are: `~/.ssh/config`. -}
+sshConfig : Dict String String -> Maybe String
+sshConfig vars =
+    Dict.get "HOME" vars
+        |> Maybe.andThen
+            (\h ->
+                if h == "" then
+                    Nothing
+
+                else
+                    Just (h ++ "/.ssh/config")
+            )
+
+
+{-| The only client here: puritty's own. -}
+defaultClient : String
+defaultClient =
+    "built-in"
+
+
+{-| What puritty opens when `start` is unset: the host list, there being no local shell. -}
+start : String
+start =
+    "hosts"
+
+
+{-| The settings window's font: Android's own. -}
+interfaceFont : String
+interfaceFont =
+    "sans-serif"
+
+
+{-| Whether a selection is also copied to the clipboard when the button is let go, unless the settings say: off. -}
+copyToClipboard : Bool
+copyToClipboard =
+    False
+
+
+{-| Whether PRIMARY is shared with other programs: Android has none, so it is puritty's own. -}
+sharedPrimary : Bool
+sharedPrimary =
+    False
+
+
+{-| Where a picture pasted in a local tab is put, its name pasted in its
+place (`docs/sftp.md` FT13): `$XDG_RUNTIME_DIR/puritty/paste`, the user's
+own and cleared at logout, or `~/.cache/puritty/paste`. -}
+pasteDirectory : Dict String String -> Maybe String
+pasteDirectory vars =
+    let
+        set name =
+            Dict.get name vars
+                |> Maybe.andThen
+                    (\v ->
+                        if v == "" then
+                            Nothing
+
+                        else
+                            Just v
+                    )
+    in
+    when set "XDG_RUNTIME_DIR" is
+        Just d ->
+            Just (d ++ "/puritty/paste")
+
+        Nothing ->
+            meant Reason.NotSet Maybe.map (\h -> h ++ "/.cache/puritty/paste") (set "HOME")
+
+
+{-| Whether Ctrl and the right button open the menu on the release, not
+the press: X's menus open on the press, and puritty draws its own. -}
+menuOnRelease : Bool
+menuOnRelease =
+    False

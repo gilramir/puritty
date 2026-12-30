@@ -18,6 +18,7 @@ import Dict exposing (Dict)
 import HostCommand exposing (charsetName, inHostCharset)
 import Hosts
 import LastWindow
+import Machine
 import Os.Env
 import Os.Error
 import Os.File as File
@@ -129,8 +130,8 @@ settingsMain env =
                     Process.initialize
                     File.initialize
                     (Task.map2 (\vars self -> { vars = vars, self = self })
-                        Os.Env.getEnvironmentVariables
-                        (Os.Env.executable |> Task.map Just |> Task.onError (\_ -> Task.succeed Nothing))
+                        Machine.environment
+                        Machine.executable
                     )
         , onCommand =
             \_ ctx (Settings asked) ->
@@ -173,7 +174,7 @@ terminalMain run mode env =
         , command = cli
         , init =
             \_ ->
-                Task.map3 (\cp fs vars -> { cp = cp, fs = fs, vars = vars }) Process.initialize File.initialize Os.Env.getEnvironmentVariables
+                Task.map3 (\cp fs vars -> { cp = cp, fs = fs, vars = vars }) Process.initialize File.initialize Machine.environment
         , onCommand =
             \_ ctx (Run asked) ->
                 let
@@ -654,7 +655,7 @@ begin run cp vars given problems locale config cell restoring =
         options =
             -- the pty's IUTF8 says whether the program's bytes are UTF-8;
             -- a restored local tab in its directory (TB10)
-            Process.defaultSpawnOptions (Terminal { columns = config.columns, rows = config.rows, widthInPixels = pixelsOf config.columns cell.width, heightInPixels = pixelsOf config.rows cell.height, utf8 = charset == Charset.Utf8 })
+            Machine.onTerminal { columns = config.columns, rows = config.rows, widthInPixels = pixelsOf config.columns cell.width, heightInPixels = pixelsOf config.rows cell.height, utf8 = charset == Charset.Utf8 }
                 |> (\o -> { o | workingDirectory = firstDirectory restoring })
 
         charset =
@@ -662,7 +663,7 @@ begin run cp vars given problems locale config cell restoring =
     in
     Task.map2 (\events self -> { events = events, self = self })
         (watchSettings given)
-        (Os.Env.executable |> Task.map Just |> Task.onError (\_ -> Task.succeed Nothing))
+        Machine.executable
         |> Task.andThen
             (\w ->
                 let
@@ -719,7 +720,7 @@ begin run cp vars given problems locale config cell restoring =
                                                  else
                                                     [ size.shell ]
                                                 )
-                                                (Process.defaultSpawnOptions (Terminal { columns = size.columns, rows = size.rows, widthInPixels = size.widthInPixels, heightInPixels = size.heightInPixels, utf8 = localCharset == Charset.Utf8 })
+                                                (Machine.onTerminal { columns = size.columns, rows = size.rows, widthInPixels = size.widthInPixels, heightInPixels = size.heightInPixels, utf8 = localCharset == Charset.Utf8 }
                                                     |> (\o -> { o | workingDirectory = size.directory, environmentVariables = Process.MergeWithEnvironmentVariables (Dict.set "FORCE_HYPERLINK" "1" (Dict.set "COLORTERM" "truecolor" (Dict.set "TERM" "xterm-256color" Dict.empty))) })
                                                 )
                                     , ssh = \host -> sshBackend vars config cell charset host

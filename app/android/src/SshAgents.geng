@@ -1,0 +1,19 @@
+module SshAgents exposing (agentPipe, agents)
+
+{-| The ssh agents the client tries: none, there being none on Android
+(`docs/android.md` AN5). An `IdentityAgent` of the user's `~/.ssh/config` is
+tried as a socket, where nothing answers. -}
+
+import Dict exposing (Dict)
+import Ssh.Session as Session
+import Task exposing (Task)
+
+
+agentPipe : String -> Session.AgentPath
+agentPipe =
+    Session.LocalSocket
+
+
+agents : Dict String String -> Task x (Array Session.AgentPath)
+agents _ =
+    Task.succeed []

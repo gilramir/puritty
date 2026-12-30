@@ -8,6 +8,7 @@ client's session; the loop in `Main` knows neither.
 
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
+import Machine
 import Os.Error exposing (Error)
 import Os.File as File
 import Os.Path exposing (Path)
@@ -103,7 +104,7 @@ pty child =
                 , taken = \_ -> Task.succeed {}
                 , writeSome = \bytes -> File.writeSome bytes fd
                 , writable = File.writable fd
-                , resize = \size -> Process.resize terminal size
+                , resize = \size -> Machine.resize terminal size
                 , kill = Process.kill child
                 , hangUp =
                     -- a second close fails, and is let go: the tab is
@@ -116,8 +117,8 @@ pty child =
                 , waitForExit = exitStatus child
                 , answer = \_ -> Task.succeed {}
                 , reconnect = \_ -> Task.succeed {}
-                , busy = Process.foreground terminal
-                , directory = Process.directory terminal
+                , busy = Machine.foreground terminal
+                , directory = Machine.directory terminal
                 , side = Nothing
                 , master = Nothing
                 }

@@ -25,7 +25,7 @@ import Bytes exposing (Bytes)
 import Dict exposing (Dict)
 import Int64
 import Links
-import Os.Env
+import Machine
 import Os.Error exposing (Error)
 import Os.File as File
 import Os.Path as Path exposing (Path)
@@ -135,7 +135,7 @@ checked fs want real temps =
                             (\h ->
                                 -- what was opened checked again: a file put in
                                 -- the checked one's place between is not read
-                                File.handleMetadata h
+                                Machine.openedMetadata h
                                     |> Task.andThen
                                         (\opened ->
                                             if opened.kind /= File.File || Int64.toInt opened.size < want.offset + count then
@@ -239,7 +239,7 @@ unlinked fs object reading =
 is past the pixels, the object being rounded up to a page or more). -}
 sharedBytes : Want -> File.Handle -> Task Error (Result String Bytes)
 sharedBytes want h =
-    File.handleMetadata h
+    Machine.openedMetadata h
         |> Task.andThen
             (\opened ->
                 let
@@ -316,7 +316,7 @@ sensitive text =
 {-| The temporary folders that exist, followed through their links. -}
 temporaryFolders : File.Permission -> Task x (Array Path)
 temporaryFolders fs =
-    Os.Env.getEnvironmentVariables
+    Machine.environment
         |> Task.andThen
             (\vars ->
                 let

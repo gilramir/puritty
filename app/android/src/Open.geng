@@ -1,0 +1,23 @@
+module Open exposing (link)
+
+{-| A link opened by the app Android opens such links with (puritty
+`docs/claude-code.md` CL9). A program the settings name for a scheme is a
+desktop's, and is passed over. -}
+
+import Links
+import Os.Process as Process
+import Phone
+import Task exposing (Task)
+
+
+link : Maybe Process.Permission -> Maybe Links.Program -> String -> Task x (Result String {})
+link _ _ uri =
+    Phone.open uri
+        |> Task.map
+            (\opened ->
+                if opened then
+                    Ok {}
+
+                else
+                    Err "no app opens it"
+            )

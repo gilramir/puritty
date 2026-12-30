@@ -1,0 +1,192 @@
+#!/usr/bin/python3
+"""puritty's window on Android, driven in an emulator (docs/android.md AN14).
+
+    DEBUG=1 app/build-android.sh; harness/android/window.py [--serial emulator-5554]
+
+A keyboard and a mouse are made with Android's `uinput`, so their keys have a
+hardware's codes; the app connects to an sshd of its own on this machine's
+loopback, and what it sent is read there. Three things are held: the bytes of
+each key, plain and by kitty's protocol; the mouse's reports; and that a
+screen after 120 scrolls and edits is what a whole redraw of it gives, within
+4 parts in 255 a pixel. It needs an app built with DEBUG=1, whose files adb may write,
+and it empties the emulator's puritty first. About a minute.
+"""
+import argparse, getpass, io, json, os, shutil, socket, subprocess, sys, tempfile, time
+from pathlib import Path
+from PIL import Image, ImageChops
+
+ROOT = Path(__file__).resolve().parents[2]
+SDK = Path(os.environ.get("ANDROID_HOME", Path.home() / "Android/Sdk"))
+APP = "org.puritty.app"
+
+# A chord by Linux's key numbers, and the bytes a shell gets.
+KEYS = [("30", b"a"), ("42+30", b"A"), ("2", b"1"), ("42+2", b"!"), ("29+46", b"\x03"), ("29+57", b"\0"), ("15", b"\t"), ("42+15", b"\x1b[Z"),
+        ("1", b"\x1b"), ("28", b"\r"), ("14", b"\x7f"), ("103", b"\x1b[A"), ("108", b"\x1b[B"), ("105", b"\x1b[D"), ("106", b"\x1b[C"),
+        ("29+105", b"\x1b[1;5D"), ("56+45", b"\x1bx"), ("59", b"\x1bOP"), ("63", b"\x1b[15~"), ("88", b"\x1b[24~"), ("102", b"\x1b[H"),
+        ("107", b"\x1b[F"), ("104", b"\x1b[5~"), ("109", b"\x1b[6~"), ("111", b"\x1b[3~"), ("110", b"\x1b[2~"), ("29+53", b"\x1f")]
+KITTY = [("30", b"\x1b[97;;97u\x1b[97;1:3u"), ("42+30", b"\x1b[57441;2u\x1b[97:65;2;65u\x1b[97;2:3u\x1b[57441;1:3u"), ("1", b"\x1b[27u\x1b[27;1:3u"),
+         ("100+30", b"\x1b[57449;3u\x1b[97;3u\x1b[97;3:3u\x1b[57449;1:3u"), ("71", b"\x1b[57406::55u\x1b[57406::55;1:3u")]
+
+READ = r'''
+import os,select,sys,termios,tty
+old=termios.tcgetattr(0); tty.setraw(0); os.write(1,b"\x1b[2J\x1b[H"+bytes.fromhex(sys.argv[2])); f=open(sys.argv[1],"wb",0)
+while select.select([0],[],[],3)[0]: f.write(os.read(0,4096))
+os.write(1,b"\x1b[?1003l\x1b[?1006l\x1b[<u"); termios.tcsetattr(0,0,old); open(sys.argv[1]+".over","w")
+'''
+SCROLLS = r'''
+import random,sys,time
+r=random.Random(int(sys.argv[1])); w=sys.stdout.write
+for n in range(120):
+    k=r.choice([1,1,2,3,7]); top=r.randint(1,20); bottom=r.randint(top+3,39)
+    w(f"\x1b[{top};{bottom}r\x1b[{r.choice([top,bottom])};1H"+r.choice([f"\x1b[{k}S",f"\x1b[{k}T",f"\x1b[{k}L",f"\x1b[{k}M"]))
+    w(f"\x1b[38;5;{r.randint(17,230)}m op {n} \u00e9 \ud55c \u2500\u253c "+chr(65+n%26)*r.randint(1,60)+"\x1b[0m"); sys.stdout.flush(); time.sleep(0.02)
+w("\x1b[r\x1b[39;1H"); sys.stdout.flush(); open(sys.argv[2],"w"); time.sleep(8); open(sys.argv[2]+".over","w")
+'''
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--serial", default="emulator-5554")
+    ap.add_argument("--keep", action="store_true", help="keep the pictures")
+    args = ap.parse_args()
+    adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
+    work = Path(tempfile.mkdtemp(prefix="pw"))
+    work.chmod(0o700)
+    failures = []
+
+    def shell(*words, **more):
+        return subprocess.run([*adb, "shell", *words], check=True, capture_output=True, text=True, **more).stdout
+
+    def held(name, ok, said=""):
+        print(f"[{'  ok  ' if ok else ' FAIL '}] {name}" + ("" if ok else f"  {said}"), flush=True)
+        if not ok:
+            failures.append(name)
+
+    def until(path, seconds=25):
+        end = time.time() + seconds
+        while not Path(path).exists():
+            if time.time() > end:
+                shot().save(work / "stuck.png")
+                raise SystemExit(f"{path} was not made; the screen is {work}/stuck.png")
+            time.sleep(0.1)
+
+    def shot():
+        return Image.open(io.BytesIO(subprocess.run([*adb, "exec-out", "screencap", "-p"], check=True, capture_output=True).stdout)).convert("RGB")
+
+    def still():
+        """The screen once Android's own animations are over: two pictures the same."""
+        was = shot()
+        for _ in range(10):
+            time.sleep(0.3)
+            now = shot()
+            if ImageChops.difference(was, now).getbbox() is None:
+                return now
+            was = now
+        return was
+
+    def command(text):
+        shell("input", "text", text.replace(" ", "%s"))
+        shell("input", "keyevent", "66")
+
+    def devices(events):
+        """One device's events at a time: each device keeps a clock of its own."""
+        kind = 1 if events[0][0] == "k" else 2
+        conf = [[(100, [1]), (101, list(range(1, 128)))], [(100, [1, 2]), (101, [272, 273, 274]), (102, [0, 1, 6, 8])]][kind - 1]
+        out = [dict(id=kind, command="register", name="puritty test", vid=0x18D1, pid=0x100 + kind, bus="usb", configuration=[dict(type=t, data=d) for t, d in conf]),
+               dict(id=kind, command="delay", duration=1500)]
+        for k, *v in events:
+            steps = {"k": lambda: [(1, c, 1) for c in v] + [(1, c, 0) for c in reversed(v)], "move": lambda: [(2, 0, v[0], 2, 1, v[1])],
+                     "button": lambda: [(1, v[0], v[1])], "wheel": lambda: [(2, 8, v[0])]}[k]()
+            for s in steps:
+                out += [dict(id=kind, command="inject", events=[*s, 0, 0, 0]), dict(id=kind, command="delay", duration=30)]
+        out.append(dict(id=kind, command="delay", duration=500))
+        p = subprocess.Popen([*adb, "shell", "uinput", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+        p.stdin.write("\n".join(map(json.dumps, out)) + "\n")
+        p.stdin.flush()
+        time.sleep(sum(o.get("duration", 0) for o in out) / 1000 + 1.5)
+        p.stdin.close()
+        p.wait()
+
+    def sent(name, modes, events):
+        got = work / name
+        command(f"python3 {work}/read.py {got} {modes.encode().hex() or '00'}")
+        until(got)
+        devices(events)
+        until(f"{got}.over")
+        return got.read_bytes()
+
+    server = None
+    try:
+        (work / "read.py").write_text(READ)
+        (work / "scrolls.py").write_text(SCROLLS)
+        for k in "host", "id":
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", work / k], check=True)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        (work / "conf").write_text(f"Port {port}\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/id.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\n")
+        server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"])
+        subprocess.run([*adb, "install", "-r", ROOT / "app/puritty.apk"], check=True, stdout=subprocess.DEVNULL)
+        shell("pm", "clear", APP)
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("logcat", "-c")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        command(f"{getpass.getuser()}@10.0.2.2:{port}")
+        time.sleep(3)
+        shell("input", "text", "o")  # the host's key, for this once
+        time.sleep(2)
+        command(f"touch {work}/in")
+        until(work / "in")
+        held("connected", True)
+
+        for name, modes, table in ("keys", "", KEYS), ("kitty", "\x1b[>31u", KITTY):
+            got, want = sent(name, modes, [("k", *map(int, k.split("+"))) for k, _ in table]), b"".join(b for _, b in table)
+            held(name, got == want, f"\n  got  {got}\n  want {want}")
+
+        got = sent("mouse", "\x1b[?1003h\x1b[?1006h", [("move", -3000, -3000), ("move", 200, 200), ("button", 272, 1), ("move", 60, 0), ("button", 272, 0),
+                   ("button", 273, 1), ("button", 273, 0), ("button", 274, 1), ("button", 274, 0), ("wheel", 1), ("wheel", -1)])
+        # Where the pointer comes to is Android's to say; what was done there is not.
+        said = [(r.split(b";")[0].decode(), r[-1:].decode()) for r in got.split(b"\x1b[<")[1:]]
+        want = [("0", "M"), ("32", "M"), ("0", "m"), ("2", "M"), ("2", "m"), ("1", "M"), ("1", "m"), ("64", "M"), ("65", "M")]
+        said = [s for s in said if s != ("35", "M")]
+        while said[-2:] == [("65", "M")] * 2:  # a wheel turned fast is more steps, by Android's own rule
+            said.pop()
+        held("mouse", said == want, got)
+
+        for seed in 5, 6, 7:
+            done = work / f"scrolls{seed}"
+            command(f"python3 {work}/scrolls.py {seed} {done}")
+            until(done)
+            time.sleep(0.5)
+            before = still()
+            w, h = before.size
+            shell("wm", "size", f"{w - 160}x{h}")
+            time.sleep(1)
+            shell("wm", "size", "reset")
+            time.sleep(1)
+            after = still()
+            box = (0, 60, w, h - 130)
+            # The emulator's screen itself differs by up to 3 in 255 at letters' edges, one time to another.
+            bad = ImageChops.difference(before.crop(box), after.crop(box)).point(lambda v: 255 if v > 4 else 0).getbbox()
+            colors = len(before.crop(box).getcolors(1 << 24))
+            held(f"scrolls {seed}", bad is None and colors > 500, f"differ in {bad}, {colors} colors")
+            if bad or args.keep:
+                before.save(work / f"{seed}-before.png")
+                after.save(work / f"{seed}-after.png")
+            until(f"{done}.over")
+        said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
+        held("nothing in the log", not said, "\n".join(said[:8]))
+    finally:
+        subprocess.run([*adb, "shell", "wm", "size", "reset"])
+        subprocess.run([*adb, "shell", "am", "force-stop", APP])
+        if server:
+            server.terminate()
+        if failures or args.keep:
+            print(f"kept: {work}")
+        elif sys.exc_info()[0] is None:
+            shutil.rmtree(work)
+    sys.exit(1 if failures else 0)
+
+
+main()

@@ -63,6 +63,12 @@ the unit gate, fails on one not listed here, a pattern that matches
 nothing, or a licence file that is missing or unused.
 
 ```paths
+packages/android/src/Ext/org/puritty/window/Boxes.java	own
+packages/android/src/Ext/org/puritty/window/Frames.java	own
+packages/android/src/Ext/org/puritty/window/Keys.java	own
+packages/android/src/Ext/org/puritty/window/Painter.java	own
+packages/android/src/Ext/org/puritty/window/Screen.java	own
+packages/android/src/Ext/org/puritty/window/Window.java	own
 packages/ssh-crypto/src/Ext/putty/*	PuTTY.txt
 packages/ssh-crypto/src/Ext/pc_*	PuTTY.txt
 packages/ssh-crypto/src/Ext/org/puritty/crypto/bc/*	Bouncy-Castle.txt

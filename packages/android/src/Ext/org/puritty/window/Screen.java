@@ -1,0 +1,31 @@
+package org.puritty.window;
+
+/**
+ * What puritty asks of the system its window is on (docs/android.md AN14): the app's shell answers. Every call
+ * comes from the program's thread, and none of them may wait for the user.
+ */
+public interface Screen {
+  Painter painter();
+  /** The window's size in pixels, and the pixels of an inch where a font's points are of 1/72 of one. */
+  int width();
+  int height();
+  float dotsPerInch();
+  /** These pixels of the window are to be shown again. */
+  void shown(int x, int y, int width, int height);
+  void title(String title);
+  /** The pointer's shape, by Window.Pointer's order in packages/x11. */
+  void pointer(int shape);
+  /** Where a composing input method's own window belongs, in pixels. */
+  void caret(int x, int y, int height);
+  void copy(String text);
+  /** The clipboard's text, or null for none. */
+  String clipboard();
+  void bell();
+  boolean notify(String title, String body);
+  boolean open(String link);
+  String[] fonts();
+  /** The family shown for a name: its own, or the one in its place. */
+  String fontUsed(String family);
+  /** The variables the program is to have, as name and value by turns: HOME, LANG, USER. */
+  String[] environment();
+}

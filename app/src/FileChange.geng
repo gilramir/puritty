@@ -13,6 +13,7 @@ its own (`written`).
 -}
 
 import Bytes exposing (Bytes)
+import Machine
 import Os.Directory as Directory
 import Os.Error
 import Os.File as File
@@ -42,7 +43,7 @@ locked fs dir name change =
 {-| The lock taken, tried every 20 ms `tries` times. -}
 holding : File.Handle -> Int -> Task Os.Error.Error {}
 holding h tries =
-    File.tryLock h
+    Machine.tryLock h
         |> Task.andThen
             (\got ->
                 if got || tries <= 0 then

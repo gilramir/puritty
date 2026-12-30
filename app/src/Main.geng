@@ -75,6 +75,7 @@ import Keys
 import LastWindow
 import LinkHover
 import Links
+import Machine
 import Menu
 import Notices
 import Notify
@@ -556,7 +557,7 @@ run imeLog shotPath startAt charset config cell remote starter settings problems
 (`Platform.machineName`); empty when it is not there. -}
 machineName : File.Permission -> Task x String
 machineName fs =
-    Os.Env.getEnvironmentVariables
+    Machine.environment
         |> Task.andThen
             (\vars ->
                 let
@@ -3636,7 +3637,7 @@ imagePasted png m =
             Task.succeed (noteUp { text = "The picture can't be pasted: this tab's ssh is OpenSSH's, which puritty can't send a file through here (set client = \"built-in\")", failed = True, kept = False } m)
 
         PicturePaste.Local ->
-            Os.Env.getEnvironmentVariables
+            Machine.environment
                 |> Task.andThen
                     (\vars ->
                         when Platform.pasteDirectory vars is
@@ -9996,7 +9997,7 @@ filesOpenHosted m =
         host =
             folderHost m
     in
-    Os.Env.getEnvironmentVariables
+    Machine.environment
         |> Task.andThen
             (\vars ->
                 let
