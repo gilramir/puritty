@@ -199,10 +199,9 @@ before it is taken.
   2 s in the probe (geng-lang `docs/m6-jvm.md` §JV5).
 - **The SDK's license is Gilbert's to accept**, at
   https://developer.android.com/studio/terms. `android.jar`, the emulator and
-  the NDK all need it. nene has `/dev/kvm`, so an emulator can run here. Its §3.2 says the
-  SDK is not to be used "to develop another SDK". puritty is an application. Geng
-  making Android apps is a question to settle by reading it, and Geng itself can
-  be held to an `android.jar` built from Android's open source, as the probe was.
+  the NDK all need it. nene has `/dev/kvm`, so an emulator can run here. Geng
+  uses the SDK and carries none of it: `android.jar` is only compiled against,
+  and whoever builds an app installs their own SDK.
 - **Most of it can be tested on a desktop's Java**: the core's 13 dumps, ssh
   against `sshd`, tmux. The display list's drawing, the keyboard and the service
   need the emulator; speed needs a phone.
