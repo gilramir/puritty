@@ -11,6 +11,11 @@ What was measured is marked so. Facts read in a source name it. "General
 knowledge" was not checked here, and "inferred" was reasoned and not run.
 **Nothing here ran on Android**: there is no phone, emulator or SDK on nene.
 
+**Decided the same day** (AN9): Java's bytecode, Bouncy Castle, ssh only, and
+Google Play as the goal. **The first machine is Gilbert's Chromebook**, which has
+a keyboard; tablets, phones and the screen's keyboard come after, and are thought
+out on the way (AN11).
+
 ## AN1 · What it would be
 
 An ssh terminal: puritty's host list, its built-in ssh client, tabs, `tmux -CC`
@@ -20,6 +25,15 @@ which Java has no call for, and an app's own shell can reach little on Android.
 
 `tmux -CC` matters more here than on a desktop: a phone drops its connection
 often, and tmux keeps the session.
+
+**Could it have a local shell?** In part, and it is not planned. An app may start
+Android's own `/system/bin/sh`, which runs as the app and sees the app's own
+files and little else (general knowledge). A program the app downloads cannot be
+run: since Android 10 an app that targets it may not execute a file in its own
+writable folder, only what its APK carries. A terminal also needs a pty, which
+Java cannot make by itself, so it would need C. On a Chromebook the Linux
+environment is another machine as far as an Android app can tell, and ssh to an
+`sshd` in it is the way there.
 
 ## AN2 · What puritty asks of a system
 
@@ -67,7 +81,7 @@ HotSpot never compiles a method of over 8,000 bytes, and the parser's loop is
 21,683. The last column is `-XX:-DontCompileHugeMethods`. Even that column's
 slowest is over 100 MB a second, far more than an ssh connection brings a phone.
 
-**The whole app does not build for the JVM yet.** With empty stand-ins in Java
+**The whole app did not build for the JVM.** With empty stand-ins in Java
 for the missing C, all 96 modules compile, and the backend then refuses two
 functions whose code is longer than a branch can cross (32 KB):
 
@@ -76,15 +90,27 @@ functions whose code is longer than a branch can cross (32 KB):
 | a loop in `Main` | 44,658 bytes | 33,788 |
 | the parser's loop, with everything the app adds | 52,157 bytes | 46,827 |
 
-So Geng has to split long functions before anything else here can run. It is
-one piece of work with the limit above, and every JVM program gains from it
-(geng-lang `docs/m6-jvm.md` §JV29).
+**Since step 1 (AN8), Geng cuts a long function into methods Java compiles**
+(geng-lang `docs/m6-jvm.md` §JV30), and both are gone. The core on Java as it
+comes, the same day and the same way:
+
+| input | native | Java, cut |
+|---|---|---|
+| gitlog | 72 | 100 |
+| ls | 41 | 55 |
+| cup | 57 | 77 |
+| dense cells | 22 | 32 |
+| unicode | 15 | 26–34 |
+| scrolling | 36 | 48–63 |
+
+The whole app builds, over the empty stand-ins: a JAR of 6.5 MB, none of its
+methods over 8,000 bytes, and one DEX file of 6.1 MB, which D8 makes without a
+warning. `--help` prints from it. No more of it was run.
 
 **Android's own limit is 10,000 instructions**
 (`kDefaultHugeMethodThreshold`, ART's `compiler_options.h`, Android 16).
 D8 takes the core's JAR and makes 0.8 MB of it, and the parser's loop is
-4,364 instructions there. At the same rate the app's would be about 10,500,
-over the limit (inferred). Which of ART's compilers hold to the limit was not
+4,364 instructions there before it was cut. Which of ART's compilers hold to the limit was not
 found.
 
 **The C builds for arm64 too.** Geng's runtime, its collector, the core, and all
@@ -98,15 +124,15 @@ HotSpot, and a phone's processor is not nene's.
 
 | | A. Geng to Java's bytecode | B. Geng to C, with the NDK |
 |---|---|---|
-| the core's speed | 1.5–2.6× native on HotSpot; ART unknown | native |
+| the core's speed | 1.3–2.3× native on HotSpot; ART unknown | native |
 | keyboard, clipboard, service, keys, permissions | called directly: they are Java | each crosses JNI, and needs Java written as well |
 | drawing text | Android shapes it, with its fonts and its emoji | FreeType and HarfBuzz, built for Android |
 | ssh's cryptography | to choose (AN6) | PuTTY's C, as now |
-| Geng needs | functions split; the `android` runtime (step 7) | a new C target, and the collector on Android's C library |
-| processors | one APK for all | one library for each |
+| Geng needs | functions split (done); the `android` runtime (step 7) | a new C target, and the collector on Android's C library |
+| processors | one APK for all, and a Chromebook's may be Intel's or ARM | one library for each |
 | debugging | Java's traces | native crash dumps |
 
-**Leaning: A.** Most of what is new on Android is its system, and that is all
+**Decided: A**, held to the times of AN8 step 2. Most of what is new on Android is its system, and that is all
 Java. B would still need a Java half, and would add JNI between the two. A is
 also the backend this program was chosen to exercise. The risk is ART's speed,
 so that is measured first (AN8 step 2), before any window is written. If it
@@ -163,7 +189,7 @@ came then, in part. Our floor is Android 8 (API 26), and
   (general knowledge).
 - **3. Writing it in Geng.** Not proposed: nothing holds Java to constant time.
 
-**Leaning: 1**, with AES-GCM from Android, which is faster. Whether Bouncy
+**Decided: 1**, with AES-GCM from Android, which is faster. Whether Bouncy
 Castle's X25519 and Ed25519 avoid timing that depends on secrets is to be read
 before it is taken.
 
@@ -171,47 +197,58 @@ before it is taken.
 
 - **The APK** is made without Gradle: `javac`, D8, `aapt2`, zip and signing, under
   2 s in the probe (geng-lang `docs/m6-jvm.md` §JV5).
-- **The SDK's license is Gilbert's to accept.** `android.jar`, the emulator and
-  the NDK all need it. nene has `/dev/kvm`, so an emulator can run here.
+- **The SDK's license is Gilbert's to accept**, at
+  https://developer.android.com/studio/terms. `android.jar`, the emulator and
+  the NDK all need it. nene has `/dev/kvm`, so an emulator can run here. Its §3.2 says the
+  SDK is not to be used "to develop another SDK". puritty is an application. Geng
+  making Android apps is a question to settle by reading it, and Geng itself can
+  be held to an `android.jar` built from Android's open source, as the probe was.
 - **Most of it can be tested on a desktop's Java**: the core's 13 dumps, ssh
   against `sshd`, tmux. The display list's drawing, the keyboard and the service
   need the emulator; speed needs a phone.
-- **Handing it out.** An APK installs over `adb` or from a file. Play needs target
-  API 36, and asks every developer to be verified from 2027 on (§JV5).
+- **On the Chromebook**, Linux is turned on, then "Develop Android apps" and ADB
+  debugging in its settings; `adb connect arc` and `adb install` from its Linux
+  terminal then install an APK. Developer mode is not needed on one sold after
+  2020.
+- **Google Play** takes an app bundle, not an APK, from every new app, which
+  Google's `bundletool` makes on a command line; target API 36; and a declaration
+  of each foreground service, with a description of what it is for. Developers
+  are to be verified (§JV5). **A personal account made after 2023-11-13 must run a
+  closed test first, with at least 12 testers for 14 days without a break.** That
+  takes people as well as time, so it is worth starting early.
 
 ## AN8 · The order
 
 Each step ends in something that runs.
 
-1. **Geng: split long functions**, under 8,000 bytes. Ends with the table in AN3
-   at its last column's speed with Java as it comes, and the whole app building.
-2. **The core on a phone.** An APK that only runs the 13 inputs and shows the
-   times. This needs the license, and it settles AN4. It includes Geng's
+1. **Geng: split long functions.** *Done 2026-12-30* (AN3).
+2. **The core on the Chromebook.** An APK that only runs the 13 inputs and shows
+   the times. This needs the license, and it settles AN4. It includes Geng's
    `android` runtime, as far as a program without a window needs it.
 3. **ssh on a desktop's Java**: `SshCrypto` in Java, against the real `sshd` the
    Linux tests use.
-4. **The window**: the display list drawn, a hardware keyboard, one connection.
-   The first usable build.
-5. **A phone's hands**: the screen's keyboard, Korean, the row of keys, touch,
-   selection.
-6. **Staying alive**: the service, reconnecting, Keystore, permissions.
-7. **Settings in the same process**, the host list for a small screen, a user
-   guide, an icon.
+4. **The window**: the display list drawn, the Chromebook's keyboard and
+   touchpad, resizing, one connection. The first build Gilbert can use.
+5. **Staying alive**: the service, reconnecting, Keystore, permissions.
+6. **Settings in the same process**, the host list, copy and paste, Korean by a
+   real keyboard, a user guide, an icon. The first build for others.
+7. **Google Play**: the bundle, the declarations, the closed test.
+8. **Tablets, then phones** (AN11): the screen's keyboard, touch, small screens.
 
-Steps 1 and 3 need nothing from Android and can start now.
+Step 3 needs nothing from Android and can start now.
 
-## AN9 · Questions for Gilbert, with leanings
+## AN9 · The questions, and Gilbert's answers
 
-1. **Bytecode or C** (AN4)? *Leaning: bytecode, held to step 2's times on a
-   phone.*
-2. **The SDK's license**: will you read and accept it? Steps 2 and 4 on wait for
-   it. *Nothing that needs it has been downloaded.*
-3. **Which phone or tablet**, and which Android, will you use it on? Step 2 wants
-   that one.
-4. **The cryptography** (AN6)? *Leaning: Bouncy Castle, with Android's AES-GCM.*
-5. **No local shell at first** (AN1)? *Leaning: yes.*
-6. **Is Play a goal, or only an APK to install?** *Leaning: an APK first; nothing
-   above shuts Play out.*
+Answered 2026-12-30.
+
+1. **Bytecode or C** (AN4)? *Bytecode, held to step 2's times.*
+2. **The SDK's license**: *Gilbert is to read it. Nothing that needs it has been
+   downloaded.*
+3. **Which device?** *A Chromebook. Its model, its processor and its Android
+   version are still to be written here.*
+4. **The cryptography** (AN6)? *Bouncy Castle, with Android's AES-GCM.*
+5. **A local shell?** *No: ssh only, and not just at first.*
+6. **Is Play a goal?** *Yes, to release there.*
 
 ## AN10 · Found on the way
 
@@ -221,3 +258,23 @@ reading of the clock. `harness/perf.py`'s times come from there; its instruction
 counts are of the whole program and are not touched. AN3's times were taken with
 a changed copy that uses each result before it reads the clock. The fix belongs
 on `main`.
+
+## AN11 · A Chromebook first, and what it leaves for later
+
+A Chromebook runs an Android app in a window of its own that is dragged to any
+size, with a keyboard, a touchpad and often a touch screen. It is close to the
+desktop puritty was made for, so the first builds keep puritty's design:
+
+- **Keys come as `KeyEvent`s**, with Ctrl, Alt, Esc and Tab, and go through
+  puritty's own encoder. Which combinations ChromeOS keeps for itself, and what it
+  sends for its top row, is to be seen on the machine.
+- **The pointer** hovers, right-clicks and scrolls, as a mouse does.
+- **A resize must not restart the `Activity`**, which Android does unless the app
+  says it handles one, and a connection must not hang on an `Activity` at all.
+- **`android.hardware.touchscreen` must be declared as not required**, or Play
+  does not offer the app to a Chromebook without one.
+
+Left for later, and open: the screen's keyboard and its missing keys, a finger's
+gestures, and a layout for a phone (AN5). Nothing before step 8 should assume a
+keyboard so deeply that they cannot be added: the `View` answers an input method
+from the start, since Korean needs one on a Chromebook too.
