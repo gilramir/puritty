@@ -1,8 +1,8 @@
-module Phone exposing (askFiles, environment, forgetSecret, keepSecret, lock, notify, open, pickKey, pickedKey, secret, sessions, sharedFiles, show, start, unlock)
+module Phone exposing (askFiles, environment, forgetSecret, giveLock, keepSecret, lock, lockMoving, lockRemoved, lockTicket, notify, open, pickKey, pickedKey, secret, sessions, sharedFiles, show, start, takeLock, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open, show, start, sessions, sharedFiles, askFiles, pickKey, pickedKey, secret, keepSecret, forgetSecret, lock, unlock
+@docs environment, notify, open, show, start, sessions, sharedFiles, askFiles, pickKey, pickedKey, secret, keepSecret, forgetSecret, lock, unlock, lockTicket, takeLock, giveLock, lockMoving, lockRemoved
 
 -}
 
@@ -207,3 +207,54 @@ unlock path =
 
 @extern(java, "org.puritty.window.Locks", "give")
 unlockExtern : Bytes -> Task x Int
+
+
+{-| A number for one opening of a window's lock file, which `takeLock` and
+`giveLock` are given: a lock lasts until the ticket that took it gives it. -}
+lockTicket : Task x Int
+lockTicket =
+    lockTicketExtern
+
+
+@extern(java, "org.puritty.window.Locks", "ticket")
+lockTicketExtern : Task x Int
+
+
+{-| Answers whether the lock was taken; not when another window has it, or
+another ticket of this one's. -}
+takeLock : Int -> String -> Task x Bool
+takeLock ticket path =
+    takeLockExtern ticket (Bytes.fromString path) |> Task.map (\r -> r == 1)
+
+
+@extern(java, "org.puritty.window.Locks", "takeBy")
+takeLockExtern : Int -> Bytes -> Task x Int
+
+
+giveLock : Int -> Task x {}
+giveLock ticket =
+    giveLockExtern ticket |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Locks", "giveBy")
+giveLockExtern : Int -> Task x Int
+
+
+{-| A file about to be moved: its lock, held here, goes first. -}
+lockMoving : { from : String, to : String } -> Task x {}
+lockMoving m =
+    lockMovingExtern (Bytes.fromString m.from) (Bytes.fromString m.to) |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Locks", "moving")
+lockMovingExtern : Bytes -> Bytes -> Task x Int
+
+
+{-| A lock file removed: what is beside it goes too. -}
+lockRemoved : String -> Task x {}
+lockRemoved path =
+    lockRemovedExtern (Bytes.fromString path) |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Locks", "removed")
+lockRemovedExtern : Bytes -> Task x Int

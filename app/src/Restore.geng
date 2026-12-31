@@ -26,7 +26,7 @@ import Bytes
 import Machine
 import Os.Directory as Directory
 import Os.Error
-import Os.File as File exposing (Access(..))
+import Os.File as File
 import Os.Path as Path exposing (Path)
 import Os.Random
 import Process
@@ -37,7 +37,7 @@ import Task exposing (Task)
 
 {-| A window's files: its id, and the handle whose lock it holds. -}
 type alias Window =
-    M.Window File.Handle
+    M.Window Machine.Lock
 
 
 in_ : Path -> String -> Path
@@ -46,7 +46,7 @@ in_ dir name =
 
 
 {-| The machine run to its end, each operation done as it asks. -}
-run : File.Permission -> Path -> Step File.Handle Os.Error.Error -> Task x (Outcome File.Handle Os.Error.Error)
+run : File.Permission -> Path -> Step Machine.Lock Os.Error.Error -> Task x (Outcome Machine.Lock Os.Error.Error)
 run fs dir step =
     when step is
         Done outcome ->
@@ -56,7 +56,7 @@ run fs dir step =
             perform fs dir d.op |> Task.andThen (\answer -> run fs dir (M.next d.machine answer))
 
 
-perform : File.Permission -> Path -> Op File.Handle -> Task x (Answer File.Handle Os.Error.Error)
+perform : File.Permission -> Path -> Op Machine.Lock -> Task x (Answer Machine.Lock Os.Error.Error)
 perform fs dir op =
     let
         answered wrap task =
@@ -70,7 +70,7 @@ perform fs dir op =
             Directory.list fs dir |> Task.map (Array.map (\entry -> Path.filename entry.path)) |> answered Listed
 
         Open o ->
-            File.open fs (ForWrite (creation o.creation)) (in_ dir o.name)
+            Machine.openLock fs (creation o.creation) (in_ dir o.name)
                 |> Task.map (\handle -> Opened (Ok handle))
                 |> Task.onError (\e -> Task.succeed (Opened (Err { notFound = e.kind == Os.Error.NotFound, error = e })))
 
@@ -78,7 +78,7 @@ perform fs dir op =
             Machine.tryLock handle |> answered Locked
 
         Close handle ->
-            File.close handle |> quietly |> answered Did
+            Machine.closeLock handle |> answered Did
 
         Read name ->
             File.readFile fs (in_ dir name) |> answered Got
@@ -87,10 +87,13 @@ perform fs dir op =
             File.writeFile fs w.bytes (in_ dir w.name) |> quietly |> answered Did
 
         Move m ->
-            File.move fs { from = in_ dir m.from, to = in_ dir m.to } |> quietly |> answered Did
+            Machine.lockMoving { from = in_ dir m.from, to = in_ dir m.to }
+                |> Task.andThen (\_ -> File.move fs { from = in_ dir m.from, to = in_ dir m.to })
+                |> quietly
+                |> answered Did
 
         Remove name ->
-            File.remove fs (in_ dir name) |> quietly |> answered Did
+            File.remove fs (in_ dir name) |> Task.andThen (\_ -> Machine.lockRemoved (in_ dir name)) |> answered Did
 
         Exists name ->
             File.exists fs (in_ dir name) |> answered Is
@@ -234,7 +237,7 @@ window ends without it, as before the lock: `Nothing`. Its name ends neither
 in `.lock` nor in `.toml`, so no listing of the windows' files takes it for
 a window's: named `ending.lock` it was, and every window ending found it
 held, by itself, and forgot its tabs (docs/tla.md TL5). -}
-ending : File.Permission -> Path -> Task x (Maybe File.Handle)
+ending : File.Permission -> Path -> Task x (Maybe Machine.Lock)
 ending fs dir =
     run fs dir (M.ending 250)
         |> Task.map
@@ -251,6 +254,6 @@ ending fs dir =
 {-| A lock let go: the window's own, once what it keeps is written, so that
 its tabs can be claimed while the rest of its end goes on; then
 `ending.turn`, so that the next window ending finds this one gone. -}
-letGo : File.Handle -> Task x {}
+letGo : Machine.Lock -> Task x {}
 letGo handle =
-    File.close handle |> Task.map (\_ -> {}) |> Task.onError (\_ -> Task.succeed {})
+    Machine.closeLock handle |> Task.onError (\_ -> Task.succeed {})

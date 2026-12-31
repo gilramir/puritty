@@ -46,7 +46,8 @@ public class Puritty extends Activity {
     if (request == App.PICK) app.picked(result == RESULT_OK && data != null ? data.getData() : null);
   }
   /** What the program is started with. */
-  String[] arguments() { return new String[0]; }
+  String[] arguments() { String[] it = getIntent().getStringArrayExtra(ARGUMENTS); return it == null ? new String[0] : it; }
+  static final String ARGUMENTS = "arguments";
   void sized(int width, int height) { app.sized(width, height); }
   @Override protected void onDestroy() { app.leftBy(this); super.onDestroy(); }
   /** Back leaves puritty running, as another app opened over it would. */

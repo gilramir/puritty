@@ -1,8 +1,8 @@
-module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, pickKey, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
+module Machine exposing (Lock, Screen, Shared(..), askFiles, closeLock, directory, environment, executable, foreground, giveLock, lockMoving, lockRemoved, onTerminal, openLock, openedMetadata, pickKey, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer, on Android (`docs/android.md` AN14): the
 functions of `app/desktop`'s module of this name. There is no local shell, and
-one window of terminals; the settings are a window and a process of their own.
+each window, the settings' too, is a process of its own (AN18).
 -}
 
 import Bytes exposing (Bytes)
@@ -74,8 +74,8 @@ showAgain =
     Phone.show
 
 
-{-| The settings' window opened, or brought forward. Another window of terminals
-is not to be had yet, and says so. -}
+{-| The settings' window opened, or brought forward; or another window of
+terminals, of which Android has as many as the app names. -}
 startAgain : Process.Permission -> String -> Array String -> Task Error {}
 startAgain _ _ args =
     Phone.start args
@@ -85,7 +85,7 @@ startAgain _ _ args =
                     Task.succeed {}
 
                 else
-                    Task.fail { kind = Os.Error.Other, operation = "start", path = Nothing, detail = "another window is not on Android yet" }
+                    Task.fail { kind = Os.Error.Other, operation = "start", path = Nothing, detail = "no more windows can be open" }
             )
 
 
@@ -141,10 +141,39 @@ giveLock path =
     Phone.unlock (Path.toString path)
 
 
-{-| Always taken: what asks is a window of terminals, and Android has one. -}
-tryLock : File.Handle -> Task Error Bool
-tryLock _ =
-    Task.succeed True
+{-| A window's lock file, open. Java has no lock on an open file that another
+handle's closing leaves alone, so the lock is another file's beside it
+(`Phone.takeLock`), and this opening's by its ticket. -}
+type alias Lock =
+    { file : File.Handle, path : String, ticket : Int }
+
+
+openLock : File.Permission -> File.Creation -> Path -> Task Error Lock
+openLock fs creation path =
+    File.open fs (File.ForWrite creation) path
+        |> Task.andThen (\file -> Phone.lockTicket |> Task.map (\ticket -> { file = file, path = Path.toString path, ticket = ticket }))
+
+
+{-| Whether it was taken: another window's process has it when not. -}
+tryLock : Lock -> Task Error Bool
+tryLock lock =
+    Phone.takeLock lock.ticket lock.path
+
+
+closeLock : Lock -> Task Error {}
+closeLock lock =
+    Phone.giveLock lock.ticket |> Task.andThen (\_ -> File.close lock.file)
+
+
+{-| A window's file about to be moved, or removed: its lock's goes too. -}
+lockMoving : { from : Path, to : Path } -> Task x {}
+lockMoving m =
+    Phone.lockMoving { from = Path.toString m.from, to = Path.toString m.to }
+
+
+lockRemoved : Path -> Task x {}
+lockRemoved path =
+    Phone.lockRemoved (Path.toString path)
 
 
 {-| Refused: only a program on this device names a file for puritty to read

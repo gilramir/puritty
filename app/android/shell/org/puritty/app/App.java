@@ -32,7 +32,10 @@ final class App implements Screen {
   private App(Context context) { this.context = context; }
 
   /** The Activity on the screen now. */
-  void shownBy(Puritty activity, Terminal view) { this.activity = activity; this.view = view; activity.setTitle(title); }
+  void shownBy(Puritty activity, Terminal view) {
+    Alive.window = WINDOWS.indexOf(activity.getClass());
+    this.activity = activity; this.view = view; activity.setTitle(title);
+  }
   /** Closed for good is by its close button, or from the list of recent apps: Android tells of it only now, and the program is to end, or ask. */
   void leftBy(Puritty activity) {
     if (this.activity != activity) return;
@@ -99,10 +102,29 @@ final class App implements Screen {
     main.post(() -> { if (activity == null && again != null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); });
   }
   @Override public boolean start(String[] args) {
-    if (!args[0].equals("settings")) return false;
-    // A window already open is brought forward, as it is: the Activity is a singleTask.
-    context.startActivity(new Intent(context, Settings.class).putExtra(Settings.ARGUMENTS, args).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    // The settings already open are brought forward, as they are: the Activity is a singleTask.
+    Class<?> window = args[0].equals("settings") ? Settings.class : free();
+    if (window == null) {
+      main.post(() -> android.widget.Toast.makeText(context, "puritty has " + WINDOWS.size() + " windows open, and can have no more", android.widget.Toast.LENGTH_LONG).show());
+      return false;
+    }
+    context.startActivity(new Intent(context, window).putExtra(Puritty.ARGUMENTS, args).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     return true;
+  }
+  /** The windows of terminals, each a process of its own that ends with its program: Android has them named beforehand. */
+  static final java.util.List<Class<? extends Puritty>> WINDOWS = java.util.List.of(Puritty.class, Puritty2.class, Puritty3.class, Puritty4.class);
+  private final long[] given = new long[WINDOWS.size()];
+  /** One whose process is not running, and that was not given in the last moments, when it may not run yet; or null. */
+  private Class<?> free() {
+    java.util.Set<String> running = new java.util.HashSet<>();
+    for (android.app.ActivityManager.RunningAppProcessInfo p : context.getSystemService(android.app.ActivityManager.class).getRunningAppProcesses()) running.add(p.processName);
+    long now = android.os.SystemClock.elapsedRealtime();
+    for (int i = 0; i < given.length; i++) {
+      if (running.contains(context.getPackageName() + (i == 0 ? "" : ":window" + (i + 1))) || given[i] != 0 && now - given[i] < 5000) continue;
+      given[i] = now;
+      return WINDOWS.get(i);
+    }
+    return null;
   }
   /** Before Android 11 the permission is another one, which puritty does not ask for. */
   @Override public String sharedFiles() {
@@ -153,7 +175,7 @@ final class App implements Screen {
   }
   @Override public String secret(String name) throws Exception { return Secrets.read(context, name); }
   @Override public void keepSecret(String name, String secret) throws Exception { Secrets.keep(context, name, secret); }
-  @Override public boolean forgetSecret(String name) { return Secrets.forget(context, name); }
+  @Override public boolean forgetSecret(String name) throws Exception { return Secrets.forget(context, name); }
   @Override public String[] fonts() { return new String[] {"monospace"}; }
   @Override public String fontUsed(String family) { return Drawing.used(family); }
   @Override public String[] environment() {

@@ -27,7 +27,7 @@ public interface Screen {
   boolean open(String link);
   /** The window shown again, when it was closed. */
   void show();
-  /** puritty again with these arguments, in a window of its own; false when there is none for them. */
+  /** puritty again with these arguments, in a window of its own; false when there are as many as can be. */
   boolean start(String[] args);
   /** The top of the files the device's apps share, "" when Android has not let puritty see them, or null when there is no asking. */
   String sharedFiles();
@@ -38,7 +38,7 @@ public interface Screen {
   /** A remembered secret, or null for none. */
   String secret(String name) throws Exception;
   void keepSecret(String name, String secret) throws Exception;
-  boolean forgetSecret(String name);
+  boolean forgetSecret(String name) throws Exception;
   String[] fonts();
   /** The family shown for a name: its own, or the one in its place. */
   String fontUsed(String family);

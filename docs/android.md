@@ -457,7 +457,7 @@ history, resizing (the server is told), Back, and `exit`.
 - **A key file has to be brought in** (since done, AN17), and nothing did that then: a password works, and so
   does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
 - The connection does not outlive Android closing the app (step 5).
-- Another window of terminals, notifications (since done, AN16), Korean by a real keyboard (steps 5 and 6).
+- Another window of terminals (since done, AN18), notifications (since done, AN16), Korean by a real keyboard (steps 5 and 6).
 
 ### On the Chromebook
 
@@ -524,7 +524,7 @@ terminal's at once, since the file is watched, and closing it leaves the session
 hosts is a real one (`Machine.takeLock`, `giveLock`). It was always taken while Android ran one
 puritty. Java's lock is the process's, and closing any handle on the file lets it go, so it
 is on a file nothing else opens, `NAME.lock.held`. The lock of a window's saved tabs stays
-always taken: Android has one window of terminals.
+always taken then, there being one window of terminals (since AN18, a real one).
 
 **Another window of terminals** cannot be started, from the menu or the settings' host list. The
 settings say so; the menu's words go to standard error, which nobody sees there.
@@ -628,12 +628,35 @@ no other row moved. It opens Android's page to choose a file, at Downloads, whic
 Nothing is backed up (`allowBackup` is off), so another device asks again. There is no list of
 them to look through yet.
 
-**The menu's "Hosts…" still opens nothing**: it is a window that becomes a session, so it waits for a second
-window of terminals. The settings' Hosts page has the row meanwhile.
+Each secret is a file of its own, since each window is a process (AN18) and Android's
+shared preferences are read once by each.
 
 **Tested.** `window.py --only keys`, on Android 13 and 16, by Android's own page: a public key refused; a
 key kept by ssh's name and the next by its file's, byte for byte, and not twice; a login with the
-passphrase typed and Remember ticked; the stored text holding neither the passphrase nor its base64; the
+passphrase typed and Remember ticked; the stored file as long as a sealed passphrase and without it; the
 next login, in a new process, asking nothing; and a stored one changed by two characters not
 given. `KeyImport` has four unit tests. Not tried: a file from a cloud, a password (that
 sshd takes none), and ChromeOS.
+
+
+## AN18 · More windows of terminals (2026-12-31)
+
+A window's tabs are all one host's, so another host is another window, which is a process, as on a desktop.
+Android has an app's processes named beforehand, so there are **four**: `Puritty` and `Puritty2` to `Puritty4`,
+each with a task of its own. The menu's "Hosts…", "Open SFTP…" and "Connect to …", and a connection made
+in the settings, open the first whose process is not running (`App.free`); with four open, the window says
+that there can be no more. "New local window" is not in the menu, there being no local shell.
+
+- **Each is kept by a service of its own** (`Alive` to `Alive4`), with its own notification and its own
+  Close…: one window ended leaves the others kept.
+- **A window's lock** (`tabs.md` TB10) is a file's beside it, `ID.lock.held`. geng-lang has no lock on an open
+  file for Java, whose own is the process's, and is let go when any handle on that file is closed. Each
+  opening has a ticket, so that one refused lets go of nothing. The lock goes with its file when that is
+  moved, and before it (`Machine.openLock` to `lockRemoved`; `Restore` has the same steps as before).
+- **`[tabs] restore`** opens them all again. It missed the first window, which begins as the host list, on
+  every system; that is mended (TB10).
+
+**Tested.** `window.py --only windows`: four windows, each a process, kept, with its notification and its
+lock; a fifth refused; one closed and the rest kept; its place given again; and all four, ended at once,
+opened again. The menu's own items were not pressed there: they start a window by the same call.
+Not tried: four windows' memory on a small device, and ChromeOS.

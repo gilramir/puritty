@@ -49,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
-    ap.add_argument("--only", choices=["window", "keys"], help="one of the two parts, which two emulators can run at once")
+    ap.add_argument("--only", choices=["window", "keys", "windows"], help="one of the parts, which two emulators can run at once")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
     work = Path(tempfile.mkdtemp(prefix="pw"))
@@ -224,8 +224,9 @@ def main():
         command(f"touch {work}/first")
         until(work / "first")
         held("logged in with the passphrase", True)
-        kept = own("shared_prefs/secrets.xml")
-        held("kept, and not as it is", b"puritty:key:" in kept and secret.encode() not in kept and b"Y29ycmVjdCBob3Jz" not in kept, kept)
+        files_ = shell("run-as", APP, "ls", "app_secrets").split()
+        kept = own(f"app_secrets/{files_[0]}") if files_ else b""
+        held("kept, and not as it is", len(files_) == 1 and len(kept) == 12 + len(secret) + 16 and secret.encode() not in kept, f"{files_} {kept}")
         ended()
         login()
         command(f"touch {work}/second")
@@ -233,7 +234,7 @@ def main():
         held("the next login asks nothing", True)
         # Changed by a byte or two it is not given, and is asked for as if there were none.
         shell("am", "force-stop", APP)
-        shell("run-as " + APP + r''' sh -c "sed -i '/puritty:key:/s/>../>AA/' shared_prefs/secrets.xml" ''')
+        shell(f"printf AA | run-as {APP} dd of=app_secrets/{files_[0]} bs=1 seek=20 conv=notrunc")
         opened()
         login()
         still().save(work / "again.png")
@@ -242,6 +243,93 @@ def main():
         held("a damaged one is not given", not (work / "third").exists())
         said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
         held("nothing in the log of keys", not said, "\n".join(said[:8]))
+        shell("pm", "clear", APP)
+
+    def windows():
+        """Windows of terminals, each a process and kept by itself, and its tabs opened again (docs/android.md AN18)."""
+        def pid(n):
+            return subprocess.run([*adb, "shell", "pidof", APP + (f":window{n}" if n > 1 else "")], capture_output=True, text=True).stdout.strip()
+
+        def front(n):
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty" + (str(n) if n > 1 else ""))
+
+        def notices():
+            return len(re.findall(r"android\.title=String \(An ssh session is open\)", shell("dumpsys", "notification", "--noredact")))
+
+        def kept(n):
+            return "isForeground=true" in shell("dumpsys", "activity", "services", f"{APP}/.Alive" + (str(n) if n > 1 else ""))
+
+        def saved():
+            return sorted(shell(f"run-as {APP} sh -c 'cd files; find . -name *.lock -path *puritty* -o -name *.held -o -path *puritty*windows*'").split())
+
+        def close(of):
+            task = re.search(r"taskId=(\d+): \S*" + re.escape(of) + r"[\s\]]", shell("am", "stack", "list"))
+            if task:
+                shell("am", "stack", "remove", task[1])
+            return bool(task)
+
+        def another():
+            """From the settings' host list, with its quick connect."""
+            devices([("k", 29, 51)])
+            time.sleep(2)
+            devices([("k", 105), *[("k", 108)] * 8, ("k", 28), ("k", 102)] if first[0] else [("k", 102)])
+            first[0] = False
+            still().save(work / f"list-{len(list(work.glob('list-*')))}.png")
+            command(f"{getpass.getuser()}@10.0.2.2:{port}")
+            time.sleep(4)
+
+        first = [True]
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh files/.config/puritty && cat > files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell(f"run-as {APP} sh -c 'cat > files/.config/puritty/config.toml'", input="[tabs]\nrestore = true\n")
+        host = (work / "host.pub").read_text()
+        shell(f"run-as {APP} sh -c 'cat > files/.ssh/known_hosts'", input=f"[10.0.2.2]:{port} {host}")
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        front(1)
+        time.sleep(3)
+        command(f"{getpass.getuser()}@10.0.2.2:{port}")
+        time.sleep(3)
+        command(f"touch {work}/w1")
+        until(work / "w1")
+        for n in 2, 3, 4:
+            another()
+            still().save(work / f"window{n}.png")
+            command(f"touch {work}/w{n}")
+            until(work / f"w{n}")
+            held(f"window {n} is one of its own", bool(pid(n)) and kept(n) and notices() == n, f"pid {pid(n)!r} kept {kept(n)} notices {notices()}")
+        four = [pid(n) for n in (1, 2, 3, 4)]
+        another()
+        still().save(work / "window5.png")
+        held("no fifth", [pid(n) for n in (1, 2, 3, 4)] == four and len(set(four)) == 4, four)
+        held("each has its own lock", len([f for f in saved() if "/windows/" in f and f.endswith(".lock.held")]) == 4, saved())
+        close(".Settings")
+        time.sleep(1)
+        for _ in range(2):
+            close(".Puritty2")
+            time.sleep(1.5)
+        time.sleep(3)
+        held("one closed, the others kept", [bool(pid(n)) for n in (1, 2, 3, 4)] == [True, False, True, True] and notices() == 3 and kept(1) and kept(4), f"{[pid(n) for n in (1, 2, 3, 4)]} notices {notices()}")
+        front(1)
+        time.sleep(1)
+        command(f"touch {work}/still")
+        until(work / "still")
+        front(1)
+        another()
+        held("its place is given again", bool(pid(2)) and notices() == 4, f"{pid(2)!r} {notices()}")
+        for _ in range(12):  # the newest is written a moment after it opens
+            before = [f for f in saved() if f.endswith(".toml")]
+            if len(before) == 4:
+                break
+            time.sleep(1)
+        held("the four are saved", len(before) == 4, saved())
+        # Every process gone at once, as when the device is turned off: the four are opened again, each once.
+        shell("am", "force-stop", APP)
+        time.sleep(1)
+        front(1)
+        time.sleep(14)
+        still().save(work / "restored.png")
+        held("all four are opened again", all(pid(n) for n in (1, 2, 3, 4)) and notices() == 4, f"{[pid(n) for n in (1, 2, 3, 4)]} notices {notices()} {saved()}")
+        said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
+        held("nothing in the log of windows", not said, "\n".join(said[:8]))
         shell("pm", "clear", APP)
 
     server = None
@@ -254,13 +342,17 @@ def main():
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         (work / "conf").write_text(f"Port {port}\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/id.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\nSubsystem sftp internal-sftp\n")
-        server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"])
+        server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"],
+                                  # a session of its outlives it, and would hold this test's output open
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run([*adb, "install", "-r", ROOT / "app/puritty.apk"], check=True, stdout=subprocess.DEVNULL)
         shell("logcat", "-c")
         shell("pm", "clear", APP)
-        if args.only != "window":
+        if args.only in (None, "keys"):
             keys()
-        if args.only == "keys":
+        if args.only in (None, "windows"):
+            windows()
+        if args.only in ("keys", "windows"):
             sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())

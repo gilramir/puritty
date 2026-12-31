@@ -1,4 +1,4 @@
-module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, pickKey, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
+module Machine exposing (Lock, Screen, Shared(..), askFiles, closeLock, directory, environment, executable, foreground, giveLock, lockMoving, lockRemoved, onTerminal, openLock, openedMetadata, pickKey, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer that Android has no answer to
 (`docs/android.md` AN14): a program on a terminal, a file's lock, an open
@@ -122,10 +122,37 @@ giveLock _ =
     Task.succeed {}
 
 
+{-| A window's lock file, open. -}
+type alias Lock =
+    File.Handle
+
+
+openLock : File.Permission -> File.Creation -> Path -> Task Error Lock
+openLock fs creation =
+    File.open fs (File.ForWrite creation)
+
+
 {-| Whether the file's lock was taken: another puritty's has it when not. -}
-tryLock : File.Handle -> Task Error Bool
+tryLock : Lock -> Task Error Bool
 tryLock =
     File.tryLock
+
+
+closeLock : Lock -> Task Error {}
+closeLock lock =
+    File.close lock |> Task.map (\_ -> {})
+
+
+{-| A file about to be moved, or removed: a lock is on the file, not its name,
+here, so there is nothing to do. -}
+lockMoving : { from : Path, to : Path } -> Task x {}
+lockMoving _ =
+    Task.succeed {}
+
+
+lockRemoved : Path -> Task x {}
+lockRemoved _ =
+    Task.succeed {}
 
 
 {-| An open file's metadata, which no file put in its place since has. -}

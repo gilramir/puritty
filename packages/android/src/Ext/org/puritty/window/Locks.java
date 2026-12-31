@@ -5,7 +5,9 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.Map;
@@ -31,6 +33,33 @@ public final class Locks {
   }
   static synchronized void given(String path) { close(HELD.remove(path)); }
   private static void close(FileChannel it) { if (it != null) try { it.close(); } catch (IOException e) { /* it is given up */ } }
+
+  /**
+   * A window's own lock, for its life (docs/tabs.md TB10): each opening of its file has a ticket, so that one that
+   * was refused, by this process or another, lets go of nothing when it is closed. A file moved or removed takes its
+   * PATH.held along.
+   */
+  private static final Map<Integer, String> TICKETS = new HashMap<>();
+  private static int tickets;
+  public static Task ticket() { return now(() -> ++tickets); }
+  public static Task takeBy(int ticket, byte[] path) { return now(() -> { String at = text(path); if (!taken(at)) return 0; TICKETS.put(ticket, at); return 1; }); }
+  public static Task giveBy(int ticket) { return now(() -> { String at = TICKETS.remove(ticket); if (at != null) given(at); return 0; }); }
+  /** Before the file itself is moved, or it would be there for a moment as if its window were gone. */
+  public static Task moving(byte[] from, byte[] to) {
+    return now(() -> {
+      String was = text(from), is = text(to);
+      FileChannel it = HELD.get(was);
+      if (it == null) return 0;
+      try { Files.move(Paths.get(was + ".held"), Paths.get(is + ".held"), StandardCopyOption.ATOMIC_MOVE); } catch (IOException e) { return 0; }
+      HELD.remove(was);
+      HELD.put(is, it);
+      TICKETS.replaceAll((n, at) -> at.equals(was) ? is : at);
+      return 1;
+    });
+  }
+  public static Task removed(byte[] path) { return now(() -> { try { Files.deleteIfExists(Paths.get(text(path) + ".held")); } catch (IOException e) { /* it stays, and is no one's */ } return 0; }); }
+  private static String text(byte[] path) { return new String(path, StandardCharsets.UTF_8); }
+  private static Task now(java.util.function.IntSupplier it) { return Task.binding(wait -> { int r; synchronized (Locks.class) { r = it.getAsInt(); } wait.succeed(r); return null; }); }
 
   public static Task take(byte[] path) { return Task.binding(wait -> { wait.succeed(taken(new String(path, StandardCharsets.UTF_8)) ? 1 : 0); return null; }); }
   public static Task give(byte[] path) { return Task.binding(wait -> { given(new String(path, StandardCharsets.UTF_8)); wait.succeed(0); return null; }); }

@@ -537,7 +537,9 @@ becomeSession run cp fs vars given asked got chosen =
                                                     |> Task.andThen (\_ -> Window.resize { cols = sized.columns, rows = sized.rows })
                                                     |> Task.andThen (\_ -> Window.setMaximized (Maybe.map .maximized last |> Maybe.withDefault (meant Reason.NotSet False)))
                                                     |> Task.andThen (\_ -> Text.ligatures sized.ligatures)
-                                                    |> Task.andThen (\_ -> begin run cp vars given got.problems locale sized cell { dir = Nothing, claimed = Nothing })
+                                                    -- kept to be opened again as any window of terminals
+                                                    -- (docs/tabs.md TB10): the list is only how it began
+                                                    |> Task.andThen (\_ -> begin run cp vars given got.problems locale sized cell { dir = Maybe.map Path.fromString (Platform.stateDirectory vars), claimed = Nothing })
                                             )
 
                                 Err why ->

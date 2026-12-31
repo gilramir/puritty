@@ -276,6 +276,6 @@ public final class Window {
   public static Task keepSecret(byte[] name, byte[] secret) {
     return row(() -> { try { screen.keepSecret(text(name), text(secret)); return new byte[0]; } catch (Exception e) { return utf8(why(e)); } });
   }
-  public static Task forgetSecret(byte[] name) { return row(() -> screen.forgetSecret(text(name)) ? 1 : 0); }
+  public static Task forgetSecret(byte[] name) { return row(() -> { try { return screen.forgetSecret(text(name)) ? 1 : 0; } catch (Exception e) { return 0; } }); }
   public static Task openLink(byte[] link) { return row(() -> screen.open(text(link)) ? 1 : 0); }
 }

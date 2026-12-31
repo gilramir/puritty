@@ -451,6 +451,9 @@ starts `puritty restore`, which claims one and starts the next in turn,
 or, finding none, ends without a window. `puritty --host`, `shell`, `ssh`
 and the host list start what they ask for and do not claim; a window
 started with a program on the command line is not kept.
+*2026-12-31*: a session the host list became was not kept either, by an
+oversight; it is now, on every system. On Android the first window always
+begins so (`android.md` AN18).
 
 **What is kept** (`app/src/RestoreFile.geng`, its tests in the app's
 suite): the window's host, if its tabs are sessions to one (a window's
