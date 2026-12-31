@@ -19,6 +19,7 @@ import Config exposing (Config)
 import Dict exposing (Dict)
 import Hosts
 import Int64
+import Machine
 import Os.Directory as Directory
 import Os.Error
 import Os.File as File
@@ -867,7 +868,7 @@ connect h args opened s =
     else
         when s.opener is
             Just o ->
-                Process.spawn o.cp o.program (args ++ Maybe.withDefault (meant Reason.NotSet []) (Maybe.map (\c -> [ "--config", c ]) o.config)) (Process.defaultSpawnOptions Process.Ignored)
+                Machine.startAgain o.cp o.program (args ++ Maybe.withDefault (meant Reason.NotSet []) (Maybe.map (\c -> [ "--config", c ]) o.config))
                     |> Task.map (\_ -> Nothing)
                     |> Task.onError (\e -> Task.succeed (Just (Os.Error.toString e)))
                     |> Task.map

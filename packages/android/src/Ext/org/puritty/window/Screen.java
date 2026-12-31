@@ -23,6 +23,8 @@ public interface Screen {
   void bell();
   boolean notify(String title, String body);
   boolean open(String link);
+  /** puritty again with these arguments, in a window of its own; false when there is none for them. */
+  boolean start(String[] args);
   String[] fonts();
   /** The family shown for a name: its own, or the one in its place. */
   String fontUsed(String family);

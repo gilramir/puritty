@@ -2774,8 +2774,7 @@ spawnSelf : Array String -> (taken m : Model) -> Task x Model
 spawnSelf args m =
     when m.settingsWindow is
         Just w ->
-            Process.spawn w.cp w.program (args ++ Array.dropFirst 1 w.args) (Process.defaultSpawnOptions Ignored)
-                |> Task.map (\_ -> {})
+            Machine.startAgain w.cp w.program (args ++ Array.dropFirst 1 w.args)
                 |> Task.onError (\e -> Console.writeErr ("puritty: " ++ String.join " " args ++ ": " ++ Os.Error.toString e ++ "\n"))
                 |> Task.map (\_ -> m)
 

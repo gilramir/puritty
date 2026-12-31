@@ -25,7 +25,9 @@ final class Drawing implements Painter {
 
   Bitmap picture() { return picture; }
 
-  private static boolean even(Typeface it) { Paint p = new Paint(); p.setTypeface(it); p.setTextSize(100); return p.measureText("i") == p.measureText("M"); }
+  /** How far the text moves the pen. Paint.measureText rounds it up to a whole pixel, which a cell's width cannot be made from. */
+  private static float advance(Paint p, String text) { return p.getRunAdvance(text, 0, text.length(), 0, text.length(), false, text.length()); }
+  private static boolean even(Typeface it) { Paint p = paint(); p.setTypeface(it); p.setTextSize(100); return Math.abs(advance(p, "i") - advance(p, "M")) < 0.05f; }
   /** The family a name is shown in: Android answers a name it does not have with another font, so one whose letters are not all as wide is not it. */
   static String used(String family) { return !family.isEmpty() && even(Typeface.create(family, Typeface.NORMAL)) ? family : "monospace"; }
 
@@ -35,7 +37,7 @@ final class Drawing implements Painter {
     p.setTypeface(it);
     p.setTextSize(pixels);
     // The size nearest the one asked whose cells are whole pixels wide, so that a run drawn at once stays on them.
-    float advance = p.measureText("0");
+    float advance = advance(p, "0");
     cell = Math.max(1, Math.round(advance));
     size = pixels * cell / advance;
     Locale locale = language.isEmpty() ? Locale.getDefault() : Locale.forLanguageTag(language);
@@ -79,7 +81,7 @@ final class Drawing implements Painter {
     byte known = plain[variant][point];
     if (known == 0) {
       String it = String.valueOf((char) point);
-      plain[variant][point] = known = (byte) (fonts[variant].hasGlyph(it) && Math.abs(fonts[variant].measureText(it) - cell) < 0.05f ? 1 : 2);
+      plain[variant][point] = known = (byte) (fonts[variant].hasGlyph(it) && Math.abs(advance(fonts[variant], it) - cell) < 0.05f ? 1 : 2);
     }
     return known == 1;
   }
@@ -89,7 +91,7 @@ final class Drawing implements Painter {
     Paint p = fonts[variant];
     inset = 0;
     if (box == 0) return p;
-    float advance = p.measureText(text);
+    float advance = advance(p, text);
     if (advance <= box) { if (box > cell) inset = (box - advance) / 2; return p; }
     boolean whole = text.codePointAt(0) >= 0x2190;
     if (whole) p.setTextSize(size * box / advance); else p.setTextScaleX(box / advance);

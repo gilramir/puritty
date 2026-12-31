@@ -33,24 +33,43 @@ locked fs dir name change =
         |> Task.onError (\_ -> Task.succeed {})
         |> Task.andThen
             (\_ ->
+                let
+                    lock =
+                        Path.append (Path.fromString (name ++ ".lock")) dir
+
+                    letGo taken =
+                        if taken then
+                            Machine.giveLock lock
+
+                        else
+                            Task.succeed {}
+                in
                 File.withHandle fs
                     (File.ForReadAndWrite File.CreateIfMissing)
-                    (Path.append (Path.fromString (name ++ ".lock")) dir)
-                    (\h -> holding h 100 |> Task.andThen (\_ -> change))
+                    lock
+                    (\h ->
+                        holding lock h 100
+                            |> Task.andThen
+                                (\taken ->
+                                    change
+                                        |> Task.onError (\e -> letGo taken |> Task.andThen (\_ -> Task.fail e))
+                                        |> Task.andThen (\done -> letGo taken |> Task.map (\_ -> done))
+                                )
+                    )
             )
 
 
-{-| The lock taken, tried every 20 ms `tries` times. -}
-holding : File.Handle -> Int -> Task Os.Error.Error {}
-holding h tries =
-    Machine.tryLock h
+{-| Whether the lock was taken, tried every 20 ms `tries` times. -}
+holding : Path -> File.Handle -> Int -> Task Os.Error.Error Bool
+holding lock h tries =
+    Machine.takeLock lock h
         |> Task.andThen
             (\got ->
                 if got || tries <= 0 then
-                    Task.succeed {}
+                    Task.succeed got
 
                 else
-                    Sleep.sleep 20 |> Task.andThen (\_ -> holding h (tries - 1))
+                    Sleep.sleep 20 |> Task.andThen (\_ -> holding lock h (tries - 1))
             )
 
 

@@ -1,8 +1,8 @@
-module Phone exposing (environment, notify, open)
+module Phone exposing (environment, lock, notify, open, start, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open
+@docs environment, notify, open, start, lock, unlock
 
 -}
 
@@ -56,3 +56,36 @@ open link =
 
 @extern(java, "org.puritty.window.Window", "openLink")
 openExtern : Bytes -> Task x Int
+
+
+{-| puritty again, with these arguments, in a window and a process of its own.
+Answers whether Android has one for them: it has the settings'. -}
+start : Array String -> Task x Bool
+start args =
+    startExtern (Bytes.fromString (String.join "\n" args)) |> Task.map (\r -> r == 1)
+
+
+@extern(java, "org.puritty.window.Window", "start")
+startExtern : Bytes -> Task x Int
+
+
+{-| A lock between puritty's processes, by the path of the file it guards.
+Answers whether it was taken. It is let go by `unlock`, or when the process
+ends. -}
+lock : String -> Task x Bool
+lock path =
+    lockExtern (Bytes.fromString path) |> Task.map (\r -> r == 1)
+
+
+@extern(java, "org.puritty.window.Locks", "take")
+lockExtern : Bytes -> Task x Int
+
+
+{-| A lock `lock` took, let go. -}
+unlock : String -> Task x {}
+unlock path =
+    unlockExtern (Bytes.fromString path) |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Locks", "give")
+unlockExtern : Bytes -> Task x Int

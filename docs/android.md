@@ -456,7 +456,7 @@ history, resizing (the server is told), Back, and `exit`.
 - **A key file has to be brought in**, and nothing does that yet: a password works, and so
   does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
 - The connection does not outlive Android closing the app (step 5).
-- Settings that open another window, notifications, Korean by a real keyboard (steps 5 and 6).
+- Another window of terminals, notifications, Korean by a real keyboard (steps 5 and 6).
 
 ### On the Chromebook
 
@@ -464,14 +464,38 @@ Gilbert tried the first build on theirs, 2026-12-30. It installs, connects, and:
 
 - **Ctrl+T reaches puritty**, Ctrl+Shift+E opens the files, and Ctrl+W and Ctrl+Tab seem to
   arrive too. Two fingers scroll at a good speed. The text is a good size, 11 points perhaps a
-  little large; a cell's whole pixels make it some 2% more than asked at a scale of 1.
+  little large.
 - **The screenshot key did nothing**, though it works in other apps: puritty took Print Screen
-  as a terminal's key, so ChromeOS never had it back. The app leaves it now. Whether that is enough is
-  to be seen there: the emulator has no ChromeOS.
+  as a terminal's key, so ChromeOS never had it back. The app leaves it now, and the key works
+  there.
 - **The first window was very narrow**: the app named no size. It asks for 1000 by
-  680 now, and is never under 600 by 320.
+  680 now, and is never under 600 by 320. It opens at a good size there.
 - **The host list's words ran into each other** in it. Its three fixed rows are cut to
   their room now, as the saved hosts' were, and so are the hint in the field and "Modified only"
   beside the search, on every system.
-- **Ctrl+, does nothing**, and says nothing: settings are a program of their own, which an
-  app cannot start. They are to be a window and a process of their own here too.
+- **Ctrl+, did nothing**, and said nothing: settings are a program of their own, which an
+  app cannot start. They are one now, below.
+- **Gaps in lines**: `htop`'s `/usr/bin/pipewire` was `/usr/bin/ pipewire`. Android's
+  `Paint.measureText` answers a width rounded up to a whole pixel. At the Chromebook's scale,
+  1.375, a letter of 11 points is 12.1 pixels wide; it was said to be 13, so the cells were 13 and the
+  letters, drawn a run at a time, were left as they were. Each run fell short of the
+  next one's place. `Paint.getRunAdvance` is exact, and the letters are made to fit a cell of 12.
+  The emulator's scale of 2 had it too, by less, and no check could see it: each compared a screen
+  with a redraw of itself. `window.py` runs at 1.375 now, and holds a row drawn at once to
+  the same row with each letter a style of its own.
+
+### The settings' window
+
+Ctrl+, opens `puritty settings` in a window and a process of its own, as on a desktop:
+`Machine.startAgain` starts puritty again, which here is the Activity `Settings`, in the
+process `:settings`. Asked for again, the same window comes forward. A setting it writes is the
+terminal's at once, since the file is watched, and closing it leaves the session alone.
+
+**Two processes write the same files now**, so the lock beside the settings and the recent
+hosts is a real one (`Machine.takeLock`, `giveLock`). It was always taken while Android ran one
+puritty. Java's lock is the process's, and closing any handle on the file lets it go, so it
+is on a file nothing else opens, `NAME.lock.held`. The lock of a window's saved tabs stays
+always taken: Android has one window of terminals.
+
+**Another window of terminals** cannot be started, from the menu or the settings' host list. The
+settings say so; the menu's words go to standard error, which nobody sees there.

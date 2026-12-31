@@ -1,14 +1,14 @@
-module Machine exposing (Screen, directory, environment, executable, foreground, onTerminal, openedMetadata, resize, tryLock)
+module Machine exposing (Screen, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, startAgain, takeLock, tryLock)
 
 {-| What puritty asks of a computer, on Android (`docs/android.md` AN14): the
-functions of `app/desktop`'s module of this name. There is no local shell, one
-puritty at a time, and no program of its own to start again.
+functions of `app/desktop`'s module of this name. There is no local shell, and
+one window of terminals; the settings are a window and a process of their own.
 -}
 
 import Dict exposing (Dict)
 import Os.Error exposing (Error)
 import Os.File as File
-import Os.Path exposing (Path)
+import Os.Path as Path exposing (Path)
 import Os.Process as Process
 import Phone
 import Task exposing (Task)
@@ -51,12 +51,42 @@ environment =
     Phone.environment
 
 
+{-| No file: the app, which `startAgain` starts by what it is asked for. -}
 executable : Task x (Maybe Path)
 executable =
-    Task.succeed Nothing
+    Task.succeed (Just (Path.fromString "puritty"))
 
 
-{-| Always taken: Android runs one puritty. -}
+{-| The settings' window opened, or brought forward. Another window of terminals
+is not to be had yet, and says so. -}
+startAgain : Process.Permission -> String -> Array String -> Task Error {}
+startAgain _ _ args =
+    Phone.start args
+        |> Task.andThen
+            (\started ->
+                if started then
+                    Task.succeed {}
+
+                else
+                    Task.fail { kind = Os.Error.Other, operation = "start", path = Nothing, detail = "another window is not on Android yet" }
+            )
+
+
+{-| The lock of a file kept for it, by its path, since Java's locks are the
+process's and closing any handle on the file would let one go (geng-lang
+`docs/m6-jvm.md` §JV23): it is another file's beside it. The settings' process
+and the terminals' keep each other out by it. -}
+takeLock : Path -> File.Handle -> Task Error Bool
+takeLock path _ =
+    Phone.lock (Path.toString path)
+
+
+giveLock : Path -> Task x {}
+giveLock path =
+    Phone.unlock (Path.toString path)
+
+
+{-| Always taken: what asks is a window of terminals, and Android has one. -}
 tryLock : File.Handle -> Task Error Bool
 tryLock _ =
     Task.succeed True

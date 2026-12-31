@@ -7,7 +7,7 @@ import android.view.WindowInsets;
 import org.puritty.window.Window;
 
 /** The Activity: a window for the one View. */
-public final class Puritty extends Activity {
+public class Puritty extends Activity {
   private App app;
 
   @Override public void onCreate(Bundle state) {
@@ -29,6 +29,8 @@ public final class Puritty extends Activity {
     app.shownBy(this, view);
     view.requestFocus();
   }
+  /** What the program is started with. */
+  String[] arguments() { return new String[0]; }
   void sized(int width, int height) { app.sized(width, height); }
   @Override protected void onDestroy() { app.leftBy(this); super.onDestroy(); }
   /** Back leaves puritty running, as another app opened over it would. */

@@ -1,4 +1,4 @@
-module Machine exposing (Screen, directory, environment, executable, foreground, onTerminal, openedMetadata, resize, tryLock)
+module Machine exposing (Screen, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, startAgain, takeLock, tryLock)
 
 {-| What puritty asks of a computer that Android has no answer to
 (`docs/android.md` AN14): a program on a terminal, a file's lock, an open
@@ -59,6 +59,26 @@ environment =
 executable : Task x (Maybe Path)
 executable =
     Os.Env.executable |> Task.map Just |> Task.onError (\_ -> Task.succeed Nothing)
+
+
+{-| Another puritty started with these arguments, not tied to this one. -}
+startAgain : Process.Permission -> String -> Array String -> Task Error {}
+startAgain cp program args =
+    Process.spawn cp program args (Process.defaultSpawnOptions Process.Ignored)
+        |> Task.map (\_ -> {})
+
+
+{-| The lock of a file kept for it, by its path and its open handle: whether it
+was taken. `giveLock` is called before the handle is closed. -}
+takeLock : Path -> File.Handle -> Task Error Bool
+takeLock _ =
+    File.tryLock
+
+
+{-| The lock let go, which closing the handle does here. -}
+giveLock : Path -> Task x {}
+giveLock _ =
+    Task.succeed {}
 
 
 {-| Whether the file's lock was taken: another puritty's has it when not. -}

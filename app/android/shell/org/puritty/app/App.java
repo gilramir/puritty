@@ -38,10 +38,11 @@ final class App implements Screen {
     width = w; height = h;
     if (started) { Window.sized(w, h); return; }
     Window.on(this);
+    String[] arguments = activity.arguments();
     // When the program ends so does the process, and Android is not to start the Activity again.
     Runtime.getRuntime().addShutdownHook(new Thread(() -> { Activity a = activity; if (a != null) a.finishAndRemoveTask(); }));
     new Thread(() -> {
-      try { geng.Main.main(new String[0]); }
+      try { geng.Main.main(arguments); }
       catch (Throwable e) { Log.e("puritty", "the program did not start", e); }
     }, "puritty").start();
     started = true;
@@ -73,6 +74,12 @@ final class App implements Screen {
   @Override public boolean open(String link) {
     try { context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
     catch (ActivityNotFoundException | SecurityException e) { return false; }
+  }
+  @Override public boolean start(String[] args) {
+    if (!args[0].equals("settings")) return false;
+    // A window already open is brought forward, as it is: the Activity is a singleTask.
+    context.startActivity(new Intent(context, Settings.class).putExtra(Settings.ARGUMENTS, args).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    return true;
   }
   @Override public String[] fonts() { return new String[] {"monospace"}; }
   @Override public String fontUsed(String family) { return Drawing.used(family); }

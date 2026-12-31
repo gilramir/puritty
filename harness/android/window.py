@@ -130,6 +130,9 @@ def main():
         shell("pm", "clear", APP)
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
         shell("logcat", "-c")
+        # Gilbert's Chromebook's scale, 1.375, at which a letter is no whole number of pixels wide.
+        shell("wm", "density", "220")
+        time.sleep(2)
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
         time.sleep(3)
         command(f"{getpass.getuser()}@10.0.2.2:{port}")
@@ -154,6 +157,23 @@ def main():
             said.pop()
         held("mouse", said == want, got)
 
+        # A row drawn at once, and the same with each letter a style of its own, which is drawn at its own cell.
+        words = "/usr/bin/pipewire MMMMiiii 0123456789 the quick brown fox jumps over it"
+        apart = "".join(f"\x1b[38;2;{200 + n % 2};200;200m{c}" for n, c in enumerate(words))
+        (work / "rows").write_text(f"\x1b[2J\x1b[H\x1b[38;2;200;200;200m{words}\r\n{apart}\x1b[0m\r\n")
+        (work / "rows.sh").write_text(f"cat {work}/rows\nsleep 5\n")
+        command(f"sh {work}/rows.sh")
+        time.sleep(1.5)
+        rows = still()
+        text = [y for y in range(40, 400) if any(min(rows.getpixel((x, y))) > 120 for x in range(0, rows.width // 2, 1))]
+        starts = [y for y in text if y - 1 not in text]
+        ink = [[any(min(rows.getpixel((x, y))) > 120 for y in range(top, top + 14)) for x in range(rows.width)] for top in starts[:2]]
+        # Where a letter's ink is in one row, the other has some within a pixel: a gap at one word's end is seen.
+        apart = [x for a, b in (ink, ink[::-1]) for x, on in enumerate(a) if on and not any(b[max(0, x - 1):x + 2])] if len(ink) == 2 else None
+        held("cells", apart == [] and sum(ink[0]) > 200, f"{len(ink)} rows, whose letters differ at {apart}")
+        rows.save(work / "rows.png")
+        time.sleep(4)
+
         for seed in 5, 6, 7:
             done = work / f"scrolls{seed}"
             command(f"python3 {work}/scrolls.py {seed} {done}")
@@ -175,9 +195,46 @@ def main():
                 before.save(work / f"{seed}-before.png")
                 after.save(work / f"{seed}-after.png")
             until(f"{done}.over")
+        # The settings: a window and a process of their own (docs/android.md AN14).
+        def pid(of):
+            return subprocess.run([*adb, "shell", "pidof", of], capture_output=True, text=True).stdout.strip()
+
+        def within(seconds, true):
+            end = time.time() + seconds
+            while not (it := true()) and time.time() < end:
+                time.sleep(0.2)
+            return it
+
+        def front():
+            return next((l for l in shell("dumpsys", "activity", "activities").splitlines() if "ResumedActivity" in l), "")
+
+        session, small = pid(APP), still()
+        devices([("k", 29, 51)])
+        held("settings open", within(8, lambda: pid(f"{APP}:settings")) and within(5, lambda: ".Settings" in front()), front())
+        settings = pid(f"{APP}:settings")
+        time.sleep(2)
+        still().save(work / "settings.png")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        devices([("k", 29, 51)])
+        held("settings once", within(5, lambda: ".Settings" in front()) and pid(f"{APP}:settings") == settings, front())
+        # A setting changed in the window is written under the lock, and is the terminal's at once: the file is watched.
+        devices([("k", 108), ("k", 28), ("k", 29, 30), ("k", 3), ("k", 5), ("k", 28)])  # down to the font's size, its text replaced by 24
+        time.sleep(1)
+        still().save(work / "changed.png")
+        wrote = shell(f"run-as {APP} sh -c 'cat files/.config/puritty/config.toml; ls -a files/.config/puritty'")
+        held("settings written", "size = 24" in wrote and ".lock.held" in wrote, wrote)
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        held("settings read", ImageChops.difference(small, still()).getbbox() is not None, "the font is as it was")
+        devices([("k", 29, 51)])
+        within(5, lambda: ".Settings" in front())
+        devices([("k", 1), ("k", 1), ("k", 1)])
+        held("settings closed", within(6, lambda: not pid(f"{APP}:settings")) and pid(APP) == session, f"settings {pid(APP + ':settings')!r}, session {session} now {pid(APP)}")
+
         said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
         held("nothing in the log", not said, "\n".join(said[:8]))
     finally:
+        shell("wm", "density", "reset")
         subprocess.run([*adb, "shell", "wm", "size", "reset"])
         subprocess.run([*adb, "shell", "am", "force-stop", APP])
         if server:

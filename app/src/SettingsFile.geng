@@ -76,17 +76,24 @@ file, and two at once would each read it before the other's move and
 undo it (review PS12). Asked again for two seconds, then given up. -}
 locked : File.Permission -> Path -> Task String a -> Task String a
 locked fs target work =
-    File.open fs (File.ForWrite File.CreateIfMissing) (beside target ".lock")
+    let
+        lock =
+            beside target ".lock"
+
+        close handle =
+            Machine.giveLock lock |> Task.andThen (\_ -> File.close handle)
+    in
+    File.open fs (File.ForWrite File.CreateIfMissing) lock
         |> Task.mapError Os.Error.toString
         |> Task.andThen
             (\handle ->
-                lockWithin 100 handle
+                lockWithin 100 lock handle
                     |> Task.andThen
                         (\taken ->
                             if taken then
                                 work
-                                    |> Task.andThen (\done -> File.close handle |> Task.map (\_ -> done) |> Task.onError (\_ -> Task.succeed done))
-                                    |> Task.onError (\why -> File.close handle |> Task.onError (\_ -> Task.succeed {}) |> Task.andThen (\_ -> Task.fail why))
+                                    |> Task.andThen (\done -> close handle |> Task.map (\_ -> done) |> Task.onError (\_ -> Task.succeed done))
+                                    |> Task.onError (\why -> close handle |> Task.onError (\_ -> Task.succeed {}) |> Task.andThen (\_ -> Task.fail why))
 
                             else
                                 File.close handle
@@ -96,9 +103,9 @@ locked fs target work =
             )
 
 
-lockWithin : Int -> File.Handle -> Task String Bool
-lockWithin tries handle =
-    Machine.tryLock handle
+lockWithin : Int -> Path -> File.Handle -> Task String Bool
+lockWithin tries lock handle =
+    Machine.takeLock lock handle
         |> Task.mapError Os.Error.toString
         |> Task.andThen
             (\taken ->
@@ -106,7 +113,7 @@ lockWithin tries handle =
                     Task.succeed taken
 
                 else
-                    Process.sleep 20 |> Task.andThen (\_ -> lockWithin (tries - 1) handle)
+                    Process.sleep 20 |> Task.andThen (\_ -> lockWithin (tries - 1) lock handle)
             )
 
 
