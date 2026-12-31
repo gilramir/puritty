@@ -343,8 +343,9 @@ SUITES = [
         # windows far down the list (TM167); 1045: the output queue against
         # one Bytes (docs/phase3-select.md §36); 1046: the file view's
         # scrollbar dragged (docs/sftp.md FT70); 1050: a key brought in
-        # (docs/android.md AN17)
-        1050,
+        # (docs/android.md AN17); 1055: a lost connection made again
+        # (docs/ssh-client.md SC55)
+        1055,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

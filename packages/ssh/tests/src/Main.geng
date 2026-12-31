@@ -3185,6 +3185,9 @@ untilSessionStarted sources =
                     Just (Session.Failed why) ->
                         say ("failed: " ++ why) |> Task.map (\_ -> False)
 
+                    Just (Session.Lost why) ->
+                        say ("failed: " ++ why) |> Task.map (\_ -> False)
+
                     Just Session.Ended ->
                         Task.succeed False
 
@@ -3213,6 +3216,9 @@ sftpOverSession args dir sources =
                                 Task.succeed True
 
                             Just (Session.Failed why) ->
+                                say ("failed: " ++ why) |> Task.map (\_ -> False)
+
+                            Just (Session.Lost why) ->
                                 say ("failed: " ++ why) |> Task.map (\_ -> False)
 
                             Just Session.Ended ->
@@ -3381,6 +3387,18 @@ watchOn args sources w notice0 =
                 let
                     answer a =
                         Source.emit sources.inputs (Session.Answered a)
+
+                    -- why the session failed, after what of the output
+                    -- came before it (SC52)
+                    ended line =
+                        (if Array.member "--hold-output" args then
+                            say ("held: " ++ String.fromInt (Array.length w.output) ++ " notices of output before the failure")
+
+                         else
+                            Task.succeed {}
+                        )
+                            |> Task.andThen (\_ -> say line)
+                            |> Task.andThen (\_ -> next)
 
                     next =
                         watch args sources w
@@ -3555,15 +3573,10 @@ watchOn args sources w notice0 =
                             watch args sources after
 
                     Just (Session.Failed why) ->
-                        (if Array.member "--hold-output" args then
-                            -- what of the output came before the failure (SC52)
-                            say ("held: " ++ String.fromInt (Array.length w.output) ++ " notices of output before the failure")
+                        ended ("failed: " ++ why)
 
-                         else
-                            Task.succeed {}
-                        )
-                            |> Task.andThen (\_ -> say ("failed: " ++ why))
-                            |> Task.andThen (\_ -> next)
+                    Just (Session.Lost why) ->
+                        ended ("lost: " ++ why)
 
                     Just Session.Ended ->
                         (when w.exited is

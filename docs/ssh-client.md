@@ -2557,3 +2557,50 @@ to drop data that comes once the client has closed, the third breaks
 **What it leaves out.** `Session.onSideEvent`, which maps a channel's
 number to its `ref`, is a task and is not explored. Its order is
 `Connection`'s, event for event.
+
+## SC55 · A session the network ended connected again by itself (2026-12-31)
+
+A Chromebook sleeps and changes networks, and each time every session
+waited for an R. `[connections] reconnect = "auto"` has puritty's own ssh
+connect again itself; `"ask"` is as it was. Android's default is `auto`,
+and Linux's and Windows' `ask`, which nobody has asked to change.
+
+**What counts as the network's.** `Session` tells `Lost` where it told
+`Failed` for a host that cannot be reached, a connection that broke or was
+closed with no word, and keepalives unanswered. So is a
+jump host that could not connect to the next (`Connection.unreached`). A refused login, a host's
+key, a `known_hosts` that cannot be read, a server's own disconnect
+message and a broken protocol are still
+`Failed`, and end the tries. A first connection is never tried again by
+itself: its name may be wrong.
+
+**What is started again** is a login shell, or a command whose first word
+is tmux. Any other command, the host's or `RemoteCommand`'s, may do its
+work a second time (`SshScreen.rerunnable`), so it waits for R. It is a new
+shell: what ran in the lost one is gone, and only tmux on the host keeps it.
+
+**When.** After 1, 2, 4, 8 and 16 seconds, then every 30, 120 times: about
+an hour. A session that lasted a minute starts the count over; a server
+that lets one in and ends it at once does not, so it is not tried for ever.
+A window that gets the focus tries at once. A question on the way (a
+password not remembered, a host's key) waits as ever.
+
+**The keys.** While it waits, Enter connects now: before, it closed the
+tab, and an Enter meant for the shell that had just gone would do that.
+Escape stops the tries, and the old box is back.
+
+**A connection that has died in silence** has to be noticed. With `auto`
+the server is asked every 30 seconds, and three unanswered end the
+session, when `~/.ssh/config` says nothing of `ServerAliveInterval`; its 0
+is kept. The price is that a gap of two minutes, which a quiet connection
+might have outlived, ends it.
+
+**Tested.** The planning and the keys in the app's suite; what is `Lost` and
+what `Failed` in `sshd.py`'s 90 pins, of which two moved. In the emulators
+(`harness/android/window.py --only drops`, Android 13 and 16), with a relay
+before the sshd and nothing pressed: reset, logged in again after 1 s;
+refused for 5 s, 1 s after it was let through; behind other apps, still
+kept by Android, 8 s after; brought to the front, at once; Android's
+network turned off and on, 22 s; gone silent, 121 s. The model of the
+session (`docs/tla.md`) has no reconnecting in it. Not tried: a real sleep,
+a real change of network, and `auto` in a window on Linux or Windows.

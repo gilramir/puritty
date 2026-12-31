@@ -42,7 +42,7 @@ pure name expect =
 
 screenOf : Maybe String -> SshScreen.Screen
 screenOf command =
-    { host = "box", command = command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] }
+    SshScreen.opened { host = "box", command = command }
 
 
 termOf : {} -> Vt.Term
@@ -220,6 +220,97 @@ sshScreen =
                     [ (after [ Session.Started, Session.Ended ] (screenOf Nothing)).failed
                     , (after [ Session.Failed "refused \u{001B}", Session.Ended ] (screenOf Nothing)).failed
                     ]
+            )
+        , pure "a session the network ended is planned again: 1, 2, 4, 8, 16, then 30 seconds; one that lasted a minute starts over; 120 tries at most"
+            (\_ ->
+                let
+                    cut s =
+                        SshScreen.planned 1000 (after [ Session.Lost "reset", Session.Ended ] s)
+
+                    ran =
+                        after [ Session.Started ] (screenOf Nothing)
+
+                    left s =
+                        Maybe.map .left s.again.wait
+
+                    next s =
+                        cut (SshScreen.reconnecting s)
+
+                    many n s =
+                        if n <= 0 then
+                            s
+
+                        else
+                            many (n - 1) (next s)
+
+                    first =
+                        cut ran
+
+                    lasted =
+                        SshScreen.planned 60000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (SshScreen.reconnecting (many 5 first)))
+                in
+                Expect.equal
+                    { first = [ Just 1, Just 2, Just 4, Just 8, Just 16, Just 30, Just 30 ], lasted = Just 1, last = Just 30, over = Nothing, trying = False }
+                    { first = Array.map (\n -> left (many n first)) (Array.range 0 6), lasted = left lasted, last = left (many 119 first), over = left (many 120 first), trying = SshScreen.trying (many 120 first) }
+            )
+        , pure "none is planned for a first connection, a refusal, or a session that ended with no word of why"
+            (\_ ->
+                let
+                    planned notices =
+                        (SshScreen.planned 1000 (after notices (screenOf Nothing))).again.wait
+                in
+                Expect.equal [ Nothing, Nothing, Nothing, Nothing ]
+                    [ planned [ Session.Lost "refused", Session.Ended ]
+                    , planned [ Session.Started, Session.Failed "disconnected", Session.Ended ]
+                    , planned [ Session.Started, Session.Failed "disconnected", Session.Lost "reset", Session.Ended ]
+                    , planned [ Session.Started, Session.Ended ]
+                    ]
+            )
+        , pure "the seconds left are counted while the screen is shown, and only the try itself when it is not"
+            (\_ ->
+                let
+                    s =
+                        SshScreen.planned 1000 (after [ Session.Lost "reset", Session.Ended ] (SshScreen.reconnecting (SshScreen.planned 1000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (screenOf Nothing)))))
+
+                    one =
+                        SshScreen.counted 2000 s
+                in
+                Expect.equal { shown = 2000, hidden = 3000, left = Just 1, then_ = 3000 }
+                    { shown = SshScreen.dueAt { shown = True } s, hidden = SshScreen.dueAt { shown = False } s, left = Maybe.map .left one.again.wait, then_ = SshScreen.dueAt { shown = True } one }
+            )
+        , pure "waiting to connect again, Enter and R do it now and Escape stops the tries; then Enter closes, as before"
+            (\_ ->
+                let
+                    waits =
+                        SshScreen.planned 1000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (screenOf Nothing))
+
+                    named keyed =
+                        when keyed is
+                            SshScreen.Reconnect ->
+                                "reconnect"
+
+                            SshScreen.Close ->
+                                "close"
+
+                            SshScreen.Changed s ->
+                                if SshScreen.trying s then
+                                    "changed"
+
+                                else
+                                    "stopped, and Enter: " ++ named (SshScreen.key nothingKept enterKey s)
+
+                            _ ->
+                                "other"
+                in
+                Expect.equal [ "reconnect", "reconnect", "stopped, and Enter: close" ]
+                    (Array.map (\k -> named (SshScreen.key nothingKept k waits)) [ enterKey, letterKey "r", escapeKey ])
+            )
+        , pure "only a login shell or tmux is run again with nobody asked"
+            (\_ ->
+                Expect.equal [ True, True, True, False, False, False ]
+                    (Array.pushFirst (SshScreen.rerunnable Nothing)
+                        (Array.map (\c -> SshScreen.rerunnable (Just (Bytes.fromString c))) [ "tmux new -A", "/usr/bin/tmux attach", "./deploy.sh", "make; tmux attach", "" ])
+                    )
             )
         , pure "a host's key: a remembers it, o trusts it once, Escape or n declines, and Enter does nothing"
             (\_ ->

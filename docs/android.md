@@ -585,6 +585,7 @@ notification: "An ssh session is open", with the host, or the count and the host
   session opens. Refused, the session is kept all the same and nothing is shown.
 - **Android refuses a service to an app that is behind** when a session starts, one reconnected say; it is
   asked for again when the window is next in front.
+  So a session being connected again (`ssh-client.md` SC55) counts as open, and the service stays.
 - **What it does not do**: a device asleep may still stop the network (Doze), and no lock is held against
   that. The server's own patience decides what comes through.
 

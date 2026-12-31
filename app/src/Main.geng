@@ -679,7 +679,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                         , clipRead = Nothing
                         , ssh =
                             Maybe.map
-                                (\h -> { host = h.name, command = h.command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] })
+                                (\h -> SshScreen.opened { host = h.name, command = h.command })
                                 config.remote
                         , tmux =
                             -- control mode expected when the tab's command starts
@@ -1039,6 +1039,7 @@ nextAt m =
         , CopyFlash.due m.flash
         , pickerDue m
         , filesDue m
+        , againDue m
         ]
 
 
@@ -1658,10 +1659,12 @@ openHosts m =
         |> Array.map (\screen -> SshScreen.cleanText screen.host)
 
 
-{-| Whether an ssh session has started, and has not ended or dropped. -}
+{-| Whether an ssh session has started, and has not ended or dropped; or
+has, and is being connected again: Android would not let puritty be kept
+anew while it is behind (docs/android.md AN16). -}
 sessionOpen : SshScreen.Screen -> Bool
 sessionOpen screen =
-    screen.started && screen.exitStatus == Nothing && screen.failed == Nothing
+    (screen.started && screen.exitStatus == Nothing && screen.failed == Nothing) || SshScreen.trying screen
 
 
 {-| The desktop notifications programs asked for (OSC 9, 777, 99;
@@ -2090,6 +2093,7 @@ race m0 =
                                             Due ->
                                                 tmuxDue remote ms m
                                                     |> Task.andThen (\t -> reloadIfDue ms (expireFlash ms (expireNote ms (expireClosed ms (blink ms (filesTick ms (pickerTick ms t)))))))
+                                                    |> Task.andThen (againTick { now = False } ms)
                                                     |> Task.andThen (saveIfDue ms)
                                                     |> Task.andThen (\next -> step ms next)
 
@@ -3540,7 +3544,7 @@ sshTold told m =
     when told is
         Session.Started ->
             m.session.remote.resize (ptySize m.session.term.cols m.session.term.rows m.session.term)
-                |> Task.map (\_ -> sshNoticed told m)
+                |> Task.map (\_ -> sshBegun (sshNoticed told m))
                 |> Task.andThen rememberChanges
                 |> Task.andThen filesRestored
 
@@ -3576,13 +3580,108 @@ sshTold told m =
             sideEvent side m
 
         Session.Ended ->
-            Task.succeed (sshNoticed told (sendingLost (uploadLost m)))
+            Task.succeed (againPlanned (sshNoticed told (sendingLost (uploadLost m))))
 
         Session.Failed _ ->
             Task.succeed (sshNoticed told (uploadLost m))
 
+        Session.Lost _ ->
+            Task.succeed (sshNoticed told (uploadLost m))
+
         _ ->
             Task.succeed (sshNoticed told m)
+
+
+-- CONNECTING AGAIN BY ITSELF (docs/ssh-client.md SC55)
+
+
+{-| The session's start noted, to know at its end whether it lasted. -}
+sshBegun : (taken m : Model) -> Model
+sshBegun m =
+    when m.session.ssh is
+        Just screen ->
+            let
+                again =
+                    screen.again
+            in
+            { m | session = { m.session | ssh = Just { screen | again = { again | since = m.turnMs } } } }
+
+        Nothing ->
+            meant Reason.NotSet m
+
+
+{-| A session that ended: the next try planned, where the settings have it
+and what it runs may be run again. -}
+againPlanned : (taken m : Model) -> Model
+againPlanned m =
+    when m.session.ssh is
+        Just screen ->
+            if m.config.reconnect == "auto" && m.session.remote.rerun then
+                { m | session = { m.session | ssh = Just (SshScreen.planned m.turnMs screen) } }
+
+            else
+                m
+
+        Nothing ->
+            meant Reason.NotSet m
+
+
+{-| The soonest of the tabs' next tries, and of the seconds to say anew on
+the shown one's screen. -}
+againDue : Model -> Int
+againDue m =
+    Clock.soonestOf (Array.pushFirst (screenDue { shown = True } m.session.ssh) (Array.map .again (hiddenOf m)))
+
+
+screenDue : { shown : Bool } -> Maybe SshScreen.Screen -> Int
+screenDue of_ ssh =
+    when ssh is
+        Just screen ->
+            SshScreen.dueAt of_ screen
+
+        Nothing ->
+            meant Reason.NotSet -1
+
+
+{-| The tabs whose next try has come connected again, each of those that
+wait when `now` is set, as when the window gets the focus: whoever looks
+at it is there, and so may be the network. -}
+againTick : { now : Bool } -> Int -> (taken m : Model) -> Task Error Model
+againTick of_ ms m =
+    let
+        come at =
+            at >= 0 && (of_.now || Clock.reached at ms)
+
+        hidden =
+            hiddenOf m |> Array.keepIf (\t -> come t.again) |> Array.map .id
+
+        shown =
+            when m.session.ssh is
+                Just screen ->
+                    if come (screenDue { shown = False } m.session.ssh) then
+                        connectAgain screen m
+
+                    else if screen.again.wait /= Nothing && Clock.reached (SshScreen.dueAt { shown = True } screen) ms then
+                        Task.succeed { m | session = { m.session | ssh = Just (SshScreen.counted ms screen) }, urgent = True }
+
+                    else
+                        Task.succeed m
+
+                Nothing ->
+                    meant Reason.NotSet Task.succeed m
+    in
+    Array.foldl (\id acc -> acc |> Task.andThen (atTab id againHere)) shown hidden
+
+
+{-| The session of the tab worked on connected again. -}
+againHere : (taken m : Model) -> Task Error Model
+againHere m =
+    when m.session.ssh is
+        Just screen ->
+            connectAgain screen { m | urgent = True }
+
+        Nothing ->
+            meant Reason.NotSet Task.succeed m
 
 
 -- A PICTURE PASTED (docs/sftp.md FT13)
@@ -5156,22 +5255,26 @@ sshKey k m =
                     Task.succeed { m | session = { m.session | ssh = Just changed }, urgent = True }
 
                 SshScreen.Reconnect ->
-                    -- the new connection starts outside tmux: one attached
-                    -- with -CC when the old dropped never said %exit, and its
-                    -- state would take the new shell's output and send it the
-                    -- keys as tmux's commands (docs/tmux.md TM93); and none
-                    -- of the old session's modes kept, its screen left in
-                    -- place (docs/tabs.md TB19)
-                    remote.reconnect (ptySize m.session.term.cols m.session.term.rows m.session.term)
-                        |> Task.map
-                            (\_ -> { m | session = { m.session | ssh = Just (SshScreen.reconnecting screen), tmux = freshTmux m.config m.session.term screen.command, term = Vt.restarted m.session.term, back = 0, selection = Nothing }, urgent = True }
-                            )
+                    connectAgain screen m
 
                 SshScreen.Close ->
                     closeShown m
 
                 SshScreen.Ignored ->
                     Task.succeed m
+
+
+{-| The session connected again. The new connection starts outside tmux:
+one attached with -CC when the old dropped never said %exit, and its state
+would take the new shell's output and send it the keys as tmux's commands
+(docs/tmux.md TM93); and none of the old session's modes is kept, its
+screen left in place (docs/tabs.md TB19). -}
+connectAgain : SshScreen.Screen -> (taken m : Model) -> Task Error Model
+connectAgain screen m =
+    m.session.remote.reconnect (ptySize m.session.term.cols m.session.term.rows m.session.term)
+        |> Task.map
+            (\_ -> { m | session = { m.session | ssh = Just (SshScreen.reconnecting screen), tmux = freshTmux m.config m.session.term screen.command, term = Vt.restarted m.session.term, back = 0, selection = Nothing }, urgent = True }
+            )
 
 
 {-| The question answered: the answer to the session, and a line said. -}
@@ -5555,7 +5658,7 @@ handleOne ms rest ev m =
                         Bytes.empty
             in
             (if on then
-                refreshRecents m |> Task.andThen filesAskedBack
+                refreshRecents m |> Task.andThen filesAskedBack |> Task.andThen (againTick { now = True } ms)
 
              else
                 Task.succeed m
@@ -8033,13 +8136,14 @@ neighborId by m =
 
 
 {-| What the loop needs of each tab not shown: its id, its backend, and
-whether its outbox waits. -}
-hiddenOf : Model -> Array { id : Int, remote : Backend, writing : Bool }
+whether its outbox waits, and when its session is connected again, -1
+for never. -}
+hiddenOf : Model -> Array { id : Int, remote : Backend, writing : Bool, again : Int }
 hiddenOf m =
     hiddenFrom 0 m []
 
 
-hiddenFrom : Int -> Model -> Array { id : Int, remote : Backend, writing : Bool } -> Array { id : Int, remote : Backend, writing : Bool }
+hiddenFrom : Int -> Model -> Array { id : Int, remote : Backend, writing : Bool, again : Int } -> Array { id : Int, remote : Backend, writing : Bool, again : Int }
 hiddenFrom i m acc =
     if i >= Builder.length m.tabs.slots then
         acc
@@ -8049,7 +8153,7 @@ hiddenFrom i m acc =
             m
             (when Builder.get i m.tabs.slots |> Maybe.andThen identity is
                 Just t ->
-                    Array.pushLast { id = t.info.id, remote = t.remote, writing = not (Outbox.isEmpty t.out) } acc
+                    Array.pushLast { id = t.info.id, remote = t.remote, writing = not (Outbox.isEmpty t.out), again = screenDue { shown = False } t.ssh } acc
 
                 Nothing ->
                     meant Reason.Gone acc
@@ -8434,7 +8538,7 @@ freshTab id remote host name color shell cols rows m =
     , clips = []
     , paneClips = []
     , clipRead = Nothing
-    , ssh = Maybe.map (\h -> { host = h.name, command = h.command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] }) host
+    , ssh = Maybe.map (\h -> SshScreen.opened { host = h.name, command = h.command }) host
     , tmux = freshTmux m.config m.session.term (Maybe.andThen .command host)
     , search = Nothing
     , syncSince = -1
@@ -8484,7 +8588,7 @@ reopened k id remote host m =
         , clips = []
         , paneClips = []
         , clipRead = Nothing
-        , ssh = Maybe.map (\h -> { host = h.name, command = h.command, lines = [], asking = Nothing, started = False, failed = Nothing, exitStatus = Nothing, tried = [], changes = [] }) host
+        , ssh = Maybe.map (\h -> SshScreen.opened { host = h.name, command = h.command }) host
         , tmux = freshTmux m.config m.session.term (Maybe.andThen .command host)
         , search = Nothing
         , syncSince = -1
@@ -8692,7 +8796,7 @@ behind id incoming ms m =
                 endTab id True m
 
             else
-                atTab id (\one -> sshTold told one |> Task.map (marked ms)) { m | urgent = True }
+                atTab id (\one -> sshTold told one |> Task.map (marked ms)) { m | urgent = True, turnMs = ms }
 
 
 {-| What the bar shows of the tab `id`, not shown: whether it printed and

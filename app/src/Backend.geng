@@ -18,6 +18,7 @@ import Reason
 import Source exposing (Source)
 import Ssh.Connection as Connection
 import Ssh.Session as Session
+import SshScreen
 import Task exposing (Task)
 
 
@@ -51,6 +52,9 @@ take more, and the loop races it beside the reads (V48). `kill` ends the remote 
 status, negative for none. `answer` and `reconnect` are the ssh session's:
 the user's answer to its question, and a new connection after one ended,
 at the window's size then.
+`rerun` says whether a session may be started again with nobody asked: a
+login shell or tmux, but no other command, which may do its work twice
+(docs/ssh-client.md SC55).
 `hangUp` lets the remote end go when its tab does: a pseudo terminal is
 closed, which hangs it up (`SIGHUP` to what runs on it, as a terminal
 emulator's closing does), its program is sent `SIGTERM` too, and it is
@@ -82,6 +86,7 @@ type alias Backend =
     , waitForExit : Task String Int
     , answer : Session.Answer -> Task Error {}
     , reconnect : Size -> Task Error {}
+    , rerun : Bool
     , busy : Task Error (Maybe String)
     , directory : Task Error (Maybe Path)
     , side : Maybe (Session.Input -> Task Error {})
@@ -117,6 +122,7 @@ pty child =
                 , waitForExit = exitStatus child
                 , answer = \_ -> Task.succeed {}
                 , reconnect = \_ -> Task.succeed {}
+                , rerun = False
                 , busy = Machine.foreground terminal
                 , directory = Machine.directory terminal
                 , side = Nothing
@@ -173,6 +179,7 @@ ssh permissions options =
                                 \size ->
                                     Source.emit sources.inputs (Session.Resize size)
                                         |> Task.andThen (\_ -> Source.emit sources.inputs Session.Reconnect)
+                            , rerun = SshScreen.rerunnable options.options.session.command
                             , busy = Task.succeed Nothing
                             , directory = Task.succeed Nothing
                             , side = Just (\input -> Source.emit sources.inputs input)

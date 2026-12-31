@@ -19,6 +19,7 @@ module Ssh.Connection exposing
     , sendEofSide
     , sideWaits
     , taken
+    , unreached
     , write
     , writeSide
     )
@@ -164,6 +165,8 @@ keepalives in flight; what to send and what happened, since the last step.
 type alias State =
     { session : Session
     , direct : Maybe { host : String, port : Int }
+    -- the server could not reach the host asked for in `direct`
+    , unreached : Bool
     , channels : Dict Int Channel
     , nextSide : Int
     , keepalives : Int
@@ -365,6 +368,7 @@ opening session direct request =
     finish
         { session = session
         , direct = direct
+        , unreached = False
         , channels = Dict.singleton mainChannel (fresh Main)
         , nextSide = 1
         , keepalives = 0
@@ -659,7 +663,7 @@ onChannel n afterChannel id ch st =
             ended id ch st
 
         else
-            ended id ch (emitOn id (Refused (what ++ ": " ++ why)) st)
+            ended id ch (emitOn id (Refused (what ++ ": " ++ why)) { st | unreached = st.direct /= Nothing && ch.kind == Main && failure.code == 2 })
 
     else if n == msgWindowAdjust then
         when afterChannel |> Result.andThen (\c -> Wire.uint32Clamped c.next) is
@@ -992,6 +996,14 @@ whether [`pump`](#pump) would send anything, given room. -}
 sideWaits : Connection -> Bool
 sideWaits (Connection st) =
     Dict.foldl (\id ch acc -> acc || (id /= mainChannel && canSend ch)) False st.channels
+
+
+{-| Whether the channel was refused because the server could not connect to
+the host it was to lead to, which may be only for now, and not because it
+would not. -}
+unreached : Connection -> Bool
+unreached (Connection st) =
+    st.unreached
 
 
 {-| Up to `budget` bytes of the side channels' data sent, from the lowest

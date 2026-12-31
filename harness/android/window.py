@@ -12,7 +12,7 @@ screen after 120 scrolls and edits is what a whole redraw of it gives, within
 closed, and a key brought in with its passphrase remembered. It needs an app built with DEBUG=1, whose files adb may write,
 and it empties the emulator's puritty first. About five minutes, or the longer of its two parts with --only on two emulators.
 """
-import argparse, getpass, io, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import argparse, getpass, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from PIL import Image, ImageChops
 
@@ -45,11 +45,60 @@ w("\x1b[r\x1b[39;1H"); sys.stdout.flush(); open(sys.argv[2],"w"); time.sleep(8);
 '''
 
 
+class Between:
+    """A way to the sshd that can be cut, refused, or gone silent, as a network is."""
+
+    def __init__(self, to):
+        self.to, self.silent, self.pairs, self.listening, self.port = to, [], [], None, 0
+        self.up()
+
+    def up(self):
+        self.listening = socket.create_server(("127.0.0.1", self.port))
+        self.port = self.listening.getsockname()[1]
+        threading.Thread(target=self.accept, args=(self.listening,), daemon=True).start()
+
+    def accept(self, listening):
+        while True:
+            try:
+                a = listening.accept()[0]
+            except OSError:
+                return
+            b = socket.create_connection(("127.0.0.1", self.to))
+            self.pairs.append((a, b))
+            for x, y in (a, b), (b, a):
+                threading.Thread(target=self.carry, args=(x, y, (a, b)), daemon=True).start()
+
+    def carry(self, x, y, pair):
+        try:
+            while data := x.recv(65536):
+                while pair in self.silent:  # held, and nothing said, as in a tunnel
+                    time.sleep(0.1)
+                y.sendall(data)
+        except OSError:
+            pass
+        for s in x, y:
+            s.close()
+
+    def cut(self, refuse):
+        """Each connection reset, and with `refuse` no new one taken until `up`."""
+        if refuse:
+            self.listening.shutdown(socket.SHUT_RDWR)
+            self.listening.close()
+        for pair in self.pairs:
+            for s in pair:
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        self.pairs = []
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
-    ap.add_argument("--only", choices=["window", "keys", "windows"], help="one of the parts, which two emulators can run at once")
+    ap.add_argument("--only", choices=["window", "keys", "windows", "drops"], help="one of the parts, which two emulators can run at once")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
     work = Path(tempfile.mkdtemp(prefix="pw"))
@@ -245,6 +294,103 @@ def main():
         held("nothing in the log of keys", not said, "\n".join(said[:8]))
         shell("pm", "clear", APP)
 
+    def drops():
+        """A session the network ends connected again by itself (docs/ssh-client.md SC55)."""
+        way = Between(port)
+
+        def every():
+            return (work / "log").read_text().count("Accepted publickey")
+
+        before = every()
+
+        def logins():
+            return every() - before
+
+        def again(name, since, seconds):
+            """One more login within the time, and its shell answers."""
+            began = time.time()
+            while logins() <= since and time.time() - began < seconds:
+                time.sleep(0.2)
+            took = time.time() - began
+            time.sleep(1.5)
+            mark = work / f"again{since}"
+            command(f"touch {mark}")
+            end = time.time() + 10
+            while not mark.exists() and time.time() < end:
+                time.sleep(0.2)
+            held(f"{name}, after {took:.0f} s", logins() == since + 1 and mark.exists(), f"{logins() - since} logins, shell {mark.exists()}")
+
+        def network(on):
+            for kind in "wifi", "data":
+                shell("svc", kind, "enable" if on else "disable")
+
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        command(f"{getpass.getuser()}@10.0.2.2:{way.port}")
+        time.sleep(3)
+        shell("input", "text", "a")  # the host's key, remembered: a later connection asks nothing
+        time.sleep(2)
+        command(f"touch {work}/drops")
+        until(work / "drops")
+
+        way.cut(refuse=False)
+        again("reset, it connects again", 1, 15)
+
+        way.cut(refuse=True)
+        time.sleep(5)
+        shot().save(work / "waiting.png")
+        held("kept by Android while it waits", serviced()[0], serviced())
+        way.up()
+        again("refused for a while, and connects again", 2, 25)
+
+        way.cut(refuse=True)
+        time.sleep(6)
+        way.up()
+        shell("input", "keyevent", "66")  # what was meant for the shell
+        again("Enter connects now, and closes nothing", 3, 6)
+
+        shell("input", "keyevent", "3")  # Home: puritty behind
+        time.sleep(2)
+        way.cut(refuse=True)
+        time.sleep(8)
+        way.up()
+        began = time.time()
+        while logins() < 5 and time.time() - began < 40:
+            time.sleep(0.2)
+        held(f"connected again behind other apps, after {time.time() - began:.0f} s", logins() == 5 and serviced()[0], (logins(), serviced()))
+        way.cut(refuse=True)
+        time.sleep(12)
+        way.up()
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        again("brought to the front, it connects at once", 5, 4)
+
+        network(False)
+        time.sleep(8)
+        shot().save(work / "network.png")
+        network(True)
+        again("Android's network turned off and on", 6, 60)
+
+        way.silent = list(way.pairs)  # and a new one goes through
+        again("the connection gone silent, and noticed", 7, 150)
+
+        way.cut(refuse=True)
+        time.sleep(4)
+        shell("input", "keyevent", "111")  # Escape
+        time.sleep(1)
+        shot().save(work / "stopped.png")
+        way.up()
+        time.sleep(18)
+        held("Escape stops it", logins() == 8 and not serviced()[0], (logins(), serviced()))
+        shell("input", "text", "r")
+        again("and R connects", 8, 5)
+        fatal = [l for l in shell("logcat", "-d").splitlines() if re.search(r"FATAL|E puritty", l)]
+        held("nothing in the log of drops", not fatal, fatal[:3])
+        way.cut(refuse=True)
+        shell("am", "force-stop", APP)
+        shell("pm", "clear", APP)
+
     def windows():
         """Windows of terminals, each a process and kept by itself, and its tabs opened again (docs/android.md AN18)."""
         def pid(n):
@@ -352,7 +498,9 @@ def main():
             keys()
         if args.only in (None, "windows"):
             windows()
-        if args.only in ("keys", "windows"):
+        if args.only in (None, "drops"):
+            drops()
+        if args.only in ("keys", "windows", "drops"):
             sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())

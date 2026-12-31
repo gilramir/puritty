@@ -300,3 +300,14 @@ the password is kept in puritty's own files, encrypted by a key that
 Android holds and gives to no one. There is no list of them: one that is
 refused is asked for again, and Android's "Clear storage" for puritty
 removes them all, with the settings and the keys.
+
+When the network ends a session of puritty's own ssh, `reconnect` under
+`[connections]` says what happens. `"ask"`, the default on Linux and
+Windows, waits for you to press R. `"auto"`, the default on Android,
+connects again by itself, after a second and then less and less often for
+about an hour, and at once when you come back to the window; Enter
+connects now and Esc stops it. It also asks the server every 30 seconds
+whether it is still there, unless `ServerAliveInterval` in
+`~/.ssh/config` says otherwise. You get a new shell, so what was running
+in the old one is gone: run tmux on the host to keep it. A host whose
+command is anything but tmux is not started again by itself.

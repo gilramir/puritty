@@ -785,6 +785,14 @@ sshBackend vars config cell charset host =
                                             , agentPipe = SshAgents.agentPipe
                                             , terminal = Just { term = "xterm-256color", columns = config.columns, rows = config.rows, widthInPixels = pixelsOf config.columns cell.width, heightInPixels = pixelsOf config.rows cell.height, utf8 = charset == Charset.Utf8 }
                                             , trivialLogin = host.trivialLogin == Just "allow"
+                                            , keepaliveSeconds =
+                                                -- a dead connection has to be noticed
+                                                -- to be made again (SC55)
+                                                if config.reconnect == "auto" then
+                                                    30
+
+                                                else
+                                                    0
                                             }
                                             |> Task.andThen
                                                 (\resolved ->

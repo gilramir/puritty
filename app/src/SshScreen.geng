@@ -1,4 +1,4 @@
-module SshScreen exposing (Asking, Check(..), Keyed(..), Screen, asTerm, changedLines, checks, cleanText, commandFailed, dialog, edit, endsSession, key, noticed, printable, questionOf, reconnecting, toggle)
+module SshScreen exposing (Again, Asking, Check(..), Keyed(..), Screen, asTerm, changedLines, checks, cleanText, commandFailed, counted, dialog, dueAt, edit, endsSession, key, noticed, opened, planned, printable, questionOf, reconnecting, rerunnable, toggle, trying)
 
 {-| puritty's own screen for an ssh session (docs/ssh-client.md SC23,
 SC29, docs/saved-secrets.md PW8-PW11): what the session's notices make of
@@ -8,6 +8,7 @@ a box over one. Pure: a key answers what is to be done (`Keyed`), and
 review's MB19, docs/tabs.md TB32). -}
 
 import Bytes exposing (Bytes)
+import Clock
 import Dialog
 import Reason
 import Remembered
@@ -33,7 +34,150 @@ type alias Screen =
     , exitStatus : Maybe Int
     , tried : Array String
     , changes : Array Remembered.Change
+    , again : Again
     }
+
+
+{-| Connecting again by itself (docs/ssh-client.md SC55): whether the
+failure was the network's (`cut`), whether a session has run in this tab
+(`ran`), when the last one started, how many times it has been tried
+since one lasted, and while it waits for the next, when that is and the
+seconds left as last shown. -}
+type alias Again =
+    { cut : Bool, ran : Bool, since : Int, tries : Int, wait : Maybe { at : Int, left : Int } }
+
+
+{-| A session's screen as its tab opens. -}
+opened : { host : String, command : Maybe String } -> Screen
+opened of_ =
+    { host = of_.host
+    , command = of_.command
+    , lines = []
+    , asking = Nothing
+    , started = False
+    , failed = Nothing
+    , exitStatus = Nothing
+    , tried = []
+    , changes = []
+    , again = { cut = False, ran = False, since = 0, tries = 0, wait = Nothing }
+    }
+
+
+{-| Whether what a session runs may be run again with nobody asked: its
+login shell, or a command line whose first word is tmux. Any other
+command may do its work a second time. -}
+rerunnable : Maybe Bytes -> Bool
+rerunnable command =
+    when command is
+        Nothing ->
+            meant Reason.NotSet True
+
+        Just bytes ->
+            when Bytes.toString bytes |> Maybe.andThen (\line -> Array.first (String.words line)) is
+                Just word ->
+                    word == "tmux" || String.endsWith "/tmux" word
+
+                Nothing ->
+                    meant Reason.FromOutside False
+
+
+{-| The most times it is tried with no session that lasted: about an hour. -}
+mostTries : Int
+mostTries =
+    120
+
+
+{-| A session that lasted this long starts the count over. One that ends
+sooner, each time, is a server that lets no one stay. -}
+lastedMs : Int
+lastedMs =
+    60000
+
+
+{-| The wait before a try, in milliseconds: 1, 2, 4, 8 and 16 seconds, then
+30 each time. -}
+delayMs : Int -> Int
+delayMs tries =
+    if tries >= 5 then
+        30000
+
+    else
+        1000 * 2 ^ max 0 tries
+
+
+{-| A session just ended, at `ms`: the next try's time, when the network
+ended one that had run, or a try since. -}
+planned : Int -> Screen -> Screen
+planned ms screen =
+    let
+        again =
+            screen.again
+
+        ranFor =
+            Clock.since again.since ms
+
+        -- one longer than half the clock's period reads as negative
+        tries =
+            if screen.started && (ranFor < 0 || ranFor >= lastedMs) then
+                0
+
+            else
+                again.tries
+    in
+    if screen.failed /= Nothing && again.cut && again.ran && tries < mostTries then
+        { screen | again = { again | tries = tries + 1, wait = Just { at = Clock.after ms (delayMs tries), left = delayMs tries // 1000 } } }
+
+    else
+        screen
+
+
+{-| When the screen next has something to do of itself: the next try, or
+sooner, while it is `shown`, the seconds left to say anew; -1 for
+nothing. -}
+dueAt : { shown : Bool } -> Screen -> Int
+dueAt of_ screen =
+    when screen.again.wait is
+        Just w ->
+            if of_.shown then
+                Clock.after w.at (0 - 1000 * max 0 (w.left - 1))
+
+            else
+                w.at
+
+        Nothing ->
+            meant Reason.NotSet -1
+
+
+{-| The seconds left as they are at `ms`. -}
+counted : Int -> Screen -> Screen
+counted ms screen =
+    when screen.again.wait is
+        Just w ->
+            let
+                again =
+                    screen.again
+            in
+            { screen | again = { again | wait = Just { w | left = max 0 ((Clock.since ms w.at + 999) // 1000) } } }
+
+        Nothing ->
+            meant Reason.NotSet screen
+
+
+{-| Whether it is still at connecting again by itself: waiting for the
+next try, or in one. -}
+trying : Screen -> Bool
+trying screen =
+    screen.again.wait /= Nothing || (not screen.started && screen.failed == Nothing && screen.again.tries > 0 && screen.again.tries < mostTries)
+
+
+{-| No more tries by itself. -}
+stopped : Screen -> Screen
+stopped screen =
+    let
+        again =
+            screen.again
+    in
+    { screen | again = { again | tries = mostTries, wait = Nothing } }
 
 
 {-| The question asked and what has been typed for it: the answers given
@@ -146,13 +290,29 @@ noticed told term screen =
             { screen | asking = Just { ask = ask, typed = "", given = [], offer = False, remember = False, toAgent = False, focus = 0, refused = False } }
 
         Session.Started ->
-            { screen | started = True }
+            let
+                again =
+                    screen.again
+            in
+            { screen | started = True, again = { again | ran = True, wait = Nothing } }
 
         Session.Exited status ->
             { screen | exitStatus = Just status }
 
         Session.Failed why ->
-            { screen | failed = Just (cleanText why) }
+            let
+                again =
+                    screen.again
+            in
+            { screen | failed = Just (cleanText why), again = { again | cut = False } }
+
+        Session.Lost why ->
+            let
+                again =
+                    screen.again
+            in
+            -- one that failed otherwise first stays so
+            { screen | failed = Just (cleanText why), again = { again | cut = screen.failed == Nothing || again.cut } }
 
         Session.Ended ->
             if screen.started && screen.failed == Nothing && screen.exitStatus /= Nothing then
@@ -409,7 +569,28 @@ questionDialog screen =
             meant Reason.NotOpen
                 when screen.failed is
                     Just why ->
-                        Just { title = "The session could not go on", lines = String.lines why, field = Nothing, swatches = [], checks = [], hint = "Enter: close    R: connect again", buttons = [] }
+                        when screen.again.wait is
+                            Just w ->
+                                Just
+                                    { title = "The connection was lost"
+                                    , lines =
+                                        String.lines why
+                                            ++ [ ""
+                                               , if w.left == 1 then
+                                                    "Connecting again in 1 second."
+
+                                                 else
+                                                    "Connecting again in " ++ String.fromInt w.left ++ " seconds."
+                                               ]
+                                    , field = Nothing
+                                    , swatches = []
+                                    , checks = []
+                                    , hint = "Enter: connect now    Esc: stop trying"
+                                    , buttons = []
+                                    }
+
+                            Nothing ->
+                                meant Reason.NotSet (Just { title = "The session could not go on", lines = String.lines why, field = Nothing, swatches = [], checks = [], hint = "Enter: close    R: connect again", buttons = [] })
 
                     Nothing ->
                         meant Reason.NotOpen Nothing
@@ -603,8 +784,13 @@ key offered k screen =
 
         Nothing ->
             meant Reason.NotOpen
-                if screen.failed /= Nothing && letter == "r" then
+                if screen.again.wait /= Nothing && enter || screen.failed /= Nothing && letter == "r" then
+                    -- Enter closes nothing while it waits to connect again:
+                    -- it may be meant for the shell that was there (SC55)
                     Reconnect
+
+                else if escape && trying screen then
+                    Changed (stopped screen)
 
                 else if (screen.failed /= Nothing && enter) || escape then
                     -- this tab's session given up: the tab closed, and the
@@ -619,7 +805,19 @@ key offered k screen =
 the old session's state. -}
 reconnecting : Screen -> Screen
 reconnecting screen =
-    { screen | lines = [ "connecting again" ], failed = Nothing, started = False, exitStatus = Nothing, tried = [], changes = [] }
+    let
+        again =
+            screen.again
+
+        -- asked for once it had given up, it counts from the start
+        tries =
+            if again.wait == Nothing then
+                0
+
+            else
+                again.tries
+    in
+    { screen | lines = [ "connecting again" ], failed = Nothing, started = False, exitStatus = Nothing, tried = [], changes = [], again = { again | cut = False, tries = tries, wait = Nothing } }
 
 
 {-| What is typed into the question changed by `f`: nothing while the

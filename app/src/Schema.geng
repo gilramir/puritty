@@ -679,6 +679,24 @@ settings =
                     _ ->
                         c
       }
+    , { key = [ "connections", "reconnect" ]
+      , kind = OneOf [ "auto", "ask" ]
+      , optional = False
+      , label = "A lost connection"
+      , description = "What puritty's own ssh does when the network ends a session: connects again by itself (auto), or waits for you to press R (ask). Auto also asks the server every 30 seconds whether it is still there, unless ~/.ssh/config says otherwise. Only a login shell or tmux is started again by itself, and it is a new one: what ran in the lost shell is gone."
+      , words = [ "reconnect", "again", "lost", "drop", "network", "keepalive", "ssh", "session" ]
+      , page = Program
+      , applies = AtOnce
+      , get = \c -> Text c.reconnect
+      , set =
+            \v c ->
+                when v is
+                    Text t ->
+                        { c | reconnect = t }
+
+                    _ ->
+                        c
+      }
     , { key = [ "connections", "recent" ]
       , kind = WholeIn { low = 0, high = 50, unit = "" }
       , optional = False
@@ -2768,6 +2786,8 @@ example =
                                   # list offers first; 0 for none
     remember_secrets = "ask"      # offer to remember a password, on Windows
                                   # and Android, or "never"
+    reconnect = "ask"             # a session the network ended: "auto"
+                                  # connects again by itself (as on Android)
     hidden_putty_sessions = []    # PuTTY's sessions the host list leaves out
 
     [notifications]

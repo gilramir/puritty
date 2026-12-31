@@ -207,6 +207,9 @@ type Input
   - `Exited`: its exit status (128 + the signal's number's stand-in, 255,
     for a signal, as OpenSSH's `ssh` gives).
   - `Failed`: why the session could not start or ended badly.
+  - `Lost`: the same, when it was the network's or the server went away
+    with no word: the host could not be reached, the connection broke or
+    was closed, or keepalives went unanswered. Connecting again may do.
   - `Ended`: nothing more comes.
   - `Side`: what happened on a side channel, by its `ref`. Its `Ended`
     is its last; a side channel ends with the session too, said or not.
@@ -220,6 +223,7 @@ type Notice
     | Output Bytes
     | Exited Int
     | Failed String
+    | Lost String
     | Ended
     | Side { ref : Int, event : Connection.Event }
 
@@ -352,6 +356,9 @@ tell notice st =
                 Failed why ->
                     Failed (st.label ++ why)
 
+                Lost why ->
+                    Lost (st.label ++ why)
+
                 other ->
                     other
     in
@@ -411,7 +418,7 @@ run permissions jumps options notices inputs =
     in
     (if Array.isEmpty refused then
         through permissions jumps options notices inputs Nothing
-            |> Task.onError (\e -> Source.emit notices (Failed (Os.Error.toString e)))
+            |> Task.onError (\e -> Source.emit notices (brokenBy e))
 
      else
         Source.emit notices
@@ -423,6 +430,17 @@ run permissions jumps options notices inputs =
             )
     )
         |> Task.andThen (\_ -> Source.emit notices Ended)
+
+
+{-| What an error that ended a session is told as: the network's, unless it
+is of a file, a `known_hosts` that cannot be read. -}
+brokenBy : Os.Error.Error -> Notice
+brokenBy e =
+    if e.operation == "readFile" then
+        Failed (Os.Error.toString e)
+
+    else
+        Lost (Os.Error.toString e)
 
 
 {-| The next hop or the host, over `link` (a jump host's channel) or a
@@ -512,7 +530,7 @@ connection reads its end, not passed over (ST12).
 carry : Source Bytes -> State -> Task x {}
 carry fromInner st =
     loop (Source.next fromInner |> Task.map FromInner) { st | forwarding = False }
-        |> Task.onError (\e -> tell (Failed (Os.Error.toString e)) st)
+        |> Task.onError (\e -> tell (brokenBy e) st)
         |> Task.andThen (\s -> s.link.close |> Task.onError (\_ -> Task.succeed {}))
         |> Task.andThen (\_ -> closeInner st)
 
@@ -973,7 +991,7 @@ loopAt turnAt other st =
                 when turn is
                     FromServer chunk ->
                         if Bytes.isEmpty chunk then
-                            ending "the server closed the connection" st
+                            endingAs (Lost "the server closed the connection") st
 
                         else
                             Time.monotonic
@@ -997,7 +1015,7 @@ loopAt turnAt other st =
 
                     Tick ->
                         if st.unanswered >= st.options.keepaliveCountMax then
-                            ending "the server stopped answering keepalives" st
+                            endingAs (Lost "the server stopped answering keepalives") st
                                 |> Task.andThen (\s -> onTransport (Transport.disconnect 11 "keepalives unanswered" s.transport) s)
 
                         else
@@ -1037,8 +1055,14 @@ loopAt turnAt other st =
 {-| The session over: why, unless it already said how the program ended. -}
 ending : String -> State -> Task x State
 ending why st =
+    endingAs (Failed why) st
+
+
+{-| The same, with the notice that says why. -}
+endingAs : Notice -> State -> Task x State
+endingAs why st =
     (if st.exitStatus == Nothing then
-        tell (Failed why) st
+        tell why st
 
      else
         Task.succeed st
@@ -1839,7 +1863,15 @@ onConnectionEvent event st =
             tell Started st
 
         { event = Connection.Refused why } ->
-            ending why st
+            endingAs
+                (if (Maybe.map Connection.unreached st.connection |> Maybe.withDefault (meant Reason.NotYet False)) then
+                    -- a jump host that cannot reach the next, for now (SC55)
+                    Lost why
+
+                 else
+                    Failed why
+                )
+                st
                 |> Task.andThen (\s -> onTransport (Transport.disconnect 11 "refused" s.transport) s)
 
         { event = Connection.SubsystemRefused why } ->
@@ -1901,7 +1933,7 @@ followed.
 -}
 optionsFor :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool, keepaliveSeconds : Int }
     -> Task x { options : Options, jumps : Array Options, problems : Array String }
 optionsFor permissions given =
     resolveOne permissions given
@@ -1987,7 +2019,7 @@ jumpSpecs value =
 it (`none` when neither does). -}
 resolveOne :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool, keepaliveSeconds : Int }
     -> Task x { options : Options, proxyJump : String, problems : Array String }
 resolveOne permissions given =
     let
@@ -2110,7 +2142,7 @@ resolveOne permissions given =
                                     , env = acts.env
                                     , command = remoteCommand
                                     }
-                                , keepaliveSeconds = Dict.get "serveraliveinterval" settings.numbers |> Maybe.withDefault (meant Reason.NotSet 0)
+                                , keepaliveSeconds = Dict.get "serveraliveinterval" settings.numbers |> Maybe.withDefault (meant Reason.NotSet given.keepaliveSeconds)
                                 , keepaliveCountMax = Dict.get "serveralivecountmax" settings.numbers |> Maybe.withDefault (meant Reason.NotSet 3)
                                 , connectSeconds = Dict.get "connecttimeout" settings.numbers |> Maybe.withDefault (meant Reason.NotSet 0)
                                 , pacing = pacing
