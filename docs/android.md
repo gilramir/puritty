@@ -457,4 +457,21 @@ history, resizing (the server is told), Back, and `exit`.
   does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
 - The connection does not outlive Android closing the app (step 5).
 - Settings that open another window, notifications, Korean by a real keyboard (steps 5 and 6).
-- Which of ChromeOS's own shortcuts reach the app is not known until it runs there.
+
+### On the Chromebook
+
+Gilbert tried the first build on theirs, 2026-12-30. It installs, connects, and:
+
+- **Ctrl+T reaches puritty**, Ctrl+Shift+E opens the files, and Ctrl+W and Ctrl+Tab seem to
+  arrive too. Two fingers scroll at a good speed. The text is a good size, 11 points perhaps a
+  little large; a cell's whole pixels make it some 2% more than asked at a scale of 1.
+- **The screenshot key did nothing**, though it works in other apps: puritty took Print Screen
+  as a terminal's key, so ChromeOS never had it back. The app leaves it now. Whether that is enough is
+  to be seen there: the emulator has no ChromeOS.
+- **The first window was very narrow**: the app named no size. It asks for 1000 by
+  680 now, and is never under 600 by 320.
+- **The host list's words ran into each other** in it. Its three fixed rows are cut to
+  their room now, as the saved hosts' were, and so are the hint in the field and "Modified only"
+  beside the search, on every system.
+- **Ctrl+, does nothing**, and says nothing: settings are a program of their own, which an
+  app cannot start. They are to be a window and a process of their own here too.

@@ -37,7 +37,8 @@ final class Terminal extends View {
   private boolean key(int action, int code, KeyEvent e) {
     // The volume, the power and Android's own keys are Android's.
     if (!App.started() || e.isSystem() && code != KeyEvent.KEYCODE_MENU) return false;
-    if (code == KeyEvent.KEYCODE_UNKNOWN) return false;
+    // Print Screen, which a Chromebook's screenshot key is, is the system's too: one the app takes never reaches it.
+    if (code == KeyEvent.KEYCODE_UNKNOWN || code == KeyEvent.KEYCODE_SYSRQ) return false;
     int meta = e.getMetaState(), right = KeyEvent.META_ALT_RIGHT_ON;
     // The right Alt is AltGr on a layout where it makes another character.
     int bare = e.getUnicodeChar(meta & LETTER), level = (meta & right) == 0 ? bare : e.getUnicodeChar(meta & LETTER | right | KeyEvent.META_ALT_ON);

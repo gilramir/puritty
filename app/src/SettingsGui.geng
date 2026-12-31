@@ -393,14 +393,15 @@ header lang m size x0 cw px body small preedit d =
         y =
             (3 * size.cellHeight - fieldH) // 2
 
+        switchW =
+            px 34
+
+        -- cut where the search field has only its least width beside it
         switchLabel =
-            said.modifiedOnly
+            fit body (cw - switchW - px 40 - px 120) said.modifiedOnly
 
         labelWidth =
             Text.width body switchLabel
-
-        switchW =
-            px 34
 
         searchW =
             max (px 120) (min (px 440) (cw - labelWidth - switchW - px 40))
@@ -1197,6 +1198,13 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
         valueBox =
             { x = vx, y = y + (rowH - fieldH) // 2, w = valueW, h = fieldH }
 
+        -- what a row's words have, up to its value
+        labelW =
+            vx - x0 - px 12
+
+        hint placeholder =
+            fit body (valueW - px 24) placeholder
+
         typingHere =
             if here then
                 m.typing
@@ -1213,7 +1221,7 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
                                 -- (SG14), so that quick connect says it takes a
                                 -- command from the moment the list opens
                                 if Array.isEmpty t.chars && preedit == "" && placeholder /= "" then
-                                    typed |> draw (text { x = valueBox.x + px 14, y = valueBox.y + fieldH // 2 + body // 3, size = body, color = look.dim, text = placeholder })
+                                    typed |> draw (text { x = valueBox.x + px 14, y = valueBox.y + fieldH // 2 + body // 3, size = body, color = look.dim, text = hint placeholder })
 
                                 else
                                     typed
@@ -1223,19 +1231,19 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
                     meant Reason.NotOpen
                         dd
                             |> draw (framed { x = valueBox.x, y = valueBox.y, w = valueBox.w, h = valueBox.h, r = px 4, color = look.field, border = look.fieldLine })
-                            |> draw (text { x = valueBox.x + px 10, y = valueBox.y + fieldH // 2 + body // 3, size = body, color = look.dim, text = placeholder })
+                            |> draw (text { x = valueBox.x + px 10, y = valueBox.y + fieldH // 2 + body // 3, size = body, color = look.dim, text = hint placeholder })
     in
     if i == 0 then
         d
-            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = said.quickConnect })
-            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = said.quickConnectDescription })
+            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body labelW said.quickConnect })
+            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small labelW said.quickConnectDescription })
             |> valueField said.quickConnectHint
             |> target valueBox (OnValue i)
 
     else if i == 1 then
         d
-            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = said.newHost })
-            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = said.newHostDescription })
+            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body labelW said.newHost })
+            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small labelW said.newHostDescription })
             |> (\dd ->
                     if here && m.typing /= Nothing then
                         valueField "" dd
@@ -1255,9 +1263,9 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
                     said.localShellNone
         in
         d
-            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = said.localShell })
-            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = said.localShellDescription })
-            |> draw (text { x = vx, y = labelY, size = body, color = look.text, text = localShellWhere })
+            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body labelW said.localShell })
+            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small labelW said.localShellDescription })
+            |> draw (text { x = vx, y = labelY, size = body, color = look.text, text = fit body valueW localShellWhere })
             |> target { x = vx, y = y, w = valueW, h = rowH } (OnValue i)
 
     else
@@ -1285,8 +1293,8 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
                             dd
                 in
                 d
-                    |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body (vx - x0 - px 12) h.name })
-                    |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small (vx - x0 - px 12) (Words.say lang h.from) })
+                    |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body labelW h.name })
+                    |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small labelW (Words.say lang h.from) })
                     |> draw (text { x = vx, y = labelY, size = body, color = look.text, text = fit body (valueW - pencilW) (Words.say lang h.detail) })
                     |> target { x = vx, y = y, w = valueW, h = rowH } (OnValue i)
                     |> pencil
