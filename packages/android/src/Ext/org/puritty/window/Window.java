@@ -207,6 +207,10 @@ public final class Window {
     int w = frames.cell.width, h = frames.cell.height;
     record(bytes(9, action, button, mods >> 8, mods, px >> 8, px, py >> 8, py, width >> 8, width, height >> 8, height, w >> 8, w, h >> 8, h), action == 2);
   }
+  private static volatile boolean fingers;
+  /** Whether fingers are what presses the window: said as it changes, and asked as a session begins, which the host list before it is not. */
+  public static void fingers(boolean on) { if (on == fingers) return; fingers = on; if (post != null) record(bytes(20, on ? 1 : 0), false); }
+  public static Task byFingers() { return row(() -> fingers ? 1 : 0); }
   /** A finger drawn across the window: to the next tab, or the one before. */
   public static void swiped(boolean next) { record(bytes(19, next ? 1 : 0), false); }
   public static void pointerLeft() { record(bytes(18), false); }

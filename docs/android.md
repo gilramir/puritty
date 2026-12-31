@@ -742,6 +742,7 @@ and the settings needed nothing new:
 |---|---|
 | a tap | a click, to the program if it asked for the mouse |
 | a drag up or down, and a flick | the wheel, 24 dp a step |
+| two quick taps | two clicks, the second one the program's double click |
 | held, then dragged | a double click with Shift: a word, and more by words; Android's bar then offers Copy, Paste and the menu |
 | drawn across, and let go 48 dp or more away | the next tab to the left, the one before to the right, round past the ends |
 | two fingers apart or together | Ctrl and the wheel: a point of the font's size for each tenth |
@@ -750,6 +751,13 @@ and the settings needed nothing new:
 changed, and with one tab they are the program's. It does what they do, so under tmux -CC it is tmux's
 next window. Which way a finger goes is settled as it sets out, so scrolling never changes the tab.
 A question or a menu that is up keeps its tab.
+
+**Held where nothing is typed**, in the file view, the settings or tmux's map, a finger is the button held and
+no more, so what it is on is dragged; there is no text there to select.
+
+**The second of two quick taps was lost** until the map asked for one: Android's detector keeps it for a double tap of
+its own, unless it is told that nobody listens for one. The check for it was run against the
+fault, and gives one click there.
 
 Copy takes what was selected; Paste is the clipboard, bracketed and asked about as by a key.
 
@@ -770,6 +778,19 @@ system and at any width: a click on them is the key they name. They wrap where t
 Ctrl from the row counts for a tap too: another file chosen, or a link opened. A finger held in
 the host list no longer opens what it is on.
 
+- **tmux's map** has two windows beside each other, no title, and says what fingers do. A pane is as
+  high for its width as in a wide window.
+- **The folder picker** has the list at the whole width, and its places behind the ▾ at the path bar's
+  end; Esc closes them, and the picker after. It opens for files dropped on the terminal alone, which Android's puritty does not
+  take, so today this is for a narrow window on a desktop.
+
+### The tab bar
+
+Two rows high where fingers press the window: with no real keyboard, or with Android's switch for the
+screen's keyboard beside one. The first tab is told as it begins, the rest as it changes
+(`Window.fingers`, `Fingers`). It is one row in a window of under 14, so on its side with the keyboard
+up nothing is lost. tmux's own bar under -CC is a row of the terminal, and stays one.
+
 ### On its side
 
 2400 by 1080: 97 columns, and with the keyboard up six rows of them. The host list had none: its header
@@ -783,16 +804,19 @@ view's parts lay over each other.
   is then whole.
 - **The questions and the file view** have the whole height, since the keyboard goes for them.
 
+- **tmux's map** has smaller cards under 400 of the interface's pixels high, so that a second session is seen.
+
 Beside the list the pages are closer together where they would not all fit.
 
 ### How it is held
 
-`harness/android/window.py --only touch`, 32 of 32 on both: the bytes of taps on the keyboard
+`harness/android/window.py --only touch`, 41 of 41 on both: the bytes of taps on the keyboard
 and the row, among them a letter taken back, Ctrl once and held, and Alt; the mouse's reports of a tap and
 a drag; scrolling and a flick back; two fingers of a `uinput` touchscreen; a word held, copied and pasted; the pages' list, a question
 answered by a tap, and the file view's sides; the keyboard gone for
 the menu, the file view and the settings, and back; a finger across, which the program is not told of, through two tabs and round;
-and the rows of a phone on its side. The narrow and the short forms have unit tests too.
+the tab bar's height, and a tap at its top and its foot; under tmux -CC a finger across, two taps on the
+map's window, and a window held and dragged before another; and the rows of a phone on its side. The narrow and the short forms have unit tests too.
 
 **Found on the way**: before Android 15 a window makes room for the keyboard itself and tells no
 View of its insets, so the row never came on 13. It is looked for after each layout now.
@@ -800,9 +824,17 @@ A keyboard may also be "visible" with no height, beside a real one, and the row 
 screen for nothing: it is judged by its height. And AOSP's, after the screen's size was changed under it, once
 said it took the whole window, which left puritty no room to start in; such a one is not made room for.
 
+**`uinput` misled the checks** in three ways. Its touchscreen is the emulator's real screen, 2560 by 1600, with the phone's
+drawn in the middle, so a touch near an edge fell beside it. Android 16 counts its delays from the
+touchscreen's making and sends the first touch at once, a tap then being a hold of three seconds. And closing its pipe loses what
+is not sent yet. The touches are now placed on the real screen, and timed from the host.
+
 ### Not there yet
 
 - Other keyboards, Gboard and Samsung's, which differ most, and a real device.
 - Handles on a selection's ends, and a long press on a link.
-- The tab bar takes a tap, but is low for a finger.
-- tmux's map and the folder picker at this width, and with few rows.
+- tmux's own bar under -CC is one row high.
+- Files dropped on the terminal, and with them the folder picker.
+- tmux's map is empty where the host's shell has no UTF-8 locale, on every system and not only here: tmux 3.4 then
+  writes `_` for the tabs that puritty parts its answers by (`tmux -u` does not). Seen here because the
+  test's `sshd` gives no `LANG`.

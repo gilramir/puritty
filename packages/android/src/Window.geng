@@ -10,6 +10,7 @@ module Window exposing
     , draw
     , dropped
     , events
+    , fingers
     , fontUsed
     , fonts
     , identify
@@ -54,7 +55,7 @@ The loop waits on [`events`](#events) in its race, and after the race
 [`take`](#take)s what came (`docs/phase2-window.md` §12): keys, a new size
 in cells, the focus, a request to close (V36).
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -211,6 +212,17 @@ spot at =
 
 @extern(java, "org.puritty.window.Window", "spot")
 spotExtern : Int -> Int -> Task x Int
+
+
+{-| Whether fingers are what presses the window (puritty `docs/android.md`
+AN20): asked as a session begins, and told by `Fingers` as it changes. -}
+fingers : Task x Bool
+fingers =
+    fingersExtern |> Task.map (\now -> now == 1)
+
+
+@extern(java, "org.puritty.window.Window", "byFingers")
+fingersExtern : Task x Int
 
 
 {-| Whether there is something to type into: the terminal, or a field, and not
@@ -579,6 +591,8 @@ type Event
     -- a finger drawn across the window, which Android has: 1 for the next tab,
     -- -1 for the one before (puritty docs/android.md AN20)
     | Swiped Int
+    -- whether fingers are what presses the window, with no real keyboard by it
+    | Fingers Bool
     | Note String
 
 
@@ -784,6 +798,9 @@ decode b at acc =
 
             16 ->
                 decode b (advance b at 1) (Array.pushLast DragLeft acc)
+
+            20 ->
+                decode b (advance b at 2) (Array.pushLast (Fingers (byte 1 == 1)) acc)
 
             19 ->
                 decode b

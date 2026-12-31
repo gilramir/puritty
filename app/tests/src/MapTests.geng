@@ -210,6 +210,30 @@ cases =
                 in
                 Expect.equal [] (Array.mapAndFlatten outside [ 0, 100, 212, 400 ])
       }
+    , { name = "on a phone's width two windows are beside each other, and the find box, Undo and × are all in it (android.md AN20)"
+      , test =
+            \_ ->
+                let
+                    phone =
+                        { cols = 42, rows = 40, cellWidth = 9, cellHeight = 17 }
+
+                    cards =
+                        (TmuxMap.laidOut phone 0 (mapOf new 38)).cards
+
+                    ys =
+                        Array.map (\c -> c.rect.y) (Array.keepIf (\c -> c.session == 0) cards)
+
+                    press x m =
+                        TmuxMap.pointer phone { action = 0, button = 1, x = x, y = 24, ms = 0 } m
+                in
+                Expect.equal { out = [], inOneRow = True, close = [ Shut ], find = True, undo = [ Run [ "back" ] ] }
+                    { out = Array.keepIf (\c -> c.rect.x < 0 || c.rect.x + c.rect.w > 42 * 9) cards
+                    , inOneRow = Array.length ys == 2 && Array.first ys == Array.last ys
+                    , close = (press (42 * 9 - 28) (mapOf new 38)).outs
+                    , find = (press 60 (mapOf new 38)).map.finding
+                    , undo = (press (42 * 9 - 90) ((\m -> { m | undo = [ "back" ] }) (mapOf new 38))).outs
+                    }
+      }
     , { name = "a press on the round × at the top right closes the map, as Esc does, and one beside it does not (TM177)"
       , test =
             \_ ->

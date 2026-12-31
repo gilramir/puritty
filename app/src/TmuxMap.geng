@@ -1343,6 +1343,7 @@ type alias Laid =
     , heads : Array { rect : Rect, spot : Spot }
     , panes : Array { rect : Rect, spot : Spot, floats : Bool }
     , gaps : Array { rect : Rect, session : Int, at : Int, end : Bool }
+    , narrow : Bool
     , findBox : Rect
     , undo : Rect
     , close : Rect
@@ -1369,32 +1370,64 @@ placed size m =
         pad =
             px 12
 
+        -- a phone's window, or as narrow a one (docs/android.md AN20): too
+        -- little for the title beside the find box, and for a card its
+        -- whole width; the line at the foot takes two
+        narrow =
+            w < px 584
+
         lanesY =
             px 48
 
         lanesEnd =
-            h - px 40
+            h
+                - px
+                    (if narrow then
+                        58
 
-        cardW =
-            min (px 236) (max (px 60) (w - 2 * pad - px 60))
-
-        headH =
-            px 24
-
-        cardH =
-            headH + px 140
+                     else
+                        40
+                    )
 
         gapW =
             px 16
-
-        endW =
-            px 92
 
         left =
             pad + px 10
 
         right =
             w - pad - px 10
+
+        cardW =
+            if narrow then
+                -- two beside each other where they can be read
+                min (px 236)
+                    (max (px 60)
+                        (if (right - left - 2 * gapW) // 2 >= px 120 then
+                            (right - left - 2 * gapW) // 2
+
+                         else
+                            right - left - gapW
+                        )
+                    )
+
+            else if h < px 400 then
+                -- a phone on its side: more of them, and more than one
+                -- session's
+                px 150
+
+            else
+                min (px 236) (max (px 60) (w - 2 * pad - px 60))
+
+        headH =
+            px 24
+
+        -- in the shape a window has at the full width
+        cardH =
+            headH + cardW * 140 // 236
+
+        endW =
+            px 92
 
         -- a session's cards and gaps from `y`, and where they end
         row s y0 =
@@ -1508,9 +1541,35 @@ placed size m =
     , heads = Array.map (\c -> { rect = { x = c.rect.x, y = c.rect.y, w = c.rect.w, h = headH }, spot = { session = c.session, window = c.window, pane = -1 } }) cardsUp
     , panes = panes
     , gaps = Array.map raised rows.gaps
-    , findBox = { x = px 210, y = px 10, w = px 230, h = px 28 }
-    , undo = { x = px 452, y = px 10, w = px 78, h = px 28 }
-    , close = { x = max (px 542) (w - px 42), y = px 10, w = px 28, h = px 28 }
+    , narrow = narrow
+    , findBox =
+        if narrow then
+            { x = pad, y = px 10, w = max (px 60) (w - pad - px 140), h = px 28 }
+
+        else
+            { x = px 210, y = px 10, w = px 230, h = px 28 }
+    , undo =
+        { x =
+            if narrow then
+                w - px 128
+
+            else
+                px 452
+        , y = px 10
+        , w = px 78
+        , h = px 28
+        }
+    , close =
+        { x =
+            if narrow then
+                w - px 42
+
+            else
+                max (px 542) (w - px 42)
+        , y = px 10
+        , w = px 28
+        , h = px 28
+        }
     }
 
 
@@ -1611,13 +1670,16 @@ draw size m =
         plan =
             landed m
 
+        sessionName s =
+            fitted body (min (px 300) (l.w // 2)) s.name
+
         laneDrawn lane =
             when sessionOf lane.session m is
                 Just s ->
                     Bytes.flatten
                         [ cutFramed { x = lane.rect.x, y = lane.rect.y, w = lane.rect.w, h = lane.rect.h, r = px 7, color = 0x1F1F1F, border = look.line }
-                        , write (lane.rect.x + px 10) (lane.rect.y + px 20) body look.strong (fitted body (px 300) s.name)
-                        , write (lane.rect.x + px 20 + Text.width body (fitted body (px 300) s.name))
+                        , write (lane.rect.x + px 10) (lane.rect.y + px 20) body look.strong (sessionName s)
+                        , write (lane.rect.x + px 20 + Text.width body (sessionName s))
                             (lane.rect.y + px 20)
                             small
                             look.dim
@@ -1865,8 +1927,25 @@ draw size m =
             else if not m.ready then
                 { words = "Asking tmux…", color = look.dim }
 
+            else if l.narrow then
+                { words = "Press twice to go there. Drag a pane or a window's name to move it; hold it first with a finger.", color = look.dim }
+
             else
                 { words = "Drag a pane or a window's name. Arrows choose, Enter goes there, Space picks up, / finds, Esc closes.", color = look.dim }
+
+        railDrawn =
+            let
+                broken =
+                    SettingsGui.wrapAll small (l.w - px 28) rail.words
+            in
+            if l.narrow && Array.length broken > 1 then
+                Bytes.flatten
+                    [ write (px 14) (l.h - px 33) small rail.color (String.join " " (Array.takeFirst 1 broken))
+                    , write (px 14) (l.h - px 15) small rail.color (fitted small (l.w - px 28) (String.join " " (Array.dropFirst 1 broken)))
+                    ]
+
+            else
+                write (px 14) (l.h - px 15) small rail.color (fitted small (l.w - px 28) rail.words)
 
         -- a × in a circle, not the window's own square one; red under the
         -- pointer (TM177)
@@ -1933,7 +2012,11 @@ draw size m =
                 ++ Array.map cardDrawn l.cards
                 ++ Array.map paneDrawn l.panes
                 ++ [ mark, noClip ]
-                ++ [ write (px 14) (px 29) (px 16) look.strong "tmux sessions"
+                ++ [ if l.narrow then
+                        Bytes.empty
+
+                     else
+                        write (px 14) (px 29) (px 16) look.strong "tmux sessions"
                    , find.list
                    , noClip
                    , framed { x = l.undo.x, y = l.undo.y, w = l.undo.w, h = l.undo.h, r = px 4, color = look.field, border = look.fieldLine }
@@ -1948,7 +2031,7 @@ draw size m =
                         )
                         "Undo  u"
                    , closeDrawn
-                   , write (px 14) (l.h - px 15) small rail.color (fitted small (l.w - px 28) rail.words)
+                   , railDrawn
                    , ghost
                    ]
             )

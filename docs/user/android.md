@@ -35,7 +35,8 @@ example to find a file by typing part of its name.
 - **Swipe** to the left for the next tab, to the right for the one before. In
   tmux's control mode it is tmux's next window.
 - **Hold** a finger on a word to select it, and drag for more. A small bar
-  offers Copy, Paste and the menu.
+  offers Copy, Paste and the menu. In the file view and tmux's map there is no
+  text to select: hold what you want to move, then drag it.
 - **Two fingers** apart or together make the text larger or smaller.
 - **Tap** to click, in a program that uses the mouse. With Ctrl from the row, a
   tap opens a link.
@@ -45,6 +46,11 @@ example to find a file by typing part of its name.
 On a phone's narrow screen the pages of the settings are behind the button at
 the top left, and the file view shows one side at a time: tap a side's name to
 change to it.
+
+The tab bar is two rows high, for a finger, unless the window has few rows.
+
+tmux's map (the **⊞** at the end of tmux's bar) has two windows beside each other. Tap one
+twice to go there; hold a pane or a window's name, and drag it to move it.
 
 Held sideways, a phone shows nearly 100 columns, and eight rows with the
 keyboard up. Android's bar at the top is hidden to make room: drag down from the

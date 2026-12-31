@@ -215,24 +215,25 @@ its name lit. A tab with a color (TB9) is filled with it, the shown one at
 full strength with a line along its top, the others darker, and its marks
 are a dot at its end: red ringed in white for the bell, its text's color
 for output. `plain` is `[tabs] look = "plain"`: square, a line between,
-the shown tab light. -}
-paint : { cellWidth : Int, cellHeight : Int, cols : Int, rows : Int, plain : Bool } -> Array Placed -> Bytes
+the shown tab light. `high` is how many rows it has: two for a finger
+(docs/android.md AN20). -}
+paint : { cellWidth : Int, cellHeight : Int, cols : Int, rows : Int, high : Int, plain : Bool } -> Array Placed -> Bytes
 paint g tabs =
     let
         ch =
-            g.cellHeight
+            g.cellHeight * g.high
 
         cw =
-            g.cellWidth
+            g.cellWidth * g.high
 
         y =
-            g.rows * ch
+            g.rows * g.cellHeight
 
         width =
-            g.cols * cw
+            g.cols * g.cellWidth
 
         size =
-            textSize ch
+            textSize g.cellHeight
 
         plain =
             g.plain
@@ -333,7 +334,7 @@ paint g tabs =
                     Dialog.contrast fill
 
                 dot =
-                    max 5 (ch // 3)
+                    max 5 (g.cellHeight // 3)
 
                 dotX =
                     t.x + t.w - cw // 2 - dot // 2
@@ -367,7 +368,7 @@ paint g tabs =
                                    else
                                     6
                                   )
-                        , h = max 2 (ch // 8)
+                        , h = max 2 (g.cellHeight // 8)
                         , r = 0
                         , color = ink
                         }

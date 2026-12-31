@@ -279,6 +279,47 @@ cases =
                 Expect.equal { peeks = [ "list /", "list /var", "list /var/www" ], again = [], tab = "/var/www/alp", tabDirect = "/var/www/alp" }
                     { peeks = asks peeked.requests, again = asks more.requests, tab = typedNow tabbed.picker, tabDirect = typedNow direct.picker }
       }
+    , { name = "a narrow picker has its places behind the path bar's end, and its list the whole width (android.md AN20)"
+      , test =
+            \_ ->
+                let
+                    size =
+                        { cols = 44, rows = 36, cellWidth = 9, cellHeight = 17 }
+
+                    l =
+                        Picker.layout size
+
+                    p0 =
+                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [ Bytes.fromString "/srv/www" ], usual = [] } }).picker
+
+                    tap x y p =
+                        Picker.pointer size with { action = 0, button = 1, mods = 0, x = x, y = y, ms = 0 } p
+
+                    shows p =
+                        String.contains "/srv/www" (Bytes.toStringLossy (Picker.draw size with Picker.utcText "" p).list)
+
+                    open =
+                        (tap (l.barX + l.barW - 5) (l.barY + 5) p0).picker
+
+                    -- each row of the open list pressed, until one asks for the folder
+                    asked =
+                        Array.range 0 5 |> Array.mapAndFlatten (\i -> (tap (l.placesX + 40) (l.bodyY + 5 + i * 20) open).requests) |> Array.length
+
+                    escape at p =
+                        Picker.keyIn at with { sym = 0xFF1B, unshifted = 0xFF1B, mods = 0, text = "" } p
+                in
+                Expect.equal { wide = True, shut = False, open = True, again = False, asked = True, escaped = False, stays = True, after = True, column = True }
+                    { wide = l.listX == l.barX && l.listW == l.barW
+                    , shut = shows p0
+                    , open = shows open
+                    , again = shows (tap (l.barX + l.barW - 5) (l.barY + 5) open).picker
+                    , asked = asked > 0
+                    , escaped = shows (escape size open).picker
+                    , stays = (escape size open).outcome == Picker.Stay
+                    , after = (escape size (escape size open).picker).outcome == Picker.Cancelled
+                    , column = (escape { size | cols = 100 } open).outcome == Picker.Cancelled
+                    }
+      }
     , { name = "the places column scrolls by the wheel and its hidden rows take no click (review PS19)"
       , test =
             \_ ->

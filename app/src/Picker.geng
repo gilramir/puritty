@@ -30,6 +30,7 @@ module Picker exposing
     , folderOf
     , keptFitting
     , key
+    , keyIn
     , layout
     , letGo
     , listed
@@ -401,10 +402,10 @@ isBrowsing p =
 
 
 {-| Whether the places are shown: the picker's column always, a pane's
-drop-down while it has the keys. -}
-placesUp : Picker -> Bool
-placesUp p =
-    not (isBrowsing p) || p.focus == InPlaces
+drop-down, or a narrow picker's, while it has the keys. -}
+placesUp : Layout -> Picker -> Bool
+placesUp l p =
+    not l.drop || p.focus == InPlaces
 
 
 {-| Whether a path or a new folder's name is being typed: the keys are
@@ -1164,6 +1165,9 @@ type alias Layout =
     , statusY : Int
     , footY : Int
     , footH : Int
+    -- whether the places are a drop-down under the path bar's right end:
+    -- in a pane, and in a picker too narrow for their column (AN20)
+    , drop : Bool
     }
 
 
@@ -1183,7 +1187,20 @@ layout size =
             max 1 (Math.round (toFloat n * k))
 
         bw =
-            min (w - px 24) (px 980)
+            min
+                (w
+                    - px
+                        (if narrow then
+                            8
+
+                         else
+                            24
+                        )
+                )
+                (px 980)
+
+        narrow =
+            w < px 520
 
         bh =
             min (h - px 24) (px 640)
@@ -1195,7 +1212,11 @@ layout size =
             max 0 ((h - bh) // 2)
 
         pad =
-            px 16
+            if narrow then
+                px 10
+
+            else
+                px 16
 
         barY =
             by + pad + px 28
@@ -1219,10 +1240,18 @@ layout size =
             statusY - px 6
 
         placesW =
-            min (px 200) ((bw - 2 * pad) // 4)
+            if narrow then
+                min (px 280) (bw - 2 * pad)
+
+            else
+                min (px 200) ((bw - 2 * pad) // 4)
 
         listX =
-            bx + pad + placesW + px 10
+            if narrow then
+                bx + pad
+
+            else
+                bx + pad + placesW + px 10
 
         headerH =
             px 22
@@ -1242,7 +1271,12 @@ layout size =
     , barY = barY
     , barW = bw - 2 * pad
     , barH = barH
-    , placesX = bx + pad
+    , placesX =
+        if narrow then
+            bx + bw - pad - placesW
+
+        else
+            bx + pad
     , placesW = placesW
     , bodyY = bodyY
     , bodyBottom = bodyBottom
@@ -1255,6 +1289,7 @@ layout size =
     , statusY = statusY
     , footY = footY
     , footH = footH
+    , drop = narrow
     }
 
 
@@ -1336,6 +1371,7 @@ paneLayout size a =
     , statusY = statusY
     , footY = footY
     , footH = 0
+    , drop = True
     }
 
 
@@ -1452,6 +1488,17 @@ ctrlOf mods =
 altOf : Int -> Bool
 altOf mods =
     modBy 8 mods >= 4
+
+
+{-| A key to the picker in a window of this size: in a narrow one Esc
+closes the list of places first, and the picker after. -}
+keyIn : Size -> With -> { sym : Int, unshifted : Int, mods : Int, text : String } -> Picker -> Step
+keyIn size with k p =
+    if k.sym == 0xFF1B && p.typing == Nothing && p.naming == Nothing && p.focus == InPlaces && (layout size).drop then
+        { picker = { p | focus = InList }, requests = [], outcome = Stay, clip = NoClip }
+
+    else
+        key with k p
 
 
 {-| A key, `unshifted` the key's own symbol (a letter's small one). -}
@@ -2526,7 +2573,7 @@ pointer size with e p =
                     released =
                         { p1 | pressed = Nothing }
                 in
-                if pr.moved && not (isBrowsing p1) && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
+                if pr.moved && not l.drop && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
                     -- a row dropped on the places: a bookmark
                     when rowAt pr.row p1 |> Maybe.andThen (rowFolder p1) is
                         Just path ->
@@ -2541,7 +2588,7 @@ pointer size with e p =
             Nothing ->
                 meant Reason.NotOpen s0
 
-    else if (e.button == 4 || e.button == 5) && placesUp p1 && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
+    else if (e.button == 4 || e.button == 5) && placesUp l p1 && e.x >= l.placesX && e.x < l.placesX + l.placesW && e.y >= l.bodyY && e.y < l.bodyBottom then
         -- the wheel over the places scrolls them (PS19), three rows a notch
         let
             prows =
@@ -3120,7 +3167,7 @@ geometry size with p0 =
             px 30
 
         placesBtnW =
-            if isBrowsing p then
+            if l.drop then
                 px 30
 
             else
@@ -3240,7 +3287,7 @@ geometry size with p0 =
                         [ { x = barEnd - starW - filterW, y = l.barY, w = filterW, h = l.barH, target = ClearFilter } ]
                    )
                 ++ [ { x = barEnd - starW, y = l.barY, w = starW, h = l.barH, target = Star } ]
-                ++ (if isBrowsing p then
+                ++ (if l.drop then
                         [ { x = barEnd, y = l.barY, w = placesBtnW, h = l.barH, target = PlacesButton } ]
 
                     else
@@ -3332,11 +3379,20 @@ geometry size with p0 =
         cancelW =
             buttonW (say p "picker.cancel")
 
+        -- a narrow picker's buttons are side by side only without it
         keyHint =
-            "Ctrl+Enter"
+            if l.drop then
+                ""
+
+            else
+                "Ctrl+Enter"
 
         sendRoom =
-            max (px 120) (l.bw // 3)
+            if l.drop then
+                max (px 40) (l.bw - 2 * l.pad - newW - cancelW - 2 * px 8 - 3 * px 14)
+
+            else
+                max (px 120) (l.bw // 3)
 
         sendText =
             sendLabel body with p sendRoom
@@ -3400,11 +3456,11 @@ geometry size with p0 =
                     else
                         []
                    )
-                ++ (if isBrowsing p then
+                ++ (if l.drop then
                         -- the places' drop-down over the rows, while it is open
                         rowHits
                             ++ scrollHits
-                            ++ (if placesUp p then
+                            ++ (if placesUp l p then
                                     [ { x = l.placesX, y = l.bodyY, w = l.placesW, h = dropDownH, target = Inside } ] ++ placeHits ++ unmarkHits
 
                                 else
@@ -3768,7 +3824,7 @@ sceneWith size with timeText preedit p0 =
                                 "☆"
                         }
                    ]
-                ++ (if browsing then
+                ++ (if l.drop then
                         [ text
                             { x = barEnd + px 8
                             , y = mid l.barY l.barH
@@ -3788,14 +3844,14 @@ sceneWith size with timeText preedit p0 =
                    )
 
         placesRecords =
-            if placesUp p then
+            if placesUp l p then
                 placesShown
 
             else
                 []
 
         placesShown =
-            (if browsing then
+            (if l.drop then
                 [ framed { x = l.placesX, y = l.bodyY, w = l.placesW, h = g.dropDownH, r = px 6, color = look.side, border = look.fieldLine }
                 , clip { x = l.placesX, y = l.bodyY, w = l.placesW, h = g.dropDownH }
                 ]
@@ -4376,7 +4432,7 @@ sceneWith size with timeText preedit p0 =
         Bytes.flatten
             (frame
                 ++ bar
-                ++ (if browsing then
+                ++ (if l.drop then
                         []
 
                     else
@@ -4384,7 +4440,7 @@ sceneWith size with timeText preedit p0 =
                    )
                 ++ listing
                 ++ namingRecords
-                ++ (if browsing then
+                ++ (if l.drop then
                         placesRecords
 
                     else

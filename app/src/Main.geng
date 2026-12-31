@@ -250,6 +250,8 @@ type alias Model =
     , tabs : Tabs.State Tab
     , starter : Starter
     , windowRows : Int
+    -- whether a finger is what presses the window (docs/android.md AN20)
+    , fingers : Bool
     , renaming : Maybe { id : Int, typed : String }
     , coloring : Maybe Int
     , closing : Maybe { id : Int, why : String, window : Bool }
@@ -768,6 +770,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , tabs = Tabs.init 0
                      , starter = starter
                      , windowRows = config.rows
+                     , fingers = False
                      , renaming = Nothing
                      , coloring = Nothing
                      , closing = Nothing
@@ -1427,12 +1430,16 @@ savedHidden i m acc =
 is shown from the start (`[tabs] bar = "always"`). -}
 barFirst : Backend -> (taken m : Model) -> Task Error Model
 barFirst remote m =
-    (if barRows m > 0 then
-        relayout m.session.term.cols m
+    Window.fingers
+        |> Task.map (\on -> { m | fingers = on })
+        |> Task.andThen
+            (\next ->
+                if barRows next > 0 then
+                    relayout next.session.term.cols next
 
-     else
-        Task.succeed m
-    )
+                else
+                    Task.succeed next
+            )
         -- the diagnostic log begun, when the settings ask for it
         |> Task.andThen (logTurned False)
         |> Task.andThen (loop)
@@ -4748,7 +4755,7 @@ pickerUp m =
 {-| A key in the folder picker. -}
 chooserKey : { action : Int, keycode : Int, mods : Int, consumed : Int, unshifted : Int, sym : Int, text : Bytes } -> Choosing -> (taken m : Model) -> Task Error Model
 chooserKey k c m =
-    chooserStep (Picker.key (hostWith m) { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } c.picker) c m
+    chooserStep (Picker.keyIn (overlaySize m) (hostWith m) { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } c.picker) c m
 
 
 {-| The pointer over the folder picker: its presses, releases and motion;
@@ -5351,7 +5358,7 @@ handleOne ms rest ev m =
                 PickingUp pk ->
                     -- the folder picker's working model takes the keys (docs/sftp.md FT32)
                     (if k.action /= 0 then
-                        pickerStep (Picker.key demoWith { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } pk.picker) pk m
+                        pickerStep (Picker.keyIn (overlaySize m) demoWith { sym = k.sym, unshifted = k.unshifted, mods = k.mods, text = Bytes.toStringLossy k.text } pk.picker) pk m
 
                      else
                         Task.succeed m
@@ -6105,6 +6112,9 @@ handleOne ms rest ev m =
 
         Window.PointerLeft ->
             handle ms rest { m | hover = Nothing }
+
+        Window.Fingers on ->
+            relayout m.session.term.cols { m | fingers = on } |> Task.andThen (\next -> handle ms rest next)
 
         Window.Swiped by ->
             swiped (by > 0) m |> Task.andThen (\next -> handle ms rest next)
@@ -8212,12 +8222,23 @@ tabCount m =
     Tabs.count m.tabs
 
 
-{-| The bar's rows: one while there are two tabs or more, or always
+{-| How high the bar is when it shows, in rows: two where fingers press it
+(docs/android.md AN20), and one where there are few rows. -}
+barHigh : Model -> Int
+barHigh m =
+    if m.fingers && m.windowRows >= 14 then
+        2
+
+    else
+        1
+
+
+{-| The bar's rows: some while there are two tabs or more, or always
 (`[tabs] bar`). -}
 barRows : Model -> Int
 barRows m =
     if tabCount m + fileTabCount m > 1 || m.config.tabsBar == "always" then
-        1
+        barHigh m
 
     else
         0
@@ -8503,7 +8524,7 @@ openTabWith with m =
             m.session.term.cols
 
         rows =
-            m.windowRows - 1
+            m.windowRows - barHigh m
 
         host =
             m.session.info.host
@@ -9080,7 +9101,7 @@ barTabs m =
                     Nothing ->
                         meant Reason.Gone []
     in
-    TabBar.place (Text.width size) cw (m.session.term.cols * cw) (Array.foldl (\id acc -> acc ++ one id) [] m.tabs.order)
+    TabBar.place (Text.width size) (cw * barHigh m) (m.session.term.cols * cw) (Array.foldl (\id acc -> acc ++ one id) [] m.tabs.order)
 
 
 {-| The bar's records (docs/tabs.md TB1), drawn by `TabBar.paint`. -}
@@ -9095,6 +9116,7 @@ tabBar m =
             , cellHeight = m.session.term.config.cellHeight
             , cols = m.session.term.cols
             , rows = m.session.term.rows
+            , high = barHigh m
             , plain = m.config.tabsLook == "plain"
             }
             (barTabs m)

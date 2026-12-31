@@ -157,7 +157,7 @@ def main():
         time.sleep(0.5)
         # the bar's button opens it, Esc closes it, and the key opens it
         save("00-bar")
-        mouse("mousemove", "--window", wid, 312, 575)
+        mouse("mousemove", "--window", wid, 348, 575)  # ⊞, after + and ◳
         mouse("click", 1)
         time.sleep(1.2)
         save("01-open")

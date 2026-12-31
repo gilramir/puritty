@@ -34,8 +34,9 @@ final class Terminal extends View {
     super.onWindowFocusChanged(on);
     if (App.started()) Window.focused(on);
     // A window opened over another has that one's keyboard, and may have no use for it.
-    if (on) postDelayed(settle, 400);
+    if (on) { postDelayed(settle, 400); fingers(); }
   }
+  @Override protected void onConfigurationChanged(android.content.res.Configuration now) { super.onConfigurationChanged(now); fingers(); }
 
   // KEYS
 
@@ -244,6 +245,12 @@ final class Terminal extends View {
   }
   /** The row's own key for it: a list is searched by typing, though it has no field. */
   void keyboard() { away = false; keyboard(!((Puritty) getContext()).keyboardUp()); }
+  /** No real keyboard, or both asked for: what is pressed is then made for a finger. */
+  private void fingers() {
+    boolean both = false;
+    try { both = android.provider.Settings.Secure.getInt(getContext().getContentResolver(), "show_ime_with_hard_keyboard", 0) == 1; } catch (SecurityException e) { android.util.Log.w("puritty", "not told whether both keyboards are asked for", e); }
+    Window.fingers(both || !realKeyboard());
+  }
   /** The row is there with the screen's keyboard, and without a real one. */
   boolean rowWanted(boolean keyboardShown) { return keyboardShown || !realKeyboard(); }
 
@@ -306,6 +313,8 @@ final class Terminal extends View {
   private int touchX, touchY;
   private float turned;
   private boolean selecting, pinching;
+  /** The modifiers of what a held finger does: Shift over text, and none where a thing is taken hold of. */
+  private int holding;
   /** Where a finger came down, and the way it goes: 1 up or down, 2 across. */
   private float downX, downY;
   private int way;
@@ -351,16 +360,21 @@ final class Terminal extends View {
       });
       return true;
     }
-    /** A word, and more with a drag: a double click held, with Shift, which is puritty's own over a program that takes the mouse. */
+    /**
+     * A word, and more with a drag: a double click held, with Shift, which is puritty's own over a program that takes the mouse.
+     * Where nothing is typed, as in a list of files or tmux's map, it is a button held: what is under it goes with the finger.
+     */
     @Override public void onLongPress(MotionEvent e) {
       if (pinching) return;
       touched(e);
       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
       selecting = true;
-      int shift = KeyEvent.META_SHIFT_ON;
-      Window.pointer(0, 1, shift, touchX, touchY);
-      Window.pointer(1, 1, shift, touchX, touchY);
-      Window.pointer(0, 1, shift, touchX, touchY);
+      holding = wanted ? KeyEvent.META_SHIFT_ON : 0;
+      if (wanted) {
+        Window.pointer(0, 1, holding, touchX, touchY);
+        Window.pointer(1, 1, holding, touchX, touchY);
+      }
+      Window.pointer(0, 1, holding, touchX, touchY);
     }
   });
   private final ScaleGestureDetector pinch = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -374,7 +388,8 @@ final class Terminal extends View {
       return true;
     }
   });
-  { pinch.setQuickScaleEnabled(false); }
+  // The second of two quick taps is a click as well, and the program's own double click: the detector would keep it.
+  { pinch.setQuickScaleEnabled(false); gestures.setOnDoubleTapListener(null); }
   private void touched(MotionEvent e) { touchX = (int) e.getX(); touchY = (int) e.getY(); }
   private void stop() { if (fling != null) fling.abortAnimation(); fling = null; }
 
@@ -418,11 +433,11 @@ final class Terminal extends View {
     pinch.onTouchEvent(e);
     gestures.onTouchEvent(e);
     if (way == 2 && what == MotionEvent.ACTION_UP && !selecting && !pinching && Math.abs(e.getX() - downX) > 2 * step()) Window.swiped(e.getX() < downX);
-    if (selecting && what == MotionEvent.ACTION_MOVE) { touched(e); Window.pointer(2, 0, KeyEvent.META_SHIFT_ON, x, y); }
+    if (selecting && what == MotionEvent.ACTION_MOVE) { touched(e); Window.pointer(2, 0, holding, x, y); }
     if (selecting && (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL)) {
       selecting = false;
-      Window.pointer(1, 1, KeyEvent.META_SHIFT_ON, x, y);
-      if (what == MotionEvent.ACTION_UP) offered();
+      Window.pointer(1, 1, holding, x, y);
+      if (what == MotionEvent.ACTION_UP && holding != 0) offered();
     }
     return true;
   }

@@ -452,23 +452,39 @@ def main():
                     return (a + c) // 2, (b + d) // 2
             raise SystemExit(f"no {what} on the screen")
 
-        def fingers(*paths):
-            """Fingers down together, each along its own line, on a touchscreen of uinput's."""
-            size = [1080, 2400]
-            out = [dict(id=3, command="register", name="puritty touch", vid=0x18D1, pid=0x103, bus="usb",
+        def fingers(*paths, times=1, held=0):
+            """Fingers down together, each along its own line, on a touchscreen of uinput's: as quick taps when `times` is more, and still for `held` ms first."""
+            # A touchscreen is the real screen's size, and the phone's is drawn in the middle of that, as large as fits.
+            size = [int(n) for n in re.search(r"Physical size: (\d+)x(\d+)", subprocess.run([*adb, "shell", "wm", "size"], capture_output=True, text=True).stdout).groups()]
+            fit = min(size[0] / 1080, size[1] / 2400)
+            paths = [[round((size[n % 2] - (1080, 2400)[n % 2] * fit) / 2 + v * fit) for n, v in enumerate(path)] for path in paths]
+            screen = dict(id=3, command="register", name="puritty touch", vid=0x18D1, pid=0x103, bus="usb",
                         configuration=[dict(type=t, data=d) for t, d in [(100, [1, 3]), (101, [330]), (103, [47, 53, 54, 57]), (110, [1])]],
-                        abs_info=[dict(code=c, info=dict(value=0, minimum=0, maximum=m, fuzz=0, flat=0, resolution=0)) for c, m in [(47, 9), (53, size[0] - 1), (54, size[1] - 1), (57, 65535)]]),
-                   dict(id=3, command="delay", duration=1500)]
-            for step in range(21):
+                        abs_info=[dict(code=c, info=dict(value=0, minimum=0, maximum=m, fuzz=0, flat=0, resolution=0)) for c, m in [(47, 9), (53, size[0] - 1), (54, size[1] - 1), (57, 65535)]])
+            out = []
+            for step in (0, 20) * times if times > 1 else range(21):
                 ev = []
                 for n, (x, y, u, v) in enumerate(paths):
                     ev += [3, 47, n] + ([3, 57, n + 1] if step == 0 else []) + [3, 53, x + (u - x) * step // 20, 3, 54, y + (v - y) * step // 20]
-                out += [dict(id=3, command="inject", events=ev + ([1, 330, 1] if step == 0 else []) + [0, 0, 0]), dict(id=3, command="delay", duration=20)]
+                out += [dict(id=3, command="inject", events=ev + ([1, 330, 1] if step == 0 else []) + [0, 0, 0]), dict(id=3, command="delay", duration=held if step == 0 and held else 20)]
+                if times > 1 and step:
+                    out += [dict(id=3, command="inject", events=[v for n in range(len(paths)) for v in (3, 47, n, 3, 57, -1)] + [1, 330, 0, 0, 0, 0]), dict(id=3, command="delay", duration=80)]
             out += [dict(id=3, command="inject", events=[v for n in range(len(paths)) for v in (3, 47, n, 3, 57, -1)] + [1, 330, 0, 0, 0, 0]), dict(id=3, command="delay", duration=500)]
             p = subprocess.Popen([*adb, "shell", "uinput", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-            p.stdin.write("\n".join(map(json.dumps, out)) + "\n")
-            p.stdin.flush()
-            time.sleep(3.5)
+            # The touches only once Android has the touchscreen, and each at its time from here: uinput's own delays are
+            # counted from the touchscreen's making on 16, and closing the pipe loses what a slow start has not sent.
+            print(json.dumps(screen), file=p.stdin, flush=True)
+            end = time.time() + 15
+            while "puritty touch" not in subprocess.run([*adb, "shell", "dumpsys", "input"], capture_output=True, text=True).stdout:
+                if time.time() > end:
+                    raise SystemExit("Android has not taken the test's touchscreen")
+                time.sleep(0.2)
+            time.sleep(0.7)
+            for e in out:
+                if e["command"] == "delay":
+                    time.sleep(e["duration"] / 1000)
+                else:
+                    print(json.dumps(e), file=p.stdin, flush=True)
             p.stdin.close()
             p.wait()
 
@@ -572,6 +588,8 @@ def main():
                 held(f"touch: {name}", it == want, f"got {it}, want {want}")
             it = got("tap", "\x1b[?1000h\x1b[?1006h", (540, 700))
             held("a tap is a click to a program that asked", re.fullmatch(rb"\x1b\[<0;(\d+;\d+)M\x1b\[<0;\1m", it), it)
+            it = got("two-taps", "\x1b[?1000h\x1b[?1006h", then=lambda: fingers((540, 700, 540, 700), times=2))
+            held("two quick taps are two clicks", it.count(b"M") == 2 and it.count(b"m") == 2, it)
             it = got("drag", "\x1b[?1000h\x1b[?1006h", then=lambda: shell("input", "swipe", "540", "500", "540", "1100", "1000"))
             held("a drag down is its wheel, up", re.fullmatch(rb"(\x1b\[<64;\d+;\d+M){6,}", it), it)
             run("seq.sh", "clear; seq 300")
@@ -641,6 +659,42 @@ def main():
 
             it = got("across", "\x1b[?1000h\x1b[?1006h", then=lambda: across(1))
             held("a finger across is nothing to the program", it == b"", it)
+
+            def tmux(*words):
+                return subprocess.run(["tmux", "-L", work.name, "-f", "/dev/null", *words], env={k: v for k, v in os.environ.items() if not k.startswith("TMUX")}, capture_output=True, text=True).stdout.split()
+
+            tmux("new", "-d", "-s", "work", "-n", "edit", "sh")
+            for name in ("logs", "third"):
+                tmux("new-window", "-d", "-t", "work:", "-n", name, "sh")
+            try:
+                # with no UTF-8 locale tmux makes "_" of the tabs in what it answers
+                run("tmux.sh", f"LANG=C.UTF-8 exec tmux -L {work.name} -CC attach -t work")
+                time.sleep(3)
+                shell("input", "keyevent", "66")  # start it: yes
+                time.sleep(3)
+                fingers((600, 600, 300, 600))
+                held("under tmux -CC a finger across is its next window", tmux("display", "-p", "-t", "work", "#{window_index}") == ["1"])
+                fingers((300, 600, 600, 600))
+                held("and its window before", tmux("display", "-p", "-t", "work", "#{window_index}") == ["0"])
+                tapped((792, 1344))  # the map's button, at the end of the windows' names
+                held("the map is opened by a tap, with no keyboard", within(5, lambda: not shown()))
+                time.sleep(1)
+                still().save(work / "phone-map.png")
+                fingers((786, 480, 786, 480), times=2)
+                held("two taps on a window go to it", within(5, lambda: tmux("display", "-p", "-t", "work", "#{window_index}") == ["1"]))
+                held("and the keyboard is back", within(15, shown))
+                tapped((792, 1344))
+                within(5, lambda: not shown())
+                time.sleep(1)
+                still()
+                fingers((210, 670, 100, 480), held=800)
+                held("a window held and dragged is put before the first", within(5, lambda: tmux("list-windows", "-t", "work", "-F", "#{window_name}") == ["third", "edit", "logs"]), tmux("list-windows", "-t", "work", "-F", "#{window_name}"))
+                still().save(work / "phone-map-moved.png")
+                shell("input", "keyevent", "111")
+            finally:
+                tmux("kill-server")
+            within(15, shown)
+            time.sleep(1)
             one = tty()
             shell("input", "keycombination", "113", "59", "48")
             time.sleep(3)
@@ -653,6 +707,13 @@ def main():
                 at.append(tty())
             held("and goes to the tab before, the next, and round", one != two and at == [one, two, one], (one, two, at))
             still().save(work / "phone-tabs.png")
+            amber = still().point(lambda v: v)
+            amber = Image.composite(Image.new("L", amber.size, 255), Image.new("L", amber.size, 0), ImageChops.difference(amber, Image.new("RGB", amber.size, (255, 175, 0))).convert("L").point(lambda v: 255 if v < 4 else 0)).getbbox()
+            held("the tab bar is made for a finger", amber and (amber[3] - amber[1]) / 2.625 > 30, amber)
+            tapped((amber[2] + 60, amber[1] + 8))
+            other = tty()
+            tapped((amber[0] + 60, amber[3] - 8))
+            held("and a tap at its top or its foot changes the tab", (other, tty()) == (two, one), (other, one, two))
             upright = cells()
             shell("settings", "put", "system", "user_rotation", "1")
             time.sleep(3)

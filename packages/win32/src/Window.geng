@@ -10,6 +10,7 @@ module Window exposing
     , draw
     , dropped
     , events
+    , fingers
     , fontUsed
     , fonts
     , identify
@@ -60,7 +61,7 @@ Linux reads them (WS5-WS7, WS19). The clipboard is Windows' and the
 primary selection the window's own (WS12): [`select`](#select) owns one,
 [`paste`](#paste) reads one.
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, notify, openLink, setPointer, Pointer, spot, typing, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, notify, openLink, setPointer, Pointer, spot, typing, fingers, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -220,6 +221,13 @@ spot at =
 
 @extern(c, "puritty_win32_spot")
 spotExtern : Int -> Int -> Task x Int
+
+
+{-| Whether fingers are what presses the window (puritty `docs/android.md`
+AN20): asked as a session begins, and told by `Fingers` as it changes. -}
+fingers : Task x Bool
+fingers =
+    Task.succeed False
 
 
 {-| Whether there is something to type into: the terminal, or a field, and not
@@ -684,6 +692,8 @@ type Event
     -- a finger drawn across the window, which Android has: 1 for the next tab,
     -- -1 for the one before (puritty docs/android.md AN20)
     | Swiped Int
+    -- whether fingers are what presses the window, with no real keyboard by it
+    | Fingers Bool
     | Note String
 
 
