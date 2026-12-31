@@ -66,6 +66,7 @@ nothing, or a licence file that is missing or unused.
 packages/android/src/Ext/org/puritty/window/Boxes.java	own
 packages/android/src/Ext/org/puritty/window/Frames.java	own
 packages/android/src/Ext/org/puritty/window/Keys.java	own
+packages/android/src/Ext/org/puritty/window/Locks.java	own
 packages/android/src/Ext/org/puritty/window/Painter.java	own
 packages/android/src/Ext/org/puritty/window/Screen.java	own
 packages/android/src/Ext/org/puritty/window/Window.java	own
