@@ -173,7 +173,7 @@ fails, the core alone can be C behind JNI and the rest of A stands.
   another: Termux (`TerminalView.java`) asks for no input type at all, and keeps
   a second mode for keyboards, Samsung's among them, that mishandle it.
 - **Keys a phone lacks.** Esc, Tab, Ctrl, Alt and the arrows need a row above
-  the keyboard, as other terminals have.
+  the keyboard, as other terminals have (since done, AN20).
 - **Touch.** A drag scrolls, a long press selects, two fingers change the font's
   size, a tap goes to the program if it asked for the mouse. This is new design:
   puritty has only had a pointer.
@@ -691,3 +691,68 @@ Backspace within a syllable and after it, an arrow in the middle, and syllables 
 the shell got compared. By eye, a syllable composed at the prompt and in the find box.
 **ChromeOS's own Korean method has not been tried**, nor Gboard's, nor any for Japanese or Chinese, nor the
 list of Chinese characters.
+
+## AN20 · Fingers, and a phone's screen (2026-12-31)
+
+Step 8. No phone is at hand: this is Android 16 and 13 in the emulator, at 1080 by 2400
+and 420 dots an inch, about a phone of 6 inches, with AOSP's own keyboard.
+
+**What it was like before**, at that size:
+
+- The terminal is 47 columns, 28 rows with the keyboard up. It lays itself out again as the
+  keyboard comes and goes, and `ls -l` wraps.
+- Nothing brought the keyboard: a tap was a click alone, so on a phone nothing could be typed.
+- No Esc, Tab, Ctrl, Alt or arrows, so no way to interrupt a program, or to answer a question with Esc.
+- The menu needs Ctrl and the right button, a selection a held button and a clipboard key, the font's size Ctrl
+  and the wheel. A finger has none of them.
+- The host list keeps its column of pages, half the screen, and cuts "Quick connect" to "Quick…".
+- The ssh questions are answered by keys alone.
+
+### The keyboard
+
+A tap shows it, where there is no real keyboard or Android's switch for both is on. **Letters go
+to the program as they are typed.** A screen's keyboard composes English words too, and sends them
+at a space, though the view asks for no suggestions; held until then, `vim`'s commands would not work. So what is composed
+in ASCII is sent at once, and when the method changes the word, what differs is taken back with
+Backspace and sent again. Anything else, Korean's syllables, is composed at the cursor as in AN19.
+What the method does to a word after a space is not known to the program.
+
+### The row of keys
+
+`KeyRow`, above the keyboard: Esc, Tab, Ctrl, Alt, the arrows and ☰ for puritty's menu, and
+to the left by a drag `/ - | ~`, Home, End, Page up and Page down. It is there with the screen's
+keyboard, and always on a device with no real one, so a Chromebook as a laptop never has it. A key held repeats.
+**Ctrl and Alt** touched once are for the next key, twice until touched again, underlined.
+A letter typed with one is no part of a word, and the method is told to begin anew: otherwise its
+Backspace would take back what was before it.
+
+### The gestures
+
+Each is what the pointer or the wheel already does, so the program, the file view, tmux's panes
+and the settings needed nothing new:
+
+| a finger | is |
+|---|---|
+| a tap | a click, to the program if it asked for the mouse |
+| a drag up or down, and a flick | the wheel, 24 dp a step |
+| held, then dragged | a double click with Shift: a word, and more by words; Android's bar then offers Copy, Paste and the menu |
+| two fingers apart or together | Ctrl and the wheel: a point of the font's size for each tenth |
+
+Copy takes what was selected; Paste is the clipboard, bracketed and asked about as by a key.
+
+### How it is held
+
+`harness/android/window.py --only touch`, 19 of 19 on both: the bytes of taps on the keyboard
+and the row, among them a letter taken back, Ctrl once and held, and Alt; the mouse's reports of a tap and
+a drag; scrolling and a flick back; two fingers of a `uinput` touchscreen; a word held, copied and pasted.
+
+**Found on the way**: before Android 15 a window makes room for the keyboard itself and tells no
+View of its insets, so the row never came on 13. It is looked for after each layout now.
+
+### Not there yet
+
+- The list of hosts and settings, and the ssh questions, for a narrow screen: next.
+- Other keyboards, Gboard and Samsung's, which differ most, and a real device.
+- A held finger in the host list is a double click there, and connects.
+- Handles on a selection's ends, and a long press on a link.
+- A gesture for the next tab, and the file view's two sides on a narrow screen.

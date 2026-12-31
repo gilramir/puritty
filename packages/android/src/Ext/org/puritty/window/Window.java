@@ -221,7 +221,7 @@ public final class Window {
   /** Always as large as Android lets it be, and nothing to change. */
   public static Task maximized(int want) { return row(() -> 1); }
 
-  private static byte[] primary = {}, pasted = {};
+  private static volatile byte[] primary = {}, pasted = {};
   public static Task select(int which, byte[] it) { return row(() -> { if (which == 0) primary = it; else screen.copy(text(it)); return 0; }); }
   public static Task paste(int which) {
     return row(() -> {
@@ -230,6 +230,14 @@ public final class Window {
       record(bytes(11, 0), false);
       return 1;
     });
+  }
+  /** The shell's own Copy and Paste, for a finger. */
+  public static void copySelected() { byte[] it = primary; if (it.length > 0) screen.copy(text(it)); }
+  public static void pasteClipboard() {
+    String clip = screen.clipboard();
+    if (clip == null || clip.isEmpty()) return;
+    pasted = utf8(clip);
+    record(bytes(11, 0), false);
   }
   public static Task pasted() { return row(() -> { byte[] it = pasted; pasted = new byte[0]; return it; }); }
 

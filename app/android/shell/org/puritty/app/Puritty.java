@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.WindowInsets;
 import org.puritty.window.Window;
 
@@ -17,6 +18,8 @@ public class Puritty extends Activity {
     Terminal view = new Terminal(this, app.drawing);
     android.widget.FrameLayout around = new android.widget.FrameLayout(this);
     around.setBackgroundColor(0xFF1D1F21);
+    KeyRow row = view.row = new KeyRow(this, view);
+    row.setVisibility(view.rowWanted(false) ? View.VISIBLE : View.GONE);
     // From Android 15 a window reaches under the system's bars, so the View is kept out from under them.
     around.setOnApplyWindowInsetsListener((v, insets) -> {
       if (Build.VERSION.SDK_INT >= 30) {
@@ -25,7 +28,17 @@ public class Puritty extends Activity {
       } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
       return insets;
     });
-    around.addView(view);
+    // Before Android 15 the window makes room for the keyboard itself and tells no View of it, but it is laid out again.
+    around.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+      WindowInsets root = around.getRootWindowInsets();
+      int now = view.rowWanted(Build.VERSION.SDK_INT >= 30 && root != null && root.isVisible(WindowInsets.Type.ime())) ? View.VISIBLE : View.GONE;
+      if (row.getVisibility() != now) row.setVisibility(now);
+    });
+    android.widget.LinearLayout both = new android.widget.LinearLayout(this);
+    both.setOrientation(android.widget.LinearLayout.VERTICAL);
+    both.addView(view, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+    both.addView(row, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+    around.addView(both);
     setContentView(around);
     app.shownBy(this, view);
     view.requestFocus();

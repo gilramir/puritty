@@ -40,7 +40,7 @@ final class Terminal extends View {
     if (!App.started() || e.isSystem() && code != KeyEvent.KEYCODE_MENU) return false;
     // Print Screen, which a Chromebook's screenshot key is, is the system's too: one the app takes never reaches it.
     if (code == KeyEvent.KEYCODE_UNKNOWN || code == KeyEvent.KEYCODE_SYSRQ) return false;
-    int meta = e.getMetaState(), right = KeyEvent.META_ALT_RIGHT_ON;
+    int meta = e.getMetaState() | (row == null ? 0 : row.meta()), right = KeyEvent.META_ALT_RIGHT_ON;
     // The right Alt is AltGr on a layout where it makes another character.
     int bare = e.getUnicodeChar(meta & LETTER), level = (meta & right) == 0 ? bare : e.getUnicodeChar(meta & LETTER | right | KeyEvent.META_ALT_ON);
     boolean level3 = (meta & right) != 0 && level != 0 && level != bare;
@@ -53,11 +53,13 @@ final class Terminal extends View {
     }
     int plain = e.getUnicodeChar(0) & KeyCharacterMap.COMBINING_ACCENT_MASK;
     Window.key(action, code, e.getScanCode(), meta, character, dead, plain, level3);
+    if (row != null && action == 1 && !KeyEvent.isModifierKey(code)) row.used();
     return true;
   }
   /** A dead key's accent, for the next character. */
   private int accent;
   @Override public boolean onKeyDown(int code, KeyEvent e) {
+    if (!KeyEvent.isModifierKey(code)) live = "";
     if (!composing.isEmpty() && !KeyEvent.isModifierKey(code)) {
       // A method that lets a key by has finished what it composed, but says so by another way, which the key can overtake.
       String it = composing;
@@ -142,16 +144,27 @@ final class Terminal extends View {
     out.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
     out.initialSelStart = out.initialSelEnd = 0;
     return new BaseInputConnection(this, false) {
-      @Override public boolean commitText(CharSequence text, int cursor) { if (App.started() && !said(text.toString())) typed(text.toString()); return true; }
+      @Override public boolean commitText(CharSequence text, int cursor) {
+        if (!App.started()) return true;
+        String it = text.toString();
+        if (!live.isEmpty()) {
+          if (ascii(it)) live(it); else { live(""); typed(it); }
+          live = "";
+        } else if (!said(it)) typed(it);
+        return true;
+      }
       @Override public boolean setComposingText(CharSequence text, int cursor) {
         if (!App.started()) return true;
-        composing = text.toString();
+        String it = text.toString();
+        if (composing.isEmpty() && ascii(it)) { live(it); return true; }
+        if (!live.isEmpty()) live("");
+        composing = it;
         finished = "";
         if (composing.isEmpty()) Window.composed(); else Window.compose(composing);
         return true;
       }
       /** What is composed stays: the last syllable, when the next key is no letter. */
-      @Override public boolean finishComposingText() { if (App.started() && !composing.isEmpty()) typed(composing); return true; }
+      @Override public boolean finishComposingText() { live = ""; if (App.started() && !composing.isEmpty()) typed(composing); return true; }
       /** What is sent is the program's, and can be composed no more. */
       @Override public boolean setComposingRegion(int from, int to) { return true; }
       @Override public boolean deleteSurroundingText(int before, int after) {
@@ -166,6 +179,61 @@ final class Terminal extends View {
         return true;
       }
     };
+  }
+
+  // A SCREEN'S KEYBOARD, and the row above it (docs/android.md AN20)
+
+  KeyRow row;
+  /** A key of the row's. What is being composed is finished first, as a real key does. */
+  void press(int code) {
+    if (!App.started()) return;
+    long now = SystemClock.uptimeMillis();
+    KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0), up = new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0);
+    boolean had = !live.isEmpty() || !composing.isEmpty();
+    if (offer != null) offer.finish();
+    onKeyDown(code, down);
+    key(0, code, up);
+    if (had) anew();
+  }
+  /** The method is to forget what it composes, which is the program's now. Posted, since a method may be the one that is asking. */
+  private void anew() { live = ""; post(() -> getContext().getSystemService(InputMethodManager.class).restartInput(this)); }
+  void letter(char it) {
+    if (!App.started()) return;
+    boolean had = !live.isEmpty() || !composing.isEmpty();
+    if (!composing.isEmpty()) typed(composing);
+    typed(String.valueOf(it));
+    if (had) anew();
+  }
+  /** puritty's own menu, by its click for one, where the cursor is. */
+  void menu() {
+    if (!App.started()) return;
+    if (offer != null) offer.finish();
+    int ctrl = KeyEvent.META_CTRL_ON;
+    Window.pointer(0, 2, ctrl, touchX, touchY);
+    Window.pointer(1, 2, ctrl, touchX, touchY);
+  }
+  private boolean realKeyboard() {
+    android.content.res.Configuration now = getResources().getConfiguration();
+    return now.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS && now.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES;
+  }
+  /** The row is there with the screen's keyboard, and without a real one. */
+  boolean rowWanted(boolean keyboardShown) { return keyboardShown || !realKeyboard(); }
+
+  /**
+   * English a screen's keyboard composes is sent as it is typed, and put right as it changes: a program is to have each letter
+   * at once, as an editor's commands are letters. What is not ASCII is shown at the cursor until it is done.
+   */
+  private String live = "";
+  private static boolean ascii(String it) { for (int i = 0; i < it.length(); i++) if (it.charAt(i) < 32 || it.charAt(i) > 126) return false; return true; }
+  private void live(String now) {
+    int same = 0;
+    while (same < now.length() && same < live.length() && now.charAt(same) == live.charAt(same)) same++;
+    for (int n = live.length(); n > same; n--) { key(1, KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)); key(0, KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)); }
+    // A letter typed with the row's Ctrl or Alt is no part of a word: taken back, it would take what was before it.
+    boolean chord = row != null && row.meta() != 0;
+    for (int n = same; n < now.length(); n++) typed(now.substring(n, n + 1));
+    live = now;
+    if (chord) anew();
   }
 
   // THE POINTER
@@ -205,26 +273,117 @@ final class Terminal extends View {
     return sum;
   }
 
-  /** A finger, until step 8 gives it more: a tap is a click, and a drag turns the wheel. */
-  private float fingerY;
-  private boolean dragged;
+  // A FINGER (docs/android.md AN20): each gesture is the pointer's or the wheel's own for the same
+
+  private int touchX, touchY;
+  private float turned;
+  private boolean selecting, pinching;
+  private android.widget.OverScroller fling;
+  private ActionMode offer;
+  private float step() { return 24 * getResources().getDisplayMetrics().density; }
+  private final GestureDetector gestures = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+    @Override public boolean onDown(MotionEvent e) { stop(); turned = 0; return true; }
+    @Override public boolean onSingleTapUp(MotionEvent e) {
+      touched(e);
+      if (offer != null) offer.finish();
+      Window.pointer(0, 1, meta, touchX, touchY);
+      Window.pointer(1, 1, meta, touchX, touchY);
+      // It comes where there is no real keyboard, or where the user has asked for both.
+      getContext().getSystemService(InputMethodManager.class).showSoftInput(Terminal.this, 0);
+      return true;
+    }
+    @Override public boolean onScroll(MotionEvent from, MotionEvent to, float dx, float dy) {
+      if (selecting || pinching) return true;
+      touched(to);
+      turned = wheel(turned - dy / step(), 4, 5, touchX, touchY);
+      return true;
+    }
+    @Override public boolean onFling(MotionEvent from, MotionEvent to, float vx, float vy) {
+      if (selecting || pinching || Math.abs(vy) < Math.abs(vx)) return true;
+      fling = new android.widget.OverScroller(getContext());
+      fling.fling(0, 0, 0, Math.round(vy), 0, 0, -1000000, 1000000);
+      postOnAnimation(new Runnable() {
+        private int was;
+        @Override public void run() {
+          if (fling == null || !fling.computeScrollOffset()) return;
+          turned = wheel(turned + (fling.getCurrY() - was) / step(), 4, 5, touchX, touchY);
+          was = fling.getCurrY();
+          postOnAnimation(this);
+        }
+      });
+      return true;
+    }
+    /** A word, and more with a drag: a double click held, with Shift, which is puritty's own over a program that takes the mouse. */
+    @Override public void onLongPress(MotionEvent e) {
+      if (pinching) return;
+      touched(e);
+      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+      selecting = true;
+      int shift = KeyEvent.META_SHIFT_ON;
+      Window.pointer(0, 1, shift, touchX, touchY);
+      Window.pointer(1, 1, shift, touchX, touchY);
+      Window.pointer(0, 1, shift, touchX, touchY);
+    }
+  });
+  private final ScaleGestureDetector pinch = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+    private float scale;
+    @Override public boolean onScaleBegin(ScaleGestureDetector d) { if (selecting) return false; pinching = true; scale = 1; return true; }
+    /** A point of the font's size for each tenth, by Ctrl and the wheel. */
+    @Override public boolean onScale(ScaleGestureDetector d) {
+      scale *= d.getScaleFactor();
+      for (; scale > 1.1f; scale /= 1.1f) Window.pointer(0, 4, KeyEvent.META_CTRL_ON, touchX, touchY);
+      for (; scale < 1 / 1.1f; scale *= 1.1f) Window.pointer(0, 5, KeyEvent.META_CTRL_ON, touchX, touchY);
+      return true;
+    }
+  });
+  { pinch.setQuickScaleEnabled(false); }
+  private void touched(MotionEvent e) { touchX = (int) e.getX(); touchY = (int) e.getY(); }
+  private void stop() { if (fling != null) fling.abortAnimation(); fling = null; }
+
+  /** What can be done with what was selected, by Android's own little bar. */
+  private void offered() {
+    int x = touchX, y = touchY;
+    offer = startActionMode(new ActionMode.Callback2() {
+      @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+        menu.add(0, 1, 1, android.R.string.copy);
+        menu.add(0, 2, 2, android.R.string.paste);
+        menu.add(0, 3, 3, "Menu…");
+        return true;
+      }
+      @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
+      @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+        if (item.getItemId() == 1) Window.copySelected(); else if (item.getItemId() == 2) Window.pasteClipboard(); else menu();
+        mode.finish();
+        return true;
+      }
+      @Override public void onDestroyActionMode(ActionMode mode) { if (offer == mode) offer = null; }
+      @Override public void onGetContentRect(ActionMode mode, View view, Rect out) { int by = Math.round(step()); out.set(x - by, y - by, x + by, y + by); }
+    }, ActionMode.TYPE_FLOATING);
+  }
+
+  @SuppressWarnings("ClickableViewAccessibility")
   @Override public boolean onTouchEvent(MotionEvent e) {
     if (!App.started()) return true;
     int x = (int) e.getX(), y = (int) e.getY();
     meta = e.getMetaState();
     int what = e.getActionMasked();
+    if (what == MotionEvent.ACTION_DOWN) requestFocus();
     if (pointing(e)) {
       // A click made by a program has no button, and is the first one's.
-      if (what == MotionEvent.ACTION_DOWN) { requestFocus(); buttons(e.getButtonState() == 0 ? MotionEvent.BUTTON_PRIMARY : e.getButtonState(), x, y); }
+      if (what == MotionEvent.ACTION_DOWN) buttons(e.getButtonState() == 0 ? MotionEvent.BUTTON_PRIMARY : e.getButtonState(), x, y);
       else if (what == MotionEvent.ACTION_MOVE) Window.pointer(2, 0, meta, x, y);
       else if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) buttons(e.getButtonState(), x, y);
       return true;
     }
-    float step = 24 * getResources().getDisplayMetrics().density;
-    if (what == MotionEvent.ACTION_DOWN) { requestFocus(); fingerY = e.getY(); dragged = false; }
-    else if (what == MotionEvent.ACTION_MOVE) {
-      if (Math.abs(e.getY() - fingerY) >= step) { dragged = true; float left = wheel((e.getY() - fingerY) / step, 4, 5, x, y); fingerY = e.getY() - left * step; }
-    } else if (what == MotionEvent.ACTION_UP && !dragged) { Window.pointer(0, 1, meta, x, y); Window.pointer(1, 1, meta, x, y); }
+    if (what == MotionEvent.ACTION_DOWN) selecting = pinching = false;
+    pinch.onTouchEvent(e);
+    gestures.onTouchEvent(e);
+    if (selecting && what == MotionEvent.ACTION_MOVE) { touched(e); Window.pointer(2, 0, KeyEvent.META_SHIFT_ON, x, y); }
+    if (selecting && (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL)) {
+      selecting = false;
+      Window.pointer(1, 1, KeyEvent.META_SHIFT_ON, x, y);
+      if (what == MotionEvent.ACTION_UP) offered();
+    }
     return true;
   }
 }

@@ -2,8 +2,8 @@
 
 puritty on Android is the same terminal, for ssh and SFTP alone: Android
 gives an app no shell of its own to open. It is made for a real keyboard and
-a mouse or touchpad, as a Chromebook has. A finger can tap and scroll, but
-there is no row of Esc, Ctrl and arrow keys for a phone yet.
+a mouse or touchpad, as a Chromebook has. On a touchscreen fingers do too:
+see [Without a real keyboard](#without-a-real-keyboard).
 
 ## The first connection
 
@@ -19,6 +19,19 @@ delete it there if you don't want it lying about.
 **Passwords.** Check "Remember it in Android's secure storage" when puritty
 asks for one, or for a key's passphrase, and it isn't asked for again. See
 [Settings](settings.md).
+
+## Without a real keyboard
+
+Tap the terminal, and Android's keyboard comes up with a row of keys above it:
+Esc, Tab, Ctrl, Alt, the arrows, and ☰ for puritty's menu. Drag the row to the
+left for `/`, `-`, `|`, `~`, Home, End and the page keys. Tap Ctrl or Alt once for the
+next key, or twice to hold it until you tap it again.
+
+- **Drag** up or down to scroll, or flick.
+- **Hold** a finger on a word to select it, and drag for more. A small bar
+  offers Copy, Paste and the menu.
+- **Two fingers** apart or together make the text larger or smaller.
+- **Tap** to click, in a program that uses the mouse.
 
 ## Leaving it in the background
 

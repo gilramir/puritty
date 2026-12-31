@@ -9,7 +9,7 @@ loopback, and what it sent is read there. Three things are held: the bytes of
 each key, plain and by kitty's protocol; the mouse's reports; and that a
 screen after 120 scrolls and edits is what a whole redraw of it gives, within
 4 parts in 255 a pixel. Then what is Android's own: sessions kept, files, windows
-closed, and a key brought in with its passphrase remembered. It needs an app built with DEBUG=1, whose files adb may write,
+closed, a key brought in with its passphrase remembered, and fingers on a phone's screen. It needs an app built with DEBUG=1, whose files adb may write,
 and it empties the emulator's puritty first. About five minutes, or the longer of its two parts with --only on two emulators.
 """
 import argparse, getpass, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
@@ -98,7 +98,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
-    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean"], help="one of the parts, which two emulators can run at once")
+    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean", "touch"], help="one of the parts, which two emulators can run at once")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
     work = Path(tempfile.mkdtemp(prefix="pw"))
@@ -440,6 +440,156 @@ def main():
             shell("am", "force-stop", APP)
             shell("pm", "clear", APP)
 
+    def touch():
+        """A phone's screen, fingers and the screen's keyboard, with the row of keys above it (docs/android.md AN20)."""
+        def described(what):
+            """A button's middle, by what it is said to be."""
+            for _ in range(5):
+                shell("uiautomator", "dump", "/data/local/tmp/ui.xml")
+                at = re.search(rf'content-desc="{re.escape(what)}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("cat", "/data/local/tmp/ui.xml"))
+                if at:
+                    a, b, c, d = map(int, at.groups())
+                    return (a + c) // 2, (b + d) // 2
+            raise SystemExit(f"no {what} on the screen")
+
+        def fingers(*paths):
+            """Fingers down together, each along its own line, on a touchscreen of uinput's."""
+            size = [1080, 2400]
+            out = [dict(id=3, command="register", name="puritty touch", vid=0x18D1, pid=0x103, bus="usb",
+                        configuration=[dict(type=t, data=d) for t, d in [(100, [1, 3]), (101, [330]), (103, [47, 53, 54, 57]), (110, [1])]],
+                        abs_info=[dict(code=c, info=dict(value=0, minimum=0, maximum=m, fuzz=0, flat=0, resolution=0)) for c, m in [(47, 9), (53, size[0] - 1), (54, size[1] - 1), (57, 65535)]]),
+                   dict(id=3, command="delay", duration=1500)]
+            for step in range(21):
+                ev = []
+                for n, (x, y, u, v) in enumerate(paths):
+                    ev += [3, 47, n] + ([3, 57, n + 1] if step == 0 else []) + [3, 53, x + (u - x) * step // 20, 3, 54, y + (v - y) * step // 20]
+                out += [dict(id=3, command="inject", events=ev + ([1, 330, 1] if step == 0 else []) + [0, 0, 0]), dict(id=3, command="delay", duration=20)]
+            out += [dict(id=3, command="inject", events=[v for n in range(len(paths)) for v in (3, 47, n, 3, 57, -1)] + [1, 330, 0, 0, 0, 0]), dict(id=3, command="delay", duration=500)]
+            p = subprocess.Popen([*adb, "shell", "uinput", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+            p.stdin.write("\n".join(map(json.dumps, out)) + "\n")
+            p.stdin.flush()
+            time.sleep(3.5)
+            p.stdin.close()
+            p.wait()
+
+        # The emulator's own keyboard at this size: ten keys a row, the second row half a key in, the third after Shift.
+        board = {c: (54 + 108 * n, 1694) for n, c in enumerate("qwertyuiop")} | {c: (108 + 108 * n, 1857) for n, c in enumerate("asdfghjkl")} | {c: (216 + 108 * n, 2022) for n, c in enumerate("zxcvbnm")} | {"\b": (1010, 2022), " ": (540, 2187), "\n": (1000, 2187)}
+
+        def tapped(*all):
+            """In one shell, so that they come as fast as fingers."""
+            shell("; ".join(f"input tap {x} {y}" for x, y in all))
+
+        def got(name, modes, *all, then=lambda: None):
+            path = work / f"touch-{name}"
+            command(f"python3 {work}/read.py {path} {modes.encode().hex() or '00'}")
+            until(path)
+            if all:
+                tapped(*all)
+            then()
+            until(f"{path}.over")
+            time.sleep(0.5)
+            return path.read_bytes()
+
+        def run(name, script):
+            """A script by its name: `input text` is Android's shell's to read first, which would take its marks as its own."""
+            (work / name).write_text(script)
+            command(f"sh {work}/{name}")
+
+        def cells():
+            run("size.sh", f"stty size > {work}/cells.new; mv {work}/cells.new {work}/cells")
+            until(work / "cells")
+            rows, cols = map(int, (work / "cells").read_text().split())
+            (work / "cells").unlink()
+            return rows, cols
+
+        def within(seconds, true):
+            end = time.time() + seconds
+            while not (it := true()) and time.time() < end:
+                time.sleep(0.2)
+            return it
+
+        def shown():
+            return "mInputShown=true" in shell("dumpsys", "input_method")
+
+        def bar(part):
+            """A tap on the little bar over a selection, a window of its own that uiautomator does not see: found by its white."""
+            at = shot().crop((0, 60, 1080, 1300)).point(lambda v: 255 if v > 222 else 0).convert("L").point(lambda v: 255 if v == 255 else 0).getbbox()
+            if not at or at[2] - at[0] < 300:
+                return False
+            tapped((at[0] + int((at[2] - at[0]) * part), 60 + (at[1] + at[3]) // 2))
+            time.sleep(0.5)
+            return True
+
+        shell("wm", "size", "1080x2400")
+        shell("wm", "density", "420")
+        shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+        try:
+            time.sleep(2)
+            shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+            shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+            time.sleep(3)
+            tapped((800, 1200))
+            held("a tap brings the screen's keyboard", within(5, shown))
+            still().save(work / "phone-hosts.png")
+            connect("touch")
+            still().save(work / "phone-shell.png")
+            row = {k: described(k) for k in ("Escape", "Tab", "Ctrl", "Alt", "Left", "Down", "Up", "Right")}
+            b, ctrl, alt = board, row["Ctrl"], row["Alt"]
+            for name, taps, want in [("letters", [b["l"], b["s"], b[" "], b["a"], b["\n"]], b"ls a\r"), ("one taken back", [b["a"], b["b"], b["\b"], b["c"]], b"ab\x7fc"),
+                                     ("the row", [row["Escape"], row["Tab"], row["Left"], row["Down"], row["Up"], row["Right"]], b"\x1b\t\x1b[D\x1b[B\x1b[A\x1b[C"),
+                                     ("Ctrl for one key", [ctrl, b["c"], b["c"]], b"\x03c"), ("Ctrl held", [ctrl, ctrl, b["a"], b["b"], ctrl, b["b"]], b"\x01\x02b"),
+                                     ("taken back after Ctrl", [b["a"], ctrl, b["e"], b["\b"]], b"a\x05\x7f"), ("Alt", [alt, b["x"], b["x"]], b"\x1bxx"),
+                                     ("Ctrl and an arrow", [ctrl, row["Right"], row["Right"]], b"\x1b[1;5C\x1b[C"), ("a word, then the row", [b["a"], b["b"], row["Left"], b["c"]], b"ab\x1b[Dc")]:
+                it = got(name.replace(" ", "-").replace(",", ""), "", *taps)
+                held(f"touch: {name}", it == want, f"got {it}, want {want}")
+            it = got("tap", "\x1b[?1000h\x1b[?1006h", (540, 700))
+            held("a tap is a click to a program that asked", re.fullmatch(rb"\x1b\[<0;(\d+;\d+)M\x1b\[<0;\1m", it), it)
+            it = got("drag", "\x1b[?1000h\x1b[?1006h", then=lambda: shell("input", "swipe", "540", "500", "540", "1100", "1000"))
+            held("a drag down is its wheel, up", re.fullmatch(rb"(\x1b\[<64;\d+;\d+M){6,}", it), it)
+            run("seq.sh", "clear; seq 300")
+            was = still()
+            shell("input", "swipe", "540", "500", "540", "1100", "300")
+            back = still()
+            held("a drag scrolls back", not alike(*(i.crop((0, 70, 1080, 1370)) for i in (was, back))))
+            shell("input", "swipe", "540", "1100", "540", "400", "80")
+            end = still()
+            for n, i in enumerate((was, back, end)):
+                i.save(work / f"phone-scroll-{n}.png")
+            # the terminal alone: the keyboard has a strip of its own that changes
+            held("and a flick to the end again", alike(*(i.crop((0, 70, 1080, 1370)) for i in (was, end))))
+            size = cells()
+            fingers((440, 800, 140, 800), (640, 800, 940, 800))
+            large = cells()
+            held("fingers apart: larger", large[1] < size[1], f"{size} to {large}")
+            fingers((140, 800, 440, 800), (940, 800, 640, 800))
+            held("together: smaller", cells()[1] > large[1], f"{large} to {cells()}")
+            run("words.sh", "clear; for i in $(seq 12); do echo persimmon persimmon persimmon; done")
+            still()
+            shell("input", "swipe", "250", "420", "250", "420", "900")
+            time.sleep(1)
+            still().save(work / "phone-selected.png")
+            held("a finger held offers to copy", bar(0.17))
+            path = work / "touch-paste"
+            command(f"python3 {work}/read.py {path} 00")
+            until(path)
+            shell("input", "swipe", "250", "900", "250", "900", "900")
+            time.sleep(1)
+            found = bar(0.47)
+            until(f"{path}.over")
+            held("and to paste", found and path.read_bytes() == b"persimmon", path.read_bytes())
+            tapped(described("Menu"))
+            time.sleep(1)
+            still().save(work / "phone-menu.png")
+            fatal = [l for l in shell("logcat", "-d").splitlines() if re.search(r"FATAL|E puritty", l)]
+            held("nothing in the log of touch", not fatal, fatal[:3])
+        finally:
+            shell("settings", "delete", "secure", "show_ime_with_hard_keyboard")
+            shell("wm", "density", "reset")
+            shell("wm", "size", "reset")
+            shell("am", "force-stop", APP)
+            shell("pm", "clear", APP)
+
     def windows():
         """Windows of terminals, each a process and kept by itself, and its tabs opened again (docs/android.md AN18)."""
         def pid(n):
@@ -551,7 +701,9 @@ def main():
             drops()
         if args.only in (None, "korean"):
             korean()
-        if args.only in ("keys", "windows", "drops", "korean"):
+        if args.only in (None, "touch"):
+            touch()
+        if args.only in ("keys", "windows", "drops", "korean", "touch"):
             sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
