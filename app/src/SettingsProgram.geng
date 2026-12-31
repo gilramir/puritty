@@ -19,6 +19,7 @@ import Config exposing (Config)
 import Dict exposing (Dict)
 import Hosts
 import Int64
+import KeyImport
 import Machine
 import Os.Directory as Directory
 import Os.Error
@@ -40,7 +41,9 @@ import SettingsSource exposing (Given, Read(..))
 import SettingsWindow
 import Shells
 import Source exposing (Source)
+import Ssh.KnownHosts as KnownHosts
 import SshConfig
+import SshCrypto
 import Task exposing (Task)
 import Text
 import Time
@@ -74,6 +77,8 @@ type alias State =
     -- where the recent connections are kept (SG14)
     , stateDir : Maybe Path.Path
     , outcome : Outcome
+    -- a key's file is being chosen, on Android's own page (docs/android.md AN17)
+    , picking : Bool
     -- the last left press, to count a double click (ST27)
     , lastPress : { at : Int64, row : Int, col : Int, count : Int }
     }
@@ -381,6 +386,7 @@ first r given read cell w shotPath system lang =
     , opener = r.opener
     , launcher = r.launcher
     , outcome = Closed
+    , picking = False
     , lastPress = { at = Int64.fromInt (-1000), row = -1, col = -1, count = 0 }
     }
 
@@ -410,8 +416,15 @@ waitTurn s =
 
                     Nothing ->
                         meant Reason.NotSet []
+
+            key =
+                if s.picking then
+                    [ Machine.pickedKey |> Task.map KeyPicked ]
+
+                else
+                    []
         in
-        Task.race (Window.events |> Task.map WindowEvents) file
+        Task.race (Window.events |> Task.map WindowEvents) (file ++ key)
             |> Task.andThen
                 (\turn ->
                     when turn is
@@ -428,12 +441,16 @@ waitTurn s =
 
                             else
                                 fileChanged change s |> Task.andThen loop
+
+                        KeyPicked picked ->
+                            keyBrought picked { s | picking = False } |> Task.andThen loop
                 )
 
 
 type Turn
     = WindowEvents Bool
     | FileChanged (Maybe Directory.Change)
+    | KeyPicked (Maybe { name : String, text : Maybe Bytes })
 
 
 {-| The window's language: the settings' `[window] language` as the
@@ -767,6 +784,9 @@ effect e s =
             else
                 connect (Config.host "" "") [ "shell" ] (Words.message "message.openedLocal") s
 
+        SettingsWindow.BringKey ->
+            Machine.pickKey |> Task.map (\_ -> { s | picking = True })
+
         SettingsWindow.Copy text ->
             -- a box's selection copied (SG20)
             Window.select Window.Clipboard (Bytes.fromString text) |> Task.map (\_ -> s)
@@ -784,6 +804,100 @@ effect e s =
 
                 Nothing ->
                     meant Reason.NotSet Task.succeed s
+
+
+{-| A key's file chosen: kept in `~/.ssh`, by the first of its names that is free
+(`KeyImport.names`), and the window's foot says as what, or why it is not. -}
+keyBrought : Maybe { name : String, text : Maybe Bytes } -> State -> Task String State
+keyBrought picked s =
+    let
+        said message =
+            Task.succeed { s | window = SettingsWindow.told message s.window }
+    in
+    when picked is
+        Nothing ->
+            -- the page was left with none chosen
+            meant Reason.NotSet Task.succeed s
+
+        Just { text = Nothing } ->
+            said (Words.message "message.keyUnread")
+
+        Just { name, text = Just text } ->
+            when KeyImport.judged { text = text, keyType = SshCrypto.keyFileInfo text |> Maybe.map (\info -> KnownHosts.keyTypeOf info.publicKey) } is
+                KeyImport.NotOne why ->
+                    said (Words.message why)
+
+                KeyImport.Key keyType ->
+                    Machine.environment
+                        |> Task.andThen
+                            (\vars ->
+                                let
+                                    folder =
+                                        Path.append (Path.fromString ".ssh") (Path.fromString (Dict.get "HOME" vars |> Maybe.withDefault (meant Reason.NotSet ".")))
+                                in
+                                Directory.createAll s.given.fs folder
+                                    |> Task.mapError Os.Error.toString
+                                    |> Task.andThen (\_ -> keepKey s.given.fs folder text (KeyImport.names { keyType = keyType, picked = name }))
+                            )
+                        |> Task.map
+                            (\kept ->
+                                Words.message
+                                    (if kept.there then
+                                        "message.keyThere"
+
+                                     else if kept.name == KeyImport.standardName keyType then
+                                        "message.keyTried"
+
+                                     else
+                                        "message.keyNamed"
+                                    )
+                                    |> Words.with "name" kept.name
+                            )
+                        |> Task.onError (\why -> Task.succeed (Words.message "message.keyNotKept" |> Words.with "why" why))
+                        |> Task.andThen said
+
+
+{-| The key written by the first name no file has, never over one; or the file
+found that holds it already. -}
+keepKey : File.Permission -> Path.Path -> Bytes -> Array String -> Task String { name : String, there : Bool }
+keepKey fs folder text names =
+    when Array.popFirst names is
+        Nothing ->
+            meant Reason.NoMore Task.fail "every name for it is taken"
+
+        Just { first = name, rest } ->
+            let
+                path =
+                    Path.append (Path.fromString name) folder
+            in
+            File.readFile fs path
+                |> Task.map Just
+                |> Task.onError
+                    (\e ->
+                        if e.kind == Os.Error.NotFound then
+                            Task.succeed Nothing
+
+                        else
+                            Task.fail (Os.Error.toString e)
+                    )
+                |> Task.andThen
+                    (\held ->
+                        when held is
+                            Nothing ->
+                                -- the name is free
+                                meant Reason.NotSet
+                                    (File.withHandle fs (File.ForWrite File.ExpectMissing) path (File.write text)
+                                        |> Task.mapError Os.Error.toString
+                                        |> Task.map (\_ -> { name = name, there = False })
+                                    )
+
+                            Just had ->
+                                if had == text then
+                                    Task.succeed { name = name, there = True }
+
+                                else
+                                    keepKey fs folder text rest
+                    )
 
 
 {-| A connection the host list itself becomes, remembered here; one made by

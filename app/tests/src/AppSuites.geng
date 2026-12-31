@@ -36,6 +36,7 @@ import Hosts
 import I18Next
 import Int64
 import Josa
+import KeyImport
 import LastWindow
 import LinkHover
 import Links
@@ -82,7 +83,7 @@ import Words
 (`native/`'s `NativeTests`). -}
 suites : Array Test.Suite
 suites =
-    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, dropping, tabsState, putty, remembered, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, SshSuites.sshScreen, SshSuites.diagEvents, TmuxTests.tmuxMode, Explorer.explorer, RestoreExplorer.restoreExplorer, PickerTests.picker, FileViewTests.fileView, MapTests.map, HintTests.hint, FindTests.find, OutboxTests.outbox ]
+    [ schema, writing, window, hosts, words, chords, restoring, diagnostics, searching, cells, tabBar, closedTabs, selecting, menu, hostCommand, frame, notices, saving, picturePaste, dropping, tabsState, putty, remembered, keyImport, tabOrder, clock, drops, clips, drives, notifications, FileSuite.settingsFile, SshSuites.sshScreen, SshSuites.diagEvents, TmuxTests.tmuxMode, Explorer.explorer, RestoreExplorer.restoreExplorer, PickerTests.picker, FileViewTests.fileView, MapTests.map, HintTests.hint, FindTests.find, OutboxTests.outbox ]
 
 
 {-| Whether a picture's path is on a drive of this machine, asked before
@@ -573,6 +574,40 @@ putty =
                             typed (onInner ++ [ press 0xFF53 ])
                     in
                     Expect.equal { said = [ "put inner", "put bastion" ], form = Just "inner" } { said = said r.effects, form = r.model.form }
+          }
+        ]
+
+
+{-| A private key brought in (docs/android.md AN17). -}
+keyImport : Test.Suite
+keyImport =
+    let
+        why text =
+            KeyImport.judged { text = Bytes.fromString text, keyType = Nothing }
+    in
+    run "KeyImport"
+        [ { name = "a file that is not a usable key is told by how it begins"
+          , test =
+                \_ ->
+                    Expect.equal
+                        (Array.map KeyImport.NotOne [ "message.keyPutty", "message.keyPublic", "message.keyPublic", "message.keyPublic", "message.keyUnusable", "message.keyOld", "message.keyNot", "message.keyNot" ])
+                        (Array.map why [ "PuTTY-User-Key-File-3: ssh-ed25519\n", "ssh-ed25519 AAAA me@h", "ecdsa-sha2-nistp256 AAAA", "sk-ssh-ed25519@openssh.com AAAA", "-----BEGIN OPENSSH PRIVATE KEY-----\nxx", "-----BEGIN RSA PRIVATE KEY-----\n", "", "hello" ])
+          }
+        , { name = "one whose key was read is a key, whatever its text"
+          , test = \_ -> Expect.equal (KeyImport.Key "ssh-rsa") (KeyImport.judged { text = Bytes.empty, keyType = Just "ssh-rsa" })
+          }
+        , { name = "a key is kept by ssh's own name for its type, else by its file's, else that with a number"
+          , test =
+                \_ ->
+                    Expect.equal
+                        [ [ "id_ed25519", "work.key", "work.key-2" ], [ "id_rsa", "work.key", "work.key-2" ], [ "id_ecdsa", "work.key", "work.key-2" ] ]
+                        (Array.map (\t -> Array.takeFirst 3 (KeyImport.names { keyType = t, picked = "work.key" })) [ "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp384" ])
+          }
+        , { name = "a picked file's name cannot leave the folder, hide, or be a file ssh reads for something else"
+          , test =
+                \_ ->
+                    Expect.equal [ "key", "key", "key", "key", "a_b_c", "______1_" ]
+                        (Array.map (\n -> Array.get 1 (KeyImport.names { keyType = "ssh-rsa", picked = n }) |> Maybe.withDefault "") [ "", "../config", ".hidden", "config", "a b/c", "키 파일 (1)" ])
           }
         ]
 
@@ -1547,6 +1582,9 @@ said effects =
 
                 SettingsWindow.OpenLocal ->
                     "open the local shell"
+
+                SettingsWindow.BringKey ->
+                    "bring in a key"
 
                 SettingsWindow.Copy text ->
                     "copy " ++ text

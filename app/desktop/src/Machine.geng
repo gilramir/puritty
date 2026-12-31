@@ -1,4 +1,4 @@
-module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
+module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, pickKey, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer that Android has no answer to
 (`docs/android.md` AN14): a program on a terminal, a file's lock, an open
@@ -6,6 +6,7 @@ file's metadata, and puritty's own program. This module is Linux's and
 Windows', which share it; `app/android` has its own with the same functions.
 -}
 
+import Bytes exposing (Bytes)
 import Dict exposing (Dict)
 import Os.Env
 import Os.Error exposing (Error)
@@ -131,3 +132,15 @@ tryLock =
 openedMetadata : File.Handle -> Task Error File.Metadata
 openedMetadata =
     File.handleMetadata
+
+
+{-| Never asked: a key's file here is where ssh finds it, and the host list's row
+to bring one in is only where there is no local shell. -}
+pickKey : Task x {}
+pickKey =
+    Task.succeed {}
+
+
+pickedKey : Task x (Maybe { name : String, text : Maybe Bytes })
+pickedKey =
+    Task.succeed Nothing

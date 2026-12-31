@@ -332,3 +332,14 @@ Tested:
   removed and the service disabled after.
 - The refusal of another account's agent is read, not run: neither
   machine has a second account to run one.
+
+
+## PW13 · On Android, in the app's files, by a key of Android's Keystore (2026-12-31)
+
+`SecretStore` on Android encrypts each secret with AES-GCM, by a key that
+Android's Keystore makes, uses for this app alone and never gives out, and
+keeps it in the app's own files under the same names (PW8). The name is
+authenticated with it, so that one host's secret put in another's place does
+not open. The rest is as on Windows: the box, when it is written and
+forgotten, and PW11's Enter for a host whose key is not the known one.
+`SecretStore.place` is what the box calls it. `android.md` AN17 has the tests.

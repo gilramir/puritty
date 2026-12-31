@@ -41,6 +41,10 @@ public class Puritty extends Activity {
   /** A session opened while Android let nothing start is kept from now on. */
   @Override protected void onResume() { super.onResume(); app.alive(); }
   @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) { super.onRequestPermissionsResult(request, names, results); app.alive(); }
+  @Override protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request == App.PICK) app.picked(result == RESULT_OK && data != null ? data.getData() : null);
+  }
   /** What the program is started with. */
   String[] arguments() { return new String[0]; }
   void sized(int width, int height) { app.sized(width, height); }

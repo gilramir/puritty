@@ -252,7 +252,7 @@ Each step ends in something that runs.
    touchpad, resizing, one connection. The first build Gilbert can use.
    *Done 2026-12-30* (AN14) in the emulator; the Chromebook has yet to run it.
 5. **Staying alive**: the service, reconnecting, Keystore, permissions. *The service and its
-   permission done 2026-12-31* (AN16).
+   permission done 2026-12-31* (AN16), *and Keystore* (AN17).
 6. **Settings in the same process**, the host list, copy and paste, Korean by a
    real keyboard, a user guide, an icon (AN16). The first build for others.
 7. **Google Play**: the bundle, the declarations, the closed test.
@@ -454,7 +454,7 @@ history, resizing (the server is told), Back, and `exit`.
 
 ### Not there yet
 
-- **A key file has to be brought in**, and nothing does that yet: a password works, and so
+- **A key file has to be brought in** (since done, AN17), and nothing did that then: a password works, and so
   does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
 - The connection does not outlive Android closing the app (step 5).
 - Another window of terminals, notifications (since done, AN16), Korean by a real keyboard (steps 5 and 6).
@@ -606,3 +606,34 @@ the first time. Not tried: hours behind, a sleeping device, and ChromeOS.
 **On Android 16 Ctrl+Space does not come to puritty**, where on 13 it does: the system is believed to keep
 it, for the keyboard's language. tmux's and Emacs' users of it have Ctrl+2 and Ctrl+@ (not tried).
 `window.py` expects it. What ChromeOS does with it is not known.
+
+
+## AN17 · A key brought in, and passwords remembered (2026-12-31)
+
+**"Bring in a key…"** is a row of the host list, which is the first window puritty opens, and the
+settings' Hosts page. It has the place of "Local shell", which Android has not (`Platform.localShell`), so
+no other row moved. It opens Android's page to choose a file, at Downloads, which needs no permission.
+
+- **Kept as `~/.ssh/id_ed25519`**, `id_rsa` or `id_ecdsa` by its type when that name is free: ssh tries
+  those for every host, so there is nothing more to set. When it is taken, by its file's own name, with a
+  number if need be, and the window's foot says to give that as the connection's Key. No file is written
+  over, and the same key again is said to be there (`KeyImport`).
+- **What is not a usable key is said**, each with what to do: PuTTY's `.ppk`, a public key, an older PEM
+  format, one damaged or a security key's.
+- The file is read on a thread of its own, since it may be a cloud's, and 64 KB of it at most.
+- The original stays where it was, in Downloads for one: puritty does not remove it.
+
+**Passwords and passphrases** are remembered as on Windows, by the same box and rules
+(`saved-secrets.md` PW13), encrypted by a key in Android's Keystore (`Secrets.java`).
+Nothing is backed up (`allowBackup` is off), so another device asks again. There is no list of
+them to look through yet.
+
+**The menu's "Hosts…" still opens nothing**: it is a window that becomes a session, so it waits for a second
+window of terminals. The settings' Hosts page has the row meanwhile.
+
+**Tested.** `window.py --only keys`, on Android 13 and 16, by Android's own page: a public key refused; a
+key kept by ssh's name and the next by its file's, byte for byte, and not twice; a login with the
+passphrase typed and Remember ticked; the stored text holding neither the passphrase nor its base64; the
+next login, in a new process, asking nothing; and a stored one changed by two characters not
+given. `KeyImport` has four unit tests. Not tried: a file from a cloud, a password (that
+sshd takes none), and ChromeOS.

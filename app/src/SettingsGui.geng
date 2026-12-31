@@ -1285,17 +1285,17 @@ hostRow lang m hosts i y rowH x0 vx valueW fieldH px body small here preedit d =
 
     else if i == 2 then
         let
-            localShellWhere =
+            row =
                 if Platform.localShell then
-                    said.localShellWhere
+                    { name = said.localShell, description = said.localShellDescription, value = said.localShellWhere }
 
                 else
-                    said.localShellNone
+                    { name = said.bringKey, description = said.bringKeyDescription, value = said.bringKeyFormat }
         in
         d
-            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body labelW said.localShell })
-            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small labelW said.localShellDescription })
-            |> draw (text { x = vx, y = labelY, size = body, color = look.text, text = fit body valueW localShellWhere })
+            |> draw (text { x = x0, y = labelY, size = body, color = look.strong, text = fit body labelW row.name })
+            |> draw (text { x = x0, y = descY, size = small, color = look.dim, text = fit small labelW row.description })
+            |> draw (text { x = vx, y = labelY, size = body, color = look.text, text = fit body valueW row.value })
             |> target { x = vx, y = y, w = valueW, h = rowH } (OnValue i)
 
     else

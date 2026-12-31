@@ -255,15 +255,16 @@ cleanText text =
 
 {-| A question of the ssh session, or why it failed, as a box over the
 screen (docs/ssh-client.md SC23): what `ownTerm` writes on the screen
-without one. -}
-dialog : Screen -> Maybe Dialog.Dialog
-dialog screen =
+without one. `place` is where a remembered answer is kept
+(`SecretStore.place`). -}
+dialog : String -> Screen -> Maybe Dialog.Dialog
+dialog place screen =
     questionDialog screen
         |> Maybe.map
             (\d ->
                 when screen.asking is
                     Just asking ->
-                        remembering asking d
+                        remembering place asking d
 
                     Nothing ->
                         meant Reason.NotOpen d
@@ -274,15 +275,15 @@ dialog screen =
 (`docs/saved-secrets.md` PW8, PW10), where the question may be
 remembered, with a note when a remembered answer was refused, and "Add
 the key to the agent" (PW12). A click ticks one, or Tab to it and Space. -}
-remembering : Asking -> Dialog.Dialog -> Dialog.Dialog
-remembering asking d =
+remembering : String -> Asking -> Dialog.Dialog -> Dialog.Dialog
+remembering place asking d =
     let
         boxes =
             Array.indexedMap
                 (\i c ->
                     when c is
                         RememberCheck ->
-                            { label = "Remember it in Windows' Credential Manager", checked = asking.remember, focused = asking.focus == i + 1 }
+                            { label = "Remember it in " ++ place, checked = asking.remember, focused = asking.focus == i + 1 }
 
                         AgentCheck ->
                             { label = "Add the key to the agent", checked = asking.toAgent, focused = asking.focus == i + 1 }

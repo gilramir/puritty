@@ -170,7 +170,9 @@ type alias Words =
     , localShell : String
     , localShellDescription : String
     , localShellWhere : String
-    , localShellNone : String
+    , bringKey : String
+    , bringKeyDescription : String
+    , bringKeyFormat : String
     , newHostDescription : String
     , systemDefault : String
     , systemShell : String
@@ -212,7 +214,9 @@ words lang =
     , localShell = say lang (message "window.localShell")
     , localShellDescription = say lang (message "window.localShellDescription")
     , localShellWhere = say lang (message "window.localShellWhere")
-    , localShellNone = say lang (message "window.localShellNone")
+    , bringKey = say lang (message "window.bringKey")
+    , bringKeyDescription = say lang (message "window.bringKeyDescription")
+    , bringKeyFormat = say lang (message "window.bringKeyFormat")
     , newHostDescription = say lang (message "window.newHostDescription")
     , systemDefault = say lang (message "window.systemDefault")
     , systemShell = say lang (message "window.systemShell")
@@ -260,7 +264,19 @@ english =
         , { key = "window.localShell", text = "Local shell" }
         , { key = "window.localShellDescription", text = "A shell on this computer, not over ssh." }
         , { key = "window.localShellWhere", text = "this computer" }
-        , { key = "window.localShellNone", text = "not on this device" }
+        , { key = "window.bringKey", text = "Bring in a key…" }
+        , { key = "window.bringKeyDescription", text = "A private key's file, copied into puritty to log in with." }
+        , { key = "window.bringKeyFormat", text = "choose a file" }
+        , { key = "message.keyTried", text = "The key is kept as ~/.ssh/{{name}}, and tried for every host" }
+        , { key = "message.keyNamed", text = "The key is kept as ~/.ssh/{{name}}: give that as the Key of the connection it is for" }
+        , { key = "message.keyThere", text = "puritty already has this key, as ~/.ssh/{{name}}" }
+        , { key = "message.keyPutty", text = "That is PuTTY's own kind of key file: export it from PuTTYgen as an OpenSSH key" }
+        , { key = "message.keyPublic", text = "That is a public key: choose the file beside it whose name has no .pub" }
+        , { key = "message.keyUnusable", text = "That key is damaged, or of a kind puritty cannot log in with, such as a security key's" }
+        , { key = "message.keyOld", text = "That key is in an older format: ssh-keygen -p -f FILE rewrites it in OpenSSH's" }
+        , { key = "message.keyNot", text = "That file is not a private key" }
+        , { key = "message.keyUnread", text = "The file could not be read" }
+        , { key = "message.keyNotKept", text = "The key was not kept: {{why}}" }
         , { key = "message.openingLocal", text = "opening a local shell" }
         , { key = "window.newHostDescription", text = "A connection kept in the settings, named as you type." }
         , { key = "window.systemDefault", text = "The system's" }
@@ -433,7 +449,19 @@ korean =
         , { key = "window.localShell", text = "로컬 셸" }
         , { key = "window.localShellDescription", text = "ssh가 아닌, 이 컴퓨터의 셸." }
         , { key = "window.localShellWhere", text = "이 컴퓨터" }
-        , { key = "window.localShellNone", text = "이 기기에는 없음" }
+        , { key = "window.bringKey", text = "키 가져오기…" }
+        , { key = "window.bringKeyDescription", text = "로그인에 쓸 개인 키 파일을 puritty로 복사합니다." }
+        , { key = "window.bringKeyFormat", text = "파일 선택" }
+        , { key = "message.keyTried", text = "키를 ~/.ssh/{{name}}에 저장했습니다. 모든 호스트에 사용해 봅니다" }
+        , { key = "message.keyNamed", text = "키를 ~/.ssh/{{name}}에 저장했습니다. 이 키를 쓸 연결의 키 항목에 입력하세요" }
+        , { key = "message.keyThere", text = "이 키는 이미 ~/.ssh/{{name}}에 있습니다" }
+        , { key = "message.keyPutty", text = "PuTTY 형식의 키 파일입니다. PuTTYgen에서 OpenSSH 키로 내보내세요" }
+        , { key = "message.keyPublic", text = "공개 키입니다. 이름에 .pub이 없는 옆의 파일을 선택하세요" }
+        , { key = "message.keyUnusable", text = "손상되었거나, 보안 키처럼 puritty가 로그인에 쓸 수 없는 종류의 키입니다" }
+        , { key = "message.keyOld", text = "오래된 형식의 키입니다. ssh-keygen -p -f FILE로 OpenSSH 형식으로 바꿀 수 있습니다" }
+        , { key = "message.keyNot", text = "개인 키 파일이 아닙니다" }
+        , { key = "message.keyUnread", text = "파일을 읽지 못했습니다" }
+        , { key = "message.keyNotKept", text = "키를 저장하지 못했습니다: {{why}}" }
         , { key = "message.openingLocal", text = "로컬 셸을 엽니다" }
         , { key = "window.newHostDescription", text = "입력하는 이름으로 설정에 연결을 저장합니다." }
         , { key = "window.systemDefault", text = "시스템 기본값" }
@@ -626,7 +654,7 @@ korean =
         , { key = "setting.scrollback.lines.description", text = "화면 위로 지나간 줄을 꽉 찬 줄로 셈해 이만큼 보관합니다. 0이면 보관하지 않습니다." }
         , { key = "setting.program.command.description", text = "실행할 프로그램과 인수. 비워 두면 시스템 셸을 실행합니다." }
         , { key = "setting.notifications.desktop.description", text = "프로그램이 데스크톱 알림을 요청할 수 있습니다(예: Claude Code가 입력을 기다릴 때). 끄면 알림을 표시하지 않습니다." }
-        , { key = "setting.connections.remember_secrets.description", text = "암호나 키의 암호 문구를 묻는 상자가 Windows 자격 증명 관리자에 기억할지 물을지(ask), 묻지 않을지(never). 확인란을 선택하지 않으면 아무것도 기억하지 않습니다. Windows 전용." }
+        , { key = "setting.connections.remember_secrets.description", text = "암호나 키의 암호 문구를 묻는 상자가 기억할지 물을지(ask), 묻지 않을지(never). 확인란을 선택하지 않으면 아무것도 기억하지 않습니다. Windows 자격 증명 관리자에, 또는 Android가 암호화하여 보관합니다. Linux에서는 묻지 않습니다." }
         , { key = "setting.connections.hidden_putty_sessions.description", text = "호스트 목록에 보이지 않는 PuTTY 저장 세션의 이름. 호스트 목록에서 세션에 Delete를 누르면 여기에 더해집니다. PuTTY의 세션 자체는 바꾸지 않습니다." }
         , { key = "setting.connections.recent.description", text = "호스트 목록이 맨 앞에 보여 줄 최근 연결의 수: 저장한 호스트나 빠른 연결에 입력한 것. 0이면 남기지 않습니다. 이 파일이 아니라 창의 저장된 탭 옆에 남깁니다." }
         , { key = "setting.start.description", text = "아무것도 붙이지 않은 `puritty`가 여는 것: \"shell\"은 로컬 셸, \"hosts\"는 호스트 목록, \"host:이름\"은 그 호스트. 기본값은 Windows에서 호스트 목록, Linux에서 셸." }

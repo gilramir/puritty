@@ -1,10 +1,11 @@
-module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
+module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, pickKey, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer, on Android (`docs/android.md` AN14): the
 functions of `app/desktop`'s module of this name. There is no local shell, and
 one window of terminals; the settings are a window and a process of their own.
 -}
 
+import Bytes exposing (Bytes)
 import Dict exposing (Dict)
 import Os.Error exposing (Error)
 import Os.File as File
@@ -151,3 +152,16 @@ tryLock _ =
 openedMetadata : File.Handle -> Task Error File.Metadata
 openedMetadata _ =
     Task.fail { kind = Os.Error.PermissionDenied, operation = "metadata", path = Nothing, detail = "no pictures from files on Android" }
+
+
+{-| Android's page to choose a private key's file, opened. -}
+pickKey : Task x {}
+pickKey =
+    Phone.pickKey
+
+
+{-| Waits for what it came to: the file's name, and what it holds when it could
+be read, or `Nothing` when none was chosen. -}
+pickedKey : Task x (Maybe { name : String, text : Maybe Bytes })
+pickedKey =
+    Phone.pickedKey

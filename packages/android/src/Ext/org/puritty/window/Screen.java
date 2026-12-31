@@ -33,6 +33,12 @@ public interface Screen {
   String sharedFiles();
   /** Android's own page for letting puritty see them, opened. */
   void askFiles();
+  /** Android's own page to choose a file, opened for a private key: Window.picked is to be told what came of it. */
+  void pickKey();
+  /** A remembered secret, or null for none. */
+  String secret(String name) throws Exception;
+  void keepSecret(String name, String secret) throws Exception;
+  boolean forgetSecret(String name);
   String[] fonts();
   /** The family shown for a name: its own, or the one in its place. */
   String fontUsed(String family);

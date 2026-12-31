@@ -121,6 +121,39 @@ final class App implements Screen {
       }
     });
   }
+  /** Every kind of file is shown: a key has no kind of its own that every app gives it. */
+  @Override public void pickKey() {
+    main.post(() -> {
+      Activity a = activity;
+      try {
+        if (a == null) Window.picked(null, null);
+        else a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+          // where a browser or a cable puts one; a system without that folder opens where it would have
+          .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")), PICK);
+      } catch (ActivityNotFoundException e) { Window.picked("", null); }
+    });
+  }
+  static final int PICK = 2;
+  /** What the page came to. The file may be another device's or a cloud's, so it is read on a thread of its own. */
+  void picked(Uri file) {
+    if (!started) return;
+    if (file == null) { Window.picked(null, null); return; }
+    new Thread(() -> {
+      String name = "";
+      try (android.database.Cursor c = context.getContentResolver().query(file, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+        if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+      } catch (RuntimeException e) { Log.w("puritty", "a file with no name", e); }
+      try (java.io.InputStream in = context.getContentResolver().openInputStream(file)) {
+        byte[] some = new byte[65536];
+        int n = 0;
+        for (int got; n < some.length && (got = in.read(some, n, some.length - n)) > 0; n += got) {}
+        Window.picked(name, java.util.Arrays.copyOf(some, n));
+      } catch (java.io.IOException | RuntimeException e) { Log.w("puritty", "the file was not read", e); Window.picked(name, null); }
+    }, "picked").start();
+  }
+  @Override public String secret(String name) throws Exception { return Secrets.read(context, name); }
+  @Override public void keepSecret(String name, String secret) throws Exception { Secrets.keep(context, name, secret); }
+  @Override public boolean forgetSecret(String name) { return Secrets.forget(context, name); }
   @Override public String[] fonts() { return new String[] {"monospace"}; }
   @Override public String fontUsed(String family) { return Drawing.used(family); }
   @Override public String[] environment() {

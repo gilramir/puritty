@@ -1,8 +1,8 @@
-module Phone exposing (askFiles, environment, lock, notify, open, sessions, sharedFiles, show, start, unlock)
+module Phone exposing (askFiles, environment, forgetSecret, keepSecret, lock, notify, open, pickKey, pickedKey, secret, sessions, sharedFiles, show, start, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open, show, start, sessions, sharedFiles, askFiles, lock, unlock
+@docs environment, notify, open, show, start, sessions, sharedFiles, askFiles, pickKey, pickedKey, secret, keepSecret, forgetSecret, lock, unlock
 
 -}
 
@@ -109,6 +109,82 @@ askFiles =
 
 @extern(java, "org.puritty.window.Window", "askFiles")
 askFilesExtern : Task x Int
+
+
+{-| Android's own page to choose a file, opened over the window for a private
+key. -}
+pickKey : Task x {}
+pickKey =
+    pickKeyExtern |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Window", "pickKey")
+pickKeyExtern : Task x Int
+
+
+{-| Waits until that page is closed, then answers the file chosen: its name, and
+what it holds when it could be read (64 KB at most); `Nothing` when none was. -}
+pickedKey : Task x (Maybe { name : String, text : Maybe Bytes })
+pickedKey =
+    keyPickedExtern
+        |> Task.andThen (\_ -> takeKeyExtern)
+        |> Task.map (\all -> Array.first all |> Maybe.map (\name -> { name = Bytes.toStringLossy name, text = Array.get 1 all }))
+
+
+@extern(java, "org.puritty.window.Window", "keyPicked")
+keyPickedExtern : Task x Int
+
+
+@extern(java, "org.puritty.window.Window", "takeKey")
+takeKeyExtern : Task x (Array Bytes)
+
+
+{-| A secret kept by `keepSecret`, or why there is none. -}
+secret : String -> Task x (Result String String)
+secret target =
+    secretExtern (Bytes.fromString target)
+        |> Task.map
+            (\all ->
+                when Array.get 1 all is
+                    Just it ->
+                        Ok (Bytes.toStringLossy it)
+
+                    Nothing ->
+                        Err (Array.first all |> Maybe.map Bytes.toStringLossy |> Maybe.withDefault "none is kept")
+            )
+
+
+@extern(java, "org.puritty.window.Window", "secret")
+secretExtern : Bytes -> Task x (Array Bytes)
+
+
+{-| A secret kept by a name, encrypted by a key Android holds; or why it could
+not be. -}
+keepSecret : { target : String, secret : String } -> Task x (Result String {})
+keepSecret s =
+    keepSecretExtern (Bytes.fromString s.target) (Bytes.fromString s.secret)
+        |> Task.map
+            (\why ->
+                if Bytes.isEmpty why then
+                    Ok {}
+
+                else
+                    Err (Bytes.toStringLossy why)
+            )
+
+
+@extern(java, "org.puritty.window.Window", "keepSecret")
+keepSecretExtern : Bytes -> Bytes -> Task x Bytes
+
+
+{-| The secret of a name, taken away. Answers whether there was one. -}
+forgetSecret : String -> Task x Bool
+forgetSecret target =
+    forgetSecretExtern (Bytes.fromString target) |> Task.map (\r -> r == 1)
+
+
+@extern(java, "org.puritty.window.Window", "forgetSecret")
+forgetSecretExtern : Bytes -> Task x Int
 
 
 {-| A lock between puritty's processes, by the path of the file it guards.

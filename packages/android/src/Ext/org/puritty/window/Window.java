@@ -247,5 +247,35 @@ public final class Window {
   public static Task sessions(byte[] hosts) { return row(() -> { screen.sessions(hosts.length == 0 ? new String[0] : text(hosts).split("\n")); return 0; }); }
   public static Task sharedFiles() { return row(() -> { String at = screen.sharedFiles(); return at == null ? new byte[][] {} : new byte[][] {utf8(at)}; }); }
   public static Task askFiles() { return row(() -> { screen.askFiles(); return 0; }); }
+  private static final Object PICK = new Object();
+  private static byte[][] key;
+  private static Task.Wait picking;
+  /** The shell's, from any thread: the chosen file's name and what it holds, null for one not read; no name for none chosen. */
+  public static void picked(String name, byte[] text) {
+    synchronized (PICK) { key = name == null ? new byte[][] {} : text == null ? new byte[][] {utf8(name)} : new byte[][] {utf8(name), text}; }
+    if (post != null) post.send(() -> { Task.Wait w = picking; picking = null; if (w != null) w.succeed(1); });
+  }
+  public static Task pickKey() { return row(() -> { synchronized (PICK) { key = null; } screen.pickKey(); return 0; }); }
+  public static Task keyPicked() {
+    return Task.binding(wait -> {
+      synchronized (PICK) { if (key != null) { wait.succeed(1); return null; } }
+      picking = wait;
+      return () -> { picking = null; return null; };
+    });
+  }
+  public static Task takeKey() { return row(() -> { synchronized (PICK) { byte[][] it = key; key = null; return it == null ? new byte[][] {} : it; } }); }
+
+  private static String why(Exception e) { return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+  /** Nothing for none, why it could not be read, or an empty text and the secret. */
+  public static Task secret(byte[] name) {
+    return row(() -> {
+      try { String it = screen.secret(text(name)); return it == null ? new byte[][] {} : new byte[][] {{}, utf8(it)}; }
+      catch (Exception e) { return new byte[][] {utf8(why(e))}; }
+    });
+  }
+  public static Task keepSecret(byte[] name, byte[] secret) {
+    return row(() -> { try { screen.keepSecret(text(name), text(secret)); return new byte[0]; } catch (Exception e) { return utf8(why(e)); } });
+  }
+  public static Task forgetSecret(byte[] name) { return row(() -> screen.forgetSecret(text(name)) ? 1 : 0); }
   public static Task openLink(byte[] link) { return row(() -> screen.open(text(link)) ? 1 : 0); }
 }

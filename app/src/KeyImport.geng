@@ -1,0 +1,93 @@
+module KeyImport exposing (Judged(..), judged, names, standardName)
+
+{-| A private key brought into puritty where its files are its own, as an
+Android app's are (`docs/android.md` AN17): what the file picked is, and the
+names it may be kept by in `~/.ssh`. Pure; `SettingsProgram` asks for the file
+and writes it.
+-}
+
+import Bytes exposing (Bytes)
+import Reason
+
+
+{-| A key puritty's ssh can log in with, of this type; or not one, and the
+key of the words that say why. -}
+type Judged
+    = Key String
+    | NotOne String
+
+
+{-| What a file is: `keyType` is its key's when `SshCrypto.keyFileInfo` could
+read it. The others are told apart by how they begin, since each has another way
+to become one that can be used. -}
+judged : { text : Bytes, keyType : Maybe String } -> Judged
+judged file =
+    let
+        begins with =
+            Bytes.slice 0 (Bytes.length (Bytes.fromString with)) file.text == Bytes.fromString with
+    in
+    when file.keyType is
+        Just keyType ->
+            Key keyType
+
+        Nothing ->
+            meant Reason.FromOutside
+                (NotOne
+                    (if begins "PuTTY-User-Key-File-" then
+                        "message.keyPutty"
+
+                     else if begins "ssh-" || begins "ecdsa-" || begins "sk-" then
+                        "message.keyPublic"
+
+                     else if begins "-----BEGIN OPENSSH PRIVATE KEY-----" then
+                        "message.keyUnusable"
+
+                     else if begins "-----BEGIN " then
+                        "message.keyOld"
+
+                     else
+                        "message.keyNot"
+                    )
+                )
+
+
+{-| The name of the file ssh tries by itself for a key of this type. -}
+standardName : String -> String
+standardName keyType =
+    if keyType == "ssh-ed25519" then
+        "id_ed25519"
+
+    else if keyType == "ssh-rsa" then
+        "id_rsa"
+
+    else
+        "id_ecdsa"
+
+
+{-| The names to keep it by, the first that is free: ssh's own for its type, so
+that it is tried for every host with nothing more to set; then the picked file's,
+and that with a number. -}
+names : { keyType : String, picked : String } -> Array String
+names key =
+    let
+        plain =
+            String.toArray key.picked
+                |> Array.map
+                    (\c ->
+                        if Char.isAlphaNum c || c == '-' || c == '_' || c == '.' then
+                            c
+
+                        else
+                            '_'
+                    )
+                |> String.fromArray
+
+        own =
+            -- not a name ssh has a use for, nor a hidden one
+            if plain == "" || String.startsWith "." plain || Array.member plain [ "config", "known_hosts", "authorized_keys" ] then
+                "key"
+
+            else
+                plain
+    in
+    [ standardName key.keyType, own ] ++ Array.map (\n -> own ++ "-" ++ String.fromInt n) (Array.range 2 99)

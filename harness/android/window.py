@@ -8,8 +8,9 @@ hardware's codes; the app connects to an sshd of its own on this machine's
 loopback, and what it sent is read there. Three things are held: the bytes of
 each key, plain and by kitty's protocol; the mouse's reports; and that a
 screen after 120 scrolls and edits is what a whole redraw of it gives, within
-4 parts in 255 a pixel. It needs an app built with DEBUG=1, whose files adb may write,
-and it empties the emulator's puritty first. About a minute.
+4 parts in 255 a pixel. Then what is Android's own: sessions kept, files, windows
+closed, and a key brought in with its passphrase remembered. It needs an app built with DEBUG=1, whose files adb may write,
+and it empties the emulator's puritty first. About five minutes, or the longer of its two parts with --only on two emulators.
 """
 import argparse, getpass, io, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -48,6 +49,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
+    ap.add_argument("--only", choices=["window", "keys"], help="one of the two parts, which two emulators can run at once")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
     work = Path(tempfile.mkdtemp(prefix="pw"))
@@ -156,6 +158,92 @@ def main():
         until(f"{got}.over")
         return got.read_bytes()
 
+    def keys():
+        """A key brought in by Android's own page, and its passphrase remembered (docs/android.md AN17)."""
+        mine = f"puritty-test-{os.getpid()}"
+        there = f"/sdcard/Download/{mine}"
+        secret = "correct horse 42"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", secret, "-C", "locked", "-f", work / "locked"], check=True)
+        with open(work / "id.pub", "a") as f:
+            f.write((work / "locked.pub").read_text())
+        shell("mkdir", "-p", "/sdcard/Download")
+        for name in "locked", "locked.pub", "id":
+            subprocess.run([*adb, "push", work / name, f"{there}-{name}"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def own(path):
+            return subprocess.run([*adb, "exec-out", "run-as", APP, "cat", path], capture_output=True).stdout
+
+        def opened():
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+            time.sleep(3)
+
+        def bring(name):
+            """The row under New connection…, and the file on the page it opens."""
+            devices([("k", 102), ("k", 108), ("k", 108), ("k", 28)])
+            time.sleep(1)
+            found = tap(f"{mine}-{name}")
+            time.sleep(2.5)
+            still().save(work / f"brought-{name}.png")
+            return found
+
+        opened()
+        still().save(work / "hosts.png")
+        if not bring("locked.pub"):
+            still().save(work / "stuck.png")
+            raise SystemExit(f"the file is not on the page that opened; the screen is {work}/stuck.png")
+        held("a public key is not kept", b"No such" in subprocess.run([*adb, "shell", "run-as", APP, "ls", "files/.ssh"], capture_output=True).stderr or not shell("run-as", APP, "ls", "files/.ssh").strip())
+        bring("locked")
+        held("the first by ssh's own name", own("files/.ssh/id_ed25519") == (work / "locked").read_bytes())
+        bring("id")
+        held("the next by its file's", own(f"files/.ssh/{mine}-id") == (work / "id").read_bytes() and own("files/.ssh/id_ed25519") == (work / "locked").read_bytes())
+        bring("id")
+        held("and not twice", len(shell("run-as", APP, "ls", "files/.ssh").split()) == 2, shell("run-as", APP, "ls", "files/.ssh"))
+
+        def login():
+            command(f"{getpass.getuser()}@10.0.2.2:{port}")
+            time.sleep(3)
+
+        def ended():
+            shell("am", "force-stop", APP)
+            opened()
+
+        # Remembered only once it has logged in; the key's host trusted for good, so that nothing else is asked.
+        ended()
+        login()
+        shell("input", "text", "a")
+        time.sleep(2)
+        still().save(work / "passphrase.png")
+        shell("input", "text", secret.replace(" ", "%s"))
+        devices([("k", 15), ("k", 57)])
+        still().save(work / "remember.png")
+        devices([("k", 28)])
+        time.sleep(2)
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        still().save(work / "logged.png")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        command(f"touch {work}/first")
+        until(work / "first")
+        held("logged in with the passphrase", True)
+        kept = own("shared_prefs/secrets.xml")
+        held("kept, and not as it is", b"puritty:key:" in kept and secret.encode() not in kept and b"Y29ycmVjdCBob3Jz" not in kept, kept)
+        ended()
+        login()
+        command(f"touch {work}/second")
+        until(work / "second")
+        held("the next login asks nothing", True)
+        # Changed by a byte or two it is not given, and is asked for as if there were none.
+        shell("am", "force-stop", APP)
+        shell("run-as " + APP + r''' sh -c "sed -i '/puritty:key:/s/>../>AA/' shared_prefs/secrets.xml" ''')
+        opened()
+        login()
+        still().save(work / "again.png")
+        command(f"touch {work}/third")
+        time.sleep(2)
+        held("a damaged one is not given", not (work / "third").exists())
+        said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
+        held("nothing in the log of keys", not said, "\n".join(said[:8]))
+        shell("pm", "clear", APP)
+
     server = None
     try:
         (work / "read.py").write_text(READ)
@@ -168,7 +256,12 @@ def main():
         (work / "conf").write_text(f"Port {port}\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/id.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\nSubsystem sftp internal-sftp\n")
         server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"])
         subprocess.run([*adb, "install", "-r", ROOT / "app/puritty.apk"], check=True, stdout=subprocess.DEVNULL)
+        shell("logcat", "-c")
         shell("pm", "clear", APP)
+        if args.only != "window":
+            keys()
+        if args.only == "keys":
+            sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
         shell("logcat", "-c")
@@ -435,7 +528,7 @@ def main():
             server.terminate()
         if failures or args.keep:
             print(f"kept: {work}")
-        elif sys.exc_info()[0] is None:
+        elif sys.exc_info()[0] is None or isinstance(sys.exc_info()[1], SystemExit) and not sys.exc_info()[1].code:
             shutil.rmtree(work)
     sys.exit(1 if failures else 0)
 

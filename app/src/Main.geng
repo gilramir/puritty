@@ -5025,7 +5025,7 @@ sshAsked ask m =
                                                     Session.Give secret
                                     in
                                     if Remembered.givenAlone (SshScreen.questionOf ask) then
-                                        sshAnswered asked.session.remote answer "the remembered one given, from Windows' Credential Manager" { screen | tried = Array.pushLast k.target screen.tried } asked
+                                        sshAnswered asked.session.remote answer ("the remembered one given, from " ++ SecretStore.place) { screen | tried = Array.pushLast k.target screen.tried } asked
 
                                     else
                                         -- the host's key is not the one known
@@ -5071,10 +5071,10 @@ rememberChanges m =
                                             (\written ->
                                                 when written is
                                                     Ok _ ->
-                                                        "remembered in Windows' Credential Manager as " ++ c.target
+                                                        "remembered in " ++ SecretStore.place ++ " as " ++ c.target
 
                                                     Err why ->
-                                                        meant Reason.Refused ("not remembered: Windows' Credential Manager said error " ++ why)
+                                                        meant Reason.Refused ("not remembered: " ++ SecretStore.place ++ " said error " ++ why)
                                             )
 
                                 Nothing ->
@@ -7534,7 +7534,7 @@ draw ms m0 =
 
         shownBelow =
             if ownUp then
-                Maybe.andThen SshScreen.dialog m.session.ssh
+                Maybe.andThen (SshScreen.dialog SecretStore.place) m.session.ssh
 
             else if tmuxOn then
                 -- a prompt of tmux's in puritty's look (docs/tmux.md TM25)
@@ -9360,7 +9360,7 @@ rememberPress p m =
         Just screen ->
             when screen.asking is
                 Just asking ->
-                    when SshScreen.dialog screen |> Maybe.andThen (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y }) is
+                    when SshScreen.dialog SecretStore.place screen |> Maybe.andThen (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y }) is
                         Just i ->
                             { m | session = { m.session | ssh = Just { screen | asking = Just (SshScreen.toggle i asking) } }, urgent = True }
 

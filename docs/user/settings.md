@@ -294,3 +294,9 @@ Panel's Credential Manager under "Generic credentials", named
 `puritty:ssh:…` and `puritty:key:…`, where you can remove them; one the
 server refuses is asked for again. `remember_secrets = "never"` under
 `[connections]` turns the offer off. Nothing is remembered on Linux.
+
+On Android the same box says "Remember it in Android's secure storage":
+the password is kept in puritty's own files, encrypted by a key that
+Android holds and gives to no one. There is no list of them: one that is
+refused is asked for again, and Android's "Clear storage" for puritty
+removes them all, with the settings and the keys.
