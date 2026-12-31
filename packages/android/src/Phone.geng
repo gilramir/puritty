@@ -1,8 +1,8 @@
-module Phone exposing (askFiles, environment, lock, notify, open, sharedFiles, show, start, unlock)
+module Phone exposing (askFiles, environment, lock, notify, open, sessions, sharedFiles, show, start, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open, show, start, sharedFiles, askFiles, lock, unlock
+@docs environment, notify, open, show, start, sessions, sharedFiles, askFiles, lock, unlock
 
 -}
 
@@ -77,6 +77,17 @@ start args =
 
 @extern(java, "org.puritty.window.Window", "start")
 startExtern : Bytes -> Task x Int
+
+
+{-| The hosts whose ssh sessions are open now, whenever they change: Android
+keeps puritty running while there are any, and says so in a notification. -}
+sessions : Array String -> Task x {}
+sessions hosts =
+    sessionsExtern (Bytes.fromString (String.join "\n" hosts)) |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Window", "sessions")
+sessionsExtern : Bytes -> Task x Int
 
 
 {-| The top of the files the device's apps share: empty when Android has not

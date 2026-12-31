@@ -259,6 +259,9 @@ type alias Model =
     -- asking for the device's shared files, before the file view is opened
     -- (docs/android.md AN15)
     , filesAsk : FilesAsk
+    -- the hosts of the open ssh sessions as the system was last told
+    -- them (docs/android.md AN16)
+    , toldOpen : Array String
     , barClick : { at : Int, id : Int }
     -- the tabs kept to restore (docs/tabs.md TB10): the state directory,
     -- none for a window not kept; this window's files once made; what
@@ -770,6 +773,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , closing = Nothing
                      , startFailed = Nothing
                      , filesAsk = NotAsked
+                     , toldOpen = []
                      , barClick = { at = -1000, id = -1 }
                      , saving = Saving.init restoring.dir { columns = config.columns, rows = config.rows }
                      , byButton = False
@@ -1454,6 +1458,7 @@ loop m00 =
         |> Task.andThen bellRung
         |> Task.andThen statusNoticed
         |> Task.andThen noticesShown
+        |> Task.andThen sessionsTold
         |> Task.andThen clipboardRequests
         |> Task.andThen linkOpened
         |> Task.andThen (writeLog False)
@@ -1613,6 +1618,50 @@ statusNoticed m =
 
         Notices.Unchanged ->
             Task.succeed noted
+
+
+{-| Android told of the ssh sessions open now, when they have changed: it
+keeps puritty running while there are any (docs/android.md AN16). -}
+sessionsTold : (taken m : Model) -> Task Error Model
+sessionsTold m =
+    if not Machine.tellsSessions then
+        Task.succeed m
+
+    else
+        let
+            hosts =
+                openHosts m
+        in
+        if hosts == m.toldOpen then
+            Task.succeed m
+
+        else
+            Machine.sessionsOpen hosts |> Task.map (\_ -> { m | toldOpen = hosts })
+
+
+{-| The host of each tab whose ssh session is open, the shown tab's first. -}
+openHosts : Model -> Array String
+openHosts m =
+    Array.range 0 (Builder.length m.tabs.slots - 1)
+        |> Array.foldl
+            (\i acc ->
+                when Builder.get i m.tabs.slots is
+                    Just (Just t) ->
+                        Array.pushLast t.ssh acc
+
+                    _ ->
+                        meant Reason.Gone acc
+            )
+            [ m.session.ssh ]
+        |> Array.mapAndKeepJust identity
+        |> Array.keepIf sessionOpen
+        |> Array.map (\screen -> SshScreen.cleanText screen.host)
+
+
+{-| Whether an ssh session has started, and has not ended or dropped. -}
+sessionOpen : SshScreen.Screen -> Bool
+sessionOpen screen =
+    screen.started && screen.exitStatus == Nothing && screen.failed == Nothing
 
 
 {-| The desktop notifications programs asked for (OSC 9, 777, 99;
@@ -9667,7 +9716,7 @@ runsWhy : { label : String, ssh : Maybe SshScreen.Screen, remote : Backend, copy
 runsWhy t =
     when t.ssh is
         Just screen ->
-            if screen.started && screen.exitStatus == Nothing && screen.failed == Nothing then
+            if sessionOpen screen then
                 Task.succeed (Just ("the ssh session to " ++ SshScreen.cleanText screen.host ++ " is open"))
 
             else

@@ -17,11 +17,14 @@ rm -rf "$work"; mkdir -p "$work"/{classes,dex}
 version=$(sed -n '/^purittyVersion =/{n;s/.*"\(.*\)".*/\1/p}' "$root/app/src/Start.geng")
 if [ "${1:-}" != shell ]; then (cd "$here" && "$R/compiler/app" make Main --output="$root/.harness-work/android/puritty.jar"); fi
 jars=$root/.harness-work/android/puritty.jar
-javac --release 21 -Xlint:all,-options -cp "$jars:$jar" -d "$work/classes" "$here"/shell/org/puritty/app/*.java
+# ICON is two_terminals, the desktop's ssh icon, or one_terminal, puritty's own.
+sed "s/@mipmap\/ICON/@mipmap\/${ICON:-two_terminals}/" "$here/shell/AndroidManifest.xml" > "$work/AndroidManifest.xml"
+"$tools/aapt2" compile --dir "$here/shell/res" -o "$work/res.zip"
+# DEBUG=1 for an app adb may look inside of (run-as)
+"$tools/aapt2" link ${DEBUG:+--debug-mode} -I "$jar" --manifest "$work/AndroidManifest.xml" --java "$work/java" --version-name "$version" --version-code "$(date +%y%m%d%H)" -o "$work/unsigned.apk" "$work/res.zip"
+javac --release 21 -Xlint:all,-options -cp "$jars:$jar" -d "$work/classes" "$here"/shell/org/puritty/app/*.java "$work"/java/org/puritty/app/R.java
 # Android's class path is given to D8 apart, or it says each missing class.
 "$tools/d8" --release --min-api 26 --lib "$jar" --output "$work/dex" "$jars" "$work"/classes/org/puritty/app/*.class
-# DEBUG=1 for an app adb may look inside of (run-as)
-"$tools/aapt2" link ${DEBUG:+--debug-mode} -I "$jar" --manifest "$here/shell/AndroidManifest.xml" --version-name "$version" --version-code "$(date +%y%m%d%H)" -o "$work/unsigned.apk"
 (cd "$work/dex" && zip -q ../unsigned.apk classes*.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 [ -f "$keys" ] || keytool -genkeypair -keystore "$keys" -storetype PKCS12 -storepass geng-debug -alias debug -keyalg EC -dname CN=debug -validity 9999

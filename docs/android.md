@@ -251,9 +251,10 @@ Each step ends in something that runs.
 4. **The window**: the display list drawn, the Chromebook's keyboard and
    touchpad, resizing, one connection. The first build Gilbert can use.
    *Done 2026-12-30* (AN14) in the emulator; the Chromebook has yet to run it.
-5. **Staying alive**: the service, reconnecting, Keystore, permissions.
+5. **Staying alive**: the service, reconnecting, Keystore, permissions. *The service and its
+   permission done 2026-12-31* (AN16).
 6. **Settings in the same process**, the host list, copy and paste, Korean by a
-   real keyboard, a user guide, an icon. The first build for others.
+   real keyboard, a user guide, an icon (AN16). The first build for others.
 7. **Google Play**: the bundle, the declarations, the closed test.
 8. **Tablets, then phones** (AN11): the screen's keyboard, touch, small screens.
 
@@ -456,7 +457,7 @@ history, resizing (the server is told), Back, and `exit`.
 - **A key file has to be brought in**, and nothing does that yet: a password works, and so
   does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
 - The connection does not outlive Android closing the app (step 5).
-- Another window of terminals, notifications, Korean by a real keyboard (steps 5 and 6).
+- Another window of terminals, notifications (since done, AN16), Korean by a real keyboard (steps 5 and 6).
 
 ### On the Chromebook
 
@@ -508,7 +509,7 @@ with Android's `background_activity_starts_enabled`.
 **ChromeOS lets the window return**: Gilbert pressed X with a session open on the Chromebook on
 2026-12-31, and the window came back by itself with the question.
 
-Not known yet: how long ChromeOS leaves a process with no window. A foreground service (step 5),
+Not known yet: how long ChromeOS leaves a process with no window. A foreground service (since done, AN16),
 with a notification that says a session is open and can end it, would need neither answer, and is
 what an Android that refuses still wants.
 
@@ -564,3 +565,44 @@ no path, so the file view's own side would need a second way to do all it does.
 **Tested.** `window.py`, on Android 13: the question, Android's page, the session kept, a file of
 300,000 bytes copied each way and compared, and Not now. The permission itself is given by `appops`,
 which is what the page's switch sets. Not tried: Android before 11, and from 14 on.
+
+
+## AN16 · Kept running while a session is open, notifications, and the icon (2026-12-31)
+
+**An app behind others may be ended at any time**, and its connections with it. While an ssh session is
+open puritty is a foreground service (`Alive.java`), which Android leaves alone, and which has to have a
+notification: "An ssh session is open", with the host, or the count and the hosts.
+
+- **What is open is the program's to say**: `sessionsTold`, each turn, compares the hosts of the tabs whose
+  ssh has started and has not ended or dropped with what it last told, and calls `Machine.sessionsOpen`
+  when they differ. The last one's end takes the notification away. On a desktop none of it runs
+  (`Machine.tellsSessions`).
+- **A tap on it** brings the window; **Close…**, once it is unfolded, brings it with "Close the
+  window?", as the window's close button does. It ends nothing by itself.
+- **The type is `specialUse`**, as AN5 leaned: `dataSync` is ended after 6 hours. Google Play wants a
+  reason, which is in the manifest, and reviews it (step 7).
+- **Android 13 and later ask the user** whether an app may notify. It is asked once, when the first
+  session opens. Refused, the session is kept all the same and nothing is shown.
+- **Android refuses a service to an app that is behind** when a session starts, one reconnected say; it is
+  asked for again when the window is next in front.
+- **What it does not do**: a device asleep may still stop the network (Doze), and no lock is held against
+  that. The server's own patience decides what comes through.
+
+**Programs' notifications** (OSC 9, 777, 99; `claude-code.md` CL8) are shown too, now that there is leave
+for any. They have a channel of their own, "From programs", so that either kind can be turned off alone, and a
+group of their own, or Android folds the two together and hides Close….
+
+**The icon** is one of puritty's own, on a dark green, which the launcher cuts to its shape:
+`two_terminals`, the desktop's ssh icon, for now, since here puritty is ssh alone; `ICON=one_terminal
+app/build-android.sh shell` makes it the other. Gilbert has not chosen yet. `app/icon/build.sh`
+draws both from the same SVGs as the rest. The status bar, which shows only a shape, has the lambda.
+
+**Tested.** `window.py`, on Android 13: the service and its notification with a session open; puritty sent
+behind and `am kill`, which ends what may be ended, leaving it, and ending it with nothing open; a
+program's notification, its `<` and `&` as sent; Close… asking, and Esc keeping; the notification gone
+at the end; Android's question, allowed. The whole of `window.py` was run on Android 16 too, for
+the first time. Not tried: hours behind, a sleeping device, and ChromeOS.
+
+**On Android 16 Ctrl+Space does not come to puritty**, where on 13 it does: the system is believed to keep
+it, for the keyboard's language. tmux's and Emacs' users of it have Ctrl+2 and Ctrl+@ (not tried).
+`window.py` expects it. What ChromeOS does with it is not known.

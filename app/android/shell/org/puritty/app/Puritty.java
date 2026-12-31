@@ -1,6 +1,7 @@
 package org.puritty.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowInsets;
@@ -28,7 +29,18 @@ public class Puritty extends Activity {
     setContentView(around);
     app.shownBy(this, view);
     view.requestFocus();
+    asked(getIntent());
   }
+  @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); asked(intent); }
+  /** The notification's Close: as the window's close button, which asks. */
+  private void asked(Intent intent) {
+    if (!intent.getBooleanExtra(Alive.CLOSE, false)) return;
+    intent.removeExtra(Alive.CLOSE);
+    if (App.started()) Window.close();
+  }
+  /** A session opened while Android let nothing start is kept from now on. */
+  @Override protected void onResume() { super.onResume(); app.alive(); }
+  @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) { super.onRequestPermissionsResult(request, names, results); app.alive(); }
   /** What the program is started with. */
   String[] arguments() { return new String[0]; }
   void sized(int width, int height) { app.sized(width, height); }

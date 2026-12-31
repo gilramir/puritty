@@ -88,19 +88,44 @@ def main():
         shell("input", "text", text.replace(" ", "%s"))
         shell("input", "keyevent", "66")
 
-    def connect(mark):
+    def connect(mark, asked=False):
         command(f"{getpass.getuser()}@10.0.2.2:{port}")
         time.sleep(3)
         shell("input", "text", "o")  # the host's key, for this once
         time.sleep(2)
+        if asked:
+            held("Android asks of notifications", tap("Allow"))
+            time.sleep(1)
+            held("and one is shown", serviced() == (True, "An ssh session is open"), serviced())
         command(f"touch {work}/{mark}")
         until(work / mark)
+
+    def tap(text):
+        """A button of Android's own, by its words."""
+        end = time.time() + 10
+        while time.time() < end:
+            shell("uiautomator", "dump", "/data/local/tmp/ui.xml")
+            at = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("cat", "/data/local/tmp/ui.xml"), re.I)
+            if at:
+                a, b, c, d = map(int, at.groups())
+                shell("input", "tap", str((a + c) // 2), str((b + d) // 2))
+                return True
+        return False
+
+    def serviced():
+        """Whether Android keeps puritty as a foreground service, and its notification's title."""
+        on = "isForeground=true" in shell("dumpsys", "activity", "services", APP)
+        title = re.search(r"android\.title=String \(([^)]*ssh session[^)]*)\)", shell("dumpsys", "notification", "--noredact"))
+        return on, title and title[1]
 
     def files(allowed):
         """Android's switch for all files, which its page sets; turned off, Android ends the app."""
         shell("appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow" if allowed else "deny")
 
     def alike(a, b):
+        """The same but for the emulator's own noise, and the status bar, whose clock moves on."""
+        if a.height > 1500:
+            a, b = (i.crop((0, 40, i.width, i.height)) for i in (a, b))
         return ImageChops.difference(a, b).point(lambda v: 255 if v > 4 else 0).getbbox() is None
 
     def devices(events):
@@ -108,7 +133,8 @@ def main():
         kind = 1 if events[0][0] == "k" else 2
         conf = [[(100, [1]), (101, list(range(1, 128)))], [(100, [1, 2]), (101, [272, 273, 274]), (102, [0, 1, 6, 8])]][kind - 1]
         out = [dict(id=kind, command="register", name="puritty test", vid=0x18D1, pid=0x100 + kind, bus="usb", configuration=[dict(type=t, data=d) for t, d in conf]),
-               dict(id=kind, command="delay", duration=1500)]
+               # Nothing sent first: Android 16 has the wait after what comes first, which would be a key held down.
+               dict(id=kind, command="inject", events=[0, 0, 0]), dict(id=kind, command="delay", duration=1500)]
         for k, *v in events:
             steps = {"k": lambda: [(1, c, 1) for c in v] + [(1, c, 0) for c in reversed(v)], "move": lambda: [(2, 0, v[0], 2, 1, v[1])],
                      "button": lambda: [(1, v[0], v[1])], "wheel": lambda: [(2, 8, v[0])]}[k]()
@@ -143,6 +169,7 @@ def main():
         server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"])
         subprocess.run([*adb, "install", "-r", ROOT / "app/puritty.apk"], check=True, stdout=subprocess.DEVNULL)
         shell("pm", "clear", APP)
+        files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
         shell("logcat", "-c")
         # Gilbert's Chromebook's scale, 1.375, at which a letter is no whole number of pixels wide.
@@ -150,11 +177,14 @@ def main():
         time.sleep(2)
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
         time.sleep(3)
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
         connect("in")
         held("connected", True)
 
-        for name, modes, table in ("keys", "", KEYS), ("kitty", "\x1b[>31u", KITTY):
-            got, want = sent(name, modes, [("k", *map(int, k.split("+"))) for k, _ in table]), b"".join(b for _, b in table)
+        # Android 16 leaves an app no Ctrl+Space (docs/android.md AN16).
+        table16 = [k for k in KEYS if k[0] != "29+57"] if int(shell("getprop", "ro.build.version.sdk")) >= 36 else KEYS
+        for name, modes, table in ("keys", "", table16), ("kitty", "\x1b[>31u", KITTY):
+            got, want = sent(name, modes, [("k", *map(int, k.split("+"))) for k, _ in (KEYS if table is table16 else table)]), b"".join(b for _, b in table)
             held(name, got == want, f"\n  got  {got}\n  want {want}")
 
         got = sent("mouse", "\x1b[?1003h\x1b[?1006h", [("move", -3000, -3000), ("move", 200, 200), ("button", 272, 1), ("move", 60, 0), ("button", 272, 0),
@@ -216,6 +246,41 @@ def main():
 
         def front():
             return next((l for l in shell("dumpsys", "activity", "activities").splitlines() if "ResumedActivity" in l), "")
+
+        # Kept running behind other apps while a session is open, and said so (docs/android.md AN16).
+        session = pid(APP)
+        held("the session is kept", serviced() == (True, "An ssh session is open"), serviced())
+        shell("input", "keyevent", "3")  # home
+        time.sleep(2)
+        shell("am", "kill", APP)
+        time.sleep(1)
+        held("not ended behind", pid(APP) == session, f"session {session} now {pid(APP)!r}")
+        command_file = work / "notice.sh"
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        command_file.write_text("printf '\\033]777;notify;puritty test;a <b> & c\\033\\\\'\n")
+        command(f"sh {command_file}")
+        held("a program's notification", within(5, lambda: "String (a <b> & c)" in shell("dumpsys", "notification", "--noredact")))
+        plain = still()
+        shell("cmd", "statusbar", "expand-notifications")
+        time.sleep(1.5)
+        still().save(work / "notice.png")
+        # Unfolded by its arrow, the one nearest its title: where it is among the others is Android's to say.
+        shell("uiautomator", "dump", "/data/local/tmp/ui.xml")
+        seen = shell("cat", "/data/local/tmp/ui.xml")
+        title = re.search(r'text="An ssh session is open"[^>]*bounds="\[\d+,(\d+)\]', seen)
+        arrows = [list(map(int, m)) for m in re.findall(r'content-desc="Expand"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', seen)]
+        if title and arrows:
+            a, b, c, d = min(arrows, key=lambda m: abs((m[1] + m[3]) // 2 - int(title[1])))
+            shell("input", "tap", str((a + c) // 2), str((b + d) // 2))
+            time.sleep(1)
+        still().save(work / "notice.png")
+        held("its Close is there", tap("Close…"))
+        time.sleep(1.5)
+        shell("cmd", "statusbar", "collapse")
+        still().save(work / "notice-close.png")
+        held("Close asks first", ".Puritty" in front() and pid(APP) == session and not alike(plain, still()), front())
+        devices([("k", 1)])
+        held("and Esc keeps it", alike(plain, still()) and serviced()[0])
 
         # The file view, asked for the device's files first (docs/android.md AN15).
         name = f"puritty-test-{os.getpid()}"
@@ -320,27 +385,35 @@ def main():
         time.sleep(1.5)
         asked = still()
         asked.save(work / "asked.png")
-        held("the question is shown", ImageChops.difference(kept, asked).getbbox() is not None, "the window is as it was")
+        held("the question is shown", not alike(kept, asked), "the window is as it was")
         devices([("k", 1)])
-        held("kept", ImageChops.difference(kept, still()).point(lambda v: 255 if v > 4 else 0).getbbox() is None, "the window is not as it was")
+        held("kept", alike(kept, still()), "the window is not as it was")
         # Where the system lets an app open a window of its own accord, it comes back by itself.
         shell("settings", "put", "global", "background_activity_starts_enabled", "1")
         time.sleep(1)
         close(".Puritty")
         held("comes back", within(8, lambda: ".Puritty" in front()) and pid(APP) == session, front())
         time.sleep(1.5)
-        held("and asks", ImageChops.difference(asked, still()).point(lambda v: 255 if v > 4 else 0).getbbox() is None, "not the same question")
+        held("and asks", alike(asked, still()), "not the same question")
         close(".Puritty")
         held("closed twice ends", within(8, lambda: not pid(APP)), f"still {pid(APP)}")
+        held("and the notification goes", serviced() == (False, None), serviced())
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(4)
+        shell("input", "keyevent", "3")
+        time.sleep(2)
+        shell("am", "kill", APP)
+        held("with nothing open it is not kept", within(5, lambda: not pid(APP)), "Android left it running")
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
         time.sleep(4)
         close(".Puritty")
         held("nothing open ends at once", within(8, lambda: not pid(APP)), f"still {pid(APP)}")
 
         files(False)
+        shell("pm", "revoke", APP, "android.permission.POST_NOTIFICATIONS")
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
         time.sleep(3)
-        connect("again")
+        connect("again", asked=True)
         plain = still()
         devices([("k", 29, 42, 18)])
         asked = still()

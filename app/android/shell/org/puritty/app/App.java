@@ -2,6 +2,7 @@ package org.puritty.app;
 
 import android.app.Activity;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -77,8 +78,19 @@ final class App implements Screen {
     } catch (RuntimeException e) { Log.w("puritty", "nothing pasted", e); return null; }
   }
   @Override public void bell() { main.post(() -> { try { new android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60).startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120); } catch (RuntimeException e) { Log.w("puritty", "no bell", e); } }); }
-  /** Asking to is step 5's (AN8). */
-  @Override public boolean notify(String title, String body) { return false; }
+  @Override public boolean notify(String title, String body) { return Alive.said(context, title, body); }
+  private String[] hosts = {};
+  @Override public void sessions(String[] hosts) { main.post(() -> { this.hosts = hosts; alive(); }); }
+  /** Android's own question is asked once, when the first session opens: refused, the sessions are kept all the same, and nothing is shown. */
+  void alive() {
+    Alive.keep(context, hosts);
+    Activity a = activity;
+    if (hosts.length == 0 || a == null || Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Alive.MAY) == PackageManager.PERMISSION_GRANTED) return;
+    SharedPreferences asked = context.getSharedPreferences("asked", Context.MODE_PRIVATE);
+    if (asked.getBoolean(Alive.MAY, false)) return;
+    asked.edit().putBoolean(Alive.MAY, true).apply();
+    a.requestPermissions(new String[] {Alive.MAY}, 1);
+  }
   @Override public boolean open(String link) {
     try { context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
     catch (ActivityNotFoundException | SecurityException e) { return false; }

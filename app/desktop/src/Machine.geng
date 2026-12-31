@@ -1,4 +1,4 @@
-module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sharedFiles, showAgain, startAgain, takeLock, tryLock)
+module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer that Android has no answer to
 (`docs/android.md` AN14): a program on a terminal, a file's lock, an open
@@ -82,6 +82,18 @@ startAgain : Process.Permission -> String -> Array String -> Task Error {}
 startAgain cp program args =
     Process.spawn cp program args (Process.defaultSpawnOptions Process.Ignored)
         |> Task.map (\_ -> {})
+
+
+{-| Whether the system is to know of the open sessions. -}
+tellsSessions : Bool
+tellsSessions =
+    False
+
+
+{-| Nothing: a program on a desktop runs until it ends. -}
+sessionsOpen : Array String -> Task x {}
+sessionsOpen _ =
+    Task.succeed {}
 
 
 {-| The files the file view starts at: here the home's own. -}

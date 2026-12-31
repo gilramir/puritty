@@ -1,4 +1,4 @@
-module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sharedFiles, showAgain, startAgain, takeLock, tryLock)
+module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer, on Android (`docs/android.md` AN14): the
 functions of `app/desktop`'s module of this name. There is no local shell, and
@@ -86,6 +86,19 @@ startAgain _ _ args =
                 else
                     Task.fail { kind = Os.Error.Other, operation = "start", path = Nothing, detail = "another window is not on Android yet" }
             )
+
+
+{-| Whether the system is to know of the open sessions. -}
+tellsSessions : Bool
+tellsSessions =
+    True
+
+
+{-| The hosts of the ssh sessions open now, told when they change: puritty is
+kept running behind other apps while there are any. -}
+sessionsOpen : Array String -> Task x {}
+sessionsOpen =
+    Phone.sessions
 
 
 {-| The files the file view starts at: the device's shared ones, once Android

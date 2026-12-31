@@ -22,6 +22,8 @@ public interface Screen {
   String clipboard();
   void bell();
   boolean notify(String title, String body);
+  /** The hosts whose ssh sessions are open now: the process is to be kept while there are any. */
+  void sessions(String[] hosts);
   boolean open(String link);
   /** The window shown again, when it was closed. */
   void show();
