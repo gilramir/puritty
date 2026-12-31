@@ -345,8 +345,9 @@ SUITES = [
         # scrollbar dragged (docs/sftp.md FT70); 1050: a key brought in
         # (docs/android.md AN17); 1055: a lost connection made again
         # (docs/ssh-client.md SC55)
-        # 1058: a narrow window's pages, a question's answers, and the file view's sides (AN20)
-        1058,
+        # 1060: a narrow window's pages, a question's answers, the file view's sides, a short window's
+        # list and pages, and where there is something to type (AN20)
+        1060,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

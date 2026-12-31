@@ -2052,6 +2052,43 @@ window =
                         , chosen = { page = chosen.page, list = has (SettingsWindow.OnPageAlone 1) chosen }
                         }
           }
+        , { name = "a short window, a phone's held sideways, keeps a whole row of its list, and every page in its pages' list (AN20)"
+          , test =
+                \_ ->
+                    let
+                        short m =
+                            { m | cols = 120, rows = 8 }
+
+                        hits m =
+                            (SettingsGui.paint Words.English m { cols = m.cols, rows = m.rows, cellWidth = 9, cellHeight = 17 } "").hits
+
+                        -- the pages the opened list has wholly in the window
+                        pages m =
+                            hits m
+                                |> Array.mapAndKeepJust
+                                    (\h ->
+                                        when h.target is
+                                            SettingsWindow.OnPageAlone i ->
+                                                if h.x >= 0 && h.y >= 0 && h.x + h.w <= 120 * 9 && h.y + h.h <= 8 * 17 && h.w < 120 * 9 then
+                                                    Just i
+
+                                                else
+                                                    Nothing
+
+                                            _ ->
+                                                Nothing
+                                    )
+                                |> Array.sort
+
+                        value m =
+                            hits m |> Array.keepIf (\h -> h.target == SettingsWindow.OnValue 0) |> Array.map .h
+
+                        open =
+                            (Screen.feedInputs [ click (SettingsWindow.OnPage 0) 1 ] (short opened)).model
+                    in
+                    Expect.equal { pages = Array.range 0 (Array.length Schema.pages), row = True, uncut = value opened }
+                        { pages = pages open, row = SettingsWindow.short (short opened) && not (SettingsWindow.short opened), uncut = value (short opened) }
+          }
         , { name = "a question's hint is answered by a click on its words, and keeps them all in a narrow window (AN20)"
           , test =
                 \_ ->

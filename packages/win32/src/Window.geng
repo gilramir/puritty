@@ -38,6 +38,7 @@ module Window exposing
     , startMaximized
     , systemMenu
     , take
+    , typing
     , warning
     , zoom
     )
@@ -59,7 +60,7 @@ Linux reads them (WS5-WS7, WS19). The clipboard is Windows' and the
 primary selection the window's own (WS12): [`select`](#select) owns one,
 [`paste`](#paste) reads one.
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, notify, openLink, setPointer, Pointer, spot, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, notify, openLink, setPointer, Pointer, spot, typing, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -219,6 +220,15 @@ spot at =
 
 @extern(c, "puritty_win32_spot")
 spotExtern : Int -> Int -> Task x Int
+
+
+{-| Whether there is something to type into: the terminal, or a field, and not
+a question of buttons, a menu or a list. A phone's keyboard comes for the one
+and goes for the other (puritty `docs/android.md` AN20); here the keyboard
+is always there, and this does nothing. -}
+typing : Bool -> Task x {}
+typing _ =
+    Task.succeed {}
 
 
 {-| Whether every motion of the pointer over the window is an event, or
@@ -671,6 +681,9 @@ type Event
     | MenuChosen { menu : Int, index : Int }
     | Rescaled Cell
     -- never decoded on Windows: X11's, which the app's loop shares
+    -- a finger drawn across the window, which Android has: 1 for the next tab,
+    -- -1 for the one before (puritty docs/android.md AN20)
+    | Swiped Int
     | Note String
 
 

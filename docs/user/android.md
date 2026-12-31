@@ -23,11 +23,17 @@ asks for one, or for a key's passphrase, and it isn't asked for again. See
 ## Without a real keyboard
 
 Tap the terminal, and Android's keyboard comes up with a row of keys above it:
-Esc, Tab, Ctrl, Alt, the arrows, and ☰ for puritty's menu. Drag the row to the
+Esc, Tab, Ctrl, Alt, the arrows, ☰ for puritty's menu, and ⌨. Drag the row to the
 left for `/`, `-`, `|`, `~`, Home, End and the page keys. Tap Ctrl or Alt once for the
 next key, or twice to hold it until you tap it again.
 
+The keyboard makes room for what is only tapped, like a question, the menu or
+the file view, and comes back after it. ⌨ shows or hides it at any time, for
+example to find a file by typing part of its name.
+
 - **Drag** up or down to scroll, or flick.
+- **Swipe** to the left for the next tab, to the right for the one before. In
+  tmux's control mode it is tmux's next window.
 - **Hold** a finger on a word to select it, and drag for more. A small bar
   offers Copy, Paste and the menu.
 - **Two fingers** apart or together make the text larger or smaller.
@@ -39,6 +45,10 @@ next key, or twice to hold it until you tap it again.
 On a phone's narrow screen the pages of the settings are behind the button at
 the top left, and the file view shows one side at a time: tap a side's name to
 change to it.
+
+Held sideways, a phone shows nearly 100 columns, and eight rows with the
+keyboard up. Android's bar at the top is hidden to make room: drag down from the
+top edge to see it.
 
 ## Leaving it in the background
 

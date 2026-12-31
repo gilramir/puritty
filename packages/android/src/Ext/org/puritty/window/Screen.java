@@ -17,6 +17,8 @@ public interface Screen {
   void pointer(int shape);
   /** Where a composing input method's own window belongs, in pixels. */
   void caret(int x, int y, int height);
+  /** Whether there is something to type into now, which a screen's keyboard is for. */
+  void typing(boolean on);
   void copy(String text);
   /** The clipboard's text, or null for none. */
   String clipboard();

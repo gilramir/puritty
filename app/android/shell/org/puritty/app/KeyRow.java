@@ -30,6 +30,7 @@ final class KeyRow extends HorizontalScrollView {
     key(row, "↑", "Up", KeyEvent.KEYCODE_DPAD_UP);
     key(row, "→", "Right", KeyEvent.KEYCODE_DPAD_RIGHT);
     button(row, "☰", "Menu").setOnClickListener(v -> terminal.menu());
+    button(row, "⌨", "Keyboard").setOnClickListener(v -> terminal.keyboard());
     for (String it : new String[] {"/", "-", "|", "~"}) button(row, it, it).setOnClickListener(v -> terminal.letter(it.charAt(0)));
     key(row, "Home", "Home", KeyEvent.KEYCODE_MOVE_HOME);
     key(row, "End", "End", KeyEvent.KEYCODE_MOVE_END);
@@ -46,8 +47,8 @@ final class KeyRow extends HorizontalScrollView {
     it.setTextColor(0xFFE0E0E0);
     it.setTextSize(15);
     it.setGravity(Gravity.CENTER);
-    it.setMinWidth(px(44));
-    it.setPadding(px(6), 0, px(6), 0);
+    it.setMinWidth(px(41));
+    it.setPadding(px(4), 0, px(4), 0);
     StateListDrawable look = new StateListDrawable();
     look.addState(new int[] {android.R.attr.state_pressed}, new ColorDrawable(0xFF4A4E53));
     look.addState(new int[] {android.R.attr.state_activated}, new ColorDrawable(0xFF0B5A9E));
@@ -75,6 +76,13 @@ final class KeyRow extends HorizontalScrollView {
     holders[which].setActivated(held[which] != 0);
     holders[which].setPaintFlags(held[which] == 2 ? holders[which].getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG : holders[which].getPaintFlags() & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG);
     if (android.os.Build.VERSION.SDK_INT >= 30) holders[which].setStateDescription(new String[] {"off", "for the next key", "held"}[held[which]]);
+  }
+  /** Lower where the window is, a phone's held sideways. */
+  void low(boolean on) {
+    LinearLayout row = (LinearLayout) getChildAt(0);
+    int height = px(on ? 36 : 44);
+    for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).getLayoutParams().height = height;
+    row.requestLayout();
   }
   /** The modifiers held now, as a key's meta state. */
   int meta() { return (held[0] != 0 ? META[0] : 0) | (held[1] != 0 ? META[1] : 0); }

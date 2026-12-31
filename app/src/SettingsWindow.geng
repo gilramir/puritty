@@ -13,6 +13,8 @@ module SettingsWindow exposing
     , fileRead
     , focused
     , fontNote
+    , footRows
+    , headRows
     , hostRows
     , hostsPage
     , inList
@@ -29,6 +31,7 @@ module SettingsWindow exposing
     , rowCount
     , rowLines
     , rowTop
+    , short
     , speaking
     , suggestions
     , told
@@ -2477,12 +2480,37 @@ withRowLines lines m =
     { measured | scroll = min most measured.scroll }
 
 
-{-| The rows between the two rules: the window's rows less three above
-(the search, a space, a rule; the drawn window's header is as tall) and
-two below. -}
+{-| Whether the window has too few rows for its header and footer to keep
+theirs: a phone held sideways with its keyboard up (docs/android.md AN20). -}
+short : Model -> Bool
+short m =
+    m.rows < 14
+
+
+{-| The rows over the list (the search, a space, a rule; the drawn window's
+header is as tall) and under it. -}
+headRows : Model -> Int
+headRows m =
+    if short m then
+        2
+
+    else
+        3
+
+
+footRows : Model -> Int
+footRows m =
+    if short m then
+        1
+
+    else
+        2
+
+
+{-| The rows between the two rules. -}
 bodyRows : Model -> Int
 bodyRows m =
-    max 1 (m.rows - 5)
+    max 1 (m.rows - headRows m - footRows m)
 
 
 {-| The scroll moved so that the focused setting's lines are in view. -}

@@ -31,7 +31,7 @@ KITTY = [("30", b"\x1b[97;;97u\x1b[97;1:3u"), ("42+30", b"\x1b[57441;2u\x1b[97:6
 READ = r'''
 import os,select,sys,termios,tty
 old=termios.tcgetattr(0); tty.setraw(0); os.write(1,b"\x1b[2J\x1b[H"+bytes.fromhex(sys.argv[2])); f=open(sys.argv[1],"wb",0)
-while select.select([0],[],[],3)[0]: f.write(os.read(0,4096))
+while select.select([0],[],[],float((sys.argv+[3])[3]))[0]: f.write(os.read(0,4096))
 os.write(1,b"\x1b[?1003l\x1b[?1006l\x1b[<u"); termios.tcsetattr(0,0,old); open(sys.argv[1]+".over","w")
 '''
 SCROLLS = r'''
@@ -510,7 +510,8 @@ def main():
 
         def shown():
             """By its own white: Android says so some seconds before a first one is drawn."""
-            return min(shot().getpixel((540, 1950))) > 200
+            it = shot()
+            return min(it.getpixel((540, 1950) if it.height > it.width else (540, 900))) > 200
 
         def bar(part):
             """A tap on the little bar over a selection, a window of its own that uiautomator does not see: found by its white."""
@@ -521,6 +522,9 @@ def main():
             time.sleep(0.5)
             return True
 
+        turning = shell("settings", "get", "system", "accelerometer_rotation").strip()
+        shell("settings", "put", "system", "accelerometer_rotation", "0")
+        shell("settings", "put", "system", "user_rotation", "0")
         shell("wm", "size", "1080x2400")
         shell("wm", "density", "420")
         shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
@@ -533,23 +537,28 @@ def main():
             tapped((800, 1200))
             held("a tap brings the screen's keyboard", within(15, shown))
             hosts = still()
+
+            def same(one, other):
+                """The same list, a few pixels higher or lower: what is left of the last row is shared above and below, and the keyboard comes and goes."""
+                return any(alike(one.crop((0, 450, 1080, 1000)), other.crop((0, 450 + d, 1080, 1000 + d))) for d in range(-50, 51))
+
             hosts.save(work / "phone-hosts.png")
             top = (0, 70, 1080, 1200)
             tapped((143, 148))
             pages = still()
             pages.save(work / "phone-pages.png")
             shell("input", "keyevent", "111")
-            held("the pages' list opens, and Esc closes it alone", not alike(hosts.crop(top), pages.crop(top)) and alike(hosts.crop((0, 400, 1080, 1200)), still().crop((0, 400, 1080, 1200))))
+            held("the pages' list opens, and Esc closes it alone", not alike(hosts.crop(top), pages.crop(top)) and same(hosts, still()))
             tapped((143, 148), (540, 345))
             time.sleep(1)
             window = still()
             window.save(work / "phone-window.png")
             tapped((143, 148), (540, 957))
-            held("a page is chosen by a tap, and the hosts again", not alike(window.crop(top), pages.crop(top)) and not alike(window.crop(top), hosts.crop(top)) and alike(hosts.crop((0, 400, 1080, 1200)), still().crop((0, 400, 1080, 1200))))
+            held("a page is chosen by a tap, and the hosts again", not alike(window.crop(top), pages.crop(top)) and not alike(window.crop(top), hosts.crop(top)) and same(hosts, still()))
             shell("input", "keyevent", "19")
             tapped((730, 305))
             # the words "O: trust once" tapped, and no key
-            connect("touch", trust=lambda: (still().save(work / "phone-trust.png"), tapped((560, 860))))
+            connect("touch", trust=lambda: (still().save(work / "phone-trust.png"), tapped((560, 1304))))
             held("a question is answered by a tap on its words", True)
             still().save(work / "phone-shell.png")
             row = {k: described(k) for k in ("Escape", "Tab", "Ctrl", "Alt", "Left", "Down", "Up", "Right")}
@@ -589,7 +598,7 @@ def main():
             still().save(work / "phone-selected.png")
             held("a finger held offers to copy", bar(0.17))
             path = work / "touch-paste"
-            command(f"python3 {work}/read.py {path} 00")
+            command(f"python3 {work}/read.py {path} 00 8")  # a hold and two pictures come first
             until(path)
             shell("input", "swipe", "250", "900", "250", "900", "900")
             time.sleep(1)
@@ -597,9 +606,10 @@ def main():
             until(f"{path}.over")
             held("and to paste", found and path.read_bytes() == b"persimmon", path.read_bytes())
             tapped(described("Menu"))
-            time.sleep(1)
+            held("the keyboard makes room for the menu", within(5, lambda: not shown()))
             still().save(work / "phone-menu.png")
             shell("input", "keyevent", "111")
+            held("and is back after it", within(15, shown))
             shell("input", "keycombination", "113", "7")  # the font's size as it was
             time.sleep(1)
             shell("input", "keycombination", "113", "59", "33")
@@ -614,9 +624,54 @@ def main():
             mine.save(work / "phone-files-mine.png")
             tapped((700, 150))
             held("the file view's sides, by a tap on their heads", not alike(side.crop((0, 200, 1080, 1000)), mine.crop((0, 200, 1080, 1000))) and alike(side.crop((0, 200, 1080, 1000)), still().crop((0, 200, 1080, 1000))))
+            held("which need no keyboard", not shown())
+            tapped((1000, 150))  # its ×
+            held("and it is back for the terminal", within(15, shown))
+
+            def tty():
+                run("tty.sh", f"tty > {work}/tty.new; mv {work}/tty.new {work}/tty")
+                until(work / "tty")
+                it = (work / "tty").read_text().strip()
+                (work / "tty").unlink()
+                return it
+
+            def across(way, y=600):
+                shell("input", "swipe", *map(str, ((800, y, 300, y) if way > 0 else (300, y, 800, y))), "150")
+                time.sleep(1)
+
+            it = got("across", "\x1b[?1000h\x1b[?1006h", then=lambda: across(1))
+            held("a finger across is nothing to the program", it == b"", it)
+            one = tty()
+            shell("input", "keycombination", "113", "59", "48")
+            time.sleep(3)
+            shell("input", "text", "o")
+            time.sleep(2)
+            two = tty()
+            at = []
+            for way in (-1, 1, 1):
+                across(way)
+                at.append(tty())
+            held("and goes to the tab before, the next, and round", one != two and at == [one, two, one], (one, two, at))
+            still().save(work / "phone-tabs.png")
+            upright = cells()
+            shell("settings", "put", "system", "user_rotation", "1")
+            time.sleep(3)
+            sideways = cells()
+            still().save(work / "phone-sideways.png")
+            # the bar of two tabs is a row more
+            print(f"         rows and columns: {upright} upright, {sideways} sideways", flush=True)
+            held("held sideways: wider, with seven rows over the keyboard", sideways[1] > 2 * upright[1] and sideways[0] >= 7, f"{upright} to {sideways}")
+            shell("input", "keycombination", "113", "55")
+            time.sleep(3)
+            held("the settings opened send the keyboard away", within(5, lambda: not shown()))
+            tapped((1200, 80))  # their search, beside the pages again
+            held("and searching brings it", within(15, shown))
+            still().save(work / "phone-sideways-settings.png")
             fatal = [l for l in shell("logcat", "-d").splitlines() if re.search(r"FATAL|E puritty", l)]
             held("nothing in the log of touch", not fatal, fatal[:3])
         finally:
+            shell("settings", "put", "system", "user_rotation", "0")
+            shell("settings", "put", "system", "accelerometer_rotation", turning)
             shell("settings", "delete", "secure", "show_ime_with_hard_keyboard")
             shell("wm", "density", "reset")
             shell("wm", "size", "reset")

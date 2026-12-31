@@ -43,9 +43,25 @@ public class Puritty extends Activity {
     around.addView(both);
     setContentView(around);
     app.shownBy(this, view);
+    view.typing(app.typing);
+    low(row);
     view.requestFocus();
     asked(getIntent());
   }
+  private KeyRow row;
+  /** A phone held sideways has few rows to spare: the system's bar at the top goes, and comes back for a while by a drag from the edge. */
+  private void low(KeyRow it) {
+    row = it;
+    boolean low = getResources().getConfiguration().screenHeightDp < 480;
+    row.low(low);
+    if (Build.VERSION.SDK_INT < 30) return;
+    android.view.WindowInsetsController bars = getWindow().getInsetsController();
+    if (bars == null) return;
+    bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    if (low && !isInMultiWindowMode()) bars.hide(WindowInsets.Type.statusBars()); else bars.show(WindowInsets.Type.statusBars());
+  }
+  @Override public void onConfigurationChanged(android.content.res.Configuration now) { super.onConfigurationChanged(now); low(row); }
+  boolean keyboardUp() { return keyboardUp(getWindow().getDecorView().getRootWindowInsets()); }
   /** Whether a keyboard is on the screen: with a real one, a method may be there with no height, or a strip of its words alone. */
   private boolean keyboardUp(WindowInsets root) {
     if (Build.VERSION.SDK_INT < 30 || root == null || !root.isVisible(WindowInsets.Type.ime())) return false;

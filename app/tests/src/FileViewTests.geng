@@ -577,6 +577,17 @@ cases =
                     , windows = box Local (press tab 0 opened |> paste "\"C:\\Users\\me\\a b.txt\"")
                     }
       }
+    , { name = "a new name is typed, so a phone's keyboard comes for it, and not for the list or a question of buttons (android.md AN20)"
+      , test =
+            \_ ->
+                let
+                    asked key =
+                        FileView.typing (opened |> press down 0 |> press down 0 |> press down 0 |> press key 0).view
+                in
+                -- the list, F2 to rename, F8 to delete, F7 a new folder
+                Expect.equal [ False, True, False, True ]
+                    [ FileView.typing opened.view, asked 0xFFBF, asked 0xFFC5, asked 0xFFC4 ]
+      }
     , { name = "in a narrow window one side is shown, a press on a head shows it, and none lands on the other (android.md AN20)"
       , test =
             \_ ->

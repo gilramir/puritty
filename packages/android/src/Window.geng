@@ -36,6 +36,7 @@ module Window exposing
     , startMaximized
     , systemMenu
     , take
+    , typing
     , warning
     , zoom
     )
@@ -53,7 +54,7 @@ The loop waits on [`events`](#events) in its race, and after the race
 [`take`](#take)s what came (`docs/phase2-window.md` §12): keys, a new size
 in cells, the focus, a request to close (V36).
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -210,6 +211,18 @@ spot at =
 
 @extern(java, "org.puritty.window.Window", "spot")
 spotExtern : Int -> Int -> Task x Int
+
+
+{-| Whether there is something to type into: the terminal, or a field, and not
+a question of buttons, a menu or a list. A phone's keyboard comes for the one
+and goes for the other (puritty `docs/android.md` AN20). -}
+typing : Bool -> Task x {}
+typing on =
+    typingExtern (boolInt on) |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Window", "typing")
+typingExtern : Int -> Task x Int
 
 
 {-| Whether X sends every motion of the pointer over the window, or only
@@ -563,6 +576,9 @@ type Event
     | Dropped Bool
     | MenuChosen { menu : Int, index : Int }
     | Rescaled Cell
+    -- a finger drawn across the window, which Android has: 1 for the next tab,
+    -- -1 for the one before (puritty docs/android.md AN20)
+    | Swiped Int
     | Note String
 
 
@@ -768,6 +784,21 @@ decode b at acc =
 
             16 ->
                 decode b (advance b at 1) (Array.pushLast DragLeft acc)
+
+            19 ->
+                decode b
+                    (advance b at 2)
+                    (Array.pushLast
+                        (Swiped
+                            (if byte 1 == 1 then
+                                1
+
+                             else
+                                -1
+                            )
+                        )
+                        acc
+                    )
 
             18 ->
                 decode b (advance b at 1) (Array.pushLast PointerLeft acc)

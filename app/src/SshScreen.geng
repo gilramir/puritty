@@ -1,4 +1,4 @@
-module SshScreen exposing (Again, Asking, Check(..), Keyed(..), Screen, asTerm, changedLines, checks, cleanText, commandFailed, counted, dialog, dueAt, edit, endsSession, key, noticed, opened, planned, printable, questionOf, reconnecting, rerunnable, toggle, trying)
+module SshScreen exposing (Again, Asking, Check(..), Keyed(..), Screen, asTerm, changedLines, checks, cleanText, commandFailed, counted, dialog, dueAt, edit, endsSession, key, noticed, opened, planned, printable, questionOf, reconnecting, rerunnable, takesText, toggle, trying)
 
 {-| puritty's own screen for an ssh session (docs/ssh-client.md SC23,
 SC29, docs/saved-secrets.md PW8-PW11): what the session's notices make of
@@ -852,3 +852,24 @@ lastPiece sep s =
             String.split sep s
     in
     Array.getProven (Array.length parts - 1) parts
+
+
+{-| Whether the screen has something to type: a password, a passphrase or an
+answer, or what is typed ahead while it connects; not a host's key to trust or
+a failure, which the hint's keys answer (docs/android.md AN20). -}
+takesText : Screen -> Bool
+takesText screen =
+    when screen.asking is
+        Just asking ->
+            when asking.ask is
+                Session.TrustHostKey _ ->
+                    False
+
+                Session.HostKeyChanged _ ->
+                    False
+
+                _ ->
+                    True
+
+        Nothing ->
+            meant Reason.NotOpen (screen.failed == Nothing)

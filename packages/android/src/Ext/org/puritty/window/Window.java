@@ -207,6 +207,8 @@ public final class Window {
     int w = frames.cell.width, h = frames.cell.height;
     record(bytes(9, action, button, mods >> 8, mods, px >> 8, px, py >> 8, py, width >> 8, width, height >> 8, height, w >> 8, w, h >> 8, h), action == 2);
   }
+  /** A finger drawn across the window: to the next tab, or the one before. */
+  public static void swiped(boolean next) { record(bytes(19, next ? 1 : 0), false); }
   public static void pointerLeft() { record(bytes(18), false); }
 
   // WHAT THE PROGRAM ASKS
@@ -217,6 +219,7 @@ public final class Window {
   public static Task spot(int x, int y) {
     return row(() -> { screen.caret(atX + x * frames.cell.width, atY + y * frames.cell.height, frames.cell.height); return 0; });
   }
+  public static Task typing(int on) { return row(() -> { screen.typing(on != 0); return 0; }); }
   public static Task sound(int id, int volume) { return row(() -> { if (id >= 0 && id < 2 || volume == 0) return 0; screen.bell(); return 1; }); }
   /** Always as large as Android lets it be, and nothing to change. */
   public static Task maximized(int want) { return row(() -> 1); }

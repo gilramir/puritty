@@ -30,7 +30,12 @@ final class Terminal extends View {
       canvas.drawBitmap(drawing.picture(), Window.left(), Window.top(), copy);
     }
   }
-  @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (App.started()) Window.focused(on); }
+  @Override public void onWindowFocusChanged(boolean on) {
+    super.onWindowFocusChanged(on);
+    if (App.started()) Window.focused(on);
+    // A window opened over another has that one's keyboard, and may have no use for it.
+    if (on) postDelayed(settle, 400);
+  }
 
   // KEYS
 
@@ -216,6 +221,29 @@ final class Terminal extends View {
     android.content.res.Configuration now = getResources().getConfiguration();
     return now.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS && now.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES;
   }
+  /** Whether there is something to type into, and whether the keyboard was put away for want of it. */
+  private boolean wanted = true, away;
+  private long tapped;
+  private final Runnable settle = () -> {
+    if (wanted) {
+      if (away || SystemClock.uptimeMillis() - tapped < 1500) keyboard(true);
+      away = false;
+    } else if (((Puritty) getContext()).keyboardUp()) { keyboard(false); away = true; }
+  };
+  /** The program says so at each frame; one question that follows another is not to make it jump. */
+  void typing(boolean on) {
+    if (on == wanted) return;
+    wanted = on;
+    removeCallbacks(settle);
+    postDelayed(settle, 100);
+  }
+  /** It comes where there is no real keyboard, or where the user has asked for both. */
+  private void keyboard(boolean up) {
+    InputMethodManager methods = getContext().getSystemService(InputMethodManager.class);
+    if (up) methods.showSoftInput(this, 0); else methods.hideSoftInputFromWindow(getWindowToken(), 0);
+  }
+  /** The row's own key for it: a list is searched by typing, though it has no field. */
+  void keyboard() { away = false; keyboard(!((Puritty) getContext()).keyboardUp()); }
   /** The row is there with the screen's keyboard, and without a real one. */
   boolean rowWanted(boolean keyboardShown) { return keyboardShown || !realKeyboard(); }
 
@@ -278,11 +306,14 @@ final class Terminal extends View {
   private int touchX, touchY;
   private float turned;
   private boolean selecting, pinching;
+  /** Where a finger came down, and the way it goes: 1 up or down, 2 across. */
+  private float downX, downY;
+  private int way;
   private android.widget.OverScroller fling;
   private ActionMode offer;
   private float step() { return 24 * getResources().getDisplayMetrics().density; }
   private final GestureDetector gestures = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
-    @Override public boolean onDown(MotionEvent e) { stop(); turned = 0; return true; }
+    @Override public boolean onDown(MotionEvent e) { stop(); turned = 0; way = 0; downX = e.getX(); downY = e.getY(); return true; }
     @Override public boolean onSingleTapUp(MotionEvent e) {
       touched(e);
       if (offer != null) offer.finish();
@@ -291,18 +322,22 @@ final class Terminal extends View {
       Window.pointer(0, 1, with, touchX, touchY);
       Window.pointer(1, 1, with, touchX, touchY);
       if (row != null) row.used();
-      // It comes where there is no real keyboard, or where the user has asked for both.
-      getContext().getSystemService(InputMethodManager.class).showSoftInput(Terminal.this, 0);
+      // Once the program has had the tap, which may have opened a field or closed one.
+      tapped = SystemClock.uptimeMillis();
+      postDelayed(() -> { if (wanted) keyboard(true); }, 120);
       return true;
     }
     @Override public boolean onScroll(MotionEvent from, MotionEvent to, float dx, float dy) {
       if (selecting || pinching) return true;
+      // Which way it goes is settled as it begins: across is to another tab, and is done when it is let go.
+      if (way == 0) way = to.getPointerCount() == 1 && Math.abs(to.getX() - downX) > 1.5f * Math.abs(to.getY() - downY) ? 2 : 1;
+      if (way == 2) return true;
       touched(to);
       turned = wheel(turned - dy / step(), 4, 5, touchX, touchY);
       return true;
     }
     @Override public boolean onFling(MotionEvent from, MotionEvent to, float vx, float vy) {
-      if (selecting || pinching || Math.abs(vy) < Math.abs(vx)) return true;
+      if (selecting || pinching || way == 2 || Math.abs(vy) < Math.abs(vx)) return true;
       fling = new android.widget.OverScroller(getContext());
       fling.fling(0, 0, 0, Math.round(vy), 0, 0, -1000000, 1000000);
       postOnAnimation(new Runnable() {
@@ -379,8 +414,10 @@ final class Terminal extends View {
       return true;
     }
     if (what == MotionEvent.ACTION_DOWN) selecting = pinching = false;
+    if (what == MotionEvent.ACTION_POINTER_DOWN) way = 1;
     pinch.onTouchEvent(e);
     gestures.onTouchEvent(e);
+    if (way == 2 && what == MotionEvent.ACTION_UP && !selecting && !pinching && Math.abs(e.getX() - downX) > 2 * step()) Window.swiped(e.getX() < downX);
     if (selecting && what == MotionEvent.ACTION_MOVE) { touched(e); Window.pointer(2, 0, KeyEvent.META_SHIFT_ON, x, y); }
     if (selecting && (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL)) {
       selecting = false;

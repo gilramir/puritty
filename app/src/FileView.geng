@@ -21,6 +21,7 @@ module FileView exposing
     , outsideOver
     , pasted
     , pointer
+    , typing
     )
 
 {-| The file tab (`docs/sftp.md` FT55): this computer's folders at the
@@ -2303,3 +2304,18 @@ questionRecords l withs v hover preedit =
 
         Nothing ->
             meant Reason.NotOpen { list = [], spot = Nothing }
+
+
+{-| Whether there is a name or a path to type (docs/android.md AN20). Where a
+copy goes can be typed over, but is nearly always taken as it is. -}
+typing : View -> Bool
+typing v =
+    when v.asking is
+        Just (NameIt _) ->
+            True
+
+        Just _ ->
+            False
+
+        Nothing ->
+            meant Reason.NotOpen (v.conflict == Nothing && Picker.typing (paneOf v.active v))

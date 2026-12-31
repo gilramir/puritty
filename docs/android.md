@@ -710,7 +710,14 @@ and 420 dots an inch, about a phone of 6 inches, with AOSP's own keyboard.
 
 ### The keyboard
 
-A tap shows it, where there is no real keyboard or Android's switch for both is on. **Letters go
+A tap shows it, where there is no real keyboard or Android's switch for both is on, **and where there
+is something to type**: the terminal, a field, a password. A question of buttons, a host's key to trust, the menu,
+the settings' rows and the file view's list are for a finger and want the room, so it goes for
+them and is back after them, if it was up. The program says which at each frame (`Window.typing`), and a
+real keyboard's window is told nothing. The row's ⌨ shows or hides it all the same, since a list is
+searched by typing though it has no field.
+
+**Letters go
 to the program as they are typed.** A screen's keyboard composes English words too, and sends them
 at a space, though the view asks for no suggestions; held until then, `vim`'s commands would not work. So what is composed
 in ASCII is sent at once, and when the method changes the word, what differs is taken back with
@@ -719,7 +726,7 @@ What the method does to a word after a space is not known to the program.
 
 ### The row of keys
 
-`KeyRow`, above the keyboard: Esc, Tab, Ctrl, Alt, the arrows and ☰ for puritty's menu, and
+`KeyRow`, above the keyboard: Esc, Tab, Ctrl, Alt, the arrows, ☰ for puritty's menu and ⌨ for the keyboard, and
 to the left by a drag `/ - | ~`, Home, End, Page up and Page down. It is there with the screen's
 keyboard, and always on a device with no real one, so a Chromebook as a laptop never has it. A key held repeats.
 **Ctrl and Alt** touched once are for the next key, twice until touched again, underlined.
@@ -736,7 +743,13 @@ and the settings needed nothing new:
 | a tap | a click, to the program if it asked for the mouse |
 | a drag up or down, and a flick | the wheel, 24 dp a step |
 | held, then dragged | a double click with Shift: a word, and more by words; Android's bar then offers Copy, Paste and the menu |
+| drawn across, and let go 48 dp or more away | the next tab to the left, the one before to the right, round past the ends |
 | two fingers apart or together | Ctrl and the wheel: a point of the font's size for each tenth |
+
+**The swipe** is the one that is an event of its own (`Swiped`), and not the keys it stands for: those can be
+changed, and with one tab they are the program's. It does what they do, so under tmux -CC it is tmux's
+next window. Which way a finger goes is settled as it sets out, so scrolling never changes the tab.
+A question or a menu that is up keeps its tab.
 
 Copy takes what was selected; Paste is the clipboard, bracketed and asked about as by a key.
 
@@ -757,12 +770,29 @@ system and at any width: a click on them is the key they name. They wrap where t
 Ctrl from the row counts for a tap too: another file chosen, or a link opened. A finger held in
 the host list no longer opens what it is on.
 
+### On its side
+
+2400 by 1080: 97 columns, and with the keyboard up six rows of them. The host list had none: its header
+and footer took them all. A host's key was to be trusted with "…" for its fingerprint, and the file
+view's parts lay over each other.
+
+- **Android's bar at the top goes** while the screen is under 480 dp high, and a drag from the edge shows
+  it for a moment. The row of keys is 36 dp and not 44. Eight rows, then, and seven under a tab bar.
+- **The host list and the settings**, in under 14 rows, have a header of two rows and a footer of one, and
+  their pages behind the button as in a narrow window, in as many columns as they need. A host's row
+  is then whole.
+- **The questions and the file view** have the whole height, since the keyboard goes for them.
+
+Beside the list the pages are closer together where they would not all fit.
+
 ### How it is held
 
-`harness/android/window.py --only touch`, 23 of 23 on both: the bytes of taps on the keyboard
+`harness/android/window.py --only touch`, 32 of 32 on both: the bytes of taps on the keyboard
 and the row, among them a letter taken back, Ctrl once and held, and Alt; the mouse's reports of a tap and
 a drag; scrolling and a flick back; two fingers of a `uinput` touchscreen; a word held, copied and pasted; the pages' list, a question
-answered by a tap, and the file view's sides. The narrow forms have unit tests too.
+answered by a tap, and the file view's sides; the keyboard gone for
+the menu, the file view and the settings, and back; a finger across, which the program is not told of, through two tabs and round;
+and the rows of a phone on its side. The narrow and the short forms have unit tests too.
 
 **Found on the way**: before Android 15 a window makes room for the keyboard itself and tells no
 View of its insets, so the row never came on 13. It is looked for after each layout now.
@@ -774,5 +804,5 @@ said it took the whole window, which left puritty no room to start in; such a on
 
 - Other keyboards, Gboard and Samsung's, which differ most, and a real device.
 - Handles on a selection's ends, and a long press on a link.
-- A gesture for the next tab. The tab bar takes a tap, but is low for a finger.
-- A phone on its side, where the keyboard leaves few rows, and tmux's map and folder picker at this width.
+- The tab bar takes a tap, but is low for a finger.
+- tmux's map and the folder picker at this width, and with few rows.

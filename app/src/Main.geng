@@ -6106,6 +6106,9 @@ handleOne ms rest ev m =
         Window.PointerLeft ->
             handle ms rest { m | hover = Nothing }
 
+        Window.Swiped by ->
+            swiped (by > 0) m |> Task.andThen (\next -> handle ms rest next)
+
         Window.DragLeft ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
                 handle ms rest (pickerDragLeft m)
@@ -7769,6 +7772,9 @@ draw ms m0 =
                 Nothing ->
                     meant Reason.NotOpen Bytes.empty
 
+        typed =
+            typingWanted m
+
         -- "Copied" or "Copy blocked" for a moment, over everything (§34)
         flashDrawn =
             when m.flash is
@@ -7964,6 +7970,7 @@ draw ms m0 =
     -- the layers over the terminal that are up, in the order they are drawn
     Window.draw (Bytes.flatten ([ f.list, linkDrawn, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
+        |> Task.andThen (\up -> Window.typing typed |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->
                 (if title /= m.title then
@@ -8124,6 +8131,80 @@ tabDo action m =
 
         MarkLog ->
             markLog m
+
+
+{-| A finger drawn across the window (docs/android.md AN20): the tab the
+`next_tab` and `previous_tab` keys go to, so tmux's window under -CC, whatever
+keys those are. Nothing while a question or a menu is up. -}
+swiped : Bool -> (taken m : Model) -> Task Error Model
+swiped next m =
+    let
+        filesUp =
+            filesShown m
+
+        free =
+            when dialogUp m is
+                NoDialog ->
+                    m.menu == Nothing
+
+                FilesUp _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    if not free then
+        Task.succeed m
+
+    else if TmuxMode.isOn m.session.tmux && not filesUp then
+        let
+            tabbed =
+                TmuxMode.tabKey { newWindow = False, previous = not next, next = next } m.session.tmux
+        in
+        Task.succeed (sendCommands tabbed.commands { m | session = { m.session | tmux = tabbed.state }, urgent = True })
+
+    else if tabCount m + fileTabCount m > 1 then
+        tabDo
+            (if next then
+                NextTab
+
+             else
+                PrevTab
+            )
+            m
+
+    else
+        Task.succeed m
+
+
+{-| Whether there is something to type: the terminal's program, a field, or
+one of tmux's prompts; not a question of buttons, a menu or a list. -}
+typingWanted : Model -> Bool
+typingWanted m =
+    when dialogUp m is
+        NoDialog ->
+            m.menu == Nothing && Maybe.map SshScreen.takesText m.session.ssh /= Just False
+
+        RenamingUp _ ->
+            True
+
+        FindUp _ ->
+            True
+
+        MapUp map ->
+            map.finding
+
+        FilesUp f ->
+            FileView.typing f.view
+
+        PickingUp pk ->
+            Picker.typing pk.picker
+
+        ChoosingUp c ->
+            Picker.typing c.picker
+
+        _ ->
+            False
 
 
 tabCount : (m : Model) -> (r : Int where r == Array.length m.tabs.order)
