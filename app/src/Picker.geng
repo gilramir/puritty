@@ -255,6 +255,9 @@ type alias Picker =
     -- a row pressed, and dragged once it moves far enough: to the places,
     -- a bookmark
     , pressed : Maybe { row : Int, x : Int, y : Int, moved : Bool }
+    -- the list's scrollbar held: how far down its thumb the pointer is
+    -- (docs/sftp.md FT70)
+    , barHeld : Maybe Int
     -- a pane of the file view, `Nothing` for the picker (FT55)
     , browsing : Maybe Browse
     }
@@ -296,6 +299,7 @@ open o =
             , crumbMenu = False
             , lastClick = { target = Nowhere, ms = 0 }
             , pressed = Nothing
+            , barHeld = Nothing
             , browsing = Nothing
             }
 
@@ -456,7 +460,7 @@ cleared p =
 {-| The press let go of elsewhere: in the other pane, which took the drop. -}
 letGo : Picker -> Picker
 letGo p =
-    { p | pressed = Nothing }
+    { p | pressed = Nothing, barHeld = Nothing }
 
 
 {-| The folder read again after something changed it (a copy into it, a
@@ -1357,6 +1361,7 @@ type Target
     | Place Bytes
     | Unmark Bytes
     | RowAt Int
+    | ScrollBar
     | Completion Int
     | NewFolder
     | CancelButton
@@ -2483,7 +2488,22 @@ pointer size with e p =
         rowCount =
             Array.length (rows p)
     in
-    if e.action == 2 then
+    if p1.barHeld /= Nothing && (e.action == 1 || e.action == 2) then
+        let
+            there =
+                barTo l rowCount (Maybe.withDefault 0 p1.barHeld) e.y p1
+        in
+        -- where it is let go of counts too: the last motion may be short of it
+        { s0
+            | picker =
+                if e.action == 1 then
+                    { there | barHeld = Nothing }
+
+                else
+                    there
+        }
+
+    else if e.action == 2 then
         -- a row pressed and moved far enough is dragged
         when p1.pressed is
             Just pr ->
@@ -2541,18 +2561,8 @@ pointer size with e p =
                 else
                     3
         in
-        let
-            -- from where the view is: the frame moved it to the highlight
-            -- in its own copy, which the model's `top` was not told of
-            -- (PS11); then the view is the wheel's, not the highlight's
-            viewTop =
-                if p1.follow && p1.highlight >= p1.top + l.shownRows then
-                    p1.highlight - l.shownRows + 1
-
-                else
-                    p1.top
-        in
-        { s0 | picker = { p1 | top = clamp 0 (max 0 (rowCount - l.shownRows)) (viewTop + step), follow = False } }
+        -- then the view is the wheel's, not the highlight's
+        { s0 | picker = { p1 | top = clamp 0 (max 0 (rowCount - l.shownRows)) (viewTop l p1 + step), follow = False } }
 
     else if e.button /= 1 then
         s0
@@ -2620,6 +2630,24 @@ pointer size with e p =
                                 withSelected [] closed
                     in
                     { s1 | picker = withAnchor i { kept | highlight = i, focus = InList, pressed = Just { row = i, x = e.x, y = e.y, moved = False } } }
+
+            ScrollBar ->
+                -- the thumb is held where it was pressed; a press off it
+                -- brings its middle to the pointer, as the terminal's does
+                when thumbOf l rowCount (viewTop l closed) is
+                    Just t ->
+                        let
+                            grab =
+                                if e.y >= t.y && e.y < t.y + t.h then
+                                    e.y - t.y
+
+                                else
+                                    t.h // 2
+                        in
+                        { s1 | picker = barTo l rowCount grab e.y { closed | barHeld = Just grab, focus = InList } }
+
+                    Nothing ->
+                        meant Reason.OutOfRange s1
 
             Crumb path ->
                 goTo path Nothing s1
@@ -2690,6 +2718,34 @@ pointer size with e p =
 
             Nowhere ->
                 s1
+
+
+{-| The first row in view: the frame moves it to the highlight in its own
+copy, which the model's `top` is not told of (PS11). -}
+viewTop : Layout -> Picker -> Int
+viewTop l p =
+    if p.follow && p.highlight >= p.top + l.shownRows then
+        p.highlight - l.shownRows + 1
+
+    else
+        p.top
+
+
+{-| The view where the scrollbar's thumb is with the pointer at `y`, `grab`
+pixels down it. In Float, as rows times pixels can pass an Int. -}
+barTo : Layout -> Int -> Int -> Int -> Picker -> Picker
+barTo l count grab y p =
+    when thumbOf l count p.top is
+        Just t ->
+            let
+                most =
+                    count - l.shownRows
+            in
+            { p | top = clamp 0 most (Math.round (toFloat most * toFloat (y - grab - l.rowsY) / toFloat (max 1 t.room))), follow = False }
+
+        Nothing ->
+            -- the rows all fit since, a filter typed or a folder changed
+            meant Reason.OutOfRange p
 
 
 {-| A drag from another program over the window. -}
@@ -3250,6 +3306,15 @@ geometry size with p0 =
         rowHits =
             Array.indexedMap (\i _ -> { x = l.listX, y = rowY (p.top + i), w = l.listW, h = l.rowH, target = RowAt (p.top + i) }) shownRows
 
+        -- the scrollbar, wider to the pointer than it is drawn, over the
+        -- rows' ends
+        scrollHits =
+            if thumbOf l (Array.length allRows) p.top == Nothing then
+                []
+
+            else
+                [ { x = l.listX + l.listW - px 14, y = l.rowsY, w = px 14, h = l.shownRows * l.rowH, target = ScrollBar } ]
+
         -- the footer
         buttonW label =
             Text.width body label + 2 * px 16
@@ -3331,6 +3396,7 @@ geometry size with p0 =
                 ++ (if isBrowsing p then
                         -- the places' drop-down over the rows, while it is open
                         rowHits
+                            ++ scrollHits
                             ++ (if placesUp p then
                                     [ { x = l.placesX, y = l.bodyY, w = l.placesW, h = dropDownH, target = Inside } ] ++ placeHits ++ unmarkHits
 
@@ -3339,7 +3405,7 @@ geometry size with p0 =
                                )
 
                     else
-                        placeHits ++ unmarkHits ++ rowHits
+                        placeHits ++ unmarkHits ++ rowHits ++ scrollHits
                    )
                 ++ footHits
                 ++ compHits
@@ -3531,7 +3597,12 @@ sceneWith size with timeText preedit p0 =
             text { x = l.bx + l.pad, y = l.by + l.pad + px 14, size = body, color = look.strong, text = middle body (l.bw - 2 * l.pad) (sayWith p "picker.title" [ { placeholder = "what", replacement = what }, { placeholder = "host", replacement = p.host } ]) }
 
         hover =
-            hitAt hits hoverAt
+            -- a scrollbar held is under the pointer wherever it goes
+            if p.barHeld /= Nothing then
+                ScrollBar
+
+            else
+                hitAt hits hoverAt
 
         dragTarget =
             Maybe.map (\at -> hitAt hits at) p.dragAt
@@ -4022,7 +4093,7 @@ sceneWith size with timeText preedit p0 =
                         )
                         shownRows
                     ++ [ noClip ]
-                    ++ scrollbar l (Array.length allRows) p.top
+                    ++ scrollbar l (Array.length allRows) p.top (hover == ScrollBar)
                     ++ (if Array.isEmpty allRows || Array.isEmpty p.entries then
                             [ text
                                 { x = l.listX + px 26
@@ -4323,24 +4394,58 @@ sceneWith size with timeText preedit p0 =
     }
 
 
-{-| A thin bar at the list's right while it has more rows than it shows. -}
-scrollbar : Layout -> Int -> Int -> Array Bytes
-scrollbar l count top =
+{-| Where the scrollbar's thumb is, and how far it can go; none while the
+list shows all its rows. -}
+thumbOf : Layout -> Int -> Int -> Maybe { y : Int, h : Int, room : Int }
+thumbOf l count top =
     if count <= l.shownRows then
-        []
+        Nothing
 
     else
         let
             track =
                 l.shownRows * l.rowH
 
-            thumbH =
+            h =
                 max (l.px 20) (track * l.shownRows // count)
 
-            thumbY =
-                l.rowsY + (track - thumbH) * top // max 1 (count - l.shownRows)
+            room =
+                track - h
         in
-        [ box { x = l.listX + l.listW - l.px 6, y = thumbY, w = l.px 4, h = thumbH, r = l.px 2, color = look.pageOn } ]
+        Just { y = l.rowsY + room * top // max 1 (count - l.shownRows), h = h, room = room }
+
+
+{-| A thin bar at the list's right while it has more rows than it shows,
+wider with the pointer on it. -}
+scrollbar : Layout -> Int -> Int -> Bool -> Array Bytes
+scrollbar l count top lit =
+    when thumbOf l count top is
+        Just t ->
+            let
+                w =
+                    if lit then
+                        l.px 8
+
+                    else
+                        l.px 4
+            in
+            [ box
+                { x = l.listX + l.listW - l.px 2 - w
+                , y = t.y
+                , w = w
+                , h = t.h
+                , r = w // 2
+                , color =
+                    if lit then
+                        look.dim
+
+                    else
+                        look.pageOn
+                }
+            ]
+
+        Nothing ->
+            meant Reason.OutOfRange []
 
 
 {-| How many of the breadcrumb's last segments fit after its first and a

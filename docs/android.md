@@ -553,7 +553,7 @@ is left.
 
 **A Chromebook's Linux files are not among them.** The way round is a folder both see: in ChromeOS's Files
 app, right-click Downloads and choose Share with Linux, and Linux has it under `/mnt/chromeos`.
-That Android's `Download` is ChromeOS's Downloads is believed, not yet seen.
+Android's `Download` is ChromeOS's Downloads: Gilbert saw the same files there on 2026-12-31.
 
 **Whether they can be had directly** is `harness/android/folder`'s question, a small app of its own:
 a folder is picked in the system's picker (`ACTION_OPEN_DOCUMENT_TREE`), and it says whether the

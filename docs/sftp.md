@@ -3536,3 +3536,29 @@ nowhere leaving the pane where it was; the pictures were looked at.
 `harness/pickerfield.py` (whose selection by Shift+Home starts from End
 now), `sftpwindow.py` and `fileviewhost.py`. The app suite is 1035. **Not
 run** on Windows, whose paths only a unit test has.
+
+## FT70 · The list's scrollbar can be dragged (2026-12-31)
+
+Gilbert, with over 1000 files in a folder: the bar drawn at a list's right
+could not be held; a press on it was a press on the file under it, and
+moving dragged the file. It was drawn and nothing else, in both panes and in
+the folder picker.
+
+- **The bar has a place of its own over the rows' ends** (`ScrollBar`), 14
+  pixels wide where it is drawn 4, and is drawn 8 wide and brighter with the
+  pointer on it.
+- **The thumb is held where it was pressed** (`barHeld`), and follows the
+  pointer until the button is let go, off the bar or over the other pane too.
+- **A press off the thumb** brings its middle to the pointer, as the
+  terminal's own scrollbar does, and holds it.
+- The highlight and what is selected stay as they were, and the view does
+  not go back to the highlight until a key moves it, as after the wheel
+  (PS11).
+
+The places' column scrolls too, and has no bar.
+
+**Tested.** The app suite, 1046: the thumb of 2000 rows held, moved to
+the end off the bar, to the middle, and let go of; a press at the end; a
+row still dragged by its name. `harness/android/window.py`: a folder of 1000 files,
+the bar dragged and let go of over the host's side with nothing copied,
+then dragged back to the first row.

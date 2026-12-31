@@ -341,8 +341,9 @@ SUITES = [
         # admin_color (docs/windows.md WS47); 1043: the next pane that waits
         # among thousands of windows, on each tmux (TM166), and the search's
         # windows far down the list (TM167); 1045: the output queue against
-        # one Bytes (docs/phase3-select.md §36)
-        1045,
+        # one Bytes (docs/phase3-select.md §36); 1046: the file view's
+        # scrollbar dragged (docs/sftp.md FT70)
+        1046,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

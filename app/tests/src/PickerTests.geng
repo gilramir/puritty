@@ -144,6 +144,61 @@ cases =
                 Expect.equal { scrolled = True, again = 3 }
                     { scrolled = once.top > 1900 && once.top < 1999, again = once.top - twice.top }
       }
+    , { name = "the scrollbar is dragged, not the row under it: held where it was pressed, to either end, and let go of (FT70)"
+      , test =
+            \_ ->
+                let
+                    size =
+                        { cols = 100, rows = 40, cellWidth = 9, cellHeight = 17 }
+
+                    l =
+                        Picker.layout size
+
+                    many =
+                        (Picker.answer with (Listed { id = 1, path = Bytes.fromString "/x", entries = Array.map (\k -> folderNamed ("f" ++ String.padLeft 4 '0' (String.fromInt k))) (Array.range 0 1999), more = False }) opened.picker).picker
+
+                    at action x y p =
+                        (Picker.pointer size with { action = action, button = 1, mods = 0, x = x, y = y, ms = 0 } p).picker
+
+                    x0 =
+                        l.listX + l.listW - 4
+
+                    end =
+                        l.rowsY + l.shownRows * l.rowH
+
+                    grabbed =
+                        at 0 x0 (l.rowsY + 5) many
+
+                    -- the pointer may leave the bar while it is held
+                    bottom =
+                        at 2 (x0 - 200) (end + 50) grabbed
+
+                    middle =
+                        at 2 x0 (l.rowsY + 5 + (end - l.rowsY) // 2) bottom
+
+                    released =
+                        at 1 x0 end middle
+
+                    after =
+                        at 2 x0 (l.rowsY + 5) released
+
+                    jumped =
+                        at 0 x0 (end - 1) many
+
+                    onRow =
+                        at 2 (l.listX + 40) (l.rowsY + 200) (at 0 (l.listX + 40) (l.rowsY + l.rowH + 5) many)
+                in
+                Expect.equal { grabbed = 0, highlight = -1, dragged = False, bottom = 2001 - l.shownRows, middle = True, after = True, jumped = 2001 - l.shownRows, row = True }
+                    { grabbed = grabbed.top
+                    , highlight = bottom.highlight
+                    , dragged = Picker.dragged bottom /= Nothing
+                    , bottom = bottom.top
+                    , middle = middle.top > 900 && middle.top < 1100
+                    , after = released.top == 2001 - l.shownRows && after.top == released.top
+                    , jumped = jumped.top
+                    , row = Picker.dragged onRow /= Nothing && onRow.top == 0
+                    }
+      }
     , { name = "it opens by listing the folder it starts at"
       , test = \_ -> Expect.equal [ "list /x" ] (asks opened.requests)
       }

@@ -58,6 +58,9 @@ click or type (`/`, `~` or Ctrl+L), and **▾** at its end, or **Ctrl+P**,
 for the places: home, `/`, Desktop, Documents and Downloads here; the
 shell's folder, recent folders and the folder picker's bookmarks on the
 host.
+
+A long list scrolls with the wheel, or by dragging the bar at its right; a
+click on the bar above or below its handle goes there.
 Typing any other character filters the list; Esc lets go of the filter.
 
 **A full path you have copied**, a file's or a folder's: press **Ctrl+V**

@@ -253,6 +253,27 @@ def main():
         still().save(work / "files-up.png")
         up = work / f"{name}-up"
         held("copied from the device", up.exists() and up.read_bytes() == here[::-1], "not there" if not up.exists() else "not the same")
+        # A long list's scrollbar is dragged, not the file under it (docs/sftp.md FT70), its pointer let go of over the host's side.
+        shell(f"mkdir {there}/{name}-many; cd {there}/{name}-many; for i in $(seq 1000 1999); do : > row$i; done")
+        devices([("k", 29, 38)])
+        command(f"/storage/emulated/0/Download/{name}-many")
+        time.sleep(2)
+        first = still()
+        side = (0, 180, 1290, 1240)
+        shell("input", "mouse", "swipe", "1256", "212", "1700", "1290", "600")
+        time.sleep(1)
+        down = still()
+        down.save(work / "bar-down.png")
+        devices([("k", 107)])  # End: the same rows, but for the last one's highlight
+        rows = (60, 180, 1230, 1240)
+        held("to its end", alike(down.crop(rows), still().crop(rows)), "not the last rows")
+        held("the scrollbar drags", not alike(first.crop(side), down.crop(side)))
+        shell("input", "mouse", "swipe", "1256", "1230", "1256", "150", "600")
+        time.sleep(1)
+        up = still()
+        up.save(work / "bar-up.png")
+        held("and back", alike(first.crop(rows), up.crop(rows)), "the list is not as it was")
+        held("no file dragged with it", not list(work.glob("row*[0-9]")), "files were copied")
         devices([("k", 29, 42, 18)])
 
         # The settings: a window and a process of their own (docs/android.md AN14).
@@ -333,7 +354,7 @@ def main():
         held("nothing in the log", not said, "\n".join(said[:8]))
     finally:
         shell("wm", "density", "reset")
-        subprocess.run([*adb, "shell", f"rm -f /sdcard/Download/puritty-test-{os.getpid()}-*"])
+        subprocess.run([*adb, "shell", f"rm -rf /sdcard/Download/puritty-test-{os.getpid()}-*"])
         shell("settings", "delete", "global", "background_activity_starts_enabled")
         subprocess.run([*adb, "shell", "wm", "size", "reset"])
         subprocess.run([*adb, "shell", "am", "force-stop", APP])
