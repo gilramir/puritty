@@ -457,7 +457,7 @@ history, resizing (the server is told), Back, and `exit`.
 - **A key file has to be brought in** (since done, AN17), and nothing did that then: a password works, and so
   does a key made elsewhere and put in the app's own files by `adb`, for a debugging build.
 - The connection does not outlive Android closing the app (step 5).
-- Another window of terminals (since done, AN18), notifications (since done, AN16), Korean by a real keyboard (steps 5 and 6).
+- Another window of terminals (since done, AN18), notifications (since done, AN16), Korean by a real keyboard (since done, AN19).
 
 ### On the Chromebook
 
@@ -661,3 +661,33 @@ that there can be no more. "New local window" is not in the menu, there being no
 lock; a fifth refused; one closed and the rest kept; its place given again; and all four, ended at once,
 opened again. The menu's own items were not pressed there: they start a window by the same call.
 Not tried: four windows' memory on a small device, and ChromeOS.
+
+
+## AN19 · Korean by a real keyboard (2026-12-31)
+
+**The view is one of text now.** It had no input type, as Termux's has none, and Android's methods then
+send it keys alone. ChromeOS's code says the same of itself (Chromium's `arc_ime_service.cc`, read
+2026-12-31): a view of Android's `TYPE_NULL` is no text input to it. Text committed or composed would
+come through, but its own method is told there is no field, so nothing is composed.
+
+**The price is that a letter comes as text**, in English too, where a terminal needs a key: its
+modifiers, its release (kitty's protocol), and puritty's own one-letter answers. So (`Terminal.java`):
+
+- **Text that is the key just pressed** is that key, its release told when it comes, whether the method
+  lets the release by or not. The key is seen before the method has it (`onKeyPreIme`).
+- **One letter with no key**, as ChromeOS may send, is the key that types it, by Android's virtual
+  keyboard. Anything longer, or not ASCII, is text.
+- **What is composed stays when it is finished**: `finishComposingText` threw it away before, so the last
+  syllable of a word would have been lost.
+- **A key let by while a syllable is composed finishes it first.** The method says so as well, but by
+  another way, and the key can come before: `안녕하세` Enter `요` was what the emulators gave. The same text
+  said within 0.3 s after is not taken twice.
+- **Where the cursor is** is told to a method that asks, for its list of Chinese characters.
+
+**Tested.** The emulators have no Korean method, so `harness/android/ime` is one, two-set, which gives an
+app what Chromium's code says ChromeOS does. `window.py --only korean`, on Android 13 and 16: every key
+of the main test, plain and by kitty's protocol, the same through it in English; words, double letters,
+Backspace within a syllable and after it, an arrow in the middle, and syllables that move on; the bytes
+the shell got compared. By eye, a syllable composed at the prompt and in the find box.
+**ChromeOS's own Korean method has not been tried**, nor Gboard's, nor any for Japanese or Chinese, nor the
+list of Chinese characters.

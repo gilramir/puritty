@@ -98,7 +98,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
-    ap.add_argument("--only", choices=["window", "keys", "windows", "drops"], help="one of the parts, which two emulators can run at once")
+    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean"], help="one of the parts, which two emulators can run at once")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
     work = Path(tempfile.mkdtemp(prefix="pw"))
@@ -137,6 +137,7 @@ def main():
 
     def command(text):
         shell("input", "text", text.replace(" ", "%s"))
+        time.sleep(0.5)  # all at once, Enter would overtake what an input method still has
         shell("input", "keyevent", "66")
 
     def connect(mark, asked=False):
@@ -391,6 +392,54 @@ def main():
         shell("am", "force-stop", APP)
         shell("pm", "clear", APP)
 
+    def korean():
+        """Korean composed by an input method, and every key still a key through it (docs/android.md AN19)."""
+        made = ROOT / ".harness-work/android/puritty-ime.apk"
+        if not made.exists() or made.stat().st_mtime < max(f.stat().st_mtime for f in (ROOT / "harness/android/ime").rglob("*")):
+            raise SystemExit("run harness/android/ime/build.sh first")
+        subprocess.run([*adb, "install", "-r", made], check=True, stdout=subprocess.DEVNULL)
+        was = shell("settings", "get", "secure", "default_input_method").strip()
+        shell("ime", "enable", "org.puritty.ime/.Korean")
+        shell("ime", "set", "org.puritty.ime/.Korean")
+        try:
+            shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+            shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+            time.sleep(3)
+            connect("korean")
+            held("the test's input method is the one in use", shell("settings", "get", "secure", "default_input_method").strip() == "org.puritty.ime/.Korean")
+            table = [k for k in KEYS if k[0] != "29+57"]
+            for name, modes, table in ("keys", "", table), ("kitty", "\x1b[>31u", KITTY):
+                got, want = sent(f"ime-{name}", modes, [("k", *map(int, k.split("+"))) for k, _ in table]), b"".join(b for _, b in table)
+                held(f"{name} through it, in English", got == want, f"\n  got  {got}\n  want {want}")
+            at = dict(zip("qwertyuiopasdfghjklzxcvbnm ", [*range(16, 26), *range(30, 39), *range(44, 51), 57])) | {"\n": 28, "\b": 14, "<": 105}
+
+            def typed(text):
+                return [("k", 42, at[c.lower()]) if c.isupper() else ("k", at[c]) for c in text]
+
+            turn = [("k", 42, 57)]
+            for name, text, want in [("a word, and Enter", "dkssudgktpdy\n", "안녕하세요\r"), ("spaces and double letters", "dlTek Rhc ", "있다 꽃 "),
+                                     ("a letter taken back while composed", "gks\br", "학"), ("one taken back once composed", "gks \b\b", "한 \x7f\x7f"),
+                                     ("an arrow finishes a syllable", "rkqt<", "값\x1b[D"), ("a last consonant goes on", "ekfrdl", "닭이"), ("two joined, then a vowel", "ekfrk", "달가")]:
+                got = sent("ime-" + name.split()[0] + str(len(text)), "", [*turn, *typed(text), *turn]).decode(errors="replace")
+                held(f"Korean: {name}", got == want, f"got {got!r}, want {want!r}")
+            command("clear")
+            devices([*turn, *typed("gksrmf")])
+            still().save(work / "composing.png")
+            devices([*turn, ("k", 29, 46)])
+            shell("input", "keyevent", "66")
+            devices([("k", 29, 42, 33)])
+            time.sleep(1)
+            devices([*turn, *typed("cktrl"), *turn])
+            still().save(work / "find.png")
+            fatal = [l for l in shell("logcat", "-d").splitlines() if re.search(r"FATAL|E puritty", l)]
+            held("nothing in the log of Korean", not fatal, fatal[:3])
+        finally:
+            shell("ime", "set", was)
+            shell("pm", "uninstall", "org.puritty.ime")
+            shell("am", "force-stop", APP)
+            shell("pm", "clear", APP)
+
     def windows():
         """Windows of terminals, each a process and kept by itself, and its tabs opened again (docs/android.md AN18)."""
         def pid(n):
@@ -500,7 +549,9 @@ def main():
             windows()
         if args.only in (None, "drops"):
             drops()
-        if args.only in ("keys", "windows", "drops"):
+        if args.only in (None, "korean"):
+            korean()
+        if args.only in ("keys", "windows", "drops", "korean"):
             sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())

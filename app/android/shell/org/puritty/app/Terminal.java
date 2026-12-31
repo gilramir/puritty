@@ -2,6 +2,7 @@ package org.puritty.app;
 
 import android.content.Context;
 import android.graphics.*;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.*;
 import android.view.inputmethod.*;
@@ -56,24 +57,114 @@ final class Terminal extends View {
   }
   /** A dead key's accent, for the next character. */
   private int accent;
-  @Override public boolean onKeyDown(int code, KeyEvent e) { return key(e.getRepeatCount() > 0 ? 2 : 1, code, e) || super.onKeyDown(code, e); }
-  @Override public boolean onKeyUp(int code, KeyEvent e) { return key(0, code, e) || super.onKeyUp(code, e); }
+  @Override public boolean onKeyDown(int code, KeyEvent e) {
+    if (!composing.isEmpty() && !KeyEvent.isModifierKey(code)) {
+      // A method that lets a key by has finished what it composed, but says so by another way, which the key can overtake.
+      String it = composing;
+      typed(it);
+      finished = it;
+      finishedAt = SystemClock.uptimeMillis();
+    }
+    return key(e.getRepeatCount() > 0 ? 2 : 1, code, e) || super.onKeyDown(code, e);
+  }
+  @Override public boolean onKeyUp(int code, KeyEvent e) { return asText.remove(code) != null || key(0, code, e) || super.onKeyUp(code, e); }
   @Override public boolean onKeyMultiple(int code, int count, KeyEvent e) {
     if (code != KeyEvent.KEYCODE_UNKNOWN || e.getCharacters() == null) return super.onKeyMultiple(code, count, e);
     Window.commit(e.getCharacters());
     return true;
   }
 
-  // INPUT METHODS: what one commits or composes; which keys go through one is step 8's (AN11)
+  // INPUT METHODS (docs/android.md AN19)
+
+  /** The key an input method has now, before it says what becomes of it; and those it made text of, whose releases are told. */
+  private KeyEvent offered;
+  private final java.util.HashMap<Integer, KeyEvent> asText = new java.util.HashMap<>();
+  @Override public boolean onKeyPreIme(int code, KeyEvent e) {
+    if (KeyEvent.isModifierKey(code)) return false;
+    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; return false; }
+    offered = null;
+    KeyEvent down = asText.get(code);
+    // Told at once: a method that made text of a key may keep its release too.
+    if (down != null) key(0, code, e);
+    return false;
+  }
+
+  /**
+   * Text a method commits: a program is to have a key for each letter typed, its modifiers and its release, so one that
+   * came of the key just pressed is that key. A letter with no key, as a screen's keyboard gives, is the key that would make it.
+   */
+  private void typed(String text) {
+    boolean composed = !composing.isEmpty();
+    composing = "";
+    Window.composed();
+    if (text.isEmpty()) return;
+    KeyEvent e = offered;
+    if (!composed && e != null && text.length() == 1 && e.getUnicodeChar() == text.charAt(0)) {
+      asText.put(e.getKeyCode(), e);
+      key(e.getRepeatCount() > 0 ? 2 : 1, e.getKeyCode(), e);
+      return;
+    }
+    KeyEvent[] made = composed || text.length() != 1 || text.charAt(0) > 126 ? null : KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
+    if (made == null) { Window.commit(text.replace('\n', '\r')); return; }
+    for (KeyEvent k : made) key(k.getAction() == KeyEvent.ACTION_DOWN ? 1 : 0, k.getKeyCode(), k);
+  }
+  private String composing = "";
+  /** What a key finished before its method said so, and when: the same text said just after is not a second one. */
+  private String finished = "";
+  private long finishedAt;
+  private boolean said(String text) {
+    boolean same = !finished.isEmpty() && text.equals(finished) && composing.isEmpty() && SystemClock.uptimeMillis() - finishedAt < 300;
+    finished = "";
+    return same;
+  }
+
+  private int caretX, caretY, caretHeight;
+  private boolean caretWanted;
+  void caret(int x, int y, int height) {
+    if (x == caretX && y == caretY && height == caretHeight) return;
+    caretX = x; caretY = y; caretHeight = height;
+    if (caretWanted) caretTold();
+  }
+  /** Where a method's own list belongs, as Korean's of Chinese characters. */
+  private void caretTold() {
+    int[] at = new int[2];
+    getLocationOnScreen(at);
+    Matrix to = new Matrix();
+    to.setTranslate(at[0], at[1]);
+    getContext().getSystemService(InputMethodManager.class).updateCursorAnchorInfo(this, new CursorAnchorInfo.Builder().setMatrix(to)
+        .setInsertionMarkerLocation(caretX, caretY, caretY + caretHeight, caretY + caretHeight, CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION).build());
+  }
 
   @Override public boolean onCheckIsTextEditor() { return true; }
   @Override public InputConnection onCreateInputConnection(EditorInfo out) {
-    out.inputType = InputType.TYPE_NULL;
-    out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+    // A view of no type at all is given keys alone, and nothing is composed for it.
+    out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+    out.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+    out.initialSelStart = out.initialSelEnd = 0;
     return new BaseInputConnection(this, false) {
-      @Override public boolean commitText(CharSequence text, int cursor) { if (App.started()) { Window.composed(); if (text.length() > 0) Window.commit(text.toString().replace('\n', '\r')); } return true; }
-      @Override public boolean setComposingText(CharSequence text, int cursor) { if (App.started()) { if (text.length() == 0) Window.composed(); else Window.compose(text.toString()); } return true; }
-      @Override public boolean finishComposingText() { if (App.started()) Window.composed(); return true; }
+      @Override public boolean commitText(CharSequence text, int cursor) { if (App.started() && !said(text.toString())) typed(text.toString()); return true; }
+      @Override public boolean setComposingText(CharSequence text, int cursor) {
+        if (!App.started()) return true;
+        composing = text.toString();
+        finished = "";
+        if (composing.isEmpty()) Window.composed(); else Window.compose(composing);
+        return true;
+      }
+      /** What is composed stays: the last syllable, when the next key is no letter. */
+      @Override public boolean finishComposingText() { if (App.started() && !composing.isEmpty()) typed(composing); return true; }
+      /** What is sent is the program's, and can be composed no more. */
+      @Override public boolean setComposingRegion(int from, int to) { return true; }
+      @Override public boolean deleteSurroundingText(int before, int after) {
+        for (int n = 0; n < Math.min(before, 100); n++) sendDownUpKeys(KeyEvent.KEYCODE_DEL);
+        for (int n = 0; n < Math.min(after, 100); n++) sendDownUpKeys(KeyEvent.KEYCODE_FORWARD_DEL);
+        return true;
+      }
+      private void sendDownUpKeys(int code) { sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)); sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code)); }
+      @Override public boolean requestCursorUpdates(int mode) {
+        caretWanted = (mode & CURSOR_UPDATE_MONITOR) != 0;
+        if ((mode & CURSOR_UPDATE_IMMEDIATE) != 0) caretTold();
+        return true;
+      }
     };
   }
 

@@ -70,7 +70,7 @@ final class App implements Screen {
   private static final int[] SHAPES = {PointerIcon.TYPE_TEXT, PointerIcon.TYPE_ARROW, PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW, PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW,
     PointerIcon.TYPE_TOP_LEFT_DIAGONAL_DOUBLE_ARROW, PointerIcon.TYPE_TOP_RIGHT_DIAGONAL_DOUBLE_ARROW, PointerIcon.TYPE_GRABBING, PointerIcon.TYPE_HAND};
   @Override public void pointer(int shape) { main.post(() -> { Terminal v = view; if (v != null) v.setPointerIcon(PointerIcon.getSystemIcon(context, SHAPES[shape])); }); }
-  @Override public void caret(int x, int y, int height) {}
+  @Override public void caret(int x, int y, int height) { Terminal v = view; if (v != null) v.post(() -> v.caret(x, y, height)); }
   private ClipboardManager clips() { return context.getSystemService(ClipboardManager.class); }
   @Override public void copy(String text) { main.post(() -> { try { clips().setPrimaryClip(ClipData.newPlainText("puritty", text)); } catch (RuntimeException e) { Log.w("puritty", "not copied", e); } }); }
   @Override public String clipboard() {
