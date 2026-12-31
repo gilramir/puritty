@@ -158,7 +158,11 @@ CASES = [
 ]
 
 # settings a case's config.toml adds, and its host's
-EXTRA = {"paste-picture": "\n[clipboard]\npaste_images = \"allow\"\n",
+# the resized ones' gap said, so that the size does not follow its default
+PADDED = "\n[window]\npadding = 4\npadding_vertical = 4\n"
+EXTRA = {"resize-while-asking": PADDED,
+         "resize-then-reconnect": PADDED,
+         "paste-picture": "\n[clipboard]\npaste_images = \"allow\"\n",
          "paste-picture-openssh": "\n[clipboard]\npaste_images = \"allow\"\n",
          "paste-text": "\n[clipboard]\npaste_images = \"allow\"\n",
          "paste-picture-off": "\n[clipboard]\npaste_images = \"deny\"\n",
