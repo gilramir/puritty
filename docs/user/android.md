@@ -31,7 +31,14 @@ next key, or twice to hold it until you tap it again.
 - **Hold** a finger on a word to select it, and drag for more. A small bar
   offers Copy, Paste and the menu.
 - **Two fingers** apart or together make the text larger or smaller.
-- **Tap** to click, in a program that uses the mouse.
+- **Tap** to click, in a program that uses the mouse. With Ctrl from the row, a
+  tap opens a link.
+- **Questions**, like the one about a host's key, are answered by a tap on
+  their words.
+
+On a phone's narrow screen the pages of the settings are behind the button at
+the top left, and the file view shows one side at a time: tap a side's name to
+change to it.
 
 ## Leaving it in the background
 

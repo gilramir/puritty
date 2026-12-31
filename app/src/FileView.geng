@@ -971,8 +971,11 @@ type alias Layout =
     , w : Int
     , h : Int
     , pad : Int
+    , narrow : Bool
     , headY : Int
     , headH : Int
+    , localHead : { x : Int, w : Int }
+    , remoteHead : { x : Int, w : Int }
     , localArea : Picker.Area
     , remoteArea : Picker.Area
     , stripY : Int
@@ -983,8 +986,12 @@ type alias Layout =
     }
 
 
-layout : Picker.Size -> Layout
-layout size =
+{-| Two panes side by side, or in a window too narrow for both, a phone's
+(docs/android.md AN20), the one with the keys as wide as the window, the
+heads a tab for each. The other is past the window's edge then, where no
+pointer is, so that all else is as it was. -}
+layout : Picker.Size -> View -> Layout
+layout size v =
     let
         w =
             size.cols * size.cellWidth
@@ -1007,8 +1014,20 @@ layout size =
         footH =
             px 32
 
+        narrow =
+            w < px 520
+
+        -- in a narrow window the buttons are in two rows
         footY =
-            h - pad - footH
+            h
+                - pad
+                - footH
+                - (if narrow then
+                    footH + px 6
+
+                   else
+                    0
+                  )
 
         stripH =
             px 28
@@ -1027,7 +1046,61 @@ layout size =
             max (px 120) (stripY - px 8 - paneY)
 
         paneW =
-            max (px 160) ((w - 2 * pad - gap) // 2)
+            if narrow then
+                w - 2 * pad
+
+            else
+                max (px 160) ((w - 2 * pad - gap) // 2)
+
+        area side =
+            { x =
+                if narrow then
+                    if v.active == side then
+                        pad
+
+                    else
+                        w + pad
+
+                else if side == Local then
+                    pad
+
+                else
+                    pad + paneW + gap
+            , y = paneY
+            , w = paneW
+            , h = paneH
+            }
+
+        -- the × at the top right, past the host's head (FT67)
+        close =
+            { x =
+                if narrow then
+                    pad + paneW - headH
+
+                else
+                    pad + 2 * paneW + gap - headH
+            , y = pad
+            , w = headH
+            , h = headH
+            }
+
+        -- the host's head leaves the × its room
+        headsEnd =
+            if v.closable then
+                close.x - px 6
+
+            else
+                close.x + close.w
+
+        localHead =
+            if narrow then
+                { x = pad, w = (headsEnd - pad - gap) // 2 }
+
+            else
+                { x = pad, w = paneW }
+
+        remoteX =
+            localHead.x + localHead.w + gap
     in
     { px = px
     , body = px 14
@@ -1037,14 +1110,16 @@ layout size =
     , pad = pad
     , headY = pad
     , headH = headH
-    , localArea = { x = pad, y = paneY, w = paneW, h = paneH }
-    , remoteArea = { x = pad + paneW + gap, y = paneY, w = paneW, h = paneH }
+    , narrow = narrow
+    , localHead = localHead
+    , remoteHead = { x = remoteX, w = headsEnd - remoteX }
+    , localArea = area Local
+    , remoteArea = area Remote
     , stripY = stripY
     , stripH = stripH
     , footY = footY
     , footH = footH
-    -- the × at the top right, past the host's head (FT67)
-    , close = { x = pad + 2 * paneW + gap - headH, y = pad, w = headH, h = headH }
+    , close = close
     }
 
 
@@ -1090,6 +1165,7 @@ type Target
     | StripCancel
     | Answer Int
     | CloseView
+    | Head Side
 
 
 type Act
@@ -1143,7 +1219,7 @@ footButtons v =
     ]
 
 
-footPlaced : Layout -> View -> Array { x : Int, w : Int, label : String, keys : String, act : Act }
+footPlaced : Layout -> View -> Array { x : Int, y : Int, w : Int, label : String, keys : String, act : Act }
 footPlaced l v =
     let
         px =
@@ -1152,18 +1228,39 @@ footPlaced l v =
     Array.foldl
         (\b acc ->
             let
+                -- no real keyboard, no need of its keys' names
+                keys =
+                    if l.narrow then
+                        ""
+
+                    else
+                        b.keys
+
                 w =
-                    Text.width l.body b.label + Text.width l.small b.keys + 3 * px 10
+                    Text.width l.body b.label
+                        + (if l.narrow then
+                            2 * px 10
+
+                           else
+                            Text.width l.small keys + 3 * px 10
+                          )
+
+                at =
+                    if l.narrow && acc.x > l.pad && acc.x + w > l.w - l.pad then
+                        { x = l.pad, y = acc.y + l.footH + px 6 }
+
+                    else
+                        { x = acc.x, y = acc.y }
             in
-            { x = acc.x + w + px 8, out = Array.pushLast { x = acc.x, w = w, label = b.label, keys = b.keys, act = b.act } acc.out }
+            { x = at.x + w + px 8, y = at.y, out = Array.pushLast { x = at.x, y = at.y, w = w, label = b.label, keys = keys, act = b.act } acc.out }
         )
-        { x = l.pad, out = [] }
+        { x = l.pad, y = l.footY, out = [] }
         (footButtons v)
         |> .out
 
 
 {-| The question's box and its buttons. -}
-questionBox : Layout -> View -> Maybe { x : Int, y : Int, w : Int, h : Int, buttons : Array { x : Int, w : Int, label : String, primary : Bool }, buttonY : Int }
+questionBox : Layout -> View -> Maybe { x : Int, y : Int, w : Int, h : Int, buttons : Array { x : Int, y : Int, w : Int, label : String, primary : Bool } }
 questionBox l v =
     let
         px =
@@ -1227,8 +1324,38 @@ questionBox l v =
                 bw =
                     min (l.w - 2 * l.pad) (px 640)
 
+                widths =
+                    Array.map (\b -> { label = b.label, primary = b.primary, w = Text.width l.body b.label + 2 * px 16 }) q.buttons
+
+                total =
+                    Array.foldl (\b acc -> acc + b.w + px 8) 0 widths
+
+                -- right-aligned, the first rightmost-but-one as dialogs have
+                -- it; or from the left, in as many rows as they take
+                startX =
+                    max (px 16) (bw - px 16 - total + px 8)
+
+                placed =
+                    Array.foldl
+                        (\b acc ->
+                            let
+                                at =
+                                    if acc.x > startX && acc.x + b.w > bw - px 16 then
+                                        { x = startX, row = acc.row + 1 }
+
+                                    else
+                                        { x = acc.x, row = acc.row }
+                            in
+                            { x = at.x + b.w + px 8, row = at.row, out = Array.pushLast { x = at.x, row = at.row, w = b.w, label = b.label, primary = b.primary } acc.out }
+                        )
+                        { x = startX, row = 0, out = [] }
+                        widths
+
+                buttonsH =
+                    l.footH + placed.row * (l.footH + px 6)
+
                 bh =
-                    px 24 + q.lines * px 30 + px 16 + l.footH + px 16
+                    px 24 + q.lines * px 30 + px 16 + buttonsH + px 16
 
                 bx =
                     (l.w - bw) // 2
@@ -1237,22 +1364,9 @@ questionBox l v =
                     max 0 ((l.h - bh) // 3)
 
                 buttonY =
-                    by + bh - px 16 - l.footH
-
-                -- right-aligned, the first rightmost-but-one as dialogs have it
-                widths =
-                    Array.map (\b -> { label = b.label, primary = b.primary, w = Text.width l.body b.label + 2 * px 16 }) q.buttons
-
-                total =
-                    Array.foldl (\b acc -> acc + b.w + px 8) 0 widths
-
-                placed =
-                    Array.foldl
-                        (\b acc -> { x = acc.x + b.w + px 8, out = Array.pushLast { x = acc.x, w = b.w, label = b.label, primary = b.primary } acc.out })
-                        { x = bx + bw - px 16 - total + px 8, out = [] }
-                        widths
+                    by + bh - px 16 - buttonsH
             in
-            { x = bx, y = by, w = bw, h = bh, buttons = placed.out, buttonY = buttonY }
+            { x = bx, y = by, w = bw, h = bh, buttons = Array.map (\b -> { x = bx + b.x, y = buttonY + b.row * (l.footH + px 6), w = b.w, label = b.label, primary = b.primary }) placed.out }
         )
         labels
 
@@ -1261,17 +1375,20 @@ hitsOf : Layout -> View -> Array Hit
 hitsOf l v =
     when questionBox l v is
         Just q ->
-            Array.indexedMap (\i b -> { x = b.x, y = q.buttonY, w = b.w, h = l.footH, target = Answer i }) q.buttons
+            Array.indexedMap (\i b -> { x = b.x, y = b.y, w = b.w, h = l.footH, target = Answer i }) q.buttons
 
         Nothing ->
             meant Reason.NotOpen
-                ((if v.closable then
-                    [ { x = l.close.x, y = l.close.y, w = l.close.w, h = l.close.h, target = CloseView } ]
+                ([ { x = l.localHead.x, y = l.headY, w = l.localHead.w, h = l.headH, target = Head Local }
+                 , { x = l.remoteHead.x, y = l.headY, w = l.remoteHead.w, h = l.headH, target = Head Remote }
+                 ]
+                    ++ (if v.closable then
+                            [ { x = l.close.x, y = l.close.y, w = l.close.w, h = l.close.h, target = CloseView } ]
 
-                  else
-                    []
-                 )
-                    ++ Array.map (\b -> { x = b.x, y = l.footY, w = b.w, h = l.footH, target = Foot b.act }) (footPlaced l v)
+                        else
+                            []
+                       )
+                    ++ Array.map (\b -> { x = b.x, y = b.y, w = b.w, h = l.footH, target = Foot b.act }) (footPlaced l v)
                     ++ (when v.running is
                             Just _ ->
                                 [ { x = l.w - l.pad - cancelW l v, y = l.stripY, w = cancelW l v, h = l.stripH, target = StripCancel } ]
@@ -1297,7 +1414,7 @@ closePressed : Picker.Size -> { e | action : Int, button : Int, x : Int, y : Int
 closePressed size e v =
     let
         l =
-            layout size
+            layout size v
     in
     e.action == 0
         && e.button == 1
@@ -1312,7 +1429,7 @@ pointer : Picker.Size -> Withs -> { action : Int, button : Int, mods : Int, x : 
 pointer size withs e v0 =
     let
         l =
-            layout size
+            layout size v0
 
         v =
             arranged l { v0 | mouse = { x = e.x, y = e.y } }
@@ -1365,6 +1482,9 @@ pointer size withs e v0 =
                                 else
                                     { view = v, outs = [] }
 
+                            Head side ->
+                                { view = { v | active = side }, outs = [] }
+
                             StripCancel ->
                                 when v.running is
                                     Just r ->
@@ -1399,7 +1519,7 @@ holding : Picker.Size -> Withs -> Side -> { action : Int, button : Int, mods : I
 holding size withs side e v =
     let
         l =
-            layout size
+            layout size v
 
         at =
             { x = e.x, y = e.y }
@@ -1485,7 +1605,7 @@ under the pointer lit, and its row, as a drag between the panes lights
 them. -}
 outsideOver : Picker.Size -> { x : Int, y : Int } -> View -> View
 outsideOver size at v =
-    when sideAt (layout size) at is
+    when sideAt (layout size v) at is
         Just side ->
             withPane side (Picker.dragOver at (paneOf side v)) (withPane (other side) (Picker.dragLeft (paneOf (other side) v)) { v | dropOn = Just side })
 
@@ -1631,7 +1751,7 @@ draw : Picker.Size -> Withs -> (Int64 -> String) -> String -> View -> { list : B
 draw size withs timeText preedit v0 =
     let
         l =
-            layout size
+            layout size v0
 
         v =
             arranged l v0
@@ -1674,20 +1794,15 @@ draw size withs timeText preedit v0 =
         head side =
             let
                 a =
-                    areaOf l side
-
-                -- the host's leaves the × its room
-                headW =
                     when side is
                         Local ->
-                            a.w
+                            l.localHead
 
                         Remote ->
-                            if v.closable then
-                                l.close.x - px 6 - a.x
+                            l.remoteHead
 
-                            else
-                                a.w
+                headW =
+                    a.w
 
                 lit =
                     v.active == side && v.asking == Nothing
@@ -1817,15 +1932,20 @@ draw size withs timeText preedit v0 =
                 ]
 
         footRecords =
-            Array.map (\b -> button b.x l.footY b.w l.footH b.label b.keys False (hover == Foot b.act)) (footPlaced l v)
-                ++ [ text
-                        { x = l.w - l.pad - Text.width small (say v "files.tabHint")
-                        , y = midSmall l.footY l.footH
-                        , size = small
-                        , color = look.dim
-                        , text = say v "files.tabHint"
-                        }
-                   ]
+            Array.map (\b -> button b.x b.y b.w l.footH b.label b.keys False (hover == Foot b.act)) (footPlaced l v)
+                ++ (if l.narrow then
+                        []
+
+                    else
+                        [ text
+                            { x = l.w - l.pad - Text.width small (say v "files.tabHint")
+                            , y = midSmall l.footY l.footH
+                            , size = small
+                            , color = look.dim
+                            , text = say v "files.tabHint"
+                            }
+                        ]
+                   )
 
         -- the strip: the transfer under way, else the last job's end, else
         -- a hint
@@ -1837,7 +1957,11 @@ draw size withs timeText preedit v0 =
                             cancelW l v
 
                         barW =
-                            px 160
+                            if l.narrow then
+                                px 60
+
+                            else
+                                px 160
 
                         barX =
                             l.w - l.pad - cw - px 10 - barW
@@ -1899,7 +2023,14 @@ draw size withs timeText preedit v0 =
                                 ]
 
                             Nothing ->
-                                meant Reason.NotOpen [ text { x = l.pad + px 4, y = midSmall l.stripY l.stripH, size = small, color = look.dim, text = say v "files.hint" } ]
+                                meant Reason.NotOpen
+                                    (if l.narrow then
+                                        -- of keys and a drag to the other side, which is not there
+                                        []
+
+                                     else
+                                        [ text { x = l.pad + px 4, y = midSmall l.stripY l.stripH, size = small, color = look.dim, text = say v "files.hint" } ]
+                                    )
                         )
 
         -- a drag of rows from one pane, beside the pointer
@@ -1938,8 +2069,16 @@ draw size withs timeText preedit v0 =
 
                else
                 Bytes.empty
-             , localDrawn.list
-             , remoteDrawn.list
+             , if l.narrow && v.active == Remote then
+                Bytes.empty
+
+               else
+                localDrawn.list
+             , if l.narrow && v.active == Local then
+                Bytes.empty
+
+               else
+                remoteDrawn.list
              ]
                 ++ stripRecords
                 ++ footRecords
@@ -2130,7 +2269,7 @@ questionRecords l withs v hover preedit =
                             Bytes.flatten
                                 [ framed
                                     { x = b.x
-                                    , y = q.buttonY
+                                    , y = b.y
                                     , w = b.w
                                     , h = l.footH
                                     , r = px 5
@@ -2150,7 +2289,7 @@ questionRecords l withs v hover preedit =
                                         else
                                             look.fieldLine
                                     }
-                                , text { x = b.x + px 16, y = mid q.buttonY l.footH, size = body, color = look.strong, text = b.label }
+                                , text { x = b.x + px 16, y = mid b.y l.footH, size = body, color = look.strong, text = b.label }
                                 ]
                         )
                         q.buttons

@@ -577,6 +577,33 @@ cases =
                     , windows = box Local (press tab 0 opened |> paste "\"C:\\Users\\me\\a b.txt\"")
                     }
       }
+    , { name = "in a narrow window one side is shown, a press on a head shows it, and none lands on the other (android.md AN20)"
+      , test =
+            \_ ->
+                let
+                    size =
+                        { cols = 44, rows = 28, cellWidth = 9, cellHeight = 17 }
+
+                    pressed x y v =
+                        (FileView.pointer size withs { action = 0, button = 1, mods = 0, x = x, y = y, ms = 5000 } v).view
+
+                    drawn v =
+                        Bytes.toStringLossy (FileView.draw size withs (\_ -> "") "" v).list
+
+                    shows v =
+                        { host = String.contains "robots.txt" (drawn v), active = v.active }
+
+                    -- the middle of the window's rows, across all of it
+                    across v =
+                        Array.map (\x -> (pressed (x * 36) 200 v).active) (Array.range 1 9) |> Array.keepIf (\s -> s /= v.active)
+
+                    here =
+                        pressed 60 20 opened.view
+                in
+                Expect.equal
+                    { first = { host = True, active = Remote }, here = { host = False, active = Local }, back = { host = True, active = Remote }, strays = [] }
+                    { first = shows opened.view, here = shows here, back = shows (pressed 250 20 here), strays = across opened.view ++ across here }
+      }
     , { name = "Tab goes to the other pane, and F5 with nothing highlighted asks nothing"
       , test =
             \_ ->

@@ -23,7 +23,9 @@ public class Puritty extends Activity {
     // From Android 15 a window reaches under the system's bars, so the View is kept out from under them.
     around.setOnApplyWindowInsetsListener((v, insets) -> {
       if (Build.VERSION.SDK_INT >= 30) {
-        android.graphics.Insets in = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+        int bars = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+        android.graphics.Insets in = insets.getInsets(bars | WindowInsets.Type.ime());
+        if (tooTall(in.bottom)) in = insets.getInsets(bars);
         v.setPadding(in.left, in.top, in.right, in.bottom);
       } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
       return insets;
@@ -31,7 +33,7 @@ public class Puritty extends Activity {
     // Before Android 15 the window makes room for the keyboard itself and tells no View of it, but it is laid out again.
     around.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
       WindowInsets root = around.getRootWindowInsets();
-      int now = view.rowWanted(Build.VERSION.SDK_INT >= 30 && root != null && root.isVisible(WindowInsets.Type.ime())) ? View.VISIBLE : View.GONE;
+      int now = view.rowWanted(keyboardUp(root)) ? View.VISIBLE : View.GONE;
       if (row.getVisibility() != now) row.setVisibility(now);
     });
     android.widget.LinearLayout both = new android.widget.LinearLayout(this);
@@ -44,6 +46,14 @@ public class Puritty extends Activity {
     view.requestFocus();
     asked(getIntent());
   }
+  /** Whether a keyboard is on the screen: with a real one, a method may be there with no height, or a strip of its words alone. */
+  private boolean keyboardUp(WindowInsets root) {
+    if (Build.VERSION.SDK_INT < 30 || root == null || !root.isVisible(WindowInsets.Type.ime())) return false;
+    int height = root.getInsets(WindowInsets.Type.ime()).bottom;
+    return !tooTall(height) && height - root.getInsets(WindowInsets.Type.systemBars()).bottom > 100 * getResources().getDisplayMetrics().density;
+  }
+  /** A keyboard that says it takes nearly the whole window is over it, or wrong: puritty is not to be left with nothing. */
+  private boolean tooTall(int keyboard) { return keyboard > getResources().getDisplayMetrics().heightPixels * 4 / 5; }
   @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); asked(intent); }
   /** The notification's Close: as the window's close button, which asks. */
   private void asked(Intent intent) {

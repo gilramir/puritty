@@ -1,4 +1,4 @@
-module Dialog exposing (Button, Check, Dialog, Swatch, badge, buttonAt, checkAt, chunked, contrast, draw, noteBar, noteBarAt, scrollbar, scrollbarHit, searchBar, sizeText, swatchAt, wrapPath)
+module Dialog exposing (Answer, Button, Check, Dialog, Swatch, answerAt, badge, buttonAt, checkAt, chunked, contrast, draw, noteBar, noteBarAt, scrollbar, scrollbarHit, searchBar, sizeText, swatchAt, wrapPath)
 
 {-| A question asked over the terminal (`docs/ssh-client.md` SC23), as
 ChromeOS's Terminal asks for a password: a box in the middle of the
@@ -80,9 +80,41 @@ type alias Layout =
     , buttonH : Int
     , buttonY : Int
     , buttonXs : Array { x : Int, w : Int }
+    -- the hint's lines where no button is beside it, and each answer in them
+    , hints : Array { y : Int, text : String }
+    , answers : Array Answer
     -- the lines as drawn: wrapped to the box, held to the window (PS22)
     , lines : Array String
     }
+
+
+{-| A key the hint names, `Esc: don't connect`, and where its words are: a
+click on them is the key, since a finger has no other way to answer
+(docs/android.md AN20). -}
+type alias Answer =
+    { x : Int, y : Int, w : Int, h : Int, sym : Int, text : String }
+
+
+{-| The key a piece of the hint names, by what is before its colon. -}
+answerKey : String -> Maybe { sym : Int, text : String }
+answerKey piece =
+    when Array.first (String.split ":" piece) is
+        Just "Enter" ->
+            Just { sym = 0xFF0D, text = "\u{000D}" }
+
+        Just "Esc" ->
+            Just { sym = 0xFF1B, text = "\u{001B}" }
+
+        Just name ->
+            when String.toArray (String.toLower name) is
+                [ c ] ->
+                    Just { sym = Char.toCode c, text = String.fromChar c }
+
+                _ ->
+                    Nothing
+
+        Nothing ->
+            Nothing
 
 
 layout : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> (d : Dialog) -> (r : Layout where Array.length r.buttonXs == Array.length d.buttons)
@@ -151,9 +183,42 @@ layout size d =
         buttonH =
             px 30
 
+        -- taller in a narrow window, a phone's, for a finger
+        answerH =
+            if w < px 520 then
+                px 34
+
+            else
+                lineH
+
+        between =
+            "    "
+
+        -- its answers, in as many lines as they take
+        hintLines =
+            if Array.isEmpty d.buttons then
+                String.split between d.hint
+                    |> Array.foldl
+                        (\piece acc ->
+                            when Array.popLast acc is
+                                Just { last, initial } ->
+                                    if Text.width (px 12) (String.join between (Array.pushLast piece last)) <= inner then
+                                        Array.pushLast (Array.pushLast piece last) initial
+
+                                    else
+                                        Array.pushLast [ piece ] acc
+
+                                Nothing ->
+                                    meant Reason.NoMore [ [ piece ] ]
+                        )
+                        []
+
+            else
+                []
+
         rowH =
             if Array.isEmpty d.buttons then
-                lineH
+                max 1 (Array.length hintLines) * answerH
 
             else
                 max lineH buttonH
@@ -266,6 +331,32 @@ layout size d =
     , buttonH = buttonH
     , buttonY = by + bh - pad - buttonH
     , buttonXs = buttonXs
+    , hints =
+        Array.indexedMap
+            (\i pieces -> { y = by + bh - pad - rowH + (i + 1) * answerH - answerH // 2, text = String.join between pieces })
+            hintLines
+    , answers =
+        hintLines
+            |> Array.indexedMap
+                (\i pieces ->
+                    Array.indexedMap
+                        (\n piece ->
+                            Maybe.map
+                                (\key ->
+                                    { x = bx + pad + Text.width (px 12) (String.join "" (Array.map (\before -> before ++ between) (Array.takeFirst n pieces)))
+                                    , y = by + bh - pad - rowH + i * answerH
+                                    , w = Text.width (px 12) piece
+                                    , h = answerH
+                                    , sym = key.sym
+                                    , text = key.text
+                                    }
+                                )
+                                (answerKey piece)
+                        )
+                        pieces
+                        |> Array.mapAndKeepJust identity
+                )
+            |> Array.flatten
     , lines = lines
     }
 
@@ -299,6 +390,14 @@ buttonAt size d p =
 
     else
         Nothing
+
+
+{-| The answer in the hint under a point. -}
+answerAt : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Dialog -> { x : Int, y : Int } -> Maybe Answer
+answerAt size d p =
+    (layout size d).answers
+        |> Array.findFirst (\a -> p.x >= a.x && p.x < a.x + a.w && p.y >= a.y && p.y < a.y + a.h)
+        |> Maybe.map .value
 
 
 {-| The checkbox a point is on, or on its label, which a click ticks, as
@@ -479,11 +578,7 @@ draw size d =
                 d.checks
 
         hintY =
-            if Array.isEmpty d.buttons then
-                by + bh - pad - lineH // 2 + small // 3
-
-            else
-                l.buttonY + l.buttonH // 2 + small // 3
+            l.buttonY + l.buttonH // 2 + small // 3
 
         hintW =
             when Array.first l.buttonXs is
@@ -550,7 +645,12 @@ draw size d =
                             meant Reason.NotSet []
                    )
                 ++ checkRecords
-                ++ [ text { x = bx + pad, y = hintY, size = small, color = look.dim, text = fit small hintW d.hint } ]
+                ++ (if Array.isEmpty d.buttons then
+                        Array.map (\line -> text { x = bx + pad, y = line.y + small // 3, size = small, color = look.dim, text = fit small inner line.text }) l.hints
+
+                    else
+                        [ text { x = bx + pad, y = hintY, size = small, color = look.dim, text = fit small hintW d.hint } ]
+                   )
                 ++ buttonRecords
     in
     { list = Bytes.flatten records

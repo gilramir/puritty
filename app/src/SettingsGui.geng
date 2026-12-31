@@ -1,4 +1,4 @@
-module SettingsGui exposing (Hit, Size, box, clip, field, fit, framed, look, measure, measureKey, noClip, paint, text, wrapAll)
+module SettingsGui exposing (Hit, Size, box, clip, field, fit, framed, look, measure, measureKey, noClip, pagesOver, paint, text, wrapAll)
 
 {-| The settings window drawn (`docs/settings-gui.md` SG2, SG3): the model
 `SettingsWindow` keeps, as boxes and proportional text for the renderer's
@@ -294,33 +294,64 @@ paint lang m size preedit =
         small =
             px 12
 
-        side =
-            px 190
+        columns =
+            columnsOf w px
 
         x0 =
-            side + px 24
+            columns.x0
 
         cw =
-            w - x0 - px 24
-
-        said =
-            Words.words lang
+            columns.cw
 
         start =
             { list = [ bytes ([ 4 ] ++ u16 m.cols ++ u16 m.rows), box { x = 0, y = 0, w = w, h = h, r = 0, color = look.bg } ], hits = [], spot = { x = 0, y = 0 }, hitClip = Nothing }
 
         d =
             start
-                |> sideBar lang m size side px body
-                |> header lang m size x0 cw px body small preedit
+                |> (\s ->
+                        if columns.narrow then
+                            s
+
+                        else
+                            sideBar lang m size columns.side px body OnPage s
+                   )
+                |> header lang m size x0 cw columns.narrow px body small preedit
                 |> rows lang m size x0 cw px body small preedit
-                |> footer lang m size px small
+                |> footer lang m size columns.narrow px small
+                |> (\s ->
+                        if columns.narrow && m.focus == OnPages then
+                            -- over the rest, whose boxes it covers: beside its pages, a click closes it
+                            s
+                                |> target { x = 0, y = 0, w = w, h = h } (OnPageAlone m.page)
+                                |> sideBar lang m size w px body OnPageAlone
+
+                        else
+                            s
+                   )
     in
     { list = Bytes.flatten d.list, hits = Array.reverse d.hits, spot = { x = d.spot.x // max 1 size.cellWidth, y = d.spot.y // max 1 size.cellHeight } }
 
 
-sideBar : Lang -> Model -> Size -> Int -> (Int -> Int) -> Int -> Drawn -> Drawn
-sideBar lang m size side px body d0 =
+{-| Where the list is: beside the pages, or in a window too narrow for
+both, a phone's (docs/android.md AN20), as wide as the window, with the
+pages behind a button in the header. -}
+columnsOf : Int -> (Int -> Int) -> { narrow : Bool, side : Int, x0 : Int, cw : Int }
+columnsOf w px =
+    if w < px 520 then
+        { narrow = True, side = 0, x0 = px 16, cw = w - px 32 }
+
+    else
+        { narrow = False, side = px 190, x0 = px 190 + px 24, cw = w - (px 190 + px 24) - px 24 }
+
+
+{-| Whether the pages' list is over the rest, where Esc closes it alone. -}
+pagesOver : Model -> Size -> Bool
+pagesOver m size =
+    m.focus == OnPages && (columnsOf (m.cols * size.cellWidth) (\n -> max 1 (Math.round (toFloat n * toFloat size.cellHeight / 17)))).narrow
+
+
+sideBar : Lang -> Model -> Size -> Int -> (Int -> Int) -> Int -> (Int -> Target) -> Drawn -> Drawn
+sideBar lang m size side px body onPage d0 =
     let
         h =
             m.rows * size.cellHeight
@@ -399,7 +430,7 @@ sideBar lang m size side px body d0 =
                         }
                     )
                 |> draw (text { x = b.x + b.w - px 10 - countWidth, y = y + itemH // 2 + body // 3, size = body, color = look.dim, text = count })
-                |> target b (OnPage i)
+                |> target b (onPage i)
     in
     names
         |> Array.indexedMap (\i name -> { i = i, name = name })
@@ -411,8 +442,8 @@ sideBar lang m size side px body d0 =
             )
 
 
-header : Lang -> Model -> Size -> Int -> Int -> (Int -> Int) -> Int -> Int -> String -> Drawn -> Drawn
-header lang m size x0 cw px body small preedit d =
+header : Lang -> Model -> Size -> Int -> Int -> Bool -> (Int -> Int) -> Int -> Int -> String -> Drawn -> Drawn
+header lang m size left whole narrow px body small preedit d0 =
     let
         said =
             Words.words lang
@@ -422,6 +453,36 @@ header lang m size x0 cw px body small preedit d =
 
         y =
             (3 * size.cellHeight - fieldH) // 2
+
+        -- the page shown, which opens their list, where they have no column
+        page =
+            if narrow then
+                let
+                    name =
+                        fit body (whole // 2) (pageNameOf lang (Maybe.withDefault (meant Reason.OutOfRange Schema.HostsPage) (Array.get m.page Schema.pages))) ++ " ▾"
+
+                    b =
+                        { x = left, y = y, w = Text.width body name + px 24, h = fieldH }
+                in
+                { w = b.w + px 10
+                , drawn =
+                    d0
+                        |> draw (framed { x = b.x, y = b.y, w = b.w, h = b.h, r = px 4, color = look.pageOn, border = look.fieldLine })
+                        |> draw (text { x = b.x + px 12, y = y + fieldH // 2 + body // 3, size = body, color = look.strong, text = name })
+                        |> target b (OnPage m.page)
+                }
+
+            else
+                { w = 0, drawn = d0 }
+
+        d =
+            page.drawn
+
+        x0 =
+            left + page.w
+
+        cw =
+            whole - page.w
 
         switchW =
             px 34
@@ -434,7 +495,11 @@ header lang m size x0 cw px body small preedit d =
             Text.width body switchLabel
 
         searchW =
-            max (px 120) (min (px 440) (cw - labelWidth - switchW - px 40))
+            if narrow then
+                max (px 60) cw
+
+            else
+                max (px 120) (min (px 440) (cw - labelWidth - switchW - px 40))
 
         focused =
             m.focus == OnSearch
@@ -484,9 +549,17 @@ header lang m size x0 cw px body small preedit d =
         |> draw searchField.list
         |> draw noClip
         |> target searchBox OnSearchField
-        |> draw (text { x = switchBox.x, y = y + fieldH // 2 + body // 3, size = body, color = look.text, text = switchLabel })
-        |> draw (switchOf px switchX (y + (fieldH - px 18) // 2) m.modifiedOnly)
-        |> target switchBox OnModifiedOnly
+        |> (\s ->
+                if narrow then
+                    -- no room for it: Ctrl+M still does it
+                    s
+
+                else
+                    s
+                        |> draw (text { x = switchBox.x, y = y + fieldH // 2 + body // 3, size = body, color = look.text, text = switchLabel })
+                        |> draw (switchOf px switchX (y + (fieldH - px 18) // 2) m.modifiedOnly)
+                        |> target switchBox OnModifiedOnly
+           )
 
 
 {-| A page's name in the window's language (`Words.lookup`). -}
@@ -631,11 +704,8 @@ measureSizes m size =
         px n =
             max 1 (Math.round (toFloat n * k))
 
-        x0 =
-            px 190 + px 24
-
-        cw =
-            m.cols * size.cellWidth - x0 - px 24
+        { x0, cw } =
+            columnsOf (m.cols * size.cellWidth) px
     in
     { line = line, body = px 13, small = px 12, room = descriptionRoom x0 cw px, p4 = px 4, p5 = px 5, p16 = px 16 }
 
@@ -1621,8 +1691,8 @@ choiceList lang m vx valueW fieldH rowAt area px body d =
             d
 
 
-footer : Lang -> Model -> Size -> (Int -> Int) -> Int -> Drawn -> Drawn
-footer lang m size px small d =
+footer : Lang -> Model -> Size -> Bool -> (Int -> Int) -> Int -> Drawn -> Drawn
+footer lang m size narrow px small d =
     let
         said =
             Words.words lang
@@ -1686,21 +1756,36 @@ footer lang m size px small d =
         |> draw (box { x = 0, y = y, w = w, h = 1, r = 0, color = look.line })
         |> draw (box { x = 0, y = y + 1, w = w, h = 2 * line - 1, r = 0, color = look.side })
         |> draw
-            (text
-                { x = px 16
-                , y = y + line + small // 3
-                , size = small
-                , color =
-                    if error then
-                        look.error
+            (let
+                said1 at one =
+                    text
+                        { x = px 16
+                        , y = at + small // 3
+                        , size = small
+                        , color =
+                            if error then
+                                look.error
 
-                    else if m.message /= Nothing then
-                        look.accentText
+                            else if m.message /= Nothing then
+                                look.accentText
 
-                    else
-                        look.dim
-                , text = shown
-                }
+                            else
+                                look.dim
+                        , text = one
+                        }
+
+                lines =
+                    wrapAll small (w - px 32) shown
+             in
+             if narrow && Array.length lines > 1 then
+                -- two lines of it, the second cut where there is more
+                Bytes.flatten
+                    [ said1 (y + line // 2 + px 2) (Maybe.withDefault "" (Array.first lines))
+                    , said1 (y + line + line // 2) (fit small (w - px 32) (String.join " " (Array.dropFirst 1 lines)))
+                    ]
+
+             else
+                said1 (y + line) shown
             )
 
 

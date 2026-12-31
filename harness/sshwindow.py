@@ -46,6 +46,10 @@ DISPLAY = ":88"
 CASES = [
     ("trust-remember", "ed", "", "empty", ["a"], "stty size > {size}; exit 0"),
     ("trust-once", "ed", "", "empty", ["o"], "exit 0"),
+    # the answers' words clicked, as a finger does on Android (docs/android.md
+    # AN20); a click beside them is no answer
+    ("trust-by-click", "ed", "", "empty", ["click:180:248"], "exit 0"),
+    ("click-beside", "ed", "", "empty", ["click:560:248", "o"], "exit 0"),
     ("known", "ed", "", "known", [], "stty size > {size}; exit 0"),
     ("passphrase", "ecdsa521", "hunter2", "known", ["type:hunter2", "Return"], "exit 0"),
     ("wrong-passphrase-then-right", "ecdsa521", "hunter2", "known", ["type:nope", "Return", "type:hunter2", "Return"], "exit 0"),
@@ -281,6 +285,9 @@ def run_case(env0, name, key, passphrase, known, presses, command, keys):
                 if k.startswith("resize:"):
                     w, h = k.split(":")[1:]
                     subprocess.run([hosts.XDO, "windowsize", "--sync", win[0], w, h], env=env, capture_output=True, timeout=10)
+                elif k.startswith("click:"):
+                    x, y = k.split(":")[1:]
+                    subprocess.run([hosts.XDO, "mousemove", "--window", win[0], x, y, "click", "1"], env=env, check=True)
                 elif k.startswith("sleep:"):
                     time.sleep(float(k[6:]))
                     titles.append(reload.title_of(env))

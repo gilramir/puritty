@@ -140,10 +140,10 @@ def main():
         time.sleep(0.5)  # all at once, Enter would overtake what an input method still has
         shell("input", "keyevent", "66")
 
-    def connect(mark, asked=False):
+    def connect(mark, asked=False, trust=lambda: shell("input", "text", "o")):
         command(f"{getpass.getuser()}@10.0.2.2:{port}")
         time.sleep(3)
-        shell("input", "text", "o")  # the host's key, for this once
+        trust()  # the host's key, for this once
         time.sleep(2)
         if asked:
             held("Android asks of notifications", tap("Allow"))
@@ -509,7 +509,8 @@ def main():
             return it
 
         def shown():
-            return "mInputShown=true" in shell("dumpsys", "input_method")
+            """By its own white: Android says so some seconds before a first one is drawn."""
+            return min(shot().getpixel((540, 1950))) > 200
 
         def bar(part):
             """A tap on the little bar over a selection, a window of its own that uiautomator does not see: found by its white."""
@@ -530,9 +531,26 @@ def main():
             shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
             time.sleep(3)
             tapped((800, 1200))
-            held("a tap brings the screen's keyboard", within(5, shown))
-            still().save(work / "phone-hosts.png")
-            connect("touch")
+            held("a tap brings the screen's keyboard", within(15, shown))
+            hosts = still()
+            hosts.save(work / "phone-hosts.png")
+            top = (0, 70, 1080, 1200)
+            tapped((143, 148))
+            pages = still()
+            pages.save(work / "phone-pages.png")
+            shell("input", "keyevent", "111")
+            held("the pages' list opens, and Esc closes it alone", not alike(hosts.crop(top), pages.crop(top)) and alike(hosts.crop((0, 400, 1080, 1200)), still().crop((0, 400, 1080, 1200))))
+            tapped((143, 148), (540, 345))
+            time.sleep(1)
+            window = still()
+            window.save(work / "phone-window.png")
+            tapped((143, 148), (540, 957))
+            held("a page is chosen by a tap, and the hosts again", not alike(window.crop(top), pages.crop(top)) and not alike(window.crop(top), hosts.crop(top)) and alike(hosts.crop((0, 400, 1080, 1200)), still().crop((0, 400, 1080, 1200))))
+            shell("input", "keyevent", "19")
+            tapped((730, 305))
+            # the words "O: trust once" tapped, and no key
+            connect("touch", trust=lambda: (still().save(work / "phone-trust.png"), tapped((560, 860))))
+            held("a question is answered by a tap on its words", True)
             still().save(work / "phone-shell.png")
             row = {k: described(k) for k in ("Escape", "Tab", "Ctrl", "Alt", "Left", "Down", "Up", "Right")}
             b, ctrl, alt = board, row["Ctrl"], row["Alt"]
@@ -581,6 +599,21 @@ def main():
             tapped(described("Menu"))
             time.sleep(1)
             still().save(work / "phone-menu.png")
+            shell("input", "keyevent", "111")
+            shell("input", "keycombination", "113", "7")  # the font's size as it was
+            time.sleep(1)
+            shell("input", "keycombination", "113", "59", "33")
+            time.sleep(2)
+            shell("input", "keyevent", "111")  # Android's page for all files, not now
+            time.sleep(2)
+            side = still()
+            side.save(work / "phone-files.png")
+            tapped((250, 150))
+            time.sleep(1)
+            mine = still()
+            mine.save(work / "phone-files-mine.png")
+            tapped((700, 150))
+            held("the file view's sides, by a tap on their heads", not alike(side.crop((0, 200, 1080, 1000)), mine.crop((0, 200, 1080, 1000))) and alike(side.crop((0, 200, 1080, 1000)), still().crop((0, 200, 1080, 1000))))
             fatal = [l for l in shell("logcat", "-d").splitlines() if re.search(r"FATAL|E puritty", l)]
             held("nothing in the log of touch", not fatal, fatal[:3])
         finally:

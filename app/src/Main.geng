@@ -5955,7 +5955,16 @@ handleOne ms rest ev m =
                                                 |> Task.andThen (\next -> handle ms rest next)
 
                                         _ ->
-                                            if p.action == 0 && p.button == 1 && ownScreenUp m && rememberOffered m then
+                                            if answerPressed p m /= Nothing then
+                                                -- as the key it names (docs/android.md AN20)
+                                                when answerPressed p m is
+                                                    Just a ->
+                                                        handleOne ms rest (Window.Key { action = 1, keycode = 0, mods = 0, consumed = 0, unshifted = a.sym, sym = a.sym, text = Bytes.fromString a.text }) m
+
+                                                    Nothing ->
+                                                        meant Reason.NotSet (handle ms rest m)
+
+                                            else if p.action == 0 && p.button == 1 && ownScreenUp m && rememberOffered m then
                                                 -- the ssh question's box: a click on its checkbox ticks it
                                                 -- and gives it the keys, one elsewhere gives them back to
                                                 -- the field (docs/saved-secrets.md PW10)
@@ -7342,6 +7351,46 @@ dialogShown m =
             True
 
 
+{-| The question drawn when no dialog is up: the ssh screen's own, or
+tmux's prompt in puritty's look (docs/tmux.md TM25). -}
+askedBelow : Model -> Maybe Dialog.Dialog
+askedBelow m =
+    if ownScreenUp m then
+        Maybe.andThen (SshScreen.dialog SecretStore.place) m.session.ssh
+
+    else if TmuxMode.isOn m.session.tmux then
+        TmuxMode.promptBox m.session.tmux
+            |> Maybe.map
+                (\p ->
+                    { title = p.title
+                    , lines = []
+                    , field =
+                        if p.field then
+                            Just { typed = p.typed, hidden = False, caret = p.caret }
+
+                        else
+                            Nothing
+                    , swatches = []
+                    , checks = []
+                    , buttons = []
+                    , hint = p.hint
+                    }
+                )
+
+    else
+        Nothing
+
+
+{-| The key a press on such a question's hint stands for. -}
+answerPressed : Window.PointerEvent -> Model -> Maybe Dialog.Answer
+answerPressed p m =
+    if p.action == 0 && p.button == 1 && m.menu == Nothing then
+        askedBelow m |> Maybe.andThen (\d -> Dialog.answerAt (overlaySize m) d { x = p.x, y = p.y })
+
+    else
+        Nothing
+
+
 dialogUp : Model -> Dialog
 dialogUp m =
     if m.startFailed /= Nothing then
@@ -7637,31 +7686,7 @@ draw ms m0 =
                     shownBelow
 
         shownBelow =
-            if ownUp then
-                Maybe.andThen (SshScreen.dialog SecretStore.place) m.session.ssh
-
-            else if tmuxOn then
-                -- a prompt of tmux's in puritty's look (docs/tmux.md TM25)
-                TmuxMode.promptBox m.session.tmux
-                    |> Maybe.map
-                        (\p ->
-                            { title = p.title
-                            , lines = []
-                            , field =
-                                if p.field then
-                                    Just { typed = p.typed, hidden = False, caret = p.caret }
-
-                                else
-                                    Nothing
-                            , swatches = []
-                            , checks = []
-                            , buttons = []
-                            , hint = p.hint
-                            }
-                        )
-
-            else
-                Nothing
+            askedBelow m
 
         boxed =
             dialog /= Nothing || Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing || filesShown m || mapUp /= Nothing || findUp /= Nothing

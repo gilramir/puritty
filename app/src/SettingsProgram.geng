@@ -14,6 +14,7 @@ an edit by hand shows in the window.
 -}
 
 import AdminMark
+import Bitwise
 import Bytes exposing (Bytes)
 import Config exposing (Config)
 import Dict exposing (Dict)
@@ -544,6 +545,9 @@ one ev s =
             if k.action == 0 then
                 Task.succeed s
 
+            else if k.sym == 0xFF1B && SettingsGui.pagesOver s.window { cols = s.window.cols, rows = s.window.rows, cellWidth = s.cell.width, cellHeight = s.cell.height } then
+                input (SettingsWindow.Hit { target = SettingsWindow.OnPageAlone s.window.page, count = 1 }) s
+
             else
                 input (SettingsWindow.Key { sym = k.sym, mods = k.mods, text = Bytes.toStringLossy k.text }) s
 
@@ -608,7 +612,8 @@ one ev s =
                                     s.lastPress
 
                                 count =
-                                    if Int64.toInt (ms - last.at) <= 400 && last.row == cell.row && last.col == cell.col then
+                                    -- with Shift it is a finger held (docs/android.md AN20), which opens nothing
+                                    if Bitwise.and p.mods 1 == 0 && Int64.toInt (ms - last.at) <= 400 && last.row == cell.row && last.col == cell.col then
                                         last.count + 1
 
                                     else

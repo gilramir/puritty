@@ -2025,6 +2025,71 @@ window =
                         , control = String.contains "\u{001B}" (drawn (dialog [ "name \u{001B}[31mred" ]))
                         }
           }
+        , { name = "a narrow window has its pages behind a button, and one chosen closes their list (AN20)"
+          , test =
+                \_ ->
+                    let
+                        narrow m =
+                            { m | cols = 44 }
+
+                        targets m =
+                            Array.map .target (SettingsGui.paint Words.English m { cols = m.cols, rows = 24, cellWidth = 9, cellHeight = 17 } "").hits
+
+                        has t m =
+                            Array.member t (targets m)
+
+                        open =
+                            (Screen.feedInputs [ click (SettingsWindow.OnPage 0) 1 ] (narrow opened)).model
+
+                        chosen =
+                            (Screen.feedInputs [ click (SettingsWindow.OnPageAlone 1) 1 ] open).model
+                    in
+                    Expect.equal
+                        { wide = { button = 1, list = False }, shut = { button = 1, other = False, list = False }, open = True, chosen = { page = 1, list = False } }
+                        { wide = { button = Array.length (Array.keepIf (\t -> t == SettingsWindow.OnPage 1) (targets opened)), list = has (SettingsWindow.OnPageAlone 1) opened }
+                        , shut = { button = Array.length (Array.keepIf (\t -> t == SettingsWindow.OnPage 0) (targets (narrow opened))), other = has (SettingsWindow.OnPage 1) (narrow opened), list = has (SettingsWindow.OnPageAlone 1) (narrow opened) }
+                        , open = has (SettingsWindow.OnPageAlone 1) open
+                        , chosen = { page = chosen.page, list = has (SettingsWindow.OnPageAlone 1) chosen }
+                        }
+          }
+        , { name = "a question's hint is answered by a click on its words, and keeps them all in a narrow window (AN20)"
+          , test =
+                \_ ->
+                    let
+                        dialog =
+                            { title = "The host is not known", lines = [], field = Nothing, swatches = [], checks = [], buttons = [], hint = "Enter: go on    O: trust once, and ask again another time    Esc: don't connect" }
+
+                        answers cols =
+                            let
+                                size =
+                                    { cols = cols, rows = 24, cellWidth = 9, cellHeight = 17 }
+                            in
+                            Array.range 0 (24 * 17 // 4)
+                                |> Array.mapAndFlatten (\y -> Array.map (\x -> { x = x * 4, y = y * 4 }) (Array.range 0 (cols * 9 // 4)))
+                                |> Array.mapAndKeepJust (\at -> Maybe.map .text (Dialog.answerAt size dialog at))
+                                |> Array.foldl
+                                    (\t acc ->
+                                        if Array.member t acc then
+                                            acc
+
+                                        else
+                                            Array.pushLast t acc
+                                    )
+                                    []
+
+                        shown cols =
+                            Bytes.toStringLossy (Dialog.draw { cols = cols, rows = 24, cellWidth = 9, cellHeight = 17 } dialog).list
+                    in
+                    if Text.width 12 "Esc" == 0 then
+                        -- no window is open where the suites run natively, so
+                        -- no text has a width to click: sshwindow.py's
+                        -- trust-by-click holds it there
+                        Expect.equal True (String.contains "Esc: don't connect" (shown 40))
+
+                    else
+                        Expect.equal { wide = [ "\u{000D}", "o", "\u{001B}" ], narrow = [ "\u{000D}", "o", "\u{001B}" ], last = True }
+                            { wide = answers 90, narrow = answers 40, last = String.contains "Esc: don't connect" (shown 40) }
+          }
         , { name = "a click on a page shows it"
           , test = \_ -> Expect.equal { page = 1, first = "window.columns = 80" } ((after [ click (SettingsWindow.OnPage 1) 1 ]).model |> (\m -> { page = m.page, first = Maybe.withDefault "" (Array.get 0 (rowsShown m)) }))
           }

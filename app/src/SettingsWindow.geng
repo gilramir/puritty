@@ -188,6 +188,8 @@ type Target
     = OnSearchField
     | OnModifiedOnly
     | OnPage Int
+    -- a page in the list a narrow window opens over the rest, which then goes
+    | OnPageAlone Int
     | OnRow Int
     | OnValue Int
     | OnReset Int
@@ -2314,6 +2316,16 @@ hitOn h m =
         OnPage p ->
             if p <= hostsPage then
                 done (keepInView { m | focus = OnPages, page = p, row = 0, scroll = 0, search = [], form = Nothing })
+
+            else
+                done m
+
+        OnPageAlone p ->
+            if p == m.page && Array.isEmpty m.search then
+                done { m | focus = OnRows }
+
+            else if p <= hostsPage then
+                done (keepInView { m | focus = OnRows, page = p, row = 0, scroll = 0, search = [], form = Nothing })
 
             else
                 done m

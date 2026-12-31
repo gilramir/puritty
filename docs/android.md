@@ -740,19 +740,39 @@ and the settings needed nothing new:
 
 Copy takes what was selected; Paste is the clipboard, bracketed and asked about as by a key.
 
+### A narrow window
+
+Under about 520 of the interface's pixels, which a phone upright is and a window on a desktop can be:
+
+- **The host list and the settings** have the whole width, and their pages behind a button at the
+  top, `Hosts ▾`. Its list covers the rest until one is chosen, or Esc. "Modified only" is by
+  Ctrl+M alone.
+- **The file view** shows one side at a time, its two heads as tabs. Its buttons are in two rows,
+  without their keys' names. A drag to the other side has nowhere to go; Copy and Move do it.
+- **A question's buttons** go to a second row when they do not fit.
+
+**The ssh questions are answered by a tap** on the words of the hint, "O: trust once", on every
+system and at any width: a click on them is the key they name. They wrap where they were cut.
+
+Ctrl from the row counts for a tap too: another file chosen, or a link opened. A finger held in
+the host list no longer opens what it is on.
+
 ### How it is held
 
-`harness/android/window.py --only touch`, 19 of 19 on both: the bytes of taps on the keyboard
+`harness/android/window.py --only touch`, 23 of 23 on both: the bytes of taps on the keyboard
 and the row, among them a letter taken back, Ctrl once and held, and Alt; the mouse's reports of a tap and
-a drag; scrolling and a flick back; two fingers of a `uinput` touchscreen; a word held, copied and pasted.
+a drag; scrolling and a flick back; two fingers of a `uinput` touchscreen; a word held, copied and pasted; the pages' list, a question
+answered by a tap, and the file view's sides. The narrow forms have unit tests too.
 
 **Found on the way**: before Android 15 a window makes room for the keyboard itself and tells no
 View of its insets, so the row never came on 13. It is looked for after each layout now.
+A keyboard may also be "visible" with no height, beside a real one, and the row then took a line of the
+screen for nothing: it is judged by its height. And AOSP's, after the screen's size was changed under it, once
+said it took the whole window, which left puritty no room to start in; such a one is not made room for.
 
 ### Not there yet
 
-- The list of hosts and settings, and the ssh questions, for a narrow screen: next.
 - Other keyboards, Gboard and Samsung's, which differ most, and a real device.
-- A held finger in the host list is a double click there, and connects.
 - Handles on a selection's ends, and a long press on a link.
-- A gesture for the next tab, and the file view's two sides on a narrow screen.
+- A gesture for the next tab. The tab bar takes a tap, but is low for a finger.
+- A phone on its side, where the keyboard leaves few rows, and tmux's map and folder picker at this width.

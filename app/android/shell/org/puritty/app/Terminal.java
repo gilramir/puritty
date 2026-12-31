@@ -286,8 +286,11 @@ final class Terminal extends View {
     @Override public boolean onSingleTapUp(MotionEvent e) {
       touched(e);
       if (offer != null) offer.finish();
-      Window.pointer(0, 1, meta, touchX, touchY);
-      Window.pointer(1, 1, meta, touchX, touchY);
+      // Ctrl from the row too: another file chosen, a link opened.
+      int with = meta | (row == null ? 0 : row.meta());
+      Window.pointer(0, 1, with, touchX, touchY);
+      Window.pointer(1, 1, with, touchX, touchY);
+      if (row != null) row.used();
       // It comes where there is no real keyboard, or where the user has asked for both.
       getContext().getSystemService(InputMethodManager.class).showSoftInput(Terminal.this, 0);
       return true;
