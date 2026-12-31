@@ -242,6 +242,7 @@ public final class Window {
     return row(() -> { String[] all = screen.environment(); byte[][] out = new byte[all.length][]; for (int i = 0; i < out.length; i++) out[i] = utf8(all[i]); return out; });
   }
   public static Task notify(byte[] title, byte[] body) { return row(() -> screen.notify(text(title), text(body)) ? 1 : 0); }
+  public static Task show() { return row(() -> { screen.show(); return 0; }); }
   public static Task start(byte[] args) { return row(() -> screen.start(text(args).split("\n")) ? 1 : 0); }
   public static Task openLink(byte[] link) { return row(() -> screen.open(text(link)) ? 1 : 0); }
 }

@@ -484,6 +484,31 @@ Gilbert tried the first build on theirs, 2026-12-30. It installs, connects, and:
   with a redraw of itself. `window.py` runs at 1.375 now, and holds a row drawn at once to
   the same row with each letter a style of its own.
 
+The second build, 2026-12-31: the settings open beside the terminal. Two things were wrong:
+
+- **The list was drawn over the header** when scrolled, on every system: a row's clip took the
+  place of the list's (docs/settings-gui.md, `clipWithin`). `harness/settings.py`'s
+  `header-kept` holds it.
+- **The close button asked nothing**, and left the session open with no window.
+
+### The close button
+
+Android tells a program that its window was closed once it is gone: `onDestroy`, with
+`isFinishing`. There is no asking before. So the shell passes the close on then, and puritty does as
+on a desktop: with nothing open it ends, and with a session open it asks, for which
+`Machine.showAgain` starts the Activity again. A second close while the question is up is a
+yes (TB18). The settings' window ends its process.
+
+**Android may refuse the window its return**: an app with no window may not open one, but for some
+seconds in some cases. Android 13 refused it in the emulator, with only the home screen behind.
+The session then stays open, and the question is there when puritty is opened next. Before, the
+session stayed open too, and nothing said so. `window.py` holds both, the second
+with Android's `background_activity_starts_enabled`.
+
+Not known yet: which of the two ChromeOS does, and how long it leaves a process with no window. A
+foreground service (step 5), with a notification that says a session is open and can end it,
+would need neither.
+
 ### The settings' window
 
 Ctrl+, opens `puritty settings` in a window and a process of its own, as on a desktop:

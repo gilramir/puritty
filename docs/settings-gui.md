@@ -1229,3 +1229,18 @@ its name and lists the others; Ctrl+Z writes it empty and lists it again;
 a file naming two sessions, one with a space, lists neither, reports
 nothing, and gives the names back as the window's text. `scripts/checks.sh`
 holds Main with the change.
+
+## SG40 · A row scrolled under the header stays under it (2026-12-31)
+
+Gilbert, on the Chromebook: the list, scrolled, was printed over the
+search box. Linux and Windows did it too. A frame has one clip at a time,
+so a row's, which keeps its words out of the value beside them, took the
+place of the list's, which keeps the rows under the header; a value being
+typed did the same with its field's. `clipWithin` clips to the part of the
+one inside the other, the list's being in `Drawn.hitClip`, where the clicks
+had it already.
+
+`harness/settings.py`'s `header-kept` turns the wheel over the list, then
+again with a value being typed, and holds the header's 50 rows of pixels to
+what they were. The build before changed them in 10 of 16 pictures. No
+picture has a typed value half under the header: the wheel's steps pass it.

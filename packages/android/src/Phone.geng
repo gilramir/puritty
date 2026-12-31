@@ -1,8 +1,8 @@
-module Phone exposing (environment, lock, notify, open, start, unlock)
+module Phone exposing (environment, lock, notify, open, show, start, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open, start, lock, unlock
+@docs environment, notify, open, show, start, lock, unlock
 
 -}
 
@@ -56,6 +56,16 @@ open link =
 
 @extern(java, "org.puritty.window.Window", "openLink")
 openExtern : Bytes -> Task x Int
+
+
+{-| The program's window, shown again when it was closed. -}
+show : Task x {}
+show =
+    showExtern |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Window", "show")
+showExtern : Task x Int
 
 
 {-| puritty again, with these arguments, in a window and a process of its own.

@@ -30,7 +30,13 @@ final class App implements Screen {
 
   /** The Activity on the screen now. */
   void shownBy(Puritty activity, Terminal view) { this.activity = activity; this.view = view; activity.setTitle(title); }
-  void leftBy(Puritty activity) { if (this.activity == activity) { this.activity = null; view = null; } }
+  /** Closed for good is by its close button, or from the list of recent apps: Android tells of it only now, and the program is to end, or ask. */
+  void leftBy(Puritty activity) {
+    if (this.activity != activity) return;
+    this.activity = null; view = null;
+    if (activity.isFinishing() && started) { again = activity.getClass(); Window.close(); }
+  }
+  private volatile Class<? extends Activity> again;
 
   /** The program starts once the window has a size, since its first question is of the cells that fit. */
   void sized(int w, int h) {
@@ -74,6 +80,9 @@ final class App implements Screen {
   @Override public boolean open(String link) {
     try { context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
     catch (ActivityNotFoundException | SecurityException e) { return false; }
+  }
+  @Override public void show() {
+    main.post(() -> { if (activity == null && again != null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); });
   }
   @Override public boolean start(String[] args) {
     if (!args[0].equals("settings")) return false;

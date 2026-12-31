@@ -11,7 +11,7 @@ screen after 120 scrolls and edits is what a whole redraw of it gives, within
 4 parts in 255 a pixel. It needs an app built with DEBUG=1, whose files adb may write,
 and it empties the emulator's puritty first. About a minute.
 """
-import argparse, getpass, io, json, os, shutil, socket, subprocess, sys, tempfile, time
+import argparse, getpass, io, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 from PIL import Image, ImageChops
 
@@ -231,10 +231,48 @@ def main():
         devices([("k", 1), ("k", 1), ("k", 1)])
         held("settings closed", within(6, lambda: not pid(f"{APP}:settings")) and pid(APP) == session, f"settings {pid(APP + ':settings')!r}, session {session} now {pid(APP)}")
 
+        # A window's close button, as the system does it: the task removed, the program told once it is gone.
+        def close(of):
+            task = re.search(r"taskId=(\d+): \S*" + re.escape(of), shell("am", "stack", "list"))
+            shell("am", "stack", "remove", task[1])
+
+        devices([("k", 29, 51)])
+        within(8, lambda: ".Settings" in front())
+        close(".Settings")
+        held("settings' close button", within(6, lambda: not pid(f"{APP}:settings")) and pid(APP) == session, f"settings {pid(APP + ':settings')!r}")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(1)
+        kept = still()
+        close(".Puritty")
+        # Android 13 with nothing else open refuses the window its return: the session and the question wait for the next opening.
+        time.sleep(3)
+        held("closed, not lost", ".Puritty" not in front() and pid(APP) == session, f"{front()} session {session} now {pid(APP)}")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(1.5)
+        asked = still()
+        asked.save(work / "asked.png")
+        held("the question is shown", ImageChops.difference(kept, asked).getbbox() is not None, "the window is as it was")
+        devices([("k", 1)])
+        held("kept", ImageChops.difference(kept, still()).point(lambda v: 255 if v > 4 else 0).getbbox() is None, "the window is not as it was")
+        # Where the system lets an app open a window of its own accord, it comes back by itself.
+        shell("settings", "put", "global", "background_activity_starts_enabled", "1")
+        time.sleep(1)
+        close(".Puritty")
+        held("comes back", within(8, lambda: ".Puritty" in front()) and pid(APP) == session, front())
+        time.sleep(1.5)
+        held("and asks", ImageChops.difference(asked, still()).point(lambda v: 255 if v > 4 else 0).getbbox() is None, "not the same question")
+        close(".Puritty")
+        held("closed twice ends", within(8, lambda: not pid(APP)), f"still {pid(APP)}")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(4)
+        close(".Puritty")
+        held("nothing open ends at once", within(8, lambda: not pid(APP)), f"still {pid(APP)}")
+
         said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
         held("nothing in the log", not said, "\n".join(said[:8]))
     finally:
         shell("wm", "density", "reset")
+        shell("settings", "delete", "global", "background_activity_starts_enabled")
         subprocess.run([*adb, "shell", "wm", "size", "reset"])
         subprocess.run([*adb, "shell", "am", "force-stop", APP])
         if server:

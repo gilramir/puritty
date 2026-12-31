@@ -9553,10 +9553,10 @@ askCloseWindow m =
             (\t acc -> acc |> Task.andThen (\soFar -> busyWhy t |> Task.map (\why -> soFar ++ Array.mapAndKeepJust identity [ Maybe.map (\w -> SshScreen.cleanText t.label ++ ": " ++ w) why ])))
             (Task.succeed [])
             all
-            |> Task.map
+            |> Task.andThen
                 (\busy ->
                     if Array.isEmpty busy then
-                        { m | closed = True, byButton = True }
+                        Task.succeed { m | closed = True, byButton = True }
 
                     else
                         let
@@ -9583,6 +9583,7 @@ askCloseWindow m =
                                    )
                             )
                             { m | closing = Just { id = -1, why = String.join "\n" shownLines, window = True }, urgent = True }
+                            |> (\asking -> Machine.showAgain |> Task.map (\_ -> asking))
                 )
 
 

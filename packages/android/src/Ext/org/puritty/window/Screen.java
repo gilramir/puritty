@@ -23,6 +23,8 @@ public interface Screen {
   void bell();
   boolean notify(String title, String body);
   boolean open(String link);
+  /** The window shown again, when it was closed. */
+  void show();
   /** puritty again with these arguments, in a window of its own; false when there is none for them. */
   boolean start(String[] args);
   String[] fonts();

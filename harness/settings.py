@@ -179,12 +179,43 @@ def windows_named(env, xdo, name):
     return out.split()
 
 
+def run_header(env0, xdo, home):
+    """A list scrolled under the header is not drawn over it, a value being
+    typed neither (ST19): the header's pixels are as they were."""
+    env = dict(env0, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), PURITTY_SHOT=str(home / "window.ppm"))
+    window = subprocess.Popen([str(APP), "settings"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    shots = []
+    try:
+        win = subprocess.run([xdo, "search", "--sync", "--name", "^puritty "], env=env, capture_output=True,
+                             text=True, timeout=10).stdout.split()[0]
+        subprocess.run([xdo, "windowfocus", "--sync", win], env=env, check=True)
+        for typed in False, True:
+            if typed:
+                subprocess.run([xdo, "mousemove", "--window", win, "489", "220", "click", "1"], env=env, check=True)
+            for _ in range(8):
+                time.sleep(0.4)
+                shots.append(reload.read_ppm(home / "window.ppm"))
+                subprocess.run([xdo, "mousemove", "--window", win, "489", "300", "click", "5"], env=env, check=True)
+            subprocess.run([xdo, "click", "--repeat", "30", "--delay", "20", "4"], env=env, check=True)
+    finally:
+        window.terminate()
+        window.wait(5)
+    for i, s in enumerate(shots):
+        reload.save_png(home / f"{i}.png", s)
+    # the header's rows, but not what the list has in them at its top
+    over = [i for i, s in enumerate(shots) if s[:HEADER] != shots[0][:HEADER]]
+    moved = len({b"".join(s[HEADER:]) for s in shots})
+    return f"header changed in {over}; the list moved: {moved > 4}\n"
+
+
 def run_opening(env0, xdo, name):
     """Opening the window (ST9): Ctrl+Comma in a terminal, twice, opens one;
     a second `puritty settings` raises the first and ends."""
     home = WORK / name
     shutil.rmtree(home, ignore_errors=True)
     (home / "config" / "puritty").mkdir(parents=True)
+    if name == "header-kept":
+        return run_header(env0, xdo, home), None
     env = dict(env0, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"))
     started = []
     try:
@@ -219,7 +250,9 @@ def run_opening(env0, xdo, name):
     return got, None
 
 
-OPENING = ["ctrl-comma", "second-raises"]
+# The header's height in pixels, less than the 3 cells it has.
+HEADER = 50
+OPENING = ["ctrl-comma", "second-raises", "header-kept"]
 
 
 def main():

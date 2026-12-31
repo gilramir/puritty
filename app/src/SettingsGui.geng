@@ -189,6 +189,36 @@ clip c =
     bytes ([ 8 ] ++ u16 (max 0 c.x) ++ u16 (max 0 c.y) ++ u16 (max 0 c.w) ++ u16 (max 0 c.h))
 
 
+{-| The part of a box inside another, a clip being the only one there is: a
+row's own would let what is scrolled under the header be drawn over it. With
+no part inside, a clip nothing is drawn in (a width of 0 is no clip). -}
+clipWithin : Maybe { x : Int, y : Int, w : Int, h : Int } -> { x : Int, y : Int, w : Int, h : Int } -> Bytes
+clipWithin outer c =
+    when outer is
+        Just o ->
+            let
+                x =
+                    max o.x c.x
+
+                y =
+                    max o.y c.y
+
+                w =
+                    min (o.x + o.w) (c.x + c.w) - x
+
+                h =
+                    min (o.y + o.h) (c.y + c.h) - y
+            in
+            if w > 0 && h > 0 then
+                clip { x = x, y = y, w = w, h = h }
+
+            else
+                clip { x = o.x, y = o.y, w = 1, h = 0 }
+
+        Nothing ->
+            meant Reason.NotSet (clip c)
+
+
 noClip : Bytes
 noClip =
     bytes [ 8, 0, 0, 0, 0, 0, 0, 0, 0 ]
@@ -990,7 +1020,7 @@ settingRow lang m s i y rowH x0 vx valueW resetW fieldH px body small here preed
              else
                 Bytes.empty
             )
-        |> draw (clip textClip)
+        |> draw (clipWithin d.hitClip textClip)
         |> draw (text { x = x0, y = at.label, size = body, color = look.strong, text = fit body textClip.w (settingLabel lang s) })
         |> (\dd -> Array.foldl (\e acc -> draw (text { x = x0, y = at.desc + e.i * (small + px 4), size = small, color = e.color, text = e.text }) acc) dd (Array.indexedMap (\k l -> { i = k, text = l.text, color = l.color }) lines))
         |> draw (clip { x = x0 - px 16, y = 3 * line, w = vx + valueW + resetW - x0 + px 16, h = (m.rows - 5) * line })
@@ -1702,6 +1732,28 @@ field :
     }
     -> { list : Bytes, spot : { x : Int, y : Int } }
 field f =
+    fieldWithin Nothing f
+
+
+{-| A field in a part of the window that is clipped already. -}
+fieldWithin :
+    Maybe { x : Int, y : Int, w : Int, h : Int }
+    ->
+        { box : { x : Int, y : Int, w : Int, h : Int }
+        , chars : Array Char
+        , caret : Int
+        , anchor : Int
+        , preedit : String
+        , hidden : Bool
+        , frame : Bool
+        , focused : Bool
+        , placeholder : String
+        , border : Int
+        , size : Int
+        , px : Int -> Int
+        }
+    -> { list : Bytes, spot : { x : Int, y : Int } }
+fieldWithin outer f =
     let
         b =
             f.box
@@ -1776,7 +1828,7 @@ field f =
 
               else
                 Bytes.empty
-            , clip { x = b.x + 1, y = b.y, w = b.w - 2, h = b.h }
+            , clipWithin outer { x = b.x + 1, y = b.y, w = b.w - 2, h = b.h }
             , if from == to || f.preedit /= "" then
                 Bytes.empty
 
@@ -1819,6 +1871,6 @@ typingField : { x : Int, y : Int, w : Int, h : Int } -> SettingsWindow.Typing ->
 typingField b t preedit border px body d =
     let
         f =
-            field { box = b, chars = t.chars, caret = t.caret, anchor = t.anchor, preedit = preedit, hidden = False, frame = True, focused = True, placeholder = "", border = border, size = body, px = px }
+            fieldWithin d.hitClip { box = b, chars = t.chars, caret = t.caret, anchor = t.anchor, preedit = preedit, hidden = False, frame = True, focused = True, placeholder = "", border = border, size = body, px = px }
     in
     draw f.list { d | spot = f.spot }
