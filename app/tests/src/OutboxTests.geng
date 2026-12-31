@@ -1,0 +1,107 @@
+module OutboxTests exposing (outbox)
+
+{-| The queue of what puritty sends the program (`docs/phase3-select.md` §20,
+§36), against one `Bytes`: the pieces come out in the order they went in, no
+byte lost or sent twice, however little the pty takes at a time. That `size` is
+what the pieces hold is proved where it is kept. -}
+
+import Array.Builder as Builder
+import Bytes exposing (Bytes)
+import Expect
+import Fuzz
+import Outbox exposing (Outbox)
+import Task
+import Test
+import UInt8
+
+
+{-| `count` bytes that go on from `from`, so that each says where it was. -}
+counted : Int -> Int -> Bytes
+counted from count =
+    Bytes.fromUInt8s (Array.initialize count from (\i -> UInt8.fromIntWrap (i * 31 // 7)))
+
+
+type alias Run =
+    { queue : Outbox, given : Builder.Builder Bytes, sent : Builder.Builder Bytes, held : Int, sizes : Bool }
+
+
+{-| One step: below 0, that many bytes taken of what is offered, as a pty
+that is nearly full takes few; from 0, so many bytes queued. -}
+step : Int -> (taken run : Run) -> Run
+step n run =
+    if n < 0 then
+        let
+            next =
+                Outbox.offer run.queue
+
+            took =
+                min (0 - n) (Bytes.length next.bytes)
+        in
+        { queue = Outbox.written took next.outbox
+        , given = run.given
+        , sent = Builder.pushLast (Bytes.slice 0 took next.bytes) run.sent
+        , held = run.held - took
+        , sizes = run.sizes && Outbox.size run.queue == run.held && Outbox.isEmpty run.queue == (run.held == 0) && Bytes.isEmpty next.bytes == (run.held == 0)
+        }
+
+    else
+        let
+            bytes =
+                counted run.held n
+        in
+        { queue = Outbox.push bytes run.queue
+        , given = Builder.pushLast bytes run.given
+        , sent = run.sent
+        , held = run.held + n
+        , sizes = run.sizes && Outbox.size run.queue == run.held
+        }
+
+
+drained : Int -> (taken run : Run) -> Run
+drained turns run =
+    if turns <= 0 || Outbox.isEmpty run.queue then
+        run
+
+    else
+        drained (turns - 1) (step -200000 run)
+
+
+outbox : Test.Suite
+outbox =
+    Test.suite
+        { name = "outbox"
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
+        , setUp = \_ -> Task.succeed {}
+        , tearDown = Test.noTearDown
+        , tests =
+            [ Test.fuzz
+                (Fuzz.array (Fuzz.oneOf [ Fuzz.intRange 0 12, Fuzz.intRange 4090 4100, Fuzz.intRange 60000 70000, Fuzz.intRange -20 -1, Fuzz.intRange -70000 -4000 ]))
+                "what is queued is sent, in order and once, however little the pty takes"
+                (\steps ->
+                    let
+                        ran =
+                            Array.foldl step { queue = Outbox.empty, given = Builder.empty 0, sent = Builder.empty 0, held = 0, sizes = True } steps
+                                |> drained (Array.length steps + 1)
+                    in
+                    Expect.equal
+                        { sizes = True, left = 0, same = True }
+                        { sizes = ran.sizes, left = Outbox.size ran.queue, same = Bytes.flatten (Builder.toArray ran.given) == Bytes.flatten (Builder.toArray ran.sent) }
+                )
+            , Test.test "taking more than was offered takes what was, and less than nothing nothing"
+                (\_ ->
+                    let
+                        two =
+                            Outbox.empty |> Outbox.push (counted 0 5000) |> Outbox.push (counted 0 6000)
+
+                        next =
+                            Outbox.offer two
+                    in
+                    Task.succeed
+                        (Expect.equal
+                            [ 11000, 5000, 6000, 11000, 0 ]
+                            [ Outbox.size two, Bytes.length next.bytes, Outbox.size (Outbox.written 9999 next.outbox), Outbox.size (Outbox.written -3 next.outbox), Outbox.size (Outbox.written 7 Outbox.empty) ]
+                        )
+                )
+            ]
+        }
