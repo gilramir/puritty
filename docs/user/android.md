@@ -1,0 +1,61 @@
+# On Android and a Chromebook
+
+puritty on Android is the same terminal, for ssh and SFTP alone: Android
+gives an app no shell of its own to open. It is made for a real keyboard and
+a mouse or touchpad, as a Chromebook has. A finger can tap and scroll, but
+there is no row of Esc, Ctrl and arrow keys for a phone yet.
+
+## The first connection
+
+puritty opens on its list of hosts. Type `user@host` and press Enter, or save a host with its own colors and settings. The first time,
+it shows the host's key: `A` trusts and remembers it, `O` trusts it once.
+
+**A private key.** Choose "Bring in a key…" in the list, and the key's file on
+Android's page, which opens at Downloads. It has to be an OpenSSH key, as
+`ssh-keygen` makes: a PuTTY `.ppk` is refused, with how to convert it. puritty
+keeps a copy, and tries it for every host. The original stays in Downloads, so
+delete it there if you don't want it lying about.
+
+**Passwords.** Check "Remember it in Android's secure storage" when puritty
+asks for one, or for a key's passphrase, and it isn't asked for again. See
+[Settings](settings.md).
+
+## Leaving it in the background
+
+While a session is open puritty shows a notification, and Android leaves it
+running. Tap it to come back; "Close…" asks before it ends anything. Android
+asks once whether puritty may show notifications. If you say no, sessions are
+kept all the same, but nothing shows that they are.
+
+When the network drops, or the lid was shut for a while, puritty connects
+again by itself. What you get is a new shell, so run tmux on the host if work
+has to survive: with `tmux new -A -s main` as the host's command, you are
+back where you were. `reconnect` in [Settings](settings.md) turns this off.
+
+## Files
+
+Ctrl+Shift+E opens the [file view](file-view.md): the host on one side and
+your files on the other. The first time, puritty asks to see the device's
+files, and Android's own page has the switch. On a Chromebook, `Download` is
+the Downloads of its Files app.
+
+A Chromebook's Linux files are not visible to Android's apps. Share a folder
+between the two: in the Files app, right-click Downloads and choose "Share
+with Linux", and Linux finds it under `/mnt/chromeos`.
+
+## Windows
+
+The tabs of a window are all one host's. Another host gets another window,
+from "Hosts…" in the menu, and there can be four. With `restore = true` under
+`[tabs]`, they are all opened again the next time.
+
+## What is different
+
+- **The settings** are in puritty's own storage. Ctrl+Comma opens their
+  window; there is no file to edit from another app. Removing puritty, or
+  "Clear storage", removes them, with the keys and passwords, and nothing is
+  backed up.
+- **Some keys are Android's**: on Android 16, Ctrl+Space never reaches
+  puritty.
+- **The font** is Android's own fixed-width one. There is no way to add
+  another yet.
