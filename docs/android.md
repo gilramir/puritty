@@ -505,9 +505,12 @@ The session then stays open, and the question is there when puritty is opened ne
 session stayed open too, and nothing said so. `window.py` holds both, the second
 with Android's `background_activity_starts_enabled`.
 
-Not known yet: which of the two ChromeOS does, and how long it leaves a process with no window. A
-foreground service (step 5), with a notification that says a session is open and can end it,
-would need neither.
+**ChromeOS lets the window return**: Gilbert pressed X with a session open on the Chromebook on
+2026-12-31, and the window came back by itself with the question.
+
+Not known yet: how long ChromeOS leaves a process with no window. A foreground service (step 5),
+with a notification that says a session is open and can end it, would need neither answer, and is
+what an Android that refuses still wants.
 
 ### The settings' window
 
