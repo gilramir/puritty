@@ -244,5 +244,7 @@ public final class Window {
   public static Task notify(byte[] title, byte[] body) { return row(() -> screen.notify(text(title), text(body)) ? 1 : 0); }
   public static Task show() { return row(() -> { screen.show(); return 0; }); }
   public static Task start(byte[] args) { return row(() -> screen.start(text(args).split("\n")) ? 1 : 0); }
+  public static Task sharedFiles() { return row(() -> { String at = screen.sharedFiles(); return at == null ? new byte[][] {} : new byte[][] {utf8(at)}; }); }
+  public static Task askFiles() { return row(() -> { screen.askFiles(); return 0; }); }
   public static Task openLink(byte[] link) { return row(() -> screen.open(text(link)) ? 1 : 0); }
 }

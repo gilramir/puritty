@@ -27,6 +27,10 @@ public interface Screen {
   void show();
   /** puritty again with these arguments, in a window of its own; false when there is none for them. */
   boolean start(String[] args);
+  /** The top of the files the device's apps share, "" when Android has not let puritty see them, or null when there is no asking. */
+  String sharedFiles();
+  /** Android's own page for letting puritty see them, opened. */
+  void askFiles();
   String[] fonts();
   /** The family shown for a name: its own, or the one in its place. */
   String fontUsed(String family);

@@ -1,8 +1,8 @@
-module Phone exposing (environment, lock, notify, open, show, start, unlock)
+module Phone exposing (askFiles, environment, lock, notify, open, sharedFiles, show, start, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open, show, start, lock, unlock
+@docs environment, notify, open, show, start, sharedFiles, askFiles, lock, unlock
 
 -}
 
@@ -77,6 +77,27 @@ start args =
 
 @extern(java, "org.puritty.window.Window", "start")
 startExtern : Bytes -> Task x Int
+
+
+{-| The top of the files the device's apps share: empty when Android has not
+let puritty see them, and Nothing where there is no asking. -}
+sharedFiles : Task x (Maybe String)
+sharedFiles =
+    sharedFilesExtern |> Task.map (\all -> Array.first all |> Maybe.map Bytes.toStringLossy)
+
+
+@extern(java, "org.puritty.window.Window", "sharedFiles")
+sharedFilesExtern : Task x (Array Bytes)
+
+
+{-| Android's page for letting puritty see them, opened over the window. -}
+askFiles : Task x {}
+askFiles =
+    askFilesExtern |> Task.map (\_ -> {})
+
+
+@extern(java, "org.puritty.window.Window", "askFiles")
+askFilesExtern : Task x Int
 
 
 {-| A lock between puritty's processes, by the path of the file it guards.

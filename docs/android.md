@@ -527,3 +527,40 @@ always taken: Android has one window of terminals.
 
 **Another window of terminals** cannot be started, from the menu or the settings' host list. The
 settings say so; the menu's words go to standard error, which nobody sees there.
+
+## AN15 · The device's files in the file view (2026-12-31)
+
+Gilbert, on the Chromebook: the file view's own side was puritty's folder, which holds only
+`.config`, `.local` and `.ssh`, so SFTP was of no use there. An app sees no other files until it is
+allowed to.
+
+**It asks for all files** (`MANAGE_EXTERNAL_STORAGE`), and this side then opens at `Download` in
+`/storage/emulated/0`, which is its `~`. Copies need paths: the file view lists, renames, walks and
+writes with `Os`, as it does everywhere.
+
+- **puritty's own question comes first**, when the file view is asked for and the files are not
+  allowed yet: Android's page says nothing of why. Yes opens that page, and the file view opens
+  when the window has the focus again, at the shared files if they were allowed. Allowing them leaves
+  puritty running, session and all; taking it back later ends it, by Android's rule.
+- **Not now** opens the file view at puritty's own folder, and it is not asked again until puritty
+  is started again. A tab restored with its file view opens there without asking.
+- **Before Android 11** the permission is another one. puritty does not ask, and shows its own folder.
+- `Machine.sharedFiles` and `askFiles` are the two calls; a desktop's answer is `Own`.
+
+**Google Play** reviews an app that asks for all files, and allows it where files are what the app
+is for. An SFTP client's case is to be made in step 7; if it is refused, the picked folder below is what
+is left.
+
+**A Chromebook's Linux files are not among them.** The way round is a folder both see: in ChromeOS's Files
+app, right-click Downloads and choose Share with Linux, and Linux has it under `/mnt/chromeos`.
+That Android's `Download` is ChromeOS's Downloads is believed, not yet seen.
+
+**Whether they can be had directly** is `harness/android/folder`'s question, a small app of its own:
+a folder is picked in the system's picker (`ACTION_OPEN_DOCUMENT_TREE`), and it says whether the
+folder can be remembered, listed, and a file made in it, read back and deleted. In the emulator all
+of it works on a folder of Android's own. The Chromebook is to say about Linux's. If it does work, such a folder is
+no path, so the file view's own side would need a second way to do all it does.
+
+**Tested.** `window.py`, on Android 13: the question, Android's page, the session kept, a file of
+300,000 bytes copied each way and compared, and Not now. The permission itself is given by `appops`,
+which is what the page's switch sets. Not tried: Android before 11, and from 14 on.

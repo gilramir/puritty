@@ -1,4 +1,4 @@
-module Machine exposing (Screen, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, showAgain, startAgain, takeLock, tryLock)
+module Machine exposing (Screen, Shared(..), askFiles, directory, environment, executable, foreground, giveLock, onTerminal, openedMetadata, resize, sharedFiles, showAgain, startAgain, takeLock, tryLock)
 
 {-| What puritty asks of a computer that Android has no answer to
 (`docs/android.md` AN14): a program on a terminal, a file's lock, an open
@@ -13,6 +13,15 @@ import Os.File as File
 import Os.Path exposing (Path)
 import Os.Process as Process exposing (Connection(..))
 import Task exposing (Task)
+
+
+{-| Whether the files the file view is for are apart from puritty's own home, as
+an Android app's are: `Own` when they are in the home, `Refused` when the
+system has not let puritty see them, else the top of them. -}
+type Shared
+    = Own
+    | Refused
+    | At String
 
 
 {-| A terminal's size, and whether what goes over it is UTF-8. -}
@@ -73,6 +82,18 @@ startAgain : Process.Permission -> String -> Array String -> Task Error {}
 startAgain cp program args =
     Process.spawn cp program args (Process.defaultSpawnOptions Process.Ignored)
         |> Task.map (\_ -> {})
+
+
+{-| The files the file view starts at: here the home's own. -}
+sharedFiles : Task x Shared
+sharedFiles =
+    Task.succeed Own
+
+
+{-| The system asked to let puritty see them, which it does here already. -}
+askFiles : Task x {}
+askFiles =
+    Task.succeed {}
 
 
 {-| The lock of a file kept for it, by its path and its open handle: whether it

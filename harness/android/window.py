@@ -88,6 +88,21 @@ def main():
         shell("input", "text", text.replace(" ", "%s"))
         shell("input", "keyevent", "66")
 
+    def connect(mark):
+        command(f"{getpass.getuser()}@10.0.2.2:{port}")
+        time.sleep(3)
+        shell("input", "text", "o")  # the host's key, for this once
+        time.sleep(2)
+        command(f"touch {work}/{mark}")
+        until(work / mark)
+
+    def files(allowed):
+        """Android's switch for all files, which its page sets; turned off, Android ends the app."""
+        shell("appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow" if allowed else "deny")
+
+    def alike(a, b):
+        return ImageChops.difference(a, b).point(lambda v: 255 if v > 4 else 0).getbbox() is None
+
     def devices(events):
         """One device's events at a time: each device keeps a clock of its own."""
         kind = 1 if events[0][0] == "k" else 2
@@ -124,7 +139,7 @@ def main():
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        (work / "conf").write_text(f"Port {port}\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/id.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\n")
+        (work / "conf").write_text(f"Port {port}\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/id.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\nSubsystem sftp internal-sftp\n")
         server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"])
         subprocess.run([*adb, "install", "-r", ROOT / "app/puritty.apk"], check=True, stdout=subprocess.DEVNULL)
         shell("pm", "clear", APP)
@@ -135,12 +150,7 @@ def main():
         time.sleep(2)
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
         time.sleep(3)
-        command(f"{getpass.getuser()}@10.0.2.2:{port}")
-        time.sleep(3)
-        shell("input", "text", "o")  # the host's key, for this once
-        time.sleep(2)
-        command(f"touch {work}/in")
-        until(work / "in")
+        connect("in")
         held("connected", True)
 
         for name, modes, table in ("keys", "", KEYS), ("kitty", "\x1b[>31u", KITTY):
@@ -195,7 +205,6 @@ def main():
                 before.save(work / f"{seed}-before.png")
                 after.save(work / f"{seed}-after.png")
             until(f"{done}.over")
-        # The settings: a window and a process of their own (docs/android.md AN14).
         def pid(of):
             return subprocess.run([*adb, "shell", "pidof", of], capture_output=True, text=True).stdout.strip()
 
@@ -208,6 +217,45 @@ def main():
         def front():
             return next((l for l in shell("dumpsys", "activity", "activities").splitlines() if "ResumedActivity" in l), "")
 
+        # The file view, asked for the device's files first (docs/android.md AN15).
+        name = f"puritty-test-{os.getpid()}"
+        there, here = "/sdcard/Download", os.urandom(300000)
+        (work / f"{name}-down").write_bytes(here)
+        shell("mkdir", "-p", there)
+        (work / "push").write_bytes(here[::-1])
+        subprocess.run([*adb, "push", work / "push", f"{there}/{name}-up"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        plain, session = still(), pid(APP)
+        devices([("k", 29, 42, 18)])
+        still().save(work / "files-asked.png")
+        held("files asked for", not alike(plain, still()) and ".Puritty" in front(), front())
+        devices([("k", 28)])
+        held("Android's page opens", within(8, lambda: "ettings" in front() and APP not in front()), front())
+        still().save(work / "files-page.png")
+        files(True)
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        held("allowed, the session stays", pid(APP) == session, f"session {session} now {pid(APP)}")
+        still().save(work / "files.png")
+
+        def copied(path):
+            devices([("k", 29, 38)])  # the path box, its path selected
+            command(path)
+            time.sleep(1.5)
+            devices([("k", 63), ("k", 28)])  # F5, and yes to where
+            time.sleep(2)
+
+        copied(f"{work}/{name}-down")
+        still().save(work / "files-down.png")
+        got = subprocess.run([*adb, "exec-out", "cat", f"{there}/{name}-down"], capture_output=True).stdout
+        held("copied to the device", got == here, f"{len(got)} bytes")
+        devices([("k", 15)])
+        copied(f"/storage/emulated/0/Download/{name}-up")
+        still().save(work / "files-up.png")
+        up = work / f"{name}-up"
+        held("copied from the device", up.exists() and up.read_bytes() == here[::-1], "not there" if not up.exists() else "not the same")
+        devices([("k", 29, 42, 18)])
+
+        # The settings: a window and a process of their own (docs/android.md AN14).
         session, small = pid(APP), still()
         devices([("k", 29, 51)])
         held("settings open", within(8, lambda: pid(f"{APP}:settings")) and within(5, lambda: ".Settings" in front()), front())
@@ -268,10 +316,24 @@ def main():
         close(".Puritty")
         held("nothing open ends at once", within(8, lambda: not pid(APP)), f"still {pid(APP)}")
 
+        files(False)
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        connect("again")
+        plain = still()
+        devices([("k", 29, 42, 18)])
+        asked = still()
+        devices([("k", 1)])
+        time.sleep(1)
+        own = still()
+        own.save(work / "files-own.png")
+        held("not now: the file view all the same", ".Puritty" in front() and not alike(asked, own) and not alike(plain, own), front())
+
         said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
         held("nothing in the log", not said, "\n".join(said[:8]))
     finally:
         shell("wm", "density", "reset")
+        subprocess.run([*adb, "shell", f"rm -f /sdcard/Download/puritty-test-{os.getpid()}-*"])
         shell("settings", "delete", "global", "background_activity_starts_enabled")
         subprocess.run([*adb, "shell", "wm", "size", "reset"])
         subprocess.run([*adb, "shell", "am", "force-stop", APP])

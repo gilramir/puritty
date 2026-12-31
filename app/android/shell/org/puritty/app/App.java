@@ -3,6 +3,8 @@ package org.puritty.app;
 import android.app.Activity;
 import android.content.*;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -89,6 +91,23 @@ final class App implements Screen {
     // A window already open is brought forward, as it is: the Activity is a singleTask.
     context.startActivity(new Intent(context, Settings.class).putExtra(Settings.ARGUMENTS, args).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     return true;
+  }
+  /** Before Android 11 the permission is another one, which puritty does not ask for. */
+  @Override public String sharedFiles() {
+    if (Build.VERSION.SDK_INT < 30) return null;
+    return Environment.isExternalStorageManager() ? Environment.getExternalStorageDirectory().getPath() : "";
+  }
+  @Override public void askFiles() {
+    if (Build.VERSION.SDK_INT < 30) return;
+    main.post(() -> {
+      Intent own = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.getPackageName(), null));
+      try { context.startActivity(own.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+      catch (ActivityNotFoundException e) {
+        // A system without a page for one app may have the list of them all.
+        try { context.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (ActivityNotFoundException none) { Log.w("puritty", "no page to allow files on", none); }
+      }
+    });
   }
   @Override public String[] fonts() { return new String[] {"monospace"}; }
   @Override public String fontUsed(String family) { return Drawing.used(family); }

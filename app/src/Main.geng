@@ -256,6 +256,9 @@ type alias Model =
     -- why a new tab did not start, said in a box until it is
     -- dismissed (docs/tabs.md TB16)
     , startFailed : Maybe String
+    -- asking for the device's shared files, before the file view is opened
+    -- (docs/android.md AN15)
+    , filesAsk : FilesAsk
     , barClick : { at : Int, id : Int }
     -- the tabs kept to restore (docs/tabs.md TB10): the state directory,
     -- none for a window not kept; this window's files once made; what
@@ -766,6 +769,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , coloring = Nothing
                      , closing = Nothing
                      , startFailed = Nothing
+                     , filesAsk = NotAsked
                      , barClick = { at = -1000, id = -1 }
                      , saving = Saving.init restoring.dir { columns = config.columns, rows = config.rows }
                      , byButton = False
@@ -2467,6 +2471,7 @@ windowState m =
             , conflict = sendingAsks m
             , dropAsk = Maybe.isJust m.drops.asking
             , startFailed = m.startFailed /= Nothing
+            , filesAsk = m.filesAsk == Asking
             , search = m.session.search /= Nothing
             , selection = m.session.selection /= Nothing
             }
@@ -5160,6 +5165,16 @@ handleOne ms rest ev m =
                     )
                         |> Task.andThen (\next -> handle ms rest next)
 
+                FilesAsking ->
+                    (when { down = k.action /= 0, yes = yesNo k } is
+                        { down = True, yes = Just yes } ->
+                            filesAskAnswer yes m
+
+                        _ ->
+                            Task.succeed m
+                    )
+                        |> Task.andThen (\next -> handle ms rest next)
+
                 DropAsking a ->
                     -- the question before dropped files are sent (FT28)
                     (if k.action /= 0 then
@@ -5490,7 +5505,7 @@ handleOne ms rest ev m =
                         Bytes.empty
             in
             (if on then
-                refreshRecents m
+                refreshRecents m |> Task.andThen filesAskedBack
 
              else
                 Task.succeed m
@@ -5668,6 +5683,16 @@ handleOne ms rest ev m =
 
                          else
                             Task.succeed m
+                        )
+                            |> Task.andThen (\next -> handle ms rest next)
+
+                    FilesAsking ->
+                        (when { down = p.action == 0, button = pressedButton p filesAskBox m } is
+                            { down = True, button = Just i } ->
+                                filesAskAnswer (i == 0) m
+
+                            _ ->
+                                Task.succeed m
                         )
                             |> Task.andThen (\next -> handle ms rest next)
 
@@ -7107,6 +7132,7 @@ lastPiece sep s =
 in the order they are asked (docs/refine-survey.md RS3). -}
 type Dialog
     = StartFailedUp
+    | FilesAsking
     | DropAsking { folder : Bytes, files : Array Bytes, tab : Int }
     | Conflicting Sending.Sending
     | PickingUp Dropping.Picking
@@ -7167,6 +7193,9 @@ dialogUp : Model -> Dialog
 dialogUp m =
     if m.startFailed /= Nothing then
         StartFailedUp
+
+    else if m.filesAsk == Asking then
+        FilesAsking
 
     else
         dialogFromDrop m
@@ -7406,6 +7435,9 @@ draw ms m0 =
             when dialogUp m is
                 StartFailedUp ->
                     Maybe.map startFailedBox m.startFailed
+
+                FilesAsking ->
+                    Just filesAskBox
 
                 DropAsking a ->
                     Just (dropBox m a)
@@ -9987,7 +10019,7 @@ hostAt m =
 
 {-| The file view of an ssh tab of puritty's own (FT57): the host's pane at
 the shell's folder when it is known, else its home; this computer's at
-its home. Its two channels are opened by `filesIo`. -}
+its home, or on Android at the shared files' downloads (docs/android.md AN15). Its two channels are opened by `filesIo`. -}
 filesOpenHosted : (taken m : Model) -> Task Error Model
 filesOpenHosted m =
     let
@@ -9997,14 +10029,23 @@ filesOpenHosted m =
         host =
             folderHost m
     in
-    Machine.environment
+    Task.map2 (\vars shared -> { vars = vars, shared = shared }) Machine.environment Machine.sharedFiles
         |> Task.andThen
-            (\vars ->
+            (\given ->
                 let
                     home =
-                        FileLocal.homeOf vars
+                        when given.shared is
+                            Machine.At top ->
+                                FileLocal.paneOf (Bytes.fromString top)
+
+                            _ ->
+                                FileLocal.homeOf given.vars
+
+                    -- Android's is "Download"
+                    downloaded =
+                        Bytes.flatten [ home, Bytes.fromString "/Download" ]
                 in
-                [ "Desktop", "Documents", "Downloads" ]
+                [ "Desktop", "Documents", "Downloads", "Download" ]
                     |> Array.map
                         (\name ->
                             let
@@ -10023,7 +10064,22 @@ filesOpenHosted m =
                                     )
                         )
                     |> Task.sequence
-                    |> Task.map (\usual -> { home = home, usual = Array.mapAndKeepJust identity usual })
+                    |> Task.map
+                        (\looked ->
+                            let
+                                usual =
+                                    Array.mapAndKeepJust identity looked
+                            in
+                            { home = home
+                            , usual = usual
+                            , at =
+                                if given.shared /= Machine.Own && Array.member downloaded usual then
+                                    downloaded
+
+                                else
+                                    home
+                            }
+                        )
             )
         |> Task.andThen
             (\local ->
@@ -10040,7 +10096,7 @@ filesOpenHosted m =
                             , machine = m.machine
                             , closable = not m.settings.given.sftp
                             , lang = speaking m
-                            , localAt = local.home
+                            , localAt = local.at
                             , remoteAt = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "~")) (shellFolder m)
                             , localPlaces = { shell = Nothing, home = Just local.home, recent = [], bookmarks = [], usual = local.usual }
                             , remotePlaces = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = hostMarks host m, usual = [] }
@@ -10214,8 +10270,16 @@ filesKeyed m =
             -- none yet: opened
             meant Reason.NotOpen
                 (if Maybe.isJust m.session.remote.side then
-                    -- its tab in the bar, the bar shown for it
-                    filesOpenHosted m |> Task.andThen (\opened -> relayout opened.session.term.cols opened)
+                    Machine.sharedFiles
+                        |> Task.andThen
+                            (\shared ->
+                                if shared == Machine.Refused && m.filesAsk /= Declined then
+                                    Task.succeed { m | filesAsk = Asking, urgent = True }
+
+                                else
+                                    -- its tab in the bar, the bar shown for it
+                                    filesOpenHosted m |> Task.andThen (\opened -> relayout opened.session.term.cols opened)
+                            )
 
                  else
                     let
@@ -10228,6 +10292,51 @@ filesKeyed m =
                     in
                     Task.succeed { m | note = Just { text = why, failed = False, until = Clock.after m.turnMs noteMs }, urgent = True }
                 )
+
+
+{-| Asking for the device's shared files (docs/android.md AN15): the question
+is up; Android's page is, and the answer is read when the window has the
+focus again; or it was said no to, and is not asked again in this run. -}
+type FilesAsk
+    = NotAsked
+    | Asking
+    | InSettings
+    | Declined
+
+
+filesAskBox : Dialog.Dialog
+filesAskBox =
+    { title = "Let puritty see this device's files?"
+    , lines =
+        wordLines 60 "The file view copies files between the host and this device. Until you allow it, Android shows puritty only a folder of its own."
+            ++ wordLines 60 "Android's page for it opens next: turn the switch on, then come back here."
+    , field = Nothing
+    , swatches = []
+    , checks = []
+    , buttons = [ { label = "Open the page", primary = True }, { label = "Not now", primary = False } ]
+    , hint = "Enter: open it    Esc: not now"
+    }
+
+
+{-| Yes: Android's page. No: the file view at once, at puritty's own folder. -}
+filesAskAnswer : Bool -> (taken m : Model) -> Task Error Model
+filesAskAnswer yes m =
+    if yes then
+        Machine.askFiles |> Task.map (\_ -> { m | filesAsk = InSettings, urgent = True })
+
+    else
+        filesKeyed { m | filesAsk = Declined, urgent = True }
+
+
+{-| The window has the focus again: back from Android's page, the file view
+opens, at the shared files if they were allowed. -}
+filesAskedBack : (taken m : Model) -> Task Error Model
+filesAskedBack m =
+    if m.filesAsk == InSettings then
+        filesKeyed { m | filesAsk = Declined, urgent = True }
+
+    else
+        Task.succeed m
 
 
 {-| A restored tab's file view opened again once its session has started
