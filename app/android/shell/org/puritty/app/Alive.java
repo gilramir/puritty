@@ -86,6 +86,8 @@ public class Alive extends Service {
   }
   /** It is answered, or the window is back to ask itself. */
   static void asked(Context context) { context.getSystemService(NotificationManager.class).cancel(LEFT, Math.max(0, window)); }
+  /** As the process ends: a service left to end with it is a crashed one to Android, which starts it again, and the process for it. */
+  static void over(Context context) { if (window >= 0) context.stopService(new Intent(context, KEEPERS.get(window))); }
   /** A program's notification; false when Android lets puritty show none. */
   static synchronized boolean said(Context context, String title, String body) {
     NotificationManager m = manager(context);

@@ -900,7 +900,7 @@ under it first, which would take the place of what was to be pasted.
 
 **A window closed with a session open did not always ask.** The window is gone before puritty hears of it (AN14), and the one
 it opens to ask in may be refused, silently. Then the session stayed, its question in no window, and the launcher's icon had
-its dot. A second and a half after, with no window, a notification asks: "End the session?", with
+its dot. (It comes back since AN25, but for a window closed out of sight.) A second and a half after, with no window, a notification asks: "End the session?", with
 **End** and **Back to it**. End is the second close, which is a yes (`tabs.md` TB18). It goes when the window is back or the program ends. Where
 notifications are not allowed, nothing can ask, and the question waits in the window as before.
 
@@ -929,3 +929,23 @@ Android. They go where they do elsewhere now (`sftp.md` FT22 to FT33): the pane 
 window (`harness/android/drag`): the picker opened; two files and a slow one sent and compared; the tab left; three refused, puritty's own key among
 them; a folder of `Download` sent whole with no copy made. Not tried: ChromeOS itself, whose folders, and whose Linux files, may come in a way
 of their own; a drop on the file view, and on a pane of `tmux -CC`.
+
+
+## AN25 · A closed window comes back to ask (2027-01-01)
+
+Gilbert, on the Chromebook: the close button's question came as ChromeOS's notification (AN23), not in the window. What had been
+seen to work once (AN14) was within ten seconds of puritty's having opened a window, when Android lets an app open another; later it
+is refused.
+
+- **The moment to ask is as the window is being closed**, `onPause` with `isFinishing` (or `onStop`, for a window not in front), when it still counts as
+  seen. `onDestroy`, half a second later, is too late. With a session open, an Activity with nothing to show (`Again`) is opened then. While it is there
+  puritty has a window, so the real one may come back with its question, and `Again` goes.
+- **Each window has its own**, `Again` to `Again4`, in its process: in the first window's, it would start that one's process, which would be taken
+  for a window in use.
+- **The notification of AN23 stays** for a window closed while out of sight, as from the list of recent apps, which Android refuses still.
+- **A program that ends stops its service first** (`Alive.over`), and ends its `Again`. Left to end with the process, either is a crash to Android, which
+  started the process again a second later, with nothing in it: seen in the first form of this change. Whether it happened before is not known.
+
+**How it is held**: on Android 13 and 16, more than ten seconds after puritty last opened a window: `window.py --only pastes`, closed twice and back both times, with no
+notification and no `Again` left, then closed out of sight and asked by the notification; `--only windows`, the same of the second window;
+`--only window`, closed again while it asks, and no process two seconds after. The build before fails the first. ChromeOS itself is not in any check.

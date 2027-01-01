@@ -95,6 +95,9 @@ public class Puritty extends Activity {
   String[] arguments() { String[] it = getIntent().getStringArrayExtra(ARGUMENTS); return it == null ? new String[0] : it; }
   static final String ARGUMENTS = "arguments";
   void sized(int width, int height) { app.sized(width, height); }
+  /** A window not in front when it is closed is paused already, and hears of it here in onStop. */
+  @Override protected void onPause() { app.leaving(this); super.onPause(); }
+  @Override protected void onStop() { app.leaving(this); super.onStop(); }
   @Override protected void onDestroy() { app.leftBy(this); super.onDestroy(); }
   /** Back leaves puritty running, as another app opened over it would. */
   @SuppressWarnings("deprecation")

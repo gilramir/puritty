@@ -36,6 +36,8 @@ final class App implements Screen {
     Alive.window = WINDOWS.indexOf(activity.getClass());
     this.activity = activity; this.view = view; activity.setTitle(title);
     Alive.asked(context);
+    wanted = false;
+    letGo();
   }
   /** Closed for good is by its close button, or from the list of recent apps: Android tells of it only now, and the program is to end, or ask. */
   void leftBy(Puritty activity) {
@@ -44,6 +46,36 @@ final class App implements Screen {
     if (activity.isFinishing() && started) { again = activity.getClass(); Window.close(); }
   }
   private volatile Class<? extends Activity> again;
+  private static final java.util.List<Class<? extends Activity>> HOLDERS = java.util.List.of(Again.class, Again2.class, Again3.class, Again4.class);
+  private volatile boolean ending;
+  private volatile boolean leaving;
+  private boolean wanted;
+  private volatile Activity holder;
+  /** Being closed, and not gone yet: the last moment Android lets puritty open a window, which the question may need (docs/android.md AN25). */
+  void leaving(Puritty it) {
+    int window = WINDOWS.indexOf(it.getClass());
+    if (activity != it || !it.isFinishing() || ending || leaving || hosts.length == 0 || window < 0) return;
+    leaving = true;
+    context.startActivity(new Intent(context, HOLDERS.get(window)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+    main.postDelayed(this::letGo, 5000);
+  }
+  /** One that Android opens by itself, in a process with no program, has nothing to hold, and the process nothing to do: it would be taken for a window (`free`). */
+  void held(Activity it) {
+    holder = it;
+    if (!leaving) letGo();
+    if (!started) main.postDelayed(() -> { if (!started && activity == null) System.exit(0); }, 500);
+  }
+  /** As the process ends. A holder left would have Android start the process again for it, so one still being made is waited for. */
+  private void ended() {
+    ending = true;
+    Alive.asked(context);
+    Alive.over(context);
+    for (int i = 0; leaving && holder == null && i < 40; i++) android.os.SystemClock.sleep(25);
+    for (Activity a : new Activity[] {activity, holder}) if (a != null) a.finishAndRemoveTask();
+  }
+  private void letGo() { leaving = false; Activity h = holder; holder = null; if (h != null) h.finishAndRemoveTask(); }
+  /** The window, if the program asked for it and it is not there: refused before, it is let now. */
+  void back() { if (wanted && activity == null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
 
   /** The program starts once the window has a size, since its first question is of the cells that fit. */
   void sized(int w, int h) {
@@ -53,7 +85,7 @@ final class App implements Screen {
     Window.on(this);
     String[] arguments = activity.arguments();
     // When the program ends so does the process, and Android is not to start the Activity again.
-    Runtime.getRuntime().addShutdownHook(new Thread(() -> { Alive.asked(context); Activity a = activity; if (a != null) a.finishAndRemoveTask(); }));
+    Runtime.getRuntime().addShutdownHook(new Thread(this::ended));
     new Thread(() -> {
       try { geng.Main.main(arguments); }
       catch (Throwable e) { Log.e("puritty", "the program did not start", e); }
@@ -113,7 +145,8 @@ final class App implements Screen {
   @Override public void show() {
     main.post(() -> {
       if (activity != null || again == null) return;
-      context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      wanted = true;
+      back();
       main.postDelayed(() -> { if (activity == null) Alive.ask(context); }, 1500);
     });
   }

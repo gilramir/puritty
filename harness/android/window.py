@@ -486,6 +486,24 @@ def main():
             return subprocess.run([*adb, "shell", "pidof", APP], capture_output=True, text=True).stdout.strip()
         shell("settings", "put", "global", "background_activity_starts_enabled", "0")
         session = pid()
+
+        def there():
+            return ".Puritty" in re.search(r"ResumedActivity:? ?=?.*", shell("dumpsys", "activity", "activities"))[0]
+
+        def holders():
+            return ".Again" in shell("am", "stack", "list")
+        # The close button, twice: each time long after puritty last opened a window, when Android no longer lets it for that.
+        for n in "once", "again":
+            time.sleep(11)
+            closed()
+            held(f"closed {n}, the window comes back to ask", within(4, there) and pid() == session, pid())
+            time.sleep(2)
+            shot().save(work / f"paste-back-{n}.png")
+            held("with no notification, and nothing left over it", not asking() and not holders(), shell("am", "stack", "list"))
+            devices([("k", 1)])
+        # Out of sight, as from the list of recent apps, Android refuses it.
+        shell("input", "keyevent", "3")
+        time.sleep(11)
         closed()
         held("the window not let back, a notification asks", within(6, asking) and pid() == session, pid())
         time.sleep(1)
@@ -494,6 +512,7 @@ def main():
         time.sleep(1.5)
         held("which goes as the window comes", not asking() and pid() == session)
         devices([("k", 1)])
+        shell("input", "keyevent", "3")
         time.sleep(11)  # for ten seconds after a window of its own Android may let an app open another
         closed()
         held("asked again", within(6, asking), "the window came back" if ".Puritty" in shell("dumpsys", "activity", "activities").split("ResumedActivity", 1)[-1][:200] else "")
@@ -1182,7 +1201,17 @@ def main():
         until(work / "still")
         front(1)
         another()
+        still().save(work / "again2.png")
         held("its place is given again", bool(pid(2)) and notices() == 4, f"{pid(2)!r} {notices()}")
+        # It is in front, and in a process of its own; long after puritty opened a window, when that alone lets it open no other.
+        time.sleep(11)
+        two = pid(2)
+        close(".Puritty2")
+        time.sleep(3)
+        tasks = shell("am", "stack", "list")
+        held("closed, it comes back to ask", pid(2) == two and "visible=true" in re.search(r"taskId=\d+: \S*\.Puritty2 .*", tasks + "taskId=0: .Puritty2 gone")[0] and ".Again" not in tasks, tasks)
+        still().save(work / "asked2.png")
+        devices([("k", 1)])
         for _ in range(12):  # the newest is written a moment after it opens
             before = [f for f in saved() if f.endswith(".toml")]
             if len(before) == 4:
@@ -1448,17 +1477,14 @@ def main():
         time.sleep(1)
         kept = still()
         close(".Puritty")
-        # Android 13 with nothing else open refuses the window its return: the session and the question wait for the next opening.
-        time.sleep(3)
-        held("closed, not lost", ".Puritty" not in front() and pid(APP) == session, f"{front()} session {session} now {pid(APP)}")
-        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        held("closed, it comes back", within(8, lambda: ".Puritty" in front()) and pid(APP) == session, f"{front()} session {session} now {pid(APP)}")
         time.sleep(1.5)
         asked = still()
         asked.save(work / "asked.png")
         held("the question is shown", not alike(kept, asked), "the window is as it was")
         devices([("k", 1)])
         held("kept", alike(kept, still()), "the window is not as it was")
-        # Where the system lets an app open a window of its own accord, it comes back by itself.
+        # And where the system lets an app open a window at any time.
         shell("settings", "put", "global", "background_activity_starts_enabled", "1")
         time.sleep(1)
         close(".Puritty")
@@ -1467,6 +1493,8 @@ def main():
         held("and asks", alike(asked, still()), "not the same question")
         close(".Puritty")
         held("closed twice ends", within(8, lambda: not pid(APP)), f"still {pid(APP)}")
+        time.sleep(2)
+        held("for good", not pid(APP), f"again {pid(APP)}")  # Android starts a process again for an Activity it left
         held("and the notification goes", serviced() == (False, None), serviced())
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
         time.sleep(4)

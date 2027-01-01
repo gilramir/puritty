@@ -64,6 +64,11 @@ running. Tap it to come back; "Close…" asks before it ends anything. Android
 asks once whether puritty may show notifications. If you say no, sessions are
 kept all the same, but nothing shows that they are.
 
+Android requires that notification of any app it leaves running. To hide it
+alone, turn off "Open sessions" among puritty's notifications in Android's
+settings: sessions are kept as before, and programs' own notifications and the
+question about a closed window still come.
+
 When the network drops, or the lid was shut for a while, puritty connects
 again by itself. What you get is a new shell, so run tmux on the host if work
 has to survive: with `tmux new -A -s main` as the host's command, you are
@@ -110,5 +115,6 @@ from "Hosts…" in the menu, and there can be four. With `restore = true` under
   the right one in the settings ("Paste button"): a tap of two fingers is it.
   Selecting with the mouse copies. Ctrl+V goes to the program, as in every
   terminal.
-- **Closing the window** with a session open asks whether to end it. Where
-  Android does not let the window come back to ask, a notification does.
+- **Closing the window** with a session open brings it back to ask whether to
+  end it. Where Android does not let it come back, as when it is closed from
+  the list of recent apps, a notification asks.
