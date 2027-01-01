@@ -116,5 +116,9 @@ from "Hosts…" in the menu, and there can be four. With `restore = true` under
   Selecting with the mouse copies. Ctrl+V goes to the program, as in every
   terminal.
 - **Closing the window** with a session open brings it back to ask whether to
-  end it. Where Android does not let it come back, as when it is closed from
-  the list of recent apps, a notification asks.
+  end it. Where Android does not let it come back, a notification asks. To have
+  the window back instead, choose "Ask in the window…" there, and allow puritty
+  on the page that opens, "Display over other apps". puritty draws over none:
+  it is how Android lets an app open its window again.
+- **ChromeOS's auto-correction** is refused in puritty: what you type is what
+  the host gets. Korean and other input methods work as they do elsewhere.

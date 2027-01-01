@@ -129,7 +129,7 @@ final class App implements Screen {
   @Override public void bell() { main.post(() -> { try { new android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60).startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120); } catch (RuntimeException e) { Log.w("puritty", "no bell", e); } }); }
   @Override public boolean notify(String title, String body) { return Alive.said(context, title, body); }
   private String[] hosts = {};
-  @Override public void sessions(String[] hosts) { main.post(() -> { this.hosts = hosts; alive(); }); }
+  @Override public void sessions(String[] hosts) { Trace.open = hosts.length > 0; main.post(() -> { this.hosts = hosts; alive(); }); }
   /** Android's own question is asked once, when the first session opens: refused, the sessions are kept all the same, and nothing is shown. */
   void alive() {
     Alive.keep(context, hosts);

@@ -20,9 +20,10 @@ jars=$root/.harness-work/android/puritty.jar
 # ICON is two_terminals, the desktop's ssh icon, or one_terminal, puritty's own.
 sed "s/@mipmap\/ICON/@mipmap\/${ICON:-two_terminals}/" "$here/shell/AndroidManifest.xml" > "$work/AndroidManifest.xml"
 "$tools/aapt2" compile --dir "$here/shell/res" -o "$work/res.zip"
-# TRACE=1 for one that writes what Android told it, docs/android.md AN26.
+# TRACE=1 for one that writes what Android told it, docs/android.md AN26; TRACE=keys for what is typed too, a tester's own wish only.
+case "${TRACE:-}" in "") trace= ;; keys) trace=-trace-keys ;; *) trace=-trace ;; esac
 # DEBUG=1 for an app adb may look inside of (run-as)
-"$tools/aapt2" link ${DEBUG:+--debug-mode} -I "$jar" --manifest "$work/AndroidManifest.xml" --java "$work/java" --version-name "$version${TRACE:+-trace}" --version-code "$(date +%y%m%d%H)" -o "$work/unsigned.apk" "$work/res.zip"
+"$tools/aapt2" link ${DEBUG:+--debug-mode} -I "$jar" --manifest "$work/AndroidManifest.xml" --java "$work/java" --version-name "$version$trace" --version-code "$(date +%y%m%d%H)" -o "$work/unsigned.apk" "$work/res.zip"
 javac --release 21 -Xlint:all,-options -cp "$jars:$jar" -d "$work/classes" "$here"/shell/org/puritty/app/*.java "$work"/java/org/puritty/app/R.java
 # Android's class path is given to D8 apart, or it says each missing class.
 "$tools/d8" --release --min-api 26 --lib "$jar" --output "$work/dex" "$jars" "$work"/classes/org/puritty/app/*.class

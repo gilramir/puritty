@@ -484,6 +484,7 @@ def main():
 
         def pid():
             return subprocess.run([*adb, "shell", "pidof", APP], capture_output=True, text=True).stdout.strip()
+        shell("appops", "set", APP, "SYSTEM_ALERT_WINDOW", "default")  # which clearing an app does not
         shell("settings", "put", "global", "background_activity_starts_enabled", "0")
         session = pid()
 
@@ -519,6 +520,27 @@ def main():
         shell("cmd", "statusbar", "expand-notifications")
         time.sleep(1.5)
         shot().save(work / "paste-shade.png")
+        # The leave by which it comes back from anywhere, and the page for it (AN27).
+        tap("Ask in the window.")
+        held("it opens Android's page for its leave", within(6, lambda: "com.android.settings" in re.search(r"ResumedActivity:? ?=?.*", shell("dumpsys", "activity", "activities"))[0]))
+        shot().save(work / "paste-leave.png")
+        shell("appops", "set", APP, "SYSTEM_ALERT_WINDOW", "allow")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(1)
+        devices([("k", 1)])
+        shell("input", "keyevent", "3")
+        time.sleep(11)
+        closed()
+        held("with it, the window comes back though it was out of sight", within(5, there) and pid() == session and not asking(), pid())
+        time.sleep(1.5)
+        devices([("k", 1)])
+        shell("appops", "set", APP, "SYSTEM_ALERT_WINDOW", "default")
+        shell("input", "keyevent", "3")
+        time.sleep(11)
+        closed()
+        held("and without it, not", within(6, asking))
+        shell("cmd", "statusbar", "expand-notifications")
+        time.sleep(1.5)
         tap("End")
         held("and its End ends the session", within(8, lambda: not pid()) and not asking(), pid())
         held("with nothing left in Android's list", serviced() == (False, None), serviced())
@@ -740,6 +762,10 @@ def main():
             def typed(text):
                 return [("k", 42, at[c.lower()]) if c.isupper() else ("k", at[c]) for c in text]
 
+            for name, keys, want in [("a correction is refused", [*typed("a teh"), ("k", 57), *typed("teh"), ("k", 39)], b"a teh teh;"),
+                                     ("what a method replaces with no key is replaced in its order", [*typed("ab"), ("k", 67), ("k", 29), ("k", 29)], b"ab\x7f\x7fxyz")]:
+                got = sent("ime-" + name.split()[1], "", keys)
+                held(name, got == want, f"got {got!r}, want {want!r}")
             turn = [("k", 42, 57)]
             for name, text, want in [("a word, and Enter", "dkssudgktpdy\n", "안녕하세요\r"), ("spaces and double letters", "dlTek Rhc ", "있다 꽃 "),
                                      ("a letter taken back while composed", "gks\br", "학"), ("one taken back once composed", "gks \b\b", "한 \x7f\x7f"),

@@ -73,7 +73,7 @@ final class Terminal extends View {
   private int accent;
   private static String seen(int code, KeyEvent e) {
     int c = e.getUnicodeChar();
-    return (e.getAction() == KeyEvent.ACTION_DOWN ? "down " : "up ") + (c > 32 ? "text" : KeyEvent.keyCodeToString(code)) + " device " + e.getDeviceId() + " flags " + Integer.toHexString(e.getFlags()) + " repeat " + e.getRepeatCount();
+    return (e.getAction() == KeyEvent.ACTION_DOWN ? "down " : "up ") + (c > 32 ? Trace.letters() ? "'" + (char) c + "'" : "text" : KeyEvent.keyCodeToString(code)) + " device " + e.getDeviceId() + " flags " + Integer.toHexString(e.getFlags()) + " repeat " + e.getRepeatCount();
   }
   @Override public boolean onKeyDown(int code, KeyEvent e) {
     Trace.say("key " + seen(code, e) + ", live " + live.length() + ", composing " + composing.length());
@@ -98,10 +98,17 @@ final class Terminal extends View {
 
   /** The key an input method has now, before it says what becomes of it; and those it made text of, whose releases are told. */
   private KeyEvent offered;
+  /**
+   * ChromeOS corrects words typed by a real keyboard, and cannot be told not to: at the key after a word it deletes the word, commits
+   * another, then what the key types. It does not know of Enter either, and joins what is on both sides. A shell's words are as typed, so
+   * the first two are let go by (docs/android.md AN27).
+   */
+  private boolean refusing;
   private final java.util.HashMap<Integer, KeyEvent> asText = new java.util.HashMap<>();
   @Override public boolean onKeyPreIme(int code, KeyEvent e) {
     if (KeyEvent.isModifierKey(code)) return false;
     Trace.say("key offered " + seen(code, e));
+    refusing = false;
     if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; return false; }
     offered = null;
     KeyEvent down = asText.get(code);
@@ -166,6 +173,7 @@ final class Terminal extends View {
       @Override public boolean commitText(CharSequence text, int cursor) {
         Trace.say("commit " + Trace.kind(text) + " at " + cursor + ", live " + live.length() + ", same start " + same(text));
         if (!App.started()) return true;
+        if (refusing) { refusing = false; return true; }
         String it = text.toString();
         if (!live.isEmpty()) {
           if (ascii(it)) live(it); else { live(""); typed(it); }
@@ -190,11 +198,13 @@ final class Terminal extends View {
       @Override public boolean setComposingRegion(int from, int to) { Trace.say("region " + from + " to " + to); return true; }
       @Override public boolean deleteSurroundingText(int before, int after) {
         Trace.say("delete " + before + " before, " + after + " after, live " + live.length());
-        for (int n = 0; n < Math.min(before, 100); n++) sendDownUpKeys(KeyEvent.KEYCODE_DEL);
-        for (int n = 0; n < Math.min(after, 100); n++) sendDownUpKeys(KeyEvent.KEYCODE_FORWARD_DEL);
+        if (!App.started()) return true;
+        if (offered != null && offered.getKeyCode() != KeyEvent.KEYCODE_DEL && offered.getKeyCode() != KeyEvent.KEYCODE_FORWARD_DEL) { refusing = true; return true; }
+        // At once, and not by sendKeyEvent, which has them wait until what is committed next is there, to delete that.
+        for (int n = 0; n < Math.min(before, 100); n++) pressed(KeyEvent.KEYCODE_DEL);
+        for (int n = 0; n < Math.min(after, 100); n++) pressed(KeyEvent.KEYCODE_FORWARD_DEL);
         return true;
       }
-      private void sendDownUpKeys(int code) { sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)); sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code)); }
       @Override public boolean requestCursorUpdates(int mode) {
         caretWanted = (mode & CURSOR_UPDATE_MONITOR) != 0;
         if ((mode & CURSOR_UPDATE_IMMEDIATE) != 0) caretTold();
@@ -277,10 +287,11 @@ final class Terminal extends View {
   private String live = "";
   private static boolean ascii(String it) { for (int i = 0; i < it.length(); i++) if (it.charAt(i) < 32 || it.charAt(i) > 126) return false; return true; }
   private int same(CharSequence it) { int n = 0; while (n < it.length() && n < live.length() && it.charAt(n) == live.charAt(n)) n++; return n; }
+  private void pressed(int code) { key(1, code, new KeyEvent(KeyEvent.ACTION_DOWN, code)); key(0, code, new KeyEvent(KeyEvent.ACTION_UP, code)); }
   private void live(String now) {
     int same = 0;
     while (same < now.length() && same < live.length() && now.charAt(same) == live.charAt(same)) same++;
-    for (int n = live.length(); n > same; n--) { key(1, KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)); key(0, KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)); }
+    for (int n = live.length(); n > same; n--) pressed(KeyEvent.KEYCODE_DEL);
     // A letter typed with the row's Ctrl or Alt is no part of a word: taken back, it would take what was before it.
     boolean chord = row != null && row.meta() != 0;
     for (int n = same; n < now.length(); n++) typed(now.substring(n, n + 1));

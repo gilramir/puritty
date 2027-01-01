@@ -952,7 +952,7 @@ notification and no `Again` left, then closed out of sight and asked by the noti
 
 **On the Chromebook it did not do** (Gilbert, 2027-01-01): the window closed, and the notification asked. Its End ended the session, and the icon's dot
 went. In the Android 13 emulator a floating window comes back too, closed by its own X, or with another app in front. What ChromeOS does
-otherwise is not known; AN26 is to tell.
+otherwise AN26 told: AN27.
 
 
 ## AN26 · A trace, for a device that is not at hand (2027-01-01)
@@ -965,3 +965,30 @@ known.
 `TRACE=1 app/build-android.sh` makes a puritty whose version ends in `-trace`, and which writes `puritty-trace.txt` in its home, where the file view
 shows it: each window made, paused, closed and asked back; each call of the input method's, and each key. **Never what was typed**: a text is its
 length and how many letters, spaces and signs it has, and a key that types something is "text". Any other build writes nothing.
+
+`TRACE=keys` is one that does write the letters, which Gilbert offered for his own (2027-01-01). It does so only while a session is open, so a
+password or passphrase that opens one is not in it; one typed into a program, as `sudo`'s, is. Its version ends in `-trace-keys`.
+
+
+## AN27 · What the Chromebook's trace said: corrections refused, and leave to come back (2027-01-01)
+
+An Android 13 Chromebook ("dedede").
+
+**ChromeOS corrects words typed by a real keyboard**, and puritty made them worse. At the key after a word came `deleteSurroundingText(8, 0)`,
+`commitText` of another word, and `commitText` of what the key types.
+
+- **Our deletions came after what was to follow them**: `BaseInputConnection.sendKeyEvent` has a key wait its turn, and the commits do not. So the
+  eight took the end of the new word, not the old one: "notificatio;". They are made at once now, which a screen's keyboard needs too.
+- **A correction is refused.** When a deletion comes while a key is being offered to the method, and the key is not Backspace or Delete, it
+  and the commit after it are let go by (`Terminal.refusing`); what the key types follows. ChromeOS cannot be asked not to (AN26), and does not
+  know of Enter: one correction in the trace was of six letters before it and two after, as a word. Korean is composed and not deleted, so it is as it was.
+  A method's own window, used with no key, still replaces.
+
+**ChromeOS refused both windows puritty asked for**, `Again` as the window was paused, and the window itself. Why is not known: its Android is not public, and
+in the emulator the first is let. What Android lets an app do from anywhere is open a window with the user's leave to display over other apps
+(`SYSTEM_ALERT_WINDOW`). puritty names it now and draws nothing over others. It is not asked for by itself: the notification that asks in the window's place has
+**Ask in the window…**, which opens Android's page for it, until it is given.
+
+**How it is held**: `window.py --only korean`, whose method corrects "teh" as the trace has it: refused, before a space and a sign; and a replacement with no
+key, in its order. The build before fails both. `--only pastes`: the notification's button opens the page; with the leave a window closed out of sight, which Android refuses
+otherwise, comes back; without it, not. On Android 13 and 16. That the leave is enough on ChromeOS is not known yet.
