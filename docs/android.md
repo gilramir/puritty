@@ -1032,6 +1032,9 @@ the clock was set ahead as a sleep leaves it, and a session that answers left al
 without one. The box and the note with ChromeOS's words were looked at in a build that took the emulator for a Chromebook. Not tried: a real lid, whether ChromeOS's Android has the feature by
 that name on this Chromebook, and whether Android there says its network is gone: a trace will have all three.
 
+**On the Chromebook** (Gilbert, the same day): with the lid opened again, a message was there for a moment and the session was connected again by itself. Which
+message is not known, and a network gone for long has not been met there since.
+
 
 ## AN30 · Corrections left to ChromeOS's setting, and a syllable taken back (2027-01-01)
 
@@ -1048,3 +1051,20 @@ that (`Terminal.told`). Backspace takes the whole unfinished syllable, not its l
 
 **How it is held**: `window.py --only korean`, whose method has a mode that leaves Backspace to the app and keeps its syllable until told: the build before gives
 "뇨하" there as the Chromebook did. That ChromeOS's Android passes on what it is told is not known, as that part is not public; a trace has what was told.
+
+
+## AN31 · What is composed is there when a method asks (2027-01-01)
+
+With AN30, and the auto-correction off, 나, Backspace and ㄴ gave "난" on the Chromebook: the method still had 나.
+
+**ChromeOS's method seems never to get the Backspace.** In the trace from before AN30, a key's time from being offered to what came of it has a median of 4 to 5 ms for
+letters, Space, Enter and Escape, which go to ChromeOS and back. Backspace's is 1 ms, over 247 of them, and ChromeOS's "finish", which comes before other keys it
+lets by, never came before it. So the part in Android, which is not public, most likely keeps it. Why is inferred, not known: puritty said, when asked, that
+there was no text before the cursor, with a syllable composed there too, and a Backspace with nothing to delete need not be asked about.
+
+puritty answers now as a field of text does, by each way there is to ask (`getTextBeforeCursor`, `getSurroundingText`, `getExtractedText`): what is composed, and
+nothing else, since the rest is the program's. If that is the reason, Backspace takes one letter of the syllable and not all of it. If not, it is as with AN30.
+A trace has each question, and how long the answer was.
+
+**How it is held**: `window.py --only korean`, whose method has a mode that leaves Backspace to the app while nothing is before the cursor. The build before gives
+"나⌫나나" for 나, Backspace, 나 there. On Android 13 and 16. That it mends the Chromebook's is not known until it is tried there.

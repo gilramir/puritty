@@ -13,14 +13,15 @@ import android.view.inputmethod.*;
  * key, as the Chromebook's trace has it (AN27): deleted, the other word committed, and the key; "hte" the same but late, with the keys'
  * releases before and between. F8 is a Thai letter, and F7 another in its place. F9 is a method's own window used
  * with no key: a while after, two characters are deleted and "xyz" is committed. F6 has Backspace left to the app
- * from then on, as ChromeOS's does (AN30): what is composed is kept until the app says that nothing is.
+ * from then on, as ChromeOS's does (AN30): what is composed is kept until the app says that nothing is. F4 has it left to the
+ * app only while the app says there is no text before the cursor (AN31).
  */
 public final class Korean extends InputMethodService {
   private static final String KEYS = "rRseEfaqQtTdwWczxvgkoiOjpuPhynbml";
   private static final String JAMO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅏㅐㅑㅒㅓㅔㅕㅖㅗㅛㅜㅠㅡㅣ";
   private static final String FIRST = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", MIDDLE = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", LAST = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
   private static final String[] JOINED = {"ㅗㅏㅘ", "ㅗㅐㅙ", "ㅗㅣㅚ", "ㅜㅓㅝ", "ㅜㅔㅞ", "ㅜㅣㅟ", "ㅡㅣㅢ", "ㄱㅅㄳ", "ㄴㅈㄵ", "ㄴㅎㄶ", "ㄹㄱㄺ", "ㄹㅁㄻ", "ㄹㅂㄼ", "ㄹㅅㄽ", "ㄹㅌㄾ", "ㄹㅍㄿ", "ㄹㅎㅀ", "ㅂㅅㅄ"};
-  private boolean korean, leaves;
+  private boolean korean, leaves, asks;
   private String typed = "", word = "";
 
   @Override public boolean onEvaluateInputViewShown() { return false; }
@@ -31,8 +32,9 @@ public final class Korean extends InputMethodService {
     if (to == null || getCurrentInputEditorInfo().inputType == 0 || KeyEvent.isModifierKey(code)) return super.onKeyDown(code, e);
     if (code == KeyEvent.KEYCODE_SPACE && e.isShiftPressed()) { finish(to); korean = !korean; return true; }
     int c = e.getUnicodeChar();
-    if (code == KeyEvent.KEYCODE_F6) { leaves = true; return true; }
-    if (code == KeyEvent.KEYCODE_DEL && leaves) return super.onKeyDown(code, e);
+    if (code == KeyEvent.KEYCODE_F6) { leaves = true; asks = false; return true; }
+    if (code == KeyEvent.KEYCODE_F4) { asks = true; leaves = false; return true; }
+    if (code == KeyEvent.KEYCODE_DEL && (leaves || asks && nothing(to))) return super.onKeyDown(code, e);
     if (code == KeyEvent.KEYCODE_DEL && !typed.isEmpty()) { typed = typed.substring(0, typed.length() - 1); to.setComposingText(syllable(typed), 1); return true; }
     if (code == KeyEvent.KEYCODE_F8) { to.commitText("\u0e01", 1); return true; }
     if (code == KeyEvent.KEYCODE_F7) { to.deleteSurroundingText(1, 0); to.commitText("\u0e02", 1); return true; }
@@ -65,6 +67,13 @@ public final class Korean extends InputMethodService {
     typed += jamo;
     to.setComposingText(syllable(typed), 1);
     return true;
+  }
+  /** By each way there is to ask. */
+  private static boolean nothing(InputConnection to) {
+    CharSequence before = to.getTextBeforeCursor(1, 0);
+    ExtractedText all = to.getExtractedText(new ExtractedTextRequest(), 0);
+    SurroundingText around = android.os.Build.VERSION.SDK_INT >= 31 ? to.getSurroundingText(1, 1, 0) : null;
+    return before == null || before.length() == 0 || all == null || all.text.length() == 0 || android.os.Build.VERSION.SDK_INT >= 31 && (around == null || around.getText().length() == 0);
   }
   @Override public void onUpdateSelection(int a, int b, int from, int to, int composedFrom, int composedTo) {
     super.onUpdateSelection(a, b, from, to, composedFrom, composedTo);

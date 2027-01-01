@@ -207,6 +207,30 @@ final class Terminal extends View {
         for (int n = 0; n < Math.min(after, 100); n++) pressed(KeyEvent.KEYCODE_FORWARD_DEL);
         return true;
       }
+      /**
+       * What a field of text would say it has: what is composed, and nothing else, as the rest is the program's. A method may
+       * keep a Backspace from what composes when nothing is there to delete (docs/android.md AN31).
+       */
+      @Override public CharSequence getTextBeforeCursor(int length, int flags) {
+        String it = composing.substring(Math.max(0, composing.length() - Math.max(0, length)));
+        Trace.say("asked for " + length + " before, given " + it.length());
+        return it;
+      }
+      @Override public CharSequence getTextAfterCursor(int length, int flags) { Trace.say("asked for " + length + " after"); return ""; }
+      @Override public CharSequence getSelectedText(int flags) { Trace.say("asked for what is selected"); return null; }
+      @Override public SurroundingText getSurroundingText(int before, int after, int flags) {
+        String it = composing.substring(Math.max(0, composing.length() - Math.max(0, before)));
+        Trace.say("asked for " + before + " before and " + after + " after, given " + it.length());
+        return new SurroundingText(it, it.length(), it.length(), composing.length() - it.length());
+      }
+      @Override public ExtractedText getExtractedText(ExtractedTextRequest of, int flags) {
+        Trace.say("asked for all the text, given " + composing.length());
+        ExtractedText it = new ExtractedText();
+        it.text = composing;
+        it.partialStartOffset = it.partialEndOffset = -1;
+        it.selectionStart = it.selectionEnd = composing.length();
+        return it;
+      }
       @Override public boolean requestCursorUpdates(int mode) {
         caretWanted = (mode & CURSOR_UPDATE_MONITOR) != 0;
         if ((mode & CURSOR_UPDATE_IMMEDIATE) != 0) caretTold();

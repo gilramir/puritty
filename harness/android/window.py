@@ -818,6 +818,9 @@ def main():
             # a method that leaves Backspace to the app, as ChromeOS's does (AN30): the syllable goes, and is not gone on with
             got = sent("ime-left", "", [("k", 64), *turn, *typed("dkssyg\b\bk\n"), *turn]).decode(errors="replace")
             held("Korean: a syllable taken back stays so", got == "안눃\x7f\x7fㅏ\r", f"got {got!r}")
+            # one that leaves it only while nothing is before the cursor (AN31): the last letter goes, and the rest is gone on with
+            got = sent("ime-asks", "", [("k", 62), *turn, *typed("sk\bsk\n"), *typed("dkssyg\b\b\b\bk\n"), *turn]).decode(errors="replace")
+            held("Korean: a letter taken back by a method that asks what is there", got == "ㄴ나\r안\x7fㅏ\r", f"got {got!r}")
             command("clear")
             devices([*turn, *typed("gksrmf")])
             still().save(work / "composing.png")
