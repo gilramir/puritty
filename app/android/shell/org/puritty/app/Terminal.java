@@ -71,7 +71,12 @@ final class Terminal extends View {
   }
   /** A dead key's accent, for the next character. */
   private int accent;
+  private static String seen(int code, KeyEvent e) {
+    int c = e.getUnicodeChar();
+    return (e.getAction() == KeyEvent.ACTION_DOWN ? "down " : "up ") + (c > 32 ? "text" : KeyEvent.keyCodeToString(code)) + " device " + e.getDeviceId() + " flags " + Integer.toHexString(e.getFlags()) + " repeat " + e.getRepeatCount();
+  }
   @Override public boolean onKeyDown(int code, KeyEvent e) {
+    Trace.say("key " + seen(code, e) + ", live " + live.length() + ", composing " + composing.length());
     if (!KeyEvent.isModifierKey(code)) live = "";
     if (!composing.isEmpty() && !KeyEvent.isModifierKey(code)) {
       // A method that lets a key by has finished what it composed, but says so by another way, which the key can overtake.
@@ -96,6 +101,7 @@ final class Terminal extends View {
   private final java.util.HashMap<Integer, KeyEvent> asText = new java.util.HashMap<>();
   @Override public boolean onKeyPreIme(int code, KeyEvent e) {
     if (KeyEvent.isModifierKey(code)) return false;
+    Trace.say("key offered " + seen(code, e));
     if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; return false; }
     offered = null;
     KeyEvent down = asText.get(code);
@@ -158,6 +164,7 @@ final class Terminal extends View {
     out.initialSelStart = out.initialSelEnd = 0;
     return new BaseInputConnection(this, false) {
       @Override public boolean commitText(CharSequence text, int cursor) {
+        Trace.say("commit " + Trace.kind(text) + " at " + cursor + ", live " + live.length() + ", same start " + same(text));
         if (!App.started()) return true;
         String it = text.toString();
         if (!live.isEmpty()) {
@@ -167,6 +174,7 @@ final class Terminal extends View {
         return true;
       }
       @Override public boolean setComposingText(CharSequence text, int cursor) {
+        Trace.say("compose " + Trace.kind(text) + " at " + cursor + ", live " + live.length() + ", same start " + same(text));
         if (!App.started()) return true;
         String it = text.toString();
         if (composing.isEmpty() && ascii(it)) { live(it); return true; }
@@ -177,10 +185,11 @@ final class Terminal extends View {
         return true;
       }
       /** What is composed stays: the last syllable, when the next key is no letter. */
-      @Override public boolean finishComposingText() { live = ""; if (App.started() && !composing.isEmpty()) typed(composing); return true; }
+      @Override public boolean finishComposingText() { Trace.say("finish, live " + live.length() + ", composing " + composing.length()); live = ""; if (App.started() && !composing.isEmpty()) typed(composing); return true; }
       /** What is sent is the program's, and can be composed no more. */
-      @Override public boolean setComposingRegion(int from, int to) { return true; }
+      @Override public boolean setComposingRegion(int from, int to) { Trace.say("region " + from + " to " + to); return true; }
       @Override public boolean deleteSurroundingText(int before, int after) {
+        Trace.say("delete " + before + " before, " + after + " after, live " + live.length());
         for (int n = 0; n < Math.min(before, 100); n++) sendDownUpKeys(KeyEvent.KEYCODE_DEL);
         for (int n = 0; n < Math.min(after, 100); n++) sendDownUpKeys(KeyEvent.KEYCODE_FORWARD_DEL);
         return true;
@@ -267,6 +276,7 @@ final class Terminal extends View {
    */
   private String live = "";
   private static boolean ascii(String it) { for (int i = 0; i < it.length(); i++) if (it.charAt(i) < 32 || it.charAt(i) > 126) return false; return true; }
+  private int same(CharSequence it) { int n = 0; while (n < it.length() && n < live.length() && it.charAt(n) == live.charAt(n)) n++; return n; }
   private void live(String now) {
     int same = 0;
     while (same < now.length() && same < live.length() && now.charAt(same) == live.charAt(same)) same++;

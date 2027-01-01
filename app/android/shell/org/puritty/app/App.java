@@ -29,7 +29,7 @@ final class App implements Screen {
   private volatile Terminal view;
   private volatile int width, height;
   private volatile String title = "puritty";
-  private App(Context context) { this.context = context; Fonts.own = new java.io.File(context.getFilesDir(), ".local/share/fonts"); }
+  private App(Context context) { this.context = context; Trace.open(context); Fonts.own = new java.io.File(context.getFilesDir(), ".local/share/fonts"); }
 
   /** The Activity on the screen now. */
   void shownBy(Puritty activity, Terminal view) {
@@ -41,6 +41,7 @@ final class App implements Screen {
   }
   /** Closed for good is by its close button, or from the list of recent apps: Android tells of it only now, and the program is to end, or ask. */
   void leftBy(Puritty activity) {
+    Trace.say("destroyed: finishing " + activity.isFinishing() + ", the one " + (this.activity == activity));
     if (this.activity != activity) return;
     this.activity = null; view = null;
     if (activity.isFinishing() && started) { again = activity.getClass(); Window.close(); }
@@ -54,6 +55,7 @@ final class App implements Screen {
   /** Being closed, and not gone yet: the last moment Android lets puritty open a window, which the question may need (docs/android.md AN25). */
   void leaving(Puritty it) {
     int window = WINDOWS.indexOf(it.getClass());
+    Trace.say("leaving: finishing " + it.isFinishing() + ", hosts " + hosts.length + ", already " + leaving + ", window " + window + ", focus " + it.hasWindowFocus());
     if (activity != it || !it.isFinishing() || ending || leaving || hosts.length == 0 || window < 0) return;
     leaving = true;
     context.startActivity(new Intent(context, HOLDERS.get(window)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
@@ -61,6 +63,7 @@ final class App implements Screen {
   }
   /** One that Android opens by itself, in a process with no program, has nothing to hold, and the process nothing to do: it would be taken for a window (`free`). */
   void held(Activity it) {
+    Trace.say("holder made, leaving " + leaving);
     holder = it;
     if (!leaving) letGo();
     if (!started) main.postDelayed(() -> { if (!started && activity == null) System.exit(0); }, 500);
@@ -75,7 +78,7 @@ final class App implements Screen {
   }
   private void letGo() { leaving = false; Activity h = holder; holder = null; if (h != null) h.finishAndRemoveTask(); }
   /** The window, if the program asked for it and it is not there: refused before, it is let now. */
-  void back() { if (wanted && activity == null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+  void back() { Trace.say("back: wanted " + wanted + ", window there " + (activity != null)); if (wanted && activity == null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
 
   /** The program starts once the window has a size, since its first question is of the cells that fit. */
   void sized(int w, int h) {
@@ -147,7 +150,7 @@ final class App implements Screen {
       if (activity != null || again == null) return;
       wanted = true;
       back();
-      main.postDelayed(() -> { if (activity == null) Alive.ask(context); }, 1500);
+      main.postDelayed(() -> { if (activity == null) { Trace.say("no window came: a notification"); Alive.ask(context); } }, 1500);
     });
   }
   @Override public boolean start(String[] args) {

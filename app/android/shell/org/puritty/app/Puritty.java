@@ -15,6 +15,7 @@ public class Puritty extends Activity {
   @Override public void onCreate(Bundle state) {
     super.onCreate(state);
     app = App.of(this);
+    Trace.say("made " + getClass().getSimpleName() + ", several windows " + isInMultiWindowMode());
     Terminal view = new Terminal(this, app.drawing);
     android.widget.FrameLayout around = new android.widget.FrameLayout(this);
     around.setBackgroundColor(0xFF1D1F21);
@@ -78,7 +79,7 @@ public class Puritty extends Activity {
     if (App.started()) Window.close();
   }
   /** A session opened while Android let nothing start is kept from now on. */
-  @Override protected void onResume() { super.onResume(); app.alive(); }
+  @Override protected void onResume() { Trace.say("resumed"); super.onResume(); app.alive(); }
   @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) { super.onRequestPermissionsResult(request, names, results); app.alive(); }
   @Override protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
@@ -96,8 +97,8 @@ public class Puritty extends Activity {
   static final String ARGUMENTS = "arguments";
   void sized(int width, int height) { app.sized(width, height); }
   /** A window not in front when it is closed is paused already, and hears of it here in onStop. */
-  @Override protected void onPause() { app.leaving(this); super.onPause(); }
-  @Override protected void onStop() { app.leaving(this); super.onStop(); }
+  @Override protected void onPause() { Trace.say("paused"); app.leaving(this); super.onPause(); }
+  @Override protected void onStop() { Trace.say("stopped"); app.leaving(this); super.onStop(); }
   @Override protected void onDestroy() { app.leftBy(this); super.onDestroy(); }
   /** Back leaves puritty running, as another app opened over it would. */
   @SuppressWarnings("deprecation")

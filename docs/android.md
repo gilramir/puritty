@@ -927,8 +927,8 @@ Android. They go where they do elsewhere now (`sftp.md` FT22 to FT33): the pane 
 
 **How it is held**: `window.py --only dragged`, 10 checks on Android 13 and 16, with an app of its own beside puritty's
 window (`harness/android/drag`): the picker opened; two files and a slow one sent and compared; the tab left; three refused, puritty's own key among
-them; a folder of `Download` sent whole with no copy made. Not tried: ChromeOS itself, whose folders, and whose Linux files, may come in a way
-of their own; a drop on the file view, and on a pane of `tmux -CC`.
+them; a folder of `Download` sent whole with no copy made. On the Chromebook, files and a whole folder from ChromeOS's Files app were
+sent (Gilbert, 2027-01-01). Not tried: its Linux files, which may come in a way of their own; a drop on the file view, and on a pane of `tmux -CC`.
 
 
 ## AN25 · A closed window comes back to ask (2027-01-01)
@@ -949,3 +949,19 @@ is refused.
 **How it is held**: on Android 13 and 16, more than ten seconds after puritty last opened a window: `window.py --only pastes`, closed twice and back both times, with no
 notification and no `Again` left, then closed out of sight and asked by the notification; `--only windows`, the same of the second window;
 `--only window`, closed again while it asks, and no process two seconds after. The build before fails the first. ChromeOS itself is not in any check.
+
+**On the Chromebook it did not do** (Gilbert, 2027-01-01): the window closed, and the notification asked. Its End ended the session, and the icon's dot
+went. In the Android 13 emulator a floating window comes back too, closed by its own X, or with another app in front. What ChromeOS does
+otherwise is not known; AN26 is to tell.
+
+
+## AN26 · A trace, for a device that is not at hand (2027-01-01)
+
+Two things on the Chromebook do not happen in the emulators: the close of AN25, and letters changed as they are typed over ssh ("notification;" came as
+"notificatio;", once). ChromeOS has an autocorrect of its own for a real keyboard. By Chromium's source (read 2027-01-01) its bridge to Android has no flag for
+"no suggestions", so ours is likely not heard, and a field of text is corrected unless the user's setting is off. Whether that is what took the letter is not
+known.
+
+`TRACE=1 app/build-android.sh` makes a puritty whose version ends in `-trace`, and which writes `puritty-trace.txt` in its home, where the file view
+shows it: each window made, paused, closed and asked back; each call of the input method's, and each key. **Never what was typed**: a text is its
+length and how many letters, spaces and signs it has, and a key that types something is "text". Any other build writes nothing.

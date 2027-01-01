@@ -51,6 +51,7 @@ public class Alive extends Service {
     stopSelf();
     it = null;
   }
+  @Override public void onTaskRemoved(Intent of) { Trace.say("task removed"); super.onTaskRemoved(of); }
   @Override public void onDestroy() { if (it == this) it = null; super.onDestroy(); }
   @Override public IBinder onBind(Intent intent) { return null; }
 
