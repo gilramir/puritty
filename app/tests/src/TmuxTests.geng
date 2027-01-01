@@ -328,6 +328,16 @@ tmuxMode =
                  , { name = "every question puritty asks in the scenarios is recorded from a real tmux (TM69)"
                    , test = \_ -> Expect.equal "" unrecorded
                    }
+                 , { name = "no question puritty asks holds a tab, which a client with no UTF-8 is answered as _; a subscription may (TM183)"
+                   , test =
+                        \_ ->
+                            Expect.equal []
+                                (RealTmux.versions
+                                    |> Array.mapAndFlatten askedOn
+                                    |> Array.map .command
+                                    |> Array.keepIf (\c -> String.contains "\t" c && not (String.startsWith "refresh-client -B" c))
+                                )
+                   }
                  , { name = "no question puritty asks tmux 2.7 tests a bare name it does not have, which 2.7 takes as true (TV10)"
                    , test = \_ -> Expect.equal [] (bareConditions "2.7" (askedOn "2.7" |> Array.map .command))
                    }

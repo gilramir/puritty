@@ -187,6 +187,19 @@ control =
                         { first = Array.first all, last = Array.last all, exits = Array.length (Array.keepIf (\n -> n == Exit "") (notices all)) }
                         { first = Just Entered, last = Just Exited, exits = 1 }
           }
+        , { name = "a format's tabs go as a mark tmux keeps for a client with no UTF-8, and come back as tabs; a subscription's stay (TM183)"
+          , test =
+                \_ ->
+                    let
+                        question =
+                            Command.listPanesAll "M\t#{pane_id}\t#{window_name}"
+                    in
+                    Expect.equal { asked = "list-panes -a -F 'M<|~|>#{pane_id}<|~|>#{window_name}'", back = [ "M\t%1\tcaf_ w", "plain" ], told = "refresh-client -B 'n:%*:a\tb'" }
+                        { asked = question
+                        , back = Command.replyLines [ Bytes.fromString "M<|~|>%1<|~|>caf_ w", Bytes.fromString "plain" ] |> Array.map Bytes.toStringLossy
+                        , told = Command.subscribe "n:%*:a\tb"
+                        }
+          }
         , { name = "%subscription-changed: its name, its window (@1 or -), its pane (%2 or -) and its value, spaces kept"
           , test =
                 \_ ->

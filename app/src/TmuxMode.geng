@@ -2508,9 +2508,54 @@ outsideOf events =
         |> Bytes.flatten
 
 
-{-| A reply, by what its command was for. -}
+{-| A reply, by what its command was for: the tabs of a format's fields put
+back (TM183), but not into a pane's screen or a buffer's text, which are not
+puritty's. -}
 replied : Expect -> Bool -> Array Bytes -> (taken acc : Acc) -> Acc
 replied expect ok lines acc =
+    if isRaw expect then
+        repliedFields expect ok lines acc
+
+    else
+        repliedFields expect ok (Command.replyLines lines) acc
+
+
+isRaw : Expect -> Bool
+isRaw expect =
+    when expect is
+        ForSaved _ ->
+            True
+
+        ForCapture _ ->
+            True
+
+        ForPreviewCapture _ ->
+            True
+
+        ForFindCapture _ ->
+            True
+
+        ForMapCapture _ ->
+            True
+
+        ForDrift _ ->
+            True
+
+        ForPromptPaste ->
+            True
+
+        ForListPreview _ ->
+            True
+
+        ForListContent _ ->
+            True
+
+        _ ->
+            False
+
+
+repliedFields : Expect -> Bool -> Array Bytes -> (taken acc : Acc) -> Acc
+repliedFields expect ok lines acc =
     when expect is
         ForDropFolder asked ->
             let

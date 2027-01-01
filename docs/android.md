@@ -835,6 +835,3 @@ is not sent yet. The touches are now placed on the real screen, and timed from t
 - Handles on a selection's ends, and a long press on a link.
 - tmux's own bar under -CC is one row high.
 - Files dropped on the terminal, and with them the folder picker.
-- tmux's map is empty where the host's shell has no UTF-8 locale, on every system and not only here: tmux 3.4 then
-  writes `_` for the tabs that puritty parts its answers by (`tmux -u` does not). Seen here because the
-  test's `sshd` gives no `LANG`.

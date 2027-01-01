@@ -5,7 +5,7 @@ tmux: two sessions, `work` of three windows (two panes, one, one) and
 held to what tmux says it has after; each is put back with `u` and held to
 what it had before, its layouts too.
 
-    harness/tmuxmap.py [TMUX]      (from puritty's devbox, after app/build.sh)
+    harness/tmuxmap.py [--no-utf8] [TMUX]      (from puritty's devbox, after app/build.sh)
 
 The map's places are computed here as `TmuxMap.placed` computes them at
 9x17 cells and 96 dpi (`card`).
@@ -20,9 +20,10 @@ import hosts  # noqa: E402
 import pixels  # noqa: E402
 from PIL import Image  # noqa: E402
 
-OUT = ROOT / ".harness-work" / "tmuxmap"
-DISPLAY = ":74"
-SOCK = "puritty-map"
+PLAIN = "--no-utf8" in sys.argv  # the control client in no UTF-8 locale (TM183); may run beside the other
+OUT = ROOT / ".harness-work" / ("tmuxmap-plain" if PLAIN else "tmuxmap")
+DISPLAY = ":73" if PLAIN else ":74"
+SOCK = "puritty-map-plain" if PLAIN else "puritty-map"
 
 
 def main():
@@ -31,8 +32,9 @@ def main():
     (home / "config" / "puritty").mkdir(parents=True)
     (home / "config" / "puritty" / "config.toml").write_text(
         "[window]\ncolumns = 122\nrows = 34\n\n[tmux]\nstart = \"always\"\n\n[debug]\nlog = true\n\n" f'[program]\ncommand = ["sh", "{home}/run.sh"]\n')
-    tmux = sys.argv[1] if len(sys.argv) > 1 else shutil.which("tmux")
-    old = tuple(int("".join(c for c in x if c.isdigit())) for x in subprocess.run([tmux, "-V"], capture_output=True, text=True).stdout.split()[1].split(".")) < (3, 2)
+    tmux = next((a for a in sys.argv[1:] if not a.startswith("-")), None) or shutil.which("tmux")
+    version = tuple(int("".join(c for c in x if c.isdigit())) for x in subprocess.run([tmux, "-V"], capture_output=True, text=True).stdout.split()[1].split("."))
+    old = version < (3, 2)
     hosts.XDO = hosts.xdotool()
     shot = OUT / "shot.ppm"
     env = dict(os.environ, DISPLAY=DISPLAY, FONTCONFIG_FILE=str(pixels.write_fonts_conf()), PURITTY_NO_XIM="1", PURITTY_DPI="96", LANG="C.UTF-8",
@@ -55,7 +57,7 @@ def main():
     tm("new-window", "-d", "-t", "work:2", "-n", "tests", cat("pane-three"))
     tm("new-session", "-d", "-s", "other", "-n", "db", "-x", "122", "-y", "33", cat("pane-four"))
     tm("new-window", "-d", "-t", "other:1", "-n", "shell", cat("pane-five"))
-    (home / "run.sh").write_text(f"exec {tmux} -L {SOCK} -CC attach -t work\n")
+    (home / "run.sh").write_text(f"exec {'env -u LANG -u LC_ALL -u LC_CTYPE ' if PLAIN else ''}{tmux} -L {SOCK} -CC attach -t work\n")
     xvfb = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1280x800x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.5)
 
@@ -157,7 +159,7 @@ def main():
         time.sleep(0.5)
         # the bar's button opens it, Esc closes it, and the key opens it
         save("00-bar")
-        mouse("mousemove", "--window", wid, 348, 575)  # ⊞, after + and ◳
+        mouse("mousemove", "--window", wid, 348 if version >= (3, 8) else 312, 575)  # ⊞, after + and, from 3.8, ◳
         mouse("click", 1)
         time.sleep(1.2)
         save("01-open")

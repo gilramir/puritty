@@ -152,7 +152,7 @@ SUITES = [
     # 166 since TM170: the key names each tmux knows; 167 since TM172: a
     # paste that starts with -; 171 since TM175: a reply whose %end was lost
     # is cut at a later reply's guard
-    Suite("tmux", 171, runs_of("packages/tmux/tests")),
+    Suite("tmux", 172, runs_of("packages/tmux/tests")),
     Suite(
         "app",
         # 162 since TM70: a tmux -CC that never attaches, two. 170 since
@@ -347,8 +347,8 @@ SUITES = [
         # (docs/ssh-client.md SC55)
         # 1060: a narrow window's pages, a question's answers, the file view's sides, a short window's
         # list and pages, and where there is something to type (AN20); 1062: tmux's map and the folder
-        # picker in a narrow window (AN20)
-        1062,
+        # picker in a narrow window (AN20); 1063: no question holds a tab (docs/tmux.md TM183)
+        1063,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

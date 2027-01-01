@@ -433,6 +433,12 @@ Control mode (`tmux -CC`) needs none of this: the wheel already scrolls
 the pane under the pointer ([Scrollback, selection and
 paste](#scrollback-selection-and-paste)).
 
+## Names with `_` in them
+
+If names of sessions or windows show `_` for letters like `é` or `한`, the
+host started tmux without a UTF-8 locale, as some do for a command given to ssh.
+Start it with `-u`: `tmux -u -CC new -A -s main`.
+
 ## Korean text in EUC-KR
 
 tmux keeps everything as UTF-8. Text a program writes in EUC-KR does not

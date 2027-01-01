@@ -6391,3 +6391,36 @@ it is folded at first.
 `harness/tmuxcustomize.py` (new), real double clicks with tmux 3.2a, 3.4,
 3.6a and 3.8 at once; the pictures looked at on 3.8. The app's suite is
 1028.
+
+## TM183 · A control client with no UTF-8 (2026-12-31)
+
+tmux's map was empty on the Android emulator: its `sshd` gives the shell no
+`LANG`. tmux then takes its client as one that has no UTF-8, and writes `_`
+for every byte of a command's answer that is not printable ASCII
+(`cmdq_print`, `utf8_sanitize`). Measured with 3.4:
+
+| what tmux sends | such a client gets |
+|---|---|
+| a command's answer: `display-message`, the lists, `show-options`, `show-buffer` | `_` for a tab, and for each character that is not ASCII |
+| `capture-pane -p`, `%output` | as it is |
+| a notification: `%window-renamed`, `%subscription-changed` | as it is |
+
+puritty parted the fields of its answers by tabs, so on every system and not
+only on Android the map, choose-tree, the lists of buffers and clients, the
+search of every pane, the keys shown after the prefix and customize-mode's keys
+found nothing in them; nor did the status line before 3.2, which is asked for
+and not told.
+
+**A format goes out with `<|~|>` where its tabs are** (`Command.quoteFormat`), and the
+answer's are made tabs again in the one place replies come to
+(`TmuxMode.replied`), but not in a pane's screen or a buffer's text, which are not
+puritty's. So what reads the answers is as it was. A subscription keeps
+its tabs. A name with `<|~|>` in it would be read wrong, as one with a tab was.
+
+**What is still lost** is tmux's: a name that is not ASCII has `_` in what is asked for, and
+so has a buffer's text. `tmux -u -CC` has neither, and the user's guide says so. puritty does not
+start tmux, so it cannot give `-u` itself.
+
+**Tested**: the 56 questions with fields asked again of 2.7, 3.0, 3.2a, 3.4,
+3.6a and 3.8 by `record-tmux.py`; a test that no question puritty asks holds a
+tab; and `harness/tmuxmap.py --no-utf8`, 28 of 28.

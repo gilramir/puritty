@@ -57,6 +57,7 @@ module Tmux.Command exposing
     , promptHistory
     , promptHistoryKept
     , quote
+    , replyLines
     , resizePane
     , rootTable
     , runsOthers
@@ -469,13 +470,13 @@ leveled shapes level target =
 {-| `display-message -p FORMAT`: a format expanded for the session. -}
 display : String -> String
 display format =
-    render displayShape [ quote format ]
+    render displayShape [ quoteFormat format ]
 
 
 {-| `display-message -p -t TARGET FORMAT`. -}
 displayAt : String -> String -> String
 displayAt target format =
-    render displayAtShape [ quote target, quote format ]
+    render displayAtShape [ quote target, quoteFormat format ]
 
 
 {-| `display-message -p -t TARGET -- TEXT`: text that may begin with `-`. -}
@@ -486,42 +487,42 @@ displayLiteral target text =
 
 listPanesOf : String -> String
 listPanesOf format =
-    render listPanesShape [ quote format ]
+    render listPanesShape [ quoteFormat format ]
 
 
 listPanesSession : String -> String
 listPanesSession format =
-    render listPanesSessionShape [ quote format ]
+    render listPanesSessionShape [ quoteFormat format ]
 
 
 listPanesAll : String -> String
 listPanesAll format =
-    render listPanesAllShape [ quote format ]
+    render listPanesAllShape [ quoteFormat format ]
 
 
 listPanesTarget : String -> String -> String
 listPanesTarget target format =
-    render listPanesTargetShape [ quote target, quote format ]
+    render listPanesTargetShape [ quote target, quoteFormat format ]
 
 
 listWindows : String -> String
 listWindows format =
-    render listWindowsShape [ quote format ]
+    render listWindowsShape [ quoteFormat format ]
 
 
 listWindowsAll : String -> String
 listWindowsAll format =
-    render listWindowsAllShape [ quote format ]
+    render listWindowsAllShape [ quoteFormat format ]
 
 
 listWindowsTarget : String -> String -> String
 listWindowsTarget target format =
-    render listWindowsTargetShape [ quote target, quote format ]
+    render listWindowsTargetShape [ quote target, quoteFormat format ]
 
 
 listSessions : String -> String
 listSessions format =
-    render listSessionsShape [ quote format ]
+    render listSessionsShape [ quoteFormat format ]
 
 
 {-| `show-options -gv NAME`. -}
@@ -545,12 +546,12 @@ promptHistoryKept caps =
 
 listBuffers : String -> String
 listBuffers format =
-    render listBuffersShape [ quote format ]
+    render listBuffersShape [ quoteFormat format ]
 
 
 listClients : String -> String
 listClients format =
-    render listClientsShape [ quote format ]
+    render listClientsShape [ quoteFormat format ]
 
 
 showBuffer : String -> String
@@ -595,7 +596,7 @@ listKeys =
 
 listKeysFormat : String -> String
 listKeysFormat format =
-    render listKeysFormatShape [ quote format ]
+    render listKeysFormatShape [ quoteFormat format ]
 
 
 {-| `list-keys -N -a -P '' -T TABLE`: a table's notes, every key. -}
@@ -1107,7 +1108,7 @@ setHook scope pane name command =
 {-| `show-hooks -F FORMAT NAME` at a level. -}
 showHooks : Int -> String -> String -> String -> String
 showHooks scope pane format name =
-    render showHooksShape (hookLevelValues scope pane ++ [ quote format, quote name ])
+    render showHooksShape (hookLevelValues scope pane ++ [ quoteFormat format, quote name ])
 
 
 {-| `set-environment`, globally (`global`) or for the session `pane` is
@@ -1719,8 +1720,7 @@ Text holding a line end (LF or CR) or a NUL is written double-quoted as
 command a line, so in single quotes a line end would end the line inside
 the quote and tmux would run what followed it as a command of its own,
 and a NUL would cut the line short (the code review's TP12). A tab or an
-Escape stays inside the single quotes, where tmux keeps it as it is; the
-list formats use the tab as their field separator. -}
+Escape stays inside the single quotes, where tmux keeps it as it is. -}
 quote : String -> String
 quote s =
     if String.any (\c -> c == '\n' || c == '\r' || Char.toCode c == 0) s then
@@ -1728,6 +1728,42 @@ quote s =
 
     else
         "'" ++ String.replace "'" "'\\''" s ++ "'"
+
+
+{-| A format as a word, `fieldMark` in place of each tab between its
+fields: `replyLines` makes them tabs again in the answer. A client that did
+not start in a UTF-8 locale is sent its commands' answers with `_` for each
+byte that is not printable ASCII (`cmdq_print`, `utf8_sanitize`), the tabs
+too (puritty `docs/tmux.md` TM183). Notifications and captured panes come as
+they are, so a subscription's format keeps its tabs. -}
+quoteFormat : String -> String
+quoteFormat format =
+    quote (String.replace "\t" fieldMark format)
+
+
+{-| Printable, with nothing tmux reads in a format or by `strftime`, and
+not what a name or an option has in it. -}
+fieldMark : String
+fieldMark =
+    "<|~|>"
+
+
+{-| The lines answering a command made of `quoteFormat`: the tabs back. -}
+replyLines : Array Bytes -> Array Bytes
+replyLines lines =
+    Array.map
+        (\line ->
+            let
+                text =
+                    Bytes.toStringLossy line
+            in
+            if String.contains fieldMark text then
+                Bytes.fromString (String.replace fieldMark "\t" text)
+
+            else
+                line
+        )
+        lines
 
 
 {-| An option's name as a word: bare when it is only what option names
