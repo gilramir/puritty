@@ -545,6 +545,19 @@ def main():
         held("and its End ends the session", within(8, lambda: not pid()) and not asking(), pid())
         held("with nothing left in Android's list", serviced() == (False, None), serviced())
         shell("cmd", "statusbar", "collapse")
+
+        # A floating window comes back where it was, and as large (AN28).
+        def place():
+            return (re.search(r"taskId=\d+: \S*\.Puritty bounds=(\S+)", shell("am", "stack", "list")) or [0, None])[1]
+        shell("am", "start", "-W", "--windowingMode", "5", "-n", f"{APP}/.Puritty")
+        time.sleep(4)
+        connect("floating")
+        shell("am", "task", "resize", re.search(r"taskId=(\d+): \S*\.Puritty ", shell("am", "stack", "list"))[1], "40", "100", "1700", "1200")
+        time.sleep(11)
+        was = place()
+        closed()
+        time.sleep(3)
+        held("a floating window comes back to its place", was == "[40,100][1700,1200]" == place(), f"{was}, then {place()}")
         shell("settings", "delete", "global", "background_activity_starts_enabled")
         shell("pm", "clear", APP)
 
@@ -763,6 +776,8 @@ def main():
                 return [("k", 42, at[c.lower()]) if c.isupper() else ("k", at[c]) for c in text]
 
             for name, keys, want in [("a correction is refused", [*typed("a teh"), ("k", 57), *typed("teh"), ("k", 39)], b"a teh teh;"),
+                                     ("one that comes late, releases between, is refused", [*typed("hte"), ("k", 57), *[("k", 29)] * 5, *typed("hte"), ("k", 57, 29, 42), *[("k", 29)] * 5, ("k", 39)], b"hte hte ;"),
+                                     ("a Thai letter is as typed, and replaced with a key", [("k", 66), ("k", 65), ("k", 57)], "ก\x7fข ".encode()),
                                      ("what a method replaces with no key is replaced in its order", [*typed("ab"), ("k", 67), ("k", 29), ("k", 29)], b"ab\x7f\x7fxyz")]:
                 got = sent("ime-" + name.split()[1], "", keys)
                 held(name, got == want, f"got {got!r}, want {want!r}")

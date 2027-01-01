@@ -980,7 +980,7 @@ An Android 13 Chromebook ("dedede").
 - **Our deletions came after what was to follow them**: `BaseInputConnection.sendKeyEvent` has a key wait its turn, and the commits do not. So the
   eight took the end of the new word, not the old one: "notificatio;". They are made at once now, which a screen's keyboard needs too.
 - **A correction is refused.** When a deletion comes while a key is being offered to the method, and the key is not Backspace or Delete, it
-  and the commit after it are let go by (`Terminal.refusing`); what the key types follows. ChromeOS cannot be asked not to (AN26), and does not
+  and the commit after it are let go by (`Terminal.refusing`, and AN28); what the key types follows. ChromeOS cannot be asked not to (AN26), and does not
   know of Enter: one correction in the trace was of six letters before it and two after, as a word. Korean is composed and not deleted, so it is as it was.
   A method's own window, used with no key, still replaces.
 
@@ -992,3 +992,21 @@ in the emulator the first is let. What Android lets an app do from anywhere is o
 **How it is held**: `window.py --only korean`, whose method corrects "teh" as the trace has it: refused, before a space and a sign; and a replacement with no
 key, in its order. The build before fails both. `--only pastes`: the notification's button opens the page; with the leave a window closed out of sight, which Android refuses
 otherwise, comes back; without it, not. On Android 13 and 16. That the leave is enough on ChromeOS is not known yet.
+
+
+## AN28 · A correction among releases, and the window's place (2027-01-01)
+
+With AN27 on the Chromebook the window comes back to ask, once it has the leave to display over other apps (Gilbert, 2027-01-01). Two things were left.
+
+**"pop up over" came as "pop upup over over".** A trace with the letters (`TRACE=keys`) had it: Space; ChromeOS's deletion; *Backspace's release*, from the key before;
+ChromeOS's "up over". The release ended the refusal, so the commit was taken and the deletion not. Now only the next key pressed ends it. The
+release can come before the deletion as well, so one within 0.3 s of a key's press is a correction too, whether the key is still down or not. Only what follows ASCII is one: a method for Thai or Vietnamese may replace its own
+letter with a key (Gilbert types Thai on the Chromebook too). And only a real keyboard's key begins one: a screen's gives some letters as
+keys as well, and its Backspace as a deletion, which was taken for a correction until `--only touch` said so.
+
+**The window came back smaller than it was**, and was maximized again once the question was answered. It is opened at the place it was closed at now
+(`App.there`). Android heeds the place only with the window's mode, full screen or floating, which the options have a name for and no public method.
+
+**How it is held**: `--only korean`, a correction that comes late, with releases before it and within it; the build before fails it. `--only pastes`, a floating window
+moved, closed, and back at its place. On Android 13 and 16. What ChromeOS makes of a maximized window's place is not known yet; a trace has it now,
+with each size the window is given.

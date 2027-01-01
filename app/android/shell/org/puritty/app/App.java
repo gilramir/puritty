@@ -52,12 +52,25 @@ final class App implements Screen {
   private volatile boolean leaving;
   private boolean wanted;
   private volatile Activity holder;
+  /** Where the window was, for it to come back there: a new one has a size of its own. */
+  private android.graphics.Rect place;
+  private boolean floating;
+  /** Its place alone is not heeded where windows are full screen unless they say they float, for which the options have a name and no method. */
+  private android.os.Bundle there() {
+    if (place == null) return null;
+    android.os.Bundle it = android.app.ActivityOptions.makeBasic().setLaunchBounds(place).toBundle();
+    it.putInt("android.activity.windowingMode", floating ? 5 : 1);
+    return it;
+  }
   /** Being closed, and not gone yet: the last moment Android lets puritty open a window, which the question may need (docs/android.md AN25). */
   void leaving(Puritty it) {
     int window = WINDOWS.indexOf(it.getClass());
     Trace.say("leaving: finishing " + it.isFinishing() + ", hosts " + hosts.length + ", already " + leaving + ", window " + window + ", focus " + it.hasWindowFocus());
     if (activity != it || !it.isFinishing() || ending || leaving || hosts.length == 0 || window < 0) return;
     leaving = true;
+    place = Build.VERSION.SDK_INT < 30 ? null : it.getWindowManager().getCurrentWindowMetrics().getBounds();
+    floating = it.isInMultiWindowMode();
+    Trace.say("was at " + place + ", several windows " + it.isInMultiWindowMode() + ", " + it.getResources().getConfiguration());
     context.startActivity(new Intent(context, HOLDERS.get(window)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
     main.postDelayed(this::letGo, 5000);
   }
@@ -78,12 +91,13 @@ final class App implements Screen {
   }
   private void letGo() { leaving = false; Activity h = holder; holder = null; if (h != null) h.finishAndRemoveTask(); }
   /** The window, if the program asked for it and it is not there: refused before, it is let now. */
-  void back() { Trace.say("back: wanted " + wanted + ", window there " + (activity != null)); if (wanted && activity == null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+  void back() { Trace.say("back: wanted " + wanted + ", window there " + (activity != null)); if (wanted && activity == null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), there()); }
 
   /** The program starts once the window has a size, since its first question is of the cells that fit. */
   void sized(int w, int h) {
     if (w <= 0 || h <= 0) return;
     width = w; height = h;
+    Trace.say("sized " + w + " by " + h);
     if (started) { Window.sized(w, h); return; }
     Window.on(this);
     String[] arguments = activity.arguments();

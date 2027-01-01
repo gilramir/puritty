@@ -10,7 +10,8 @@ import android.view.inputmethod.*;
  * arc_ime_service.cc: to a view of no input type nothing but keys; to one of text each character as
  * committed text and no key, in English too; Enter, Backspace, the arrows and Ctrl's as keys, once
  * what is composed is finished. Shift+Space turns it from English to Korean and back. In English "teh" is corrected at the next
- * key, as the Chromebook's trace has it (AN27): deleted, the other word committed, and the key. F9 is a method's own window used
+ * key, as the Chromebook's trace has it (AN27): deleted, the other word committed, and the key; "hte" the same but late, with the keys'
+ * releases before and between. F8 is a Thai letter, and F7 another in its place. F9 is a method's own window used
  * with no key: a while after, two characters are deleted and "xyz" is committed.
  */
 public final class Korean extends InputMethodService {
@@ -30,6 +31,8 @@ public final class Korean extends InputMethodService {
     if (code == KeyEvent.KEYCODE_SPACE && e.isShiftPressed()) { finish(to); korean = !korean; return true; }
     int c = e.getUnicodeChar();
     if (code == KeyEvent.KEYCODE_DEL && !typed.isEmpty()) { typed = typed.substring(0, typed.length() - 1); to.setComposingText(syllable(typed), 1); return true; }
+    if (code == KeyEvent.KEYCODE_F8) { to.commitText("\u0e01", 1); return true; }
+    if (code == KeyEvent.KEYCODE_F7) { to.deleteSurroundingText(1, 0); to.commitText("\u0e02", 1); return true; }
     if (code == KeyEvent.KEYCODE_F9) {
       new android.os.Handler(getMainLooper()).postDelayed(() -> { to.deleteSurroundingText(2, 0); to.commitText("xyz", 1); }, 500);
       return true;
@@ -39,6 +42,13 @@ public final class Korean extends InputMethodService {
     if (at < 0 && korean) at = KEYS.indexOf(Character.toLowerCase(c));
     if (at < 0 && !korean) {
       if (word.equals("teh") && !Character.isLetter(c)) { to.deleteSurroundingText(3, 0); to.commitText("the", 1); }
+      if (word.equals("hte") && !Character.isLetter(c)) {
+        word = "";
+        android.os.Handler later = new android.os.Handler(getMainLooper());
+        later.postDelayed(() -> to.deleteSurroundingText(3, 0), 80);
+        later.postDelayed(() -> { to.commitText("the", 1); to.commitText(String.valueOf((char) c), 1); }, 200);
+        return true;
+      }
       word = Character.isLetter(c) ? word + (char) c : "";
     }
     if (at < 0) { finish(to); to.commitText(String.valueOf((char) c), 1); return true; }

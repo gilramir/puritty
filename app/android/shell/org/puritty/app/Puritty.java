@@ -15,7 +15,7 @@ public class Puritty extends Activity {
   @Override public void onCreate(Bundle state) {
     super.onCreate(state);
     app = App.of(this);
-    Trace.say("made " + getClass().getSimpleName() + ", several windows " + isInMultiWindowMode());
+    Trace.say("made " + getClass().getSimpleName() + ", several windows " + isInMultiWindowMode() + ", " + getResources().getConfiguration());
     Terminal view = new Terminal(this, app.drawing);
     android.widget.FrameLayout around = new android.widget.FrameLayout(this);
     around.setBackgroundColor(0xFF1D1F21);
@@ -61,7 +61,7 @@ public class Puritty extends Activity {
     bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
     if (low && !isInMultiWindowMode()) bars.hide(WindowInsets.Type.statusBars()); else bars.show(WindowInsets.Type.statusBars());
   }
-  @Override public void onConfigurationChanged(android.content.res.Configuration now) { super.onConfigurationChanged(now); low(row); }
+  @Override public void onConfigurationChanged(android.content.res.Configuration now) { Trace.say("changed: " + now); super.onConfigurationChanged(now); low(row); }
   boolean keyboardUp() { return keyboardUp(getWindow().getDecorView().getRootWindowInsets()); }
   /** Whether a keyboard is on the screen: with a real one, a method may be there with no height, or a strip of its words alone. */
   private boolean keyboardUp(WindowInsets root) {

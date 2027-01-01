@@ -104,13 +104,23 @@ final class Terminal extends View {
    * the first two are let go by (docs/android.md AN27).
    */
   private boolean refusing;
+  /** The key pressed last, and when: its own release may come before the method is done with it. */
+  private KeyEvent last;
+  private long lastAt;
+  /** Whether what was committed last is not ASCII: what replaces it is a method's own doing, as of a Thai or Vietnamese letter, and no correction. */
+  private boolean far;
+  private boolean corrects() {
+    // A screen's keyboard gives some letters as keys too, with no device, and its Backspace as a deletion.
+    if (far || last == null || last.getDeviceId() <= 0 || (last.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || last.getKeyCode() == KeyEvent.KEYCODE_DEL || last.getKeyCode() == KeyEvent.KEYCODE_FORWARD_DEL) return false;
+    return offered != null || SystemClock.uptimeMillis() - lastAt < 300;
+  }
   private final java.util.HashMap<Integer, KeyEvent> asText = new java.util.HashMap<>();
   @Override public boolean onKeyPreIme(int code, KeyEvent e) {
     if (KeyEvent.isModifierKey(code)) return false;
     Trace.say("key offered " + seen(code, e));
-    refusing = false;
-    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; return false; }
-    offered = null;
+    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = last = e; lastAt = SystemClock.uptimeMillis(); refusing = false; return false; }
+    // Another key's release, which may come between what the method makes of this one.
+    if (offered != null && offered.getKeyCode() == code) offered = null;
     KeyEvent down = asText.get(code);
     // Told at once: a method that made text of a key may keep its release too.
     if (down != null) key(0, code, e);
@@ -126,6 +136,7 @@ final class Terminal extends View {
     composing = "";
     Window.composed();
     if (text.isEmpty()) return;
+    far = !ascii(text);
     KeyEvent e = offered;
     if (!composed && e != null && text.length() == 1 && e.getUnicodeChar() == text.charAt(0)) {
       asText.put(e.getKeyCode(), e);
@@ -199,7 +210,7 @@ final class Terminal extends View {
       @Override public boolean deleteSurroundingText(int before, int after) {
         Trace.say("delete " + before + " before, " + after + " after, live " + live.length());
         if (!App.started()) return true;
-        if (offered != null && offered.getKeyCode() != KeyEvent.KEYCODE_DEL && offered.getKeyCode() != KeyEvent.KEYCODE_FORWARD_DEL) { refusing = true; return true; }
+        if (corrects()) { refusing = true; return true; }
         // At once, and not by sendKeyEvent, which has them wait until what is committed next is there, to delete that.
         for (int n = 0; n < Math.min(before, 100); n++) pressed(KeyEvent.KEYCODE_DEL);
         for (int n = 0; n < Math.min(after, 100); n++) pressed(KeyEvent.KEYCODE_FORWARD_DEL);
