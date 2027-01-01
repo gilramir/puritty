@@ -225,7 +225,7 @@ sshScreen =
             (\_ ->
                 let
                     cut s =
-                        SshScreen.planned 1000 (after [ Session.Lost "reset", Session.Ended ] s)
+                        SshScreen.planned SshScreen.network 1000 (after [ Session.Lost "reset", Session.Ended ] s)
 
                     ran =
                         after [ Session.Started ] (screenOf Nothing)
@@ -247,7 +247,7 @@ sshScreen =
                         cut ran
 
                     lasted =
-                        SshScreen.planned 60000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (SshScreen.reconnecting (many 5 first)))
+                        SshScreen.planned SshScreen.network 60000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (SshScreen.reconnecting (many 5 first)))
                 in
                 Expect.equal
                     { first = [ Just 1, Just 2, Just 4, Just 8, Just 16, Just 30, Just 30 ], lasted = Just 1, last = Just 30, over = Nothing, trying = False }
@@ -257,7 +257,7 @@ sshScreen =
             (\_ ->
                 let
                     planned notices =
-                        (SshScreen.planned 1000 (after notices (screenOf Nothing))).again.wait
+                        (SshScreen.planned SshScreen.network 1000 (after notices (screenOf Nothing))).again.wait
                 in
                 Expect.equal [ Nothing, Nothing, Nothing, Nothing ]
                     [ planned [ Session.Lost "refused", Session.Ended ]
@@ -266,11 +266,64 @@ sshScreen =
                     , planned [ Session.Started, Session.Ended ]
                     ]
             )
+        , pure "with no network on Android a first connection is tried again too, and the tries are not counted; refused, or on a system that says nothing, it is not (SC56)"
+            (\_ ->
+                let
+                    away =
+                        { told = True, present = False, chromebook = False }
+
+                    unreachable =
+                        [ Session.Lost "connect 10.0.0.1:22: Network is unreachable", Session.Ended ]
+
+                    wait net notices =
+                        Maybe.map .left (SshScreen.planned net 1000 (after notices (screenOf Nothing))).again.wait
+
+                    many n s =
+                        if n <= 0 then
+                            s
+
+                        else
+                            many (n - 1) (SshScreen.planned away 1000 (after unreachable (SshScreen.reconnecting s)))
+
+                    long =
+                        many 200 (screenOf Nothing)
+                in
+                Expect.equal { first = [ Just 1, Just 1, Nothing, Nothing, Nothing ], long = Just 30, tries = 5, trying = True }
+                    { first =
+                        [ wait away [ Session.Lost "the server no longer answers", Session.Ended ]
+                        , wait { away | present = True } unreachable
+                        , wait away [ Session.Lost "connect: Connection refused", Session.Ended ]
+                        , wait SshScreen.network unreachable
+                        , wait away [ Session.Failed "no", Session.Ended ]
+                        ]
+                    , long = Maybe.map .left long.again.wait
+                    , tries = long.again.tries
+                    , trying = SshScreen.trying long
+                    }
+            )
+        , pure "with no network the box says so, and of ChromeOS's Android what may bring it back (SC56)"
+            (\_ ->
+                let
+                    box net =
+                        SshScreen.planned net 1000 (after [ Session.Lost "connect: Network is unreachable", Session.Ended ] (screenOf Nothing))
+                            |> SshScreen.dialog net "the store"
+                            |> Maybe.map (\d -> { title = d.title, wifi = Array.any (String.contains "Wi-Fi off and on") d.lines, last = Array.last d.lines })
+
+                    last =
+                        Just "puritty connects by itself when the network is back."
+                in
+                Expect.equal
+                    [ Just { title = "Android on ChromeOS has no network", wifi = True, last = last }
+                    , Just { title = "Android has no network", wifi = False, last = last }
+                    , Just { title = "The session could not go on", wifi = False, last = Just "connect: Network is unreachable" }
+                    ]
+                    [ box { told = True, present = False, chromebook = True }, box { told = True, present = False, chromebook = False }, box SshScreen.network ]
+            )
         , pure "the seconds left are counted while the screen is shown, and only the try itself when it is not"
             (\_ ->
                 let
                     s =
-                        SshScreen.planned 1000 (after [ Session.Lost "reset", Session.Ended ] (SshScreen.reconnecting (SshScreen.planned 1000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (screenOf Nothing)))))
+                        SshScreen.planned SshScreen.network 1000 (after [ Session.Lost "reset", Session.Ended ] (SshScreen.reconnecting (SshScreen.planned SshScreen.network 1000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (screenOf Nothing)))))
 
                     one =
                         SshScreen.counted 2000 s
@@ -282,7 +335,7 @@ sshScreen =
             (\_ ->
                 let
                     waits =
-                        SshScreen.planned 1000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (screenOf Nothing))
+                        SshScreen.planned SshScreen.network 1000 (after [ Session.Started, Session.Lost "reset", Session.Ended ] (screenOf Nothing))
 
                     named keyed =
                         when keyed is
@@ -398,7 +451,7 @@ sshScreen =
                         changedTo onAgent (SshScreen.key (\_ -> Just kept) (press 0x20 " ") onAgent)
 
                     labels s =
-                        SshScreen.dialog "Windows' Credential Manager" s |> Maybe.map (\d -> Array.map (\c -> { label = c.label, checked = c.checked, focused = c.focused }) d.checks) |> Maybe.withDefault []
+                        SshScreen.dialog SshScreen.network "Windows' Credential Manager" s |> Maybe.map (\d -> Array.map (\c -> { label = c.label, checked = c.checked, focused = c.focused }) d.checks) |> Maybe.withDefault []
                 in
                 Expect.equal
                     { boxes =
@@ -437,7 +490,7 @@ sshScreen =
                     { box = Just { title = "Notice", lines = [ "Your password expires", "in 3 days" ], hint = "Enter: go on    Esc: do not answer" }
                     , enter = "answer give all : answered"
                     }
-                    { box = Maybe.map (\d -> { title = d.title, lines = d.lines, hint = d.hint }) (SshScreen.dialog "Windows' Credential Manager" told)
+                    { box = Maybe.map (\d -> { title = d.title, lines = d.lines, hint = d.hint }) (SshScreen.dialog SshScreen.network "Windows' Credential Manager" told)
                     , enter = outcome (SshScreen.key nothingKept enterKey told)
                     }
             )

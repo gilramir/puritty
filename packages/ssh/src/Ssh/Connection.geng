@@ -19,6 +19,7 @@ module Ssh.Connection exposing
     , sendEofSide
     , sideWaits
     , taken
+    , unanswered
     , unreached
     , write
     , writeSide
@@ -996,6 +997,12 @@ whether [`pump`](#pump) would send anything, given room. -}
 sideWaits : Connection -> Bool
 sideWaits (Connection st) =
     Dict.foldl (\id ch acc -> acc || (id /= mainChannel && canSend ch)) False st.channels
+
+
+{-| The keepalives sent and not answered yet. -}
+unanswered : Connection -> Int
+unanswered (Connection st) =
+    st.keepalives
 
 
 {-| Whether the channel was refused because the server could not connect to

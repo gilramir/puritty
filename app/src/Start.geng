@@ -793,6 +793,16 @@ sshBackend vars config cell charset host =
 
                                                 else
                                                     0
+                                            , connectSeconds =
+                                                -- the system's own wait is two
+                                                -- minutes, which a try made as
+                                                -- the network changes would take
+                                                -- (SC56)
+                                                if config.reconnect == "auto" then
+                                                    30
+
+                                                else
+                                                    0
                                             }
                                             |> Task.andThen
                                                 (\resolved ->

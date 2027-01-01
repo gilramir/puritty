@@ -1010,3 +1010,24 @@ keys as well, and its Backspace as a deletion, which was taken for a correction 
 **How it is held**: `--only korean`, a correction that comes late, with releases before it and within it; the build before fails it. `--only pastes`, a floating window
 moved, closed, and back at its place. On Android 13 and 16. What ChromeOS makes of a maximized window's place is not known yet; a trace has it now,
 with each size the window is given.
+
+
+## AN29 · The network gone, and the device's sleep (2027-01-01)
+
+Gilbert shut the Chromebook's lid and came back. puritty showed the session as if it were there, and a new one could not be had: `connect
+192.168.1.100:22: Network is unreachable`, by address, to two hosts, while Terminal reached both. Some while later, after the lid was shut once more, it worked.
+So Android had no network and ChromeOS had; others report the same of Android's apps on ChromeOS. puritty cannot mend that, but it can notice, say so, and go on by itself.
+
+**What is told.** `Links` listens to Android's default network, and `Window` has two events more:
+
+- `Network`: one has come, or none has been there for 3 seconds, and whether this is a Chromebook, by the system features ChromeOS's Android has
+  (`org.chromium.arc`). The host list takes the events that come before a session, so a session asks as it begins (`Machine.network`).
+- `Woke`: the screen came on after more than 5 seconds off, or the time of day went ahead of the time awake, which is looked at every 5 seconds while a
+  session is open and when the window comes to the front: ChromeOS may stop Android whole, and then no event says so. With no network it is not told, as its coming back is.
+
+What puritty does then is `docs/ssh-client.md` SC56. A trace (AN26) has each of these, and what Android says of each network, its addresses among it.
+
+**How it is held**: `window.py --only drops`, on Android 13 and 16, with a relay that goes silent: noticed and logged in again 9 s after the screen came on, 12 s after
+the clock was set ahead as a sleep leaves it, and a session that answers left alone; the network turned on again, at once, for a session and for a first connection made
+without one. The box and the note with ChromeOS's words were looked at in a build that took the emulator for a Chromebook. Not tried: a real lid, whether ChromeOS's Android has the feature by
+that name on this Chromebook, and whether Android there says its network is gone: a trace will have all three.

@@ -100,6 +100,7 @@ final class App implements Screen {
     Trace.say("sized " + w + " by " + h);
     if (started) { Window.sized(w, h); return; }
     Window.on(this);
+    if (WINDOWS.contains(activity.getClass())) links = new Links(context, main);
     String[] arguments = activity.arguments();
     // When the program ends so does the process, and Android is not to start the Activity again.
     Runtime.getRuntime().addShutdownHook(new Thread(this::ended));
@@ -143,9 +144,11 @@ final class App implements Screen {
   @Override public void bell() { main.post(() -> { try { new android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60).startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120); } catch (RuntimeException e) { Log.w("puritty", "no bell", e); } }); }
   @Override public boolean notify(String title, String body) { return Alive.said(context, title, body); }
   private String[] hosts = {};
-  @Override public void sessions(String[] hosts) { Trace.open = hosts.length > 0; main.post(() -> { this.hosts = hosts; alive(); }); }
+  private Links links;
+  @Override public void sessions(String[] hosts) { Trace.open = hosts.length > 0; main.post(() -> { this.hosts = hosts; if (links != null) links.open(hosts.length > 0); alive(); }); }
   /** Android's own question is asked once, when the first session opens: refused, the sessions are kept all the same, and nothing is shown. */
   void alive() {
+    if (links != null) links.look();
     Alive.keep(context, hosts);
     Activity a = activity;
     if (hosts.length == 0 || a == null || Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Alive.MAY) == PackageManager.PERMISSION_GRANTED) return;

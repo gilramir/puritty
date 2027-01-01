@@ -3097,7 +3097,7 @@ sessionMode r target =
             , strictHostKeyChecking = option "--strict" r.args |> Maybe.withDefault "ask"
             , hostKeyAlias = option "--host-key-alias" r.args
             , session = sessionOf r.args
-            , keepaliveSeconds = 0
+            , keepaliveSeconds = option "--keepalive-seconds" r.args |> Maybe.andThen String.toInt |> Maybe.withDefault 0
             , keepaliveCountMax = 3
             , connectSeconds = 0
             , methods = [ "publickey", "keyboard-interactive", "password" ]
@@ -3507,6 +3507,18 @@ watchOn args sources w notice0 =
                                             Source.emit sources.inputs (Session.Keys (Bytes.fromString (unescape text)))
 
                                         Nothing ->
+                                            Task.succeed {}
+                                )
+                            |> Task.andThen
+                                (\_ ->
+                                    -- `--probe-at MS --probe MS`: the server asked
+                                    -- then, with that long to answer (SC56)
+                                    when { at = option "--probe-at" args |> Maybe.andThen String.toInt, within = option "--probe" args |> Maybe.andThen String.toInt } is
+                                        { at = Just at, within = Just within } ->
+                                            Process.spawn (Process.sleep (toFloat at) |> Task.andThen (\_ -> Source.emit sources.inputs (Session.Probe within)))
+                                                |> Task.map (\_ -> {})
+
+                                        _ ->
                                             Task.succeed {}
                                 )
                             |> Task.andThen (\_ -> openSides args sources)

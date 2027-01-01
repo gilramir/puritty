@@ -348,8 +348,8 @@ SUITES = [
         # 1060: a narrow window's pages, a question's answers, the file view's sides, a short window's
         # list and pages, and where there is something to type (AN20); 1062: tmux's map and the folder
         # picker in a narrow window (AN20); 1063: no question holds a tab (docs/tmux.md TM183);
-        # 1064: a selection's ends held (AN21); 1070: a recalled tmux -CC, on each of six tmuxes (TM184); 1071: a box cut at the window's edge; 1072: a drop whose tab is left
-        1072,
+        # 1064: a selection's ends held (AN21); 1070: a recalled tmux -CC, on each of six tmuxes (TM184); 1071: a box cut at the window's edge; 1072: a drop whose tab is left; 1074: no network on Android (SC56)
+        1074,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

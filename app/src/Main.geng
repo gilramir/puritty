@@ -264,6 +264,8 @@ type alias Model =
     -- the hosts of the open ssh sessions as the system was last told
     -- them (docs/android.md AN16)
     , toldOpen : Array String
+    -- what the system says of its network (docs/android.md AN29)
+    , network : SshScreen.Network
     , barClick : { at : Int, id : Int }
     -- the tabs kept to restore (docs/tabs.md TB10): the state directory,
     -- none for a window not kept; this window's files once made; what
@@ -777,6 +779,7 @@ runWith started imeLog shotPath startAt charset config cell remote starter setti
                      , startFailed = Nothing
                      , filesAsk = NotAsked
                      , toldOpen = []
+                     , network = SshScreen.network
                      , barClick = { at = -1000, id = -1 }
                      , saving = Saving.init restoring.dir { columns = config.columns, rows = config.rows }
                      , byButton = False
@@ -1432,6 +1435,7 @@ barFirst : Backend -> (taken m : Model) -> Task Error Model
 barFirst remote m =
     Window.fingers
         |> Task.map (\on -> { m | fingers = on })
+        |> Task.andThen (\next -> Machine.network |> Task.map (\net -> { next | network = net }))
         |> Task.andThen
             (\next ->
                 if barRows next > 0 then
@@ -3619,13 +3623,13 @@ sshBegun m =
 
 
 {-| A session that ended: the next try planned, where the settings have it
-and what it runs may be run again. -}
+and what it runs may be run again, or has not run yet. -}
 againPlanned : (taken m : Model) -> Model
 againPlanned m =
     when m.session.ssh is
         Just screen ->
-            if m.config.reconnect == "auto" && m.session.remote.rerun then
-                { m | session = { m.session | ssh = Just (SshScreen.planned m.turnMs screen) } }
+            if m.config.reconnect == "auto" && (m.session.remote.rerun || not screen.again.ran) then
+                { m | session = { m.session | ssh = Just (SshScreen.planned m.network m.turnMs screen) } }
 
             else
                 m
@@ -3690,6 +3694,102 @@ againHere m =
 
         Nothing ->
             meant Reason.NotSet Task.succeed m
+
+
+-- THE DEVICE'S SLEEP AND NETWORK (docs/android.md AN29, docs/ssh-client.md SC56)
+
+
+{-| Every open ssh session asked whether its server is still there, and given
+this long to hear of it. -}
+probed : Int -> (taken m : Model) -> Task Error Model
+probed within m =
+    let
+        open ssh =
+            when ssh is
+                Just screen ->
+                    screen.started && screen.failed == Nothing && screen.exitStatus == Nothing
+
+                Nothing ->
+                    meant Reason.NotSet False
+
+        asked : Backend -> Task Error {}
+        asked remote =
+            when remote.side is
+                Just side ->
+                    side (Session.Probe within)
+
+                Nothing ->
+                    meant Reason.NotSet Task.succeed {}
+
+        shown =
+            if open m.session.ssh then
+                [ m.session.remote ]
+
+            else
+                []
+
+        hidden =
+            Array.range 0 (Builder.length m.tabs.slots - 1)
+                |> Array.mapAndKeepJust
+                    (\i ->
+                        when Builder.get i m.tabs.slots is
+                            Just (Just t) ->
+                                if open t.ssh then
+                                    Just t.remote
+
+                                else
+                                    Nothing
+
+                            _ ->
+                                meant Reason.Gone Nothing
+                    )
+    in
+    Array.foldl (\remote acc -> acc |> Task.andThen (\_ -> asked remote)) (Task.succeed {}) (shown ++ hidden)
+        |> Task.map (\_ -> m)
+
+
+{-| The system's network come or gone. While it is gone a session is left as it
+is, since it may outlive that, and a note says so. Once it is back, those that
+wait connect at once, and the others are asked whether their server is there,
+with longer to answer than after a sleep alone: what was sent meanwhile is
+sent again at intervals that have grown. -}
+networkTold : { present : Bool, chromebook : Bool } -> Int -> (taken m : Model) -> Task Error Model
+networkTold n ms m =
+    let
+        next =
+            { m | network = { told = True, present = n.present, chromebook = n.chromebook }, urgent = True }
+    in
+    if n.present then
+        probed 20000 (networkNoteDown next) |> Task.andThen (againTick { now = True } ms)
+
+    else if Array.isEmpty (openHosts next) || ownScreenUp next then
+        Task.succeed next
+
+    else
+        Task.succeed (noteUp { text = networkNote n.chromebook, failed = True, kept = True } next)
+
+
+networkNote : Bool -> String
+networkNote chromebook =
+    if chromebook then
+        "Android on ChromeOS has no network now. Turning Wi-Fi off and on may help."
+
+    else
+        "Android has no network now"
+
+
+networkNoteDown : (taken m : Model) -> Model
+networkNoteDown m =
+    when m.note is
+        Just n ->
+            if n.text == networkNote True || n.text == networkNote False then
+                { m | note = Nothing }
+
+            else
+                m
+
+        Nothing ->
+            meant Reason.NotOpen m
 
 
 -- A PICTURE PASTED (docs/sftp.md FT13)
@@ -6117,6 +6217,12 @@ handleOne ms rest ev m =
         Window.Fingers on ->
             relayout m.session.term.cols { m | fingers = on } |> Task.andThen (\next -> handle ms rest next)
 
+        Window.Woke ->
+            probed 8000 m |> Task.andThen (againTick { now = True } ms) |> Task.andThen (\next -> handle ms rest next)
+
+        Window.Network n ->
+            networkTold n ms m |> Task.andThen (\next -> handle ms rest next)
+
         Window.Gripped byLast ->
             -- an end of the selection under a finger (docs/android.md AN21):
             -- what follows is a drag's motions and its release
@@ -7388,7 +7494,7 @@ tmux's prompt in puritty's look (docs/tmux.md TM25). -}
 askedBelow : Model -> Maybe Dialog.Dialog
 askedBelow m =
     if ownScreenUp m then
-        Maybe.andThen (SshScreen.dialog SecretStore.place) m.session.ssh
+        Maybe.andThen (SshScreen.dialog m.network SecretStore.place) m.session.ssh
 
     else if TmuxMode.isOn m.session.tmux then
         TmuxMode.promptBox m.session.tmux
@@ -9689,7 +9795,7 @@ rememberPress p m =
         Just screen ->
             when screen.asking is
                 Just asking ->
-                    when SshScreen.dialog SecretStore.place screen |> Maybe.andThen (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y }) is
+                    when SshScreen.dialog m.network SecretStore.place screen |> Maybe.andThen (\d -> Dialog.checkAt (overlaySize m) d { x = p.x, y = p.y }) is
                         Just i ->
                             { m | session = { m.session | ssh = Just { screen | asking = Just (SshScreen.toggle i asking) } }, urgent = True }
 

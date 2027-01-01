@@ -1,4 +1,4 @@
-module SshScreen exposing (Again, Asking, Check(..), Keyed(..), Screen, asTerm, changedLines, checks, cleanText, commandFailed, counted, dialog, dueAt, edit, endsSession, key, noticed, opened, planned, printable, questionOf, reconnecting, rerunnable, takesText, toggle, trying)
+module SshScreen exposing (Again, Asking, Check(..), Keyed(..), Network, Screen, asTerm, changedLines, checks, cleanText, commandFailed, counted, dialog, dueAt, edit, endsSession, key, network, noticed, opened, planned, printable, questionOf, reconnecting, rerunnable, takesText, toggle, trying)
 
 {-| puritty's own screen for an ssh session (docs/ssh-client.md SC23,
 SC29, docs/saved-secrets.md PW8-PW11): what the session's notices make of
@@ -45,6 +45,36 @@ since one lasted, and while it waits for the next, when that is and the
 seconds left as last shown. -}
 type alias Again =
     { cut : Bool, ran : Bool, since : Int, tries : Int, wait : Maybe { at : Int, left : Int } }
+
+
+{-| What the system has said of its network (docs/android.md AN29): whether it
+has said anything, which only Android does, whether it has one, and whether
+it is ChromeOS's Android, which can be without one while ChromeOS is not. -}
+type alias Network =
+    { told : Bool, present : Bool, chromebook : Bool }
+
+
+{-| Nothing said yet. -}
+network : Network
+network =
+    { told = False, present = True, chromebook = False }
+
+
+{-| Whether what ended the session, or kept it from starting, is that Android
+has no network for puritty: it says so, or there was no way to send. One
+refused was heard from, so there is a network for it. -}
+unconnected : Network -> Screen -> Bool
+unconnected net screen =
+    when screen.failed is
+        Just why ->
+            let
+                text =
+                    String.toLower why
+            in
+            net.told && screen.again.cut && not (String.contains "refused" text) && (not net.present || String.contains "network is unreachable" text)
+
+        Nothing ->
+            meant Reason.NotOpen False
 
 
 {-| A session's screen as its tab opens. -}
@@ -106,12 +136,17 @@ delayMs tries =
 
 
 {-| A session just ended, at `ms`: the next try's time, when the network
-ended one that had run, or a try since. -}
-planned : Int -> Screen -> Screen
-planned ms screen =
+ended one that had run, or a try since. With no network on Android it is
+tried for as long as that lasts, a first connection too: nothing has been
+said of its name. -}
+planned : Network -> Int -> Screen -> Screen
+planned net ms screen =
     let
         again =
             screen.again
+
+        offline =
+            unconnected net screen
 
         ranFor =
             Clock.since again.since ms
@@ -123,9 +158,18 @@ planned ms screen =
 
             else
                 again.tries
+
+        -- the tries with no network are not counted against the host, but
+        -- for how long the next waits
+        counting =
+            if offline then
+                min 5 (tries + 1)
+
+            else
+                tries + 1
     in
-    if screen.failed /= Nothing && again.cut && again.ran && tries < mostTries then
-        { screen | again = { again | tries = tries + 1, wait = Just { at = Clock.after ms (delayMs tries), left = delayMs tries // 1000 } } }
+    if screen.failed /= Nothing && again.cut && (offline || again.ran && tries < mostTries) then
+        { screen | again = { again | tries = counting, wait = Just { at = Clock.after ms (delayMs tries), left = delayMs tries // 1000 } } }
 
     else
         screen
@@ -417,9 +461,9 @@ cleanText text =
 screen (docs/ssh-client.md SC23): what `ownTerm` writes on the screen
 without one. `place` is where a remembered answer is kept
 (`SecretStore.place`). -}
-dialog : String -> Screen -> Maybe Dialog.Dialog
-dialog place screen =
-    questionDialog screen
+dialog : Network -> String -> Screen -> Maybe Dialog.Dialog
+dialog net place screen =
+    questionDialog net screen
         |> Maybe.map
             (\d ->
                 when screen.asking is
@@ -466,8 +510,8 @@ remembering place asking d =
     }
 
 
-questionDialog : Screen -> Maybe Dialog.Dialog
-questionDialog screen =
+questionDialog : Network -> Screen -> Maybe Dialog.Dialog
+questionDialog net screen =
     when screen.asking is
         Just asking ->
             when asking.ask is
@@ -572,11 +616,23 @@ questionDialog screen =
                         when screen.again.wait is
                             Just w ->
                                 Just
-                                    { title = "The connection was lost"
+                                    { title =
+                                        if not (unconnected net screen) then
+                                            "The connection was lost"
+
+                                        else if net.chromebook then
+                                            "Android on ChromeOS has no network"
+
+                                        else
+                                            "Android has no network"
                                     , lines =
                                         String.lines why
+                                            ++ unconnectedLines net screen
                                             ++ [ ""
-                                               , if w.left == 1 then
+                                               , if unconnected net screen then
+                                                    "puritty connects by itself when the network is back."
+
+                                                 else if w.left == 1 then
                                                     "Connecting again in 1 second."
 
                                                  else
@@ -590,10 +646,26 @@ questionDialog screen =
                                     }
 
                             Nothing ->
-                                meant Reason.NotSet (Just { title = "The session could not go on", lines = String.lines why, field = Nothing, swatches = [], checks = [], hint = "Enter: close    R: connect again", buttons = [] })
+                                meant Reason.NotSet (Just { title = "The session could not go on", lines = String.lines why ++ unconnectedLines net screen, field = Nothing, swatches = [], checks = [], hint = "Enter: close    R: connect again", buttons = [] })
 
                     Nothing ->
                         meant Reason.NotOpen Nothing
+
+
+{-| What to make of Android having no network. -}
+unconnectedLines : Network -> Screen -> Array String
+unconnectedLines net screen =
+    if not (unconnected net screen) then
+        []
+
+    else if net.chromebook then
+        [ ""
+        , "ChromeOS gives Android's apps a network of their own, which can be missing after the Chromebook sleeps. Chrome and Terminal do not use it, and may still be connected."
+        , "It often comes back after some minutes. Turning Wi-Fi off and on may help, or else restarting the Chromebook."
+        ]
+
+    else
+        [ "", "Look at Wi-Fi and mobile data, or airplane mode." ]
 
 
 {-| The own screen as a terminal of the window's size: a heading and what

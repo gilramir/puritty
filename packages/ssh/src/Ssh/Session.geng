@@ -176,6 +176,10 @@ type Answer
     shows them. The session's channel window is given back only for
     these, so a reader that says nothing gets at most 2 MiB (SC35).
 
+  - `Probe`: whether the server is still there, asked now and not at the next
+    keepalive: with nothing heard in this many milliseconds the session is
+    [`Lost`](#Notice) (puritty `docs/ssh-client.md` SC56).
+
   - `OpenExec`: a channel beside the session running a command, no
     terminal; `OpenSubsystem`: one running a subsystem (`sftp`).
   - `SideWrite`: bytes for its program, sent as the connection has room,
@@ -190,6 +194,7 @@ type Input
     | Answered Answer
     | Hangup
     | Reconnect
+    | Probe Int
     | OpenExec { ref : Int, command : Bytes }
     | OpenSubsystem { ref : Int, name : String }
     | SideWrite { ref : Int, bytes : Bytes }
@@ -323,11 +328,14 @@ type alias State =
     , serverSigAlgs : Array String
     , waiting : Waiting
     , exitStatus : Maybe Int
-    , unanswered : Int
     -- when the server was last heard from, or a keepalive last sent, on
     -- the monotonic clock: the keepalive's interval runs from it, so a key
     -- or a resize does not put it off (the code review's ST13)
     , heardAt : Int64
+    -- a `Probe` not answered yet, on the same clock: what comes at once may
+    -- have waited on this side since before the sleep, so that what counts is
+    -- its answer, or anything from `counts` on
+    , probe : Maybe { counts : Int64, ends : Int64 }
     , done : Bool
     -- when a key was last typed, on the monotonic clock, and whether the
     -- link is paced for quiet (FT17); `keysAt` until the code review's SC9
@@ -646,8 +654,8 @@ session permissions options role label link notices =
                                                         , serverSigAlgs = []
                                                         , waiting = NotWaiting
                                                         , exitStatus = Nothing
-                                                        , unanswered = 0
                                                         , heardAt = Int64.fromInt 0
+                                                        , probe = Nothing
                                                         , done = False
                                                         , typedAt = Int64.fromInt 0
                                                         , quiet = False
@@ -916,6 +924,7 @@ type Turn
     | FromWindow (Maybe Input)
     | FromInner (Maybe Bytes)
     | Tick
+    | ProbeOver
     | Pump
     | Unheard
 
@@ -947,6 +956,41 @@ keepaliveLeft seconds now heardAt =
     max 0 (Int64.toFloat (interval - (now - heardAt)))
 
 
+{-| The milliseconds from `now` to `then_`, 0 once it is past. -}
+millisecondsTo : Int64 -> Int64 -> Float
+millisecondsTo then_ now =
+    max 0 (Int64.toFloat (then_ - now))
+
+
+{-| The keepalives the server has not answered, as they are now: counted when
+each was sent, those answered since counted too, and a server heard again
+after the most was given up for dead (puritty `docs/ssh-client.md` SC56). -}
+unanswered : State -> Int
+unanswered st =
+    when st.connection is
+        Just c ->
+            Connection.unanswered c
+
+        Nothing ->
+            meant Reason.NotYet 0
+
+
+{-| A probe over, once the server has been heard: by its answer, which
+leaves no keepalive unanswered, or by anything that came long enough after. -}
+probed : State -> State
+probed st =
+    when st.probe is
+        Just p ->
+            if unanswered st == 0 || st.heardAt >= p.counts then
+                { st | probe = Nothing }
+
+            else
+                st
+
+        Nothing ->
+            meant Reason.NotSet st
+
+
 {-| A turn of `loop`, at `turnAt`: the keepalive's timer sleeps for what is
 left of its interval since the server was last heard from. -}
 loopAt : Int64 -> Task Os.Error.Error Turn -> State -> Task Os.Error.Error State
@@ -958,6 +1002,14 @@ loopAt turnAt other st =
 
             else
                 []
+
+        probing =
+            when st.probe is
+                Just p ->
+                    [ Process.sleep (millisecondsTo p.ends turnAt) |> Task.map (\_ -> ProbeOver) ]
+
+                Nothing ->
+                    meant Reason.NotSet []
 
         -- side channels' bytes go only when the link has room, so
         -- the session's keys never wait behind more than a pump
@@ -985,7 +1037,7 @@ loopAt turnAt other st =
     -- a read that fails is a turn of its own, so the output held then is
     -- told before the failure ends the session (SC52); the read's answer
     -- still comes straight from the reader (SC49)
-    Task.race (st.link.read |> Task.map FromServer |> Task.onError (\e -> Task.succeed (LinkFailed e))) ([ other ] ++ timer ++ pumping ++ unheard)
+    Task.race (st.link.read |> Task.map FromServer |> Task.onError (\e -> Task.succeed (LinkFailed e))) ([ other ] ++ timer ++ probing ++ pumping ++ unheard)
         |> Task.andThen
             (\turn ->
                 when turn is
@@ -996,6 +1048,7 @@ loopAt turnAt other st =
                         else
                             Time.monotonic
                                 |> Task.andThen (\heard -> onTransport (Transport.receive chunk st.transport) { st | heardAt = Time.inMilliseconds heard })
+                                |> Task.map probed
 
                     LinkFailed e ->
                         flushHeld st |> Task.andThen (\_ -> Task.fail e)
@@ -1014,7 +1067,7 @@ loopAt turnAt other st =
                         onTransport (Transport.disconnect 11 "the session through it ended" st.transport) { st | done = True }
 
                     Tick ->
-                        if st.unanswered >= st.options.keepaliveCountMax then
+                        if unanswered st >= st.options.keepaliveCountMax then
                             endingAs (Lost "the server stopped answering keepalives") st
                                 |> Task.andThen (\s -> onTransport (Transport.disconnect 11 "keepalives unanswered" s.transport) s)
 
@@ -1022,6 +1075,10 @@ loopAt turnAt other st =
                             -- the next interval runs from this one
                             Time.monotonic
                                 |> Task.andThen (\sent -> withConnection Connection.keepalive { st | heardAt = Time.inMilliseconds sent })
+
+                    ProbeOver ->
+                        endingAs (Lost "the server no longer answers") st
+                            |> Task.andThen (\s -> onTransport (Transport.disconnect 11 "no answer" s.transport) s)
 
                     Unheard ->
                         onTransport (Transport.rekey st.transport) st
@@ -1117,6 +1174,23 @@ onInput input st =
 
         { input = Reconnect } ->
             Task.succeed st
+
+        { input = Probe within } ->
+            if st.probe /= Nothing || not (isJust st.connection) then
+                -- asked already, and the first to end is the one that counts;
+                -- or not logged in, when the server need not answer one
+                Task.succeed st
+
+            else
+                Time.monotonic
+                    |> Task.andThen
+                        (\now ->
+                            let
+                                at =
+                                    Time.inMilliseconds now
+                            in
+                            withConnection Connection.keepalive { st | probe = Just { counts = at + Int64.fromInt 1000, ends = at + Int64.fromInt within } }
+                        )
 
         { role = Forward _ } ->
             -- a hop has no side channels
@@ -1895,8 +1969,9 @@ onConnectionEvent event st =
         { event = Connection.Ended } ->
             onTransport (Transport.disconnect 11 "the session ended" st.transport) { st | done = True }
 
-        { event = Connection.KeepaliveUnanswered n } ->
-            Task.succeed { st | unanswered = n }
+        { event = Connection.KeepaliveUnanswered _ } ->
+            -- asked of the connection, which knows of the answers too
+            Task.succeed st
 
         { event = Connection.Sent _ } ->
             -- a side channel's only; the session's own bytes are not pumped
@@ -1933,7 +2008,7 @@ followed.
 -}
 optionsFor :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool, keepaliveSeconds : Int }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool, keepaliveSeconds : Int, connectSeconds : Int }
     -> Task x { options : Options, jumps : Array Options, problems : Array String }
 optionsFor permissions given =
     resolveOne permissions given
@@ -2019,7 +2094,7 @@ jumpSpecs value =
 it (`none` when neither does). -}
 resolveOne :
     Permissions
-    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool, keepaliveSeconds : Int }
+    -> { host : String, user : Maybe String, port : Maybe Int, identity : Maybe String, jump : Maybe String, command : Maybe Bytes, home : String, localUser : String, environment : Dict.Dict String String, agents : Array AgentPath, agentPipe : String -> AgentPath, terminal : Maybe { term : String, columns : Int, rows : Int, widthInPixels : Int, heightInPixels : Int, utf8 : Bool }, trivialLogin : Bool, keepaliveSeconds : Int, connectSeconds : Int }
     -> Task x { options : Options, proxyJump : String, problems : Array String }
 resolveOne permissions given =
     let
@@ -2144,7 +2219,7 @@ resolveOne permissions given =
                                     }
                                 , keepaliveSeconds = Dict.get "serveraliveinterval" settings.numbers |> Maybe.withDefault (meant Reason.NotSet given.keepaliveSeconds)
                                 , keepaliveCountMax = Dict.get "serveralivecountmax" settings.numbers |> Maybe.withDefault (meant Reason.NotSet 3)
-                                , connectSeconds = Dict.get "connecttimeout" settings.numbers |> Maybe.withDefault (meant Reason.NotSet 0)
+                                , connectSeconds = Dict.get "connecttimeout" settings.numbers |> Maybe.withDefault (meant Reason.NotSet given.connectSeconds)
                                 , pacing = pacing
                                 , methods = acts.methods
                                 , kex = acts.kex

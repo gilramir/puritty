@@ -632,6 +632,10 @@ type Event
     -- an end of the selection under a finger, the last or the first, which the
     -- pointer's motions then drag and its release lets go (AN21)
     | Gripped Bool
+    -- the device woke, and a network is there; and whether the system has one
+    -- for puritty, told as that changes: on Android alone (AN29)
+    | Woke
+    | Network { present : Bool, chromebook : Bool }
     | Note String
 
 
@@ -837,6 +841,12 @@ decode b at acc =
 
             16 ->
                 decode b (advance b at 1) (Array.pushLast DragLeft acc)
+
+            22 ->
+                decode b (advance b at 1) (Array.pushLast Woke acc)
+
+            23 ->
+                decode b (advance b at 3) (Array.pushLast (Network { present = byte 1 == 1, chromebook = byte 2 == 1 }) acc)
 
             21 ->
                 decode b (advance b at 2) (Array.pushLast (Gripped (byte 1 == 1)) acc)

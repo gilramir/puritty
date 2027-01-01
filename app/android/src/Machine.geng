@@ -1,4 +1,4 @@
-module Machine exposing (Lock, Screen, Shared(..), askFiles, closeLock, directory, environment, executable, foreground, giveLock, lockMoving, lockRemoved, onTerminal, openLock, openedMetadata, pickFont, pickKey, pickedFont, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
+module Machine exposing (Lock, Screen, Shared(..), askFiles, closeLock, directory, environment, executable, foreground, giveLock, lockMoving, lockRemoved, network, onTerminal, openLock, openedMetadata, pickFont, pickKey, pickedFont, pickedKey, resize, sessionsOpen, sharedFiles, showAgain, startAgain, takeLock, tellsSessions, tryLock)
 
 {-| What puritty asks of a computer, on Android (`docs/android.md` AN14): the
 functions of `app/desktop`'s module of this name. There is no local shell, and
@@ -100,6 +100,13 @@ kept running behind other apps while there are any. -}
 sessionsOpen : Array String -> Task x {}
 sessionsOpen =
     Phone.sessions
+
+
+{-| What the system has said of its network by now, which only Android does
+(docs/android.md AN29). -}
+network : Task x { told : Bool, present : Bool, chromebook : Bool }
+network =
+    Phone.network
 
 
 {-| The files the file view starts at: the device's shared ones, once Android

@@ -74,6 +74,11 @@ again by itself. What you get is a new shell, so run tmux on the host if work
 has to survive: with `tmux new -A -s main` as the host's command, you are
 back where you were. `reconnect` in [Settings](settings.md) turns this off.
 
+After the lid was shut, a Chromebook may leave its Android apps without a
+network for some minutes, while Chrome and Terminal have theirs. puritty says
+so when it happens and connects by itself once the network is back. Turning
+Wi-Fi off and on may bring it back sooner, or else restarting the Chromebook.
+
 ## Files
 
 Ctrl+Shift+E opens the [file view](file-view.md): the host on one side and

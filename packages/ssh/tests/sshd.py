@@ -211,6 +211,21 @@ FLOW_CASES = [
 ]
 
 
+# the server asked whether it is there (docs/ssh-client.md SC56), 2.5 s after
+# the session started: name, the command, client options, and from and until
+# when, in seconds since it connected, what the client sends is held up.
+PROBE_CASES = [
+    # answered within the second, so the session goes on past it
+    ("probe-answered", "sleep 4; echo still here", ["--probe-at", "2500", "--probe", "1000"], None),
+    ("probe-silent", "echo ready; sleep 60", ["--probe-at", "2500", "--probe", "1000"], (1.5, 60)),
+    # output that was on its way does not pass for an answer
+    ("probe-stale", "for i in 0 1 2 3 4 5 6 7 8 9; do echo $i; sleep 0.3; done; sleep 60", ["--probe-at", "2500", "--probe", "1500"], (1.5, 60)),
+    # three keepalives held up and then answered: those are not unanswered,
+    # when the next is due
+    ("keepalive-late", "sleep 8; echo still here", ["--keepalive-seconds", "1"], (1.5, 4.8)),
+]
+
+
 # jump hosts (SC21): name, how many jump hosts before the host, which of
 # the servers' keys known_hosts holds ("all", or "host" for the host's
 # only), client options, sshd config lines for the jump hosts. The host is
@@ -428,6 +443,42 @@ class ResetProxy:
         self.listener.close()
 
 
+class DeafProxy:
+    """One connection passed through to `port`, of which the client's side
+    is held up between two times, seconds since it began: what it asks is
+    not heard until then, and nothing is closed."""
+
+    def __init__(self, port, held):
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, args=(port, held), daemon=True).start()
+
+    def serve(self, port, held):
+        try:
+            client, _ = self.listener.accept()
+        except OSError:
+            return
+        server = socket.create_connection(("127.0.0.1", port))
+        began = time.monotonic()
+
+        def carry(x, y, deaf):
+            try:
+                while data := x.recv(65536):
+                    while deaf and held and held[0] <= time.monotonic() - began < held[1]:
+                        time.sleep(0.05)
+                    y.sendall(data)
+            except OSError:
+                pass
+            for s in x, y:
+                s.close()
+
+        threading.Thread(target=carry, args=(client, server, True), daemon=True).start()
+        carry(server, client, False)
+
+    def stop(self):
+        self.listener.close()
+
+
 def pin_of(name):
     """What a case is held to: the client's own on Java, where it has one."""
     own = CLIENT.parent / "expected" / f"{name}.txt"
@@ -611,6 +662,27 @@ def main():
             print(f"FAIL {name}\n  want {pin.read_text() if pin.exists() else '(no pin)'}\n  got  {got}")
         else:
             print(f"ok   {name}")
+    for name, command, options, held in PROBE_CASES:
+        server = Server([])
+        proxy = DeafProxy(server.port, held)
+        kh = WORK / f"known_hosts.{name}"
+        kh.write_text(f"[127.0.0.1]:{proxy.port} {' '.join(server_pub)}\n")
+        try:
+            got = run_client(["session", "127.0.0.1", str(proxy.port), "--user", getpass.getuser(), "--known-hosts", str(kh),
+                              "--identity", keys["ed"], "--exec", command, *options])
+        finally:
+            proxy.stop()
+            server.stop()
+        got = got.replace(str(proxy.port), "PORT").replace(f"as {getpass.getuser()}", "as USER")
+        pin = pin_of(name)
+        if a.update:
+            pin.write_text(got)
+            print(f"wrote {name}:\n  " + got.strip().replace("\n", "\n  "))
+        elif not pin.exists() or pin.read_text() != got:
+            fails += 1
+            print(f"FAIL {name}\n  want {pin.read_text() if pin.exists() else '(no pin)'}\n  got  {got}")
+        else:
+            print(f"ok   {name}")
     for name, hops, known, options, extra in JUMP_CASES:
         host = Server([])
         jumps = [Server(extra) for _ in range(hops)]
@@ -676,7 +748,7 @@ def main():
         else:
             fails += 1
             print(f"FAIL replay {replay.stem}\n  {got}")
-    total = len(CASES) + len(LOGIN_CASES) + len(SESSION_CASES) + len(SESSION_DRIVER_CASES) + len(SIDE_CASES) + len(FLOW_CASES) + len(JUMP_CASES) + len(AGENT_CASES) + len(replays)
+    total = len(CASES) + len(LOGIN_CASES) + len(SESSION_CASES) + len(SESSION_DRIVER_CASES) + len(SIDE_CASES) + len(FLOW_CASES) + len(PROBE_CASES) + len(JUMP_CASES) + len(AGENT_CASES) + len(replays)
     if not a.update:
         print(f"{total - fails} of {total} cases pass")
         sys.exit(1 if fails else 0)

@@ -221,6 +221,14 @@ public final class Window {
   public static int cellHeight() { return frames.cell == null ? 1 : frames.cell.height; }
   /** A finger drawn across the window: to the next tab, or the one before. */
   public static void swiped(boolean next) { record(bytes(19, next ? 1 : 0), false); }
+  /** The device woke, and has a network, so what was connected before can be asked whether it still is (docs/android.md AN29). */
+  public static void woke() { record(bytes(22), false); }
+  private static volatile int network;
+  /** Kept too, for a session to ask of as it begins: the host list before it has taken what was told. */
+  public static void network(boolean present, boolean chromebook) {
+    network = 1 | (present ? 2 : 0) | (chromebook ? 4 : 0);
+    record(bytes(23, present ? 1 : 0, chromebook ? 1 : 0), false);
+  }
   public static void pointerLeft() { record(bytes(18), false); }
 
   /** Another app's files over the window, and gone from it. */
@@ -289,6 +297,8 @@ public final class Window {
     return row(() -> { String[] all = screen.environment(); byte[][] out = new byte[all.length][]; for (int i = 0; i < out.length; i++) out[i] = utf8(all[i]); return out; });
   }
   public static Task notify(byte[] title, byte[] body) { return row(() -> screen.notify(text(title), text(body)) ? 1 : 0); }
+  /** 1 once Android has said anything of its network, 2 for one there, 4 on a Chromebook. */
+  public static Task networkNow() { return row(() -> network); }
   public static Task show() { return row(() -> { screen.show(); return 0; }); }
   public static Task start(byte[] args) { return row(() -> screen.start(text(args).split("\n")) ? 1 : 0); }
   public static Task sessions(byte[] hosts) { return row(() -> { screen.sessions(hosts.length == 0 ? new String[0] : text(hosts).split("\n")); return 0; }); }

@@ -694,21 +694,39 @@ def main():
         command(f"touch {work}/drops")
         until(work / "drops")
 
+        # the device's sleep (docs/android.md AN29): an emulator's screen off is none, and a clock set forward is what one leaves
+        shell("input", "keyevent", "223")
+        time.sleep(7)
+        shell("input", "keyevent", "224")
+        shell("wm", "dismiss-keyguard")
+        time.sleep(12)
+        held("a session that answers is left after the screen was off", logins() == 1, logins())
+        way.silent = list(way.pairs)  # and a new one goes through
+        shell("input", "keyevent", "223")
+        time.sleep(7)
+        shell("input", "keyevent", "224")
+        shell("wm", "dismiss-keyguard")
+        again("gone silent while the screen was off, and noticed", 1, 14)
+        way.silent = list(way.pairs)
+        shell("su", "0", "date", "@" + str(int(shell("date", "+%s")) + 300))
+        again("gone silent while the device slept, and noticed", 2, 20)
+        shell("su", "0", "date", "@" + str(int(shell("date", "+%s")) - 300))
+
         way.cut(refuse=False)
-        again("reset, it connects again", 1, 15)
+        again("reset, it connects again", 3, 20)
 
         way.cut(refuse=True)
         time.sleep(5)
         shot().save(work / "waiting.png")
         held("kept by Android while it waits", serviced()[0], serviced())
         way.up()
-        again("refused for a while, and connects again", 2, 25)
+        again("refused for a while, and connects again", 4, 25)
 
         way.cut(refuse=True)
         time.sleep(6)
         way.up()
         shell("input", "keyevent", "66")  # what was meant for the shell
-        again("Enter connects now, and closes nothing", 3, 6)
+        again("Enter connects now, and closes nothing", 5, 6)
 
         shell("input", "keyevent", "3")  # Home: puritty behind
         time.sleep(2)
@@ -716,23 +734,23 @@ def main():
         time.sleep(8)
         way.up()
         began = time.time()
-        while logins() < 5 and time.time() - began < 40:
+        while logins() < 7 and time.time() - began < 40:
             time.sleep(0.2)
-        held(f"connected again behind other apps, after {time.time() - began:.0f} s", logins() == 5 and serviced()[0], (logins(), serviced()))
+        held(f"connected again behind other apps, after {time.time() - began:.0f} s", logins() == 7 and serviced()[0], (logins(), serviced()))
         way.cut(refuse=True)
         time.sleep(12)
         way.up()
         shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
-        again("brought to the front, it connects at once", 5, 4)
+        again("brought to the front, it connects at once", 7, 4)
 
         network(False)
         time.sleep(8)
         shot().save(work / "network.png")
         network(True)
-        again("Android's network turned off and on", 6, 60)
+        again("Android's network turned off and on", 8, 25)
 
-        way.silent = list(way.pairs)  # and a new one goes through
-        again("the connection gone silent, and noticed", 7, 150)
+        way.silent = list(way.pairs)
+        again("the connection gone silent, and noticed", 9, 170)
 
         way.cut(refuse=True)
         time.sleep(4)
@@ -741,9 +759,19 @@ def main():
         shot().save(work / "stopped.png")
         way.up()
         time.sleep(18)
-        held("Escape stops it", logins() == 8 and not serviced()[0], (logins(), serviced()))
+        held("Escape stops it", logins() == 10 and not serviced()[0], (logins(), serviced()))
         shell("input", "text", "r")
-        again("and R connects", 8, 5)
+        again("and R connects", 10, 5)
+
+        network(False)
+        shell("am", "force-stop", APP)
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(6)
+        command(f"{getpass.getuser()}@10.0.2.2:{way.port}")
+        time.sleep(4)
+        shot().save(work / "unconnected.png")
+        network(True)
+        again("a first connection with no network is made once there is one", 11, 25)
         fatal = [l for l in shell("logcat", "-d").splitlines() if re.search(r"FATAL|E puritty", l)]
         held("nothing in the log of drops", not fatal, fatal[:3])
         way.cut(refuse=True)

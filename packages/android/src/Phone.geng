@@ -1,8 +1,8 @@
-module Phone exposing (askFiles, environment, forgetSecret, giveLock, keepSecret, lock, lockMoving, lockRemoved, lockTicket, notify, open, pickFont, pickKey, pickedFont, pickedKey, secret, sessions, sharedFiles, show, start, takeLock, unlock)
+module Phone exposing (askFiles, environment, forgetSecret, giveLock, keepSecret, lock, lockMoving, lockRemoved, lockTicket, network, notify, open, pickFont, pickKey, pickedFont, pickedKey, secret, sessions, sharedFiles, show, start, takeLock, unlock)
 
 {-| What puritty asks of Android beside its window (`docs/android.md` AN14).
 
-@docs environment, notify, open, show, start, sessions, sharedFiles, askFiles, pickKey, pickedKey, pickFont, pickedFont, secret, keepSecret, forgetSecret, lock, unlock, lockTicket, takeLock, giveLock, lockMoving, lockRemoved
+@docs environment, notify, open, show, start, sessions, network, sharedFiles, askFiles, pickKey, pickedKey, pickFont, pickedFont, secret, keepSecret, forgetSecret, lock, unlock, lockTicket, takeLock, giveLock, lockMoving, lockRemoved
 
 -}
 
@@ -88,6 +88,17 @@ sessions hosts =
 
 @extern(java, "org.puritty.window.Window", "sessions")
 sessionsExtern : Bytes -> Task x Int
+
+
+{-| What Android has said of its network so far, as `Window.Network` tells of
+what it says later: `told` once it has said anything. -}
+network : Task x { told : Bool, present : Bool, chromebook : Bool }
+network =
+    networkExtern |> Task.map (\n -> { told = modBy 2 n == 1, present = modBy 4 n >= 2, chromebook = n >= 4 })
+
+
+@extern(java, "org.puritty.window.Window", "networkNow")
+networkExtern : Task x Int
 
 
 {-| The top of the files the device's apps share: empty when Android has not

@@ -2604,3 +2604,28 @@ kept by Android, 8 s after; brought to the front, at once; Android's
 network turned off and on, 22 s; gone silent, 121 s. The model of the
 session (`docs/tla.md`) has no reconnecting in it. Not tried: a real sleep,
 a real change of network, and `auto` in a window on Linux or Windows.
+
+
+## SC56 · A session asked whether it is still there, and no network at all (2027-01-01)
+
+On a Chromebook a session that had died in its sleep looked alive, for up to two minutes by SC55's keepalives; and when Android had no network the tries
+went on with nothing said of why (`docs/android.md` AN29).
+
+**Asked at once.** `Session.Probe` is a keepalive sent now, with a time to be answered in, past which the session is `Lost`. After a sleep it is 8
+seconds. After the network came back it is 20, since what was sent without one is sent again at intervals that have grown by then. What comes in the
+first second is no answer: it may have lain on this side since before the sleep. Only Android's window tells of either.
+
+**While there is no network a session is not ended.** A short gap is one TCP lives through, and a shell without tmux would be lost for it. A note says that
+Android has none. Keepalives still end it after some two minutes.
+
+**A failure for want of a network** is told from others by what Android says, or by "Network is unreachable". Its box says that Android has none, on ChromeOS also that Chrome and
+Terminal may still be connected and what may bring it back. It is tried again for as long as it lasts, uncounted, and at once when the network is back. So is a first connection, which SC55 never tried again:
+nothing has been learned of its name. A command that has not run yet may be tried as well. With `reconnect = "ask"` nothing is tried by itself.
+
+**A connection that never answers** is given up after 30 seconds with `reconnect = "auto"`, when `ConnectTimeout` is not set: one begun as the network changed waited for the system's two minutes.
+
+**Found on the way: a server given up for dead that had answered.** The session kept the count of keepalives as it was when the last was sent. Three held up by a slow network
+and then all answered still counted as three when the next was due, and it ended the session. It asks the connection now, which counts the answers.
+
+**Tested.** `sshd.py`, four pins more (94): a probe answered, one not, one with only old output after it, and three keepalives answered late, which the count as it was fails. The app's suite: what is planned
+with no network, and the box. `harness/android/window.py --only drops`. Not covered: a connection that dies while it logs in is not asked, as there is no keepalive before the login.
