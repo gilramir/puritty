@@ -6,13 +6,16 @@ module SettingsWindow exposing
     , Model
     , Target(..)
     , Typing
+    , bringsFont
     , changed
     , choicesOf
     , choosesShell
     , descriptionIn
     , fileRead
     , focused
+    , fontBrought
     , fontNote
+    , fontRefused
     , footRows
     , headRows
     , hostRows
@@ -216,6 +219,7 @@ type Effect
     | ForgetRecent Recent
     | OpenLocal
     | BringKey
+    | BringFont
     | Copy String
     | PasteAsked
 
@@ -1836,25 +1840,35 @@ typingKey k t m =
 
     else if (isEnter k.sym || k.sym == sym.tab) && isFamily m then
         -- a font is written when it is chosen, not as its name is typed
-        when focused m is
-            Just s ->
-                let
-                    name =
-                        Maybe.withDefault (meant Reason.NotSet String.trim (String.fromArray t.chars)) (picked t.pick (suggestions m t))
-                in
-                if name == "" then
-                    done { m | message = Just (Words.message "problem.noFont") }
+        if bringsFont && t.pick == Array.length (suggestions m t) then
+            { model = { m | typing = Nothing, message = Nothing }, effects = [ BringFont ] }
 
-                else
-                    set s (Text name) { m | typing = Nothing, message = Nothing }
+        else
+            when focused m is
+                Just s ->
+                    let
+                        name =
+                            Maybe.withDefault (meant Reason.NotSet String.trim (String.fromArray t.chars)) (picked t.pick (suggestions m t))
+                    in
+                    if name == "" then
+                        done { m | message = Just (Words.message "problem.noFont") }
 
-            Nothing ->
-                meant Reason.NotOpen (done { m | typing = Nothing })
+                    else
+                        set s (Text name) { m | typing = Nothing, message = Nothing }
+
+                Nothing ->
+                    meant Reason.NotOpen (done { m | typing = Nothing })
 
     else if (k.sym == sym.up || k.sym == sym.down) && isFamily m then
         let
             count =
                 Array.length (suggestions m t)
+                    + (if bringsFont then
+                        1
+
+                       else
+                        0
+                      )
         in
         done
             { m
@@ -2427,6 +2441,45 @@ suggestions m t =
         ++ (m.fonts
                 |> Array.keepIf (\f -> q == "" || String.contains q (String.toLower f))
            )
+
+
+{-| Whether the font list ends with a row to bring one in
+(`docs/android.md` AN22): where the system installs none for an app, which is
+where it gives one no shell. -}
+bringsFont : Bool
+bringsFont =
+    not Platform.localShell
+
+
+{-| A font brought in: among the fonts, and chosen. -}
+fontBrought : { name : String, fonts : Array String } -> Model -> { model : Model, effects : Array Effect }
+fontBrought it m0 =
+    let
+        m =
+            { m0 | fonts = it.fonts, typing = Nothing, fileProblem = False, message = Just (Words.message "message.fontKept" |> Words.with "name" it.name) }
+    in
+    when Array.findFirst (\s -> s.kind == FontFamily) Schema.settings is
+        Just found ->
+            set found.value (Text it.name) m
+
+        Nothing ->
+            meant Reason.NotKnown (done m)
+
+
+{-| Why a font chosen was not kept. -}
+fontRefused : { came : String, name : String } -> Message
+fontRefused it =
+    if it.came == "zip" then
+        Words.message "message.fontZip"
+
+    else if it.came == "uneven" then
+        Words.message "message.fontUneven" |> Words.with "name" it.name
+
+    else if it.came == "not" then
+        Words.message "message.fontNot"
+
+    else
+        Words.message "message.fontNotKept" |> Words.with "why" it.name
 
 
 -- LAYOUT

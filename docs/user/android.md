@@ -76,6 +76,11 @@ your files on the other. The first time, puritty asks to see the device's
 files, and Android's own page has the switch. On a Chromebook, `Download` is
 the Downloads of its Files app.
 
+Or [drag files from another app](file-transfer.md), such as the Files app,
+onto the terminal: they are sent to the host. It works for files puritty is
+not allowed to see otherwise, which are copied first, so a large one needs
+the room; stay on the tab until it asks.
+
 A Chromebook's Linux files are not visible to Android's apps. Share a folder
 between the two: in the Files app, right-click Downloads and choose "Share
 with Linux", and Linux finds it under `/mnt/chromeos`.
@@ -96,5 +101,14 @@ from "Hosts…" in the menu, and there can be four. With `restore = true` under
   puritty.
 - **The font** is one of Android's own, and it has few of fixed width:
   `monospace`, which is Droid Sans Mono, and Cutive Mono, which looks like a
-  typewriter's. There is no way to add another yet, and the fonts of ChromeOS
-  or its Linux are not seen.
+  typewriter's. To add your own, such as Fira Code, choose "Bring in a font…"
+  at the end of the font's list in the settings, and the font's `.ttf` or
+  `.otf` files; choose its bold together with the regular. Open a `.zip` in
+  the Files app first. The fonts of ChromeOS or its Linux are not seen.
+- **Pasting**: the middle mouse button pastes the clipboard, and so do
+  Ctrl+Shift+V and Shift+Insert. On a touchpad with no middle button, choose
+  the right one in the settings ("Paste button"): a tap of two fingers is it.
+  Selecting with the mouse copies. Ctrl+V goes to the program, as in every
+  terminal.
+- **Closing the window** with a session open asks whether to end it. Where
+  Android does not let the window come back to ask, a notification does.

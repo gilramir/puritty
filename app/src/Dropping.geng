@@ -54,6 +54,7 @@ openings; and the recent folders and the bookmarks of hosts the settings
 have no table for. -}
 type alias State =
     { gather : Array Bytes
+    , from : Int
     , asking : Maybe Asking
     , pending : Maybe Pending
     , picking : Maybe Picking
@@ -65,6 +66,7 @@ type alias State =
 init : { picking : Maybe Picking, places : Picker.Places, folders : Folders.Folders } -> State
 init start =
     { gather = []
+    , from = 0
     , asking = Nothing
     , pending = Nothing
     , picking = start.picking
@@ -73,19 +75,28 @@ init start =
     }
 
 
-{-| A piece of the drop's list, with whether more are to come: the list,
-once the last has come. -}
-gathered : Bytes -> Bool -> State -> { state : State, list : Maybe Bytes }
-gathered bytes more state =
+{-| A piece of the drop's list, with whether more are to come, and the tab
+shown: the list, once the last has come, and whether that tab is still the
+one the files were dropped on. On Android they may be read for a while in
+between (docs/android.md AN24). -}
+gathered : Int -> Bytes -> Bool -> State -> { state : State, list : Maybe Bytes, elsewhere : Bool }
+gathered tab bytes more state =
     let
+        from =
+            if Array.isEmpty state.gather then
+                tab
+
+            else
+                state.from
+
         got =
             Array.pushLast bytes state.gather
     in
     if more then
-        { state = { state | gather = got }, list = Nothing }
+        { state = { state | gather = got, from = from }, list = Nothing, elsewhere = False }
 
     else
-        { state = { state | gather = [] }, list = Just (Bytes.flatten got) }
+        { state = { state | gather = [] }, list = Just (Bytes.flatten got), elsewhere = from /= tab }
 
 
 ask : Asking -> State -> State

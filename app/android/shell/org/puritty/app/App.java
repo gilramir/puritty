@@ -29,12 +29,13 @@ final class App implements Screen {
   private volatile Terminal view;
   private volatile int width, height;
   private volatile String title = "puritty";
-  private App(Context context) { this.context = context; }
+  private App(Context context) { this.context = context; Fonts.own = new java.io.File(context.getFilesDir(), ".local/share/fonts"); }
 
   /** The Activity on the screen now. */
   void shownBy(Puritty activity, Terminal view) {
     Alive.window = WINDOWS.indexOf(activity.getClass());
     this.activity = activity; this.view = view; activity.setTitle(title);
+    Alive.asked(context);
   }
   /** Closed for good is by its close button, or from the list of recent apps: Android tells of it only now, and the program is to end, or ask. */
   void leftBy(Puritty activity) {
@@ -52,7 +53,7 @@ final class App implements Screen {
     Window.on(this);
     String[] arguments = activity.arguments();
     // When the program ends so does the process, and Android is not to start the Activity again.
-    Runtime.getRuntime().addShutdownHook(new Thread(() -> { Activity a = activity; if (a != null) a.finishAndRemoveTask(); }));
+    Runtime.getRuntime().addShutdownHook(new Thread(() -> { Alive.asked(context); Activity a = activity; if (a != null) a.finishAndRemoveTask(); }));
     new Thread(() -> {
       try { geng.Main.main(arguments); }
       catch (Throwable e) { Log.e("puritty", "the program did not start", e); }
@@ -108,8 +109,13 @@ final class App implements Screen {
     try { context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
     catch (ActivityNotFoundException | SecurityException e) { return false; }
   }
+  /** Android may refuse an app with no window another, and says so to nobody: then a notification asks in the window's place (docs/android.md AN23). */
   @Override public void show() {
-    main.post(() -> { if (activity == null && again != null) context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); });
+    main.post(() -> {
+      if (activity != null || again == null) return;
+      context.startActivity(new Intent(context, again).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      main.postDelayed(() -> { if (activity == null) Alive.ask(context); }, 1500);
+    });
   }
   @Override public boolean start(String[] args) {
     // The settings already open are brought forward, as they are: the Activity is a singleTask.
@@ -153,28 +159,27 @@ final class App implements Screen {
       }
     });
   }
-  /** Every kind of file is shown: a key has no kind of its own that every app gives it. */
-  @Override public void pickKey() {
+  @Override public void pickKey() { pick(PICK); }
+  @Override public void pickFont() { pick(PICK_FONTS); }
+  /** Every kind of file is shown: a key has no kind of its own that every app gives it, and a font several. */
+  private void pick(int what) {
     main.post(() -> {
       Activity a = activity;
       try {
         if (a == null) Window.picked(null, null);
-        else a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        else a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, what == PICK_FONTS)
           // where a browser or a cable puts one; a system without that folder opens where it would have
-          .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")), PICK);
+          .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")), what);
       } catch (ActivityNotFoundException e) { Window.picked("", null); }
     });
   }
-  static final int PICK = 2;
+  static final int PICK = 2, PICK_FONTS = 3;
   /** What the page came to. The file may be another device's or a cloud's, so it is read on a thread of its own. */
   void picked(Uri file) {
     if (!started) return;
     if (file == null) { Window.picked(null, null); return; }
     new Thread(() -> {
-      String name = "";
-      try (android.database.Cursor c = context.getContentResolver().query(file, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-        if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
-      } catch (RuntimeException e) { Log.w("puritty", "a file with no name", e); }
+      String name = called(context, file);
       try (java.io.InputStream in = context.getContentResolver().openInputStream(file)) {
         byte[] some = new byte[65536];
         int n = 0;
@@ -182,6 +187,55 @@ final class App implements Screen {
         Window.picked(name, java.util.Arrays.copyOf(some, n));
       } catch (java.io.IOException | RuntimeException e) { Log.w("puritty", "the file was not read", e); Window.picked(name, null); }
     }, "picked").start();
+  }
+  static String called(Context context, Uri file) {
+    try (android.database.Cursor c = context.getContentResolver().query(file, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+      if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+    } catch (RuntimeException e) { Log.w("puritty", "a file with no name", e); }
+    return "";
+  }
+  /** Fonts chosen, several for a family's bold and italic: the first kept is told of, or why the first was not. */
+  void pickedFonts(java.util.List<Uri> files) {
+    if (!started) return;
+    if (files.isEmpty()) { Window.picked(null, null); return; }
+    new Thread(() -> {
+      String[] said = null;
+      for (Uri file : files) {
+        String name = called(context, file);
+        String[] it;
+        try (java.io.InputStream in = context.getContentResolver().openInputStream(file)) { it = Fonts.keep(name, in); }
+        catch (java.io.IOException | RuntimeException e) { Log.w("puritty", "the font was not kept", e); it = new String[] {"unkept", String.valueOf(e.getMessage())}; }
+        if (said == null || it[0].equals("kept") && !said[0].equals("kept")) said = it;
+      }
+      Window.picked(said[0], said[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }, "picked").start();
+  }
+  private boolean dropping;
+  /** Files let go over the window, read on a thread of their own, as a cloud's may take a while. False when they are not taken. */
+  boolean dropped(ClipData clip, android.view.DragEvent event) {
+    java.util.List<Uri> files = new java.util.ArrayList<>();
+    for (int i = 0; clip != null && i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) files.add(clip.getItemAt(i).getUri());
+    Activity a = activity;
+    if (files.isEmpty() || a == null || dropping) return false;
+    android.view.DragAndDropPermissions leave = a.requestDragAndDropPermissions(event);
+    dropping = true;
+    Window.dropping();
+    Runnable slow = () -> android.widget.Toast.makeText(context, "Reading what was dropped…", android.widget.Toast.LENGTH_LONG).show();
+    main.postDelayed(slow, 1000);
+    new Thread(() -> {
+      java.util.List<String> not = new java.util.ArrayList<>();
+      byte[] list = {};
+      try { list = Dropped.list(context, files, not); }
+      catch (RuntimeException e) { Log.w("puritty", "nothing dropped", e); }
+      Window.dropped(list);
+      main.post(() -> {
+        main.removeCallbacks(slow);
+        dropping = false;
+        if (leave != null) leave.release();
+        if (!not.isEmpty()) android.widget.Toast.makeText(context, "Could not be read, " + not.get(0), android.widget.Toast.LENGTH_LONG).show();
+      });
+    }, "dropped").start();
+    return true;
   }
   @Override public String secret(String name) throws Exception { return Secrets.read(context, name); }
   @Override public void keepSecret(String name, String secret) throws Exception { Secrets.keep(context, name, secret); }

@@ -502,12 +502,27 @@ final class Terminal extends View {
   }
 
   @SuppressWarnings("ClickableViewAccessibility")
+  /** Files over the window (docs/android.md AN24). What they are is not known until they are let go, as apps name their kinds as they like. */
+  @Override public boolean onDragEvent(DragEvent e) {
+    Puritty window = (Puritty) getContext();
+    if (!App.started() || window instanceof Settings) return false;
+    switch (e.getAction()) {
+      case DragEvent.ACTION_DRAG_LOCATION: Window.draggedOver((int) e.getX(), (int) e.getY()); return true;
+      case DragEvent.ACTION_DRAG_EXITED: Window.dragLeft(); return true;
+      case DragEvent.ACTION_DROP:
+        Window.draggedOver((int) e.getX(), (int) e.getY());
+        if (App.of(window).dropped(e.getClipData(), e)) return true;
+        Window.dragLeft();
+        return false;
+      default: return true;
+    }
+  }
   @Override public boolean onTouchEvent(MotionEvent e) {
     if (!App.started()) return true;
     int x = (int) e.getX(), y = (int) e.getY();
     meta = e.getMetaState();
     int what = e.getActionMasked();
-    if (what == MotionEvent.ACTION_DOWN) requestFocus();
+    if (what == MotionEvent.ACTION_DOWN) { requestFocus(); Window.pressedBy(!pointing(e)); }
     if (pointing(e)) {
       // A click made by a program has no button, and is the first one's.
       if (what == MotionEvent.ACTION_DOWN) buttons(e.getButtonState() == 0 ? MotionEvent.BUTTON_PRIMARY : e.getButtonState(), x, y);

@@ -6,7 +6,7 @@ Copying both ways in a file tab is in [file-view.md](file-view.md); `get`
 and `put` typed in the shell are still to come.*
 
 Drag files or folders from your file manager (Explorer, Nautilus, Nemo,
-Dolphin) onto puritty's window. What happens depends on the tab you drop
+Dolphin, or a Chromebook's Files app) onto puritty's window. What happens depends on the tab you drop
 them on.
 
 ---

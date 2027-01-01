@@ -784,8 +784,8 @@ the host list no longer opens what it is on.
 - **tmux's map** has two windows beside each other, no title, and says what fingers do. A pane is as
   high for its width as in a wide window.
 - **The folder picker** has the list at the whole width, and its places behind the ▾ at the path bar's
-  end; Esc closes them, and the picker after. It opens for files dropped on the terminal alone, which Android's puritty does not
-  take, so today this is for a narrow window on a desktop.
+  end; Esc closes them, and the picker after. It opens for files dropped on the terminal alone, which Android's puritty took no
+  sooner than AN24.
 
 ### The tab bar
 
@@ -836,7 +836,7 @@ is not sent yet. The touches are now placed on the real screen, and timed from t
 
 - Other keyboards, Gboard and Samsung's, which differ most, and a real device.
 - tmux's own bar under -CC is one row high.
-- Files dropped on the terminal, and with them the folder picker.
+- Files dropped on the terminal, and with them the folder picker: there since AN24.
 
 ## AN21 · A selection's handles, and a link held (2026-12-31)
 
@@ -863,3 +863,69 @@ further, and what is copied; a tap; and a link held and opened, which Android's 
 by either end and past the other.
 
 **Not there**: the view does not scroll when a handle is dragged past its edge, as a mouse's drag does not.
+
+
+## AN22 · A font brought in (2026-12-31)
+
+Android has two fonts of fixed width, and gives an app no way to install one. So the font's list ends with
+**"Bring in a font…"**, which opens the page "Bring in a key…" does (AN17), for one file or several.
+
+- **Kept in `~/.local/share/fonts`** in puritty's own folder, by the file's name, so that a newer file of
+  that name takes its place. Its family is listed from then on, and is the font at once.
+- **Refused, and said why**: a `.zip`, as fonts are often downloaded; a font whose letters are not all as
+  wide; what is no font, whatever its name; and one over 64 MB.
+- **A family's files are one font** (Android 10 and later), so its own bold and italic are drawn; without them
+  Android makes the regular bolder. Of a variable font, weights 400 and 700 are taken. What the font lacks comes from
+  Android's.
+- Each window is a process (AN18), and sees a font another brought in by the folder's time.
+
+**How it is held**: `window.py --only fonts`, 9 checks, by Android's own page: a `.zip`, a text named
+`.ttf` and Roboto refused; Fira Code kept byte for byte and chosen; JetBrains Mono's regular and bold chosen together; and the same
+line in four fonts, one without its bold, each drawn differently. Not tried: a variable font, and a font from a cloud.
+
+**Not there**: a way to remove one, but for "Clear storage", which removes everything.
+
+
+## AN23 · Pasting from another app, and a closed window's question (2026-12-31)
+
+Three things Gilbert found on the Chromebook.
+
+**What Chrome copied could not be pasted by the mouse.** The paste button pasted PRIMARY, which Android has not, so it
+was puritty's own. It is as on Windows now (`windows.md` WS27): a selection is copied to the clipboard as the button is let go, and the paste
+button and Shift+Insert paste the clipboard. The button stays the middle one unless `paste_button` says otherwise, as on every
+system (Gilbert, 2026-12-31). Ctrl+V stays the program's, as in every terminal; Ctrl+Shift+V pastes.
+
+What a *finger* selects is not copied by itself (`Window.pressedByFinger`): a finger held to paste selects the word
+under it first, which would take the place of what was to be pasted.
+
+**A window closed with a session open did not always ask.** The window is gone before puritty hears of it (AN14), and the one
+it opens to ask in may be refused, silently. Then the session stayed, its question in no window, and the launcher's icon had
+its dot. A second and a half after, with no window, a notification asks: "End the session?", with
+**End** and **Back to it**. End is the second close, which is a yes (`tabs.md` TB18). It goes when the window is back or the program ends. Where
+notifications are not allowed, nothing can ask, and the question waits in the window as before.
+
+**How it is held**: `window.py --only pastes`, 11 checks: a name copied in Android's Contacts and pasted by the middle button,
+Ctrl+Shift+V and Shift+Insert, and not by the right one; a word the mouse selected, pasted; one a finger selected, which
+leaves the clipboard alone; and the window closed and refused its return, asked about by a notification, and ended by it. ChromeOS itself
+is not in any check.
+
+
+## AN24 · Files dropped on the window (2026-12-31)
+
+Gilbert, on the Chromebook: files dragged from ChromeOS's Files app onto puritty did nothing. They had not been built for
+Android. They go where they do elsewhere now (`sftp.md` FT22 to FT33): the pane under them, the shell's folder, or the folder picker.
+
+- **Any drag is accepted**, and what it holds looked at when it is let go: Google's pages disagree on the kind ChromeOS gives a
+  file (`application/x-arc-uri-list`, or each file's own). One with no file in it goes back to where it came from.
+- **Android gives leave to read a file, and no path**, which sending needs (`Dropped.java`). One on the device's shared storage is sent from
+  where it is, if puritty is allowed all files (AN15), and a folder too. Any other is copied first, into puritty's cache; the copies go at the next drop after
+  their window ended, or after a day.
+- **All or none**, as elsewhere: one that cannot be read, or whose app fails in the middle, is named, and nothing is sent.
+- **Only to the tab they were let go on.** A cloud's file may take a while to come. If another tab is shown by then, nothing is sent,
+  and a note says so (`Dropping.gathered`, on every system).
+- **A `file://` is refused**: another app could name puritty's own key by it.
+
+**How it is held**: `window.py --only dragged`, 10 checks on Android 13 and 16, with an app of its own beside puritty's
+window (`harness/android/drag`): the picker opened; two files and a slow one sent and compared; the tab left; three refused, puritty's own key among
+them; a folder of `Download` sent whole with no copy made. Not tried: ChromeOS itself, whose folders, and whose Linux files, may come in a way
+of their own; a drop on the file view, and on a pane of `tmux -CC`.

@@ -42,6 +42,8 @@ public interface Screen {
   void askFiles();
   /** Android's own page to choose a file, opened for a private key: Window.picked is to be told what came of it. */
   void pickKey();
+  /** The same for fonts, which are kept as they are chosen: Window.picked is told the word for what came of it, and the family or why. */
+  void pickFont();
   /** A remembered secret, or null for none. */
   String secret(String name) throws Exception;
   void keepSecret(String name, String secret) throws Exception;

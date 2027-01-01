@@ -1244,3 +1244,10 @@ had it already.
 again with a value being typed, and holds the header's 50 rows of pixels to
 what they were. The build before changed them in 10 of 16 pictures. No
 picture has a typed value half under the header: the wheel's steps pass it.
+
+
+### A row scrolled half away covered the next (2026-12-31)
+
+Gilbert, on a Chromebook: a changed setting's bar, and the shade of the row with the focus, stayed at the top as it was scrolled
+away, over the next setting. `SettingsGui.box` gave a box that begins above the window the place 0 and its whole height, on
+every system. What is above is cut off now; a unit test has it.

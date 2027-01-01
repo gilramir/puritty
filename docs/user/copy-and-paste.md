@@ -40,6 +40,9 @@ makes it what a middle click or Shift+Insert pastes in puritty alone, and
 Ctrl+Shift+C copies it to the clipboard. Ctrl+Shift+C and Ctrl+Shift+V
 are Windows' clipboard, as Ctrl+C and Ctrl+V are in other programs.
 
+**On Android** it is as on Windows. What a finger selects on the screen is
+copied only by the bar's Copy.
+
 **On Linux** the same setting is off by default. Turned on, a selection
 goes to the clipboard as well as to the selection.
 

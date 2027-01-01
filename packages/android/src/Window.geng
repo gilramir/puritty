@@ -25,6 +25,7 @@ module Window exposing
     , paste
     , pasteOrImage
     , pasted
+    , pressedByFinger
     , raise
     , resize
     , select
@@ -57,7 +58,7 @@ The loop waits on [`events`](#events) in its race, and after the race
 [`take`](#take)s what came (`docs/phase2-window.md` §12): keys, a new size
 in cells, the focus, a request to close (V36).
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, Grips, grips, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, pressedByFinger, Grips, grips, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -227,6 +228,17 @@ fingers =
 fingersExtern : Task x Int
 
 
+{-| Whether the last press was a finger's on the screen, not a mouse's or a
+touchpad's (puritty `docs/android.md` AN23). -}
+pressedByFinger : Task x Bool
+pressedByFinger =
+    pressedByFingerExtern |> Task.map (\now -> now == 1)
+
+
+@extern(java, "org.puritty.window.Window", "pressedByFinger")
+pressedByFingerExtern : Task x Int
+
+
 {-| Where a finger can take hold of a selection (puritty `docs/android.md`
 AN21), told at each frame: its first cell's lower left corner and its last
 one's lower right, in pixels from the cells' corner, a `y` of -1 for an end
@@ -367,7 +379,11 @@ and as a path in UTF-8 on Windows; nothing when the drag held no files on
 disk. -}
 dropped : Task x Bytes
 dropped =
-    Task.succeed Bytes.empty
+    droppedExtern
+
+
+@extern(java, "org.puritty.window.Window", "takeDropped")
+droppedExtern : Task x Bytes
 
 
 {-| The window sized to hold `cols` by `rows` cells at the font it has,

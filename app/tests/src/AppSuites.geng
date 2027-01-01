@@ -1586,6 +1586,9 @@ said effects =
                 SettingsWindow.BringKey ->
                     "bring in a key"
 
+                SettingsWindow.BringFont ->
+                    "bring in a font"
+
                 SettingsWindow.Copy text ->
                     "copy " ++ text
 
@@ -1944,6 +1947,17 @@ window =
                                     Nothing
                     in
                     Expect.equal (Array.map (\w -> Just (Schema.Words w)) cases) (Array.map back cases)
+          }
+        , { name = "a box that begins above the window, as a row's scrolled half away, is cut there and ends where it did"
+          , test =
+                \_ ->
+                    let
+                        at x y w h =
+                            SettingsGui.box { x = x, y = y, w = w, h = h, r = 4, color = 0x0078D4 }
+                    in
+                    Expect.equal
+                        [ at 10 0 30 60, at 0 20 25 80, Bytes.empty, at 10 20 30 80 ]
+                        [ at 10 -20 30 80, at -5 20 30 80, at 10 -80 30 80, at 10 20 30 80 ]
           }
         , { name = "a text record holds at most 65,535 bytes of its text, cut at a character (review PS14)"
           , test =
@@ -4090,12 +4104,27 @@ dropping =
                 \_ ->
                     let
                         one =
-                            Dropping.gathered (Bytes.fromString "file:///a\r\n") True start
+                            Dropping.gathered 3 (Bytes.fromString "file:///a\r\n") True start
 
                         two =
-                            Dropping.gathered (Bytes.fromString "file:///b\r\n") False one.state
+                            Dropping.gathered 3 (Bytes.fromString "file:///b\r\n") False one.state
                     in
                     Expect.equal { lists = [ Nothing, Just "file:///a\r\nfile:///b\r\n" ], left = 0 } { lists = [ Maybe.andThen Bytes.toString one.list, Maybe.andThen Bytes.toString two.list ], left = Array.length two.state.gather }
+          }
+        , { name = "a drop read while another tab came to be shown is that tab's no more, and the next one is its own"
+          , test =
+                \_ ->
+                    let
+                        one =
+                            Dropping.gathered 3 Bytes.empty True start
+
+                        two =
+                            Dropping.gathered 4 (Bytes.fromString "file:///a\r\n") False one.state
+
+                        three =
+                            Dropping.gathered 4 (Bytes.fromString "file:///b\r\n") False two.state
+                    in
+                    Expect.equal [ False, True, False ] [ one.elsewhere, two.elsewhere, three.elsewhere ]
           }
         , { name = "files on a host: refused; the picker's folder; the folder found, sent or asked; none found, the chooser unless it cannot be"
           , test =

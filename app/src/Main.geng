@@ -6156,7 +6156,7 @@ handleOne ms rest ev m =
                     (\bytes ->
                         let
                             got =
-                                Dropping.gathered bytes more m.drops
+                                Dropping.gathered m.session.info.id bytes more m.drops
 
                             gathering =
                                 { m | drops = got.state }
@@ -6167,7 +6167,10 @@ handleOne ms rest ev m =
                                 meant Reason.NotYet handle ms rest gathering
 
                             Just list ->
-                                if filesHostedShown gathering then
+                                if got.elsewhere then
+                                    handle ms rest (noteUp { text = "The dropped files were not sent: their tab is not the one shown now", failed = True, kept = False } gathering)
+
+                                else if filesHostedShown gathering then
                                     -- on the file view: copied to the host's
                                     -- pane, as a drag between its panes (FT65)
                                     filesDroppedOnView list { gathering | turnMs = ms }
@@ -6207,16 +6210,19 @@ owned ms rest m =
         Just own ->
             let
                 -- a selection made, copied to the clipboard as well when
-                -- the settings say (docs/windows.md WS27)
-                next =
-                    if own.which == Window.Primary && m.config.copyToClipboard then
+                -- the settings say (docs/windows.md WS27); not one made by a
+                -- finger, which is held on a word to paste too, and would
+                -- put it in the place of what is pasted (docs/android.md AN23)
+                next finger =
+                    if own.which == Window.Primary && m.config.copyToClipboard && not finger then
                         Just { which = Window.Clipboard, text = own.text }
 
                     else
                         Nothing
             in
             Window.select own.which (Bytes.fromString own.text)
-                |> Task.andThen (\_ -> owned ms rest { m | toOwn = next })
+                |> Task.andThen (\_ -> Window.pressedByFinger)
+                |> Task.andThen (\finger -> owned ms rest { m | toOwn = next finger })
 
         Nothing ->
             meant Reason.NoMore
@@ -8473,9 +8479,10 @@ showTab id m =
         when out.taken is
             Just held ->
                 let
+                    -- what was dragged over the tab left is over it no more;
                     -- its place, set with the tab it is the place of
                     r =
-                        swapTab held.tab { m | tabs = Tabs.showing id out.state }
+                        swapTab held.tab { m | tabs = Tabs.showing id out.state, session = { m.session | tmux = TmuxMode.dragLeft m.session.tmux } }
 
                     next =
                         r.model

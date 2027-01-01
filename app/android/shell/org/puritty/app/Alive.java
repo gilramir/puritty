@@ -17,7 +17,7 @@ import java.util.List;
  */
 public class Alive extends Service {
   static final String MAY = "android.permission.POST_NOTIFICATIONS", CLOSE = "close";
-  private static final String OPEN = "sessions", PROGRAMS = "programs";
+  private static final String OPEN = "sessions", PROGRAMS = "programs", LEFT = "left", END = "end";
   private static final List<Class<?>> KEEPERS = List.of(Alive.class, Alive2.class, Alive3.class, Alive4.class);
   /** This process's window, by its place in App.WINDOWS, or -1 for the settings', which has no sessions. */
   static int window = -1;
@@ -37,6 +37,8 @@ public class Alive extends Service {
     it = this;
     window = KEEPERS.indexOf(getClass());
     show();
+    // The window's question is waiting, and a second close is its yes (docs/tabs.md TB18).
+    if (intent != null && END.equals(intent.getAction())) { asked(this); if (App.started()) org.puritty.window.Window.close(); }
     return START_NOT_STICKY;
   }
   /** Shown first even when the last session has ended since: Android ends an app that asked for this and did not. */
@@ -56,6 +58,7 @@ public class Alive extends Service {
     NotificationManager m = context.getSystemService(NotificationManager.class);
     m.createNotificationChannel(new NotificationChannel(OPEN, "Open sessions", NotificationManager.IMPORTANCE_LOW));
     m.createNotificationChannel(new NotificationChannel(PROGRAMS, "From programs", NotificationManager.IMPORTANCE_DEFAULT));
+    m.createNotificationChannel(new NotificationChannel(LEFT, "Sessions left open by a closed window", NotificationManager.IMPORTANCE_HIGH));
     return m;
   }
   private static PendingIntent window(Context context, boolean close) {
@@ -71,6 +74,18 @@ public class Alive extends Service {
         .setContentIntent(window(context, false)).setOngoing(true).setShowWhen(false).setGroup(OPEN + window)
         .addAction(new Notification.Action.Builder(null, "Close\u2026", window(context, true)).build()).build();
   }
+  /** Asks what the closed window would have: whether its sessions are to end. */
+  static void ask(Context context) {
+    if (hosts.length == 0) return;
+    PendingIntent end = PendingIntent.getForegroundService(context, 2, new Intent(context, KEEPERS.get(Math.max(0, window))).setAction(END), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    manager(context).notify(LEFT, Math.max(0, window), new Notification.Builder(context, LEFT).setSmallIcon(R.drawable.lambda).setColor(0xFF1F6B41)
+        .setContentTitle(hosts.length == 1 ? "End the session?" : "End the " + hosts.length + " sessions?").setContentText("The window was closed. Still open: " + String.join(", ", hosts))
+        .setContentIntent(window(context, false)).setGroup(LEFT)
+        .addAction(new Notification.Action.Builder(null, "End", end).build())
+        .addAction(new Notification.Action.Builder(null, "Back to it", window(context, false)).build()).build());
+  }
+  /** It is answered, or the window is back to ask itself. */
+  static void asked(Context context) { context.getSystemService(NotificationManager.class).cancel(LEFT, Math.max(0, window)); }
   /** A program's notification; false when Android lets puritty show none. */
   static synchronized boolean said(Context context, String title, String body) {
     NotificationManager m = manager(context);

@@ -1,9 +1,7 @@
 package org.puritty.app;
 
 import android.graphics.*;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 import org.puritty.window.Painter;
 
 /** Painter over a bitmap of the window's cells, which the View shows. Android shapes, falls back and rasterizes. */
@@ -14,7 +12,6 @@ final class Drawing implements Painter {
   private final Paint[] fonts = new Paint[4];
   private final Paint flat = new Paint(), copy = new Paint(), smooth = new Paint(Paint.FILTER_BITMAP_FLAG), masked = new Paint(), words = paint();
   private final byte[][] plain = new byte[4][0x250];
-  private final Map<String, Typeface> named = new HashMap<>();
   private String interfaceFamily = "sans-serif";
   private boolean ligatures = true;
   private int cell;
@@ -113,7 +110,7 @@ final class Drawing implements Painter {
 
   @Override public void interfaceFont(String family) { interfaceFamily = family; }
   private Paint words(String family, int pixels) {
-    words.setTypeface(named.computeIfAbsent(family == null ? interfaceFamily : family, Fonts::drawn));
+    words.setTypeface(Fonts.drawn(family == null ? interfaceFamily : family));
     words.setTextSize(pixels);
     return words;
   }

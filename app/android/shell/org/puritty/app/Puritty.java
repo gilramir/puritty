@@ -82,6 +82,13 @@ public class Puritty extends Activity {
   @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) { super.onRequestPermissionsResult(request, names, results); app.alive(); }
   @Override protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
+    if (request == App.PICK_FONTS) {
+      java.util.List<android.net.Uri> files = new java.util.ArrayList<>();
+      android.content.ClipData all = result == RESULT_OK && data != null ? data.getClipData() : null;
+      if (all != null) for (int i = 0; i < all.getItemCount(); i++) files.add(all.getItemAt(i).getUri());
+      else if (result == RESULT_OK && data != null && data.getData() != null) files.add(data.getData());
+      app.pickedFonts(files);
+    }
     if (request == App.PICK) app.picked(result == RESULT_OK && data != null ? data.getData() : null);
   }
   /** What the program is started with. */

@@ -78,8 +78,9 @@ type alias State =
     -- where the recent connections are kept (SG14)
     , stateDir : Maybe Path.Path
     , outcome : Outcome
-    -- a key's file is being chosen, on Android's own page (docs/android.md AN17)
-    , picking : Bool
+    -- a key's file, or a font's, is being chosen, on Android's own page
+    -- (docs/android.md AN17, AN22)
+    , picking : Maybe Picking
     -- the last left press, to count a double click (ST27)
     , lastPress : { at : Int64, row : Int, col : Int, count : Int }
     }
@@ -387,7 +388,7 @@ first r given read cell w shotPath system lang =
     , opener = r.opener
     , launcher = r.launcher
     , outcome = Closed
-    , picking = False
+    , picking = Nothing
     , lastPress = { at = Int64.fromInt (-1000), row = -1, col = -1, count = 0 }
     }
 
@@ -419,11 +420,15 @@ waitTurn s =
                         meant Reason.NotSet []
 
             key =
-                if s.picking then
-                    [ Machine.pickedKey |> Task.map KeyPicked ]
+                when s.picking is
+                    Just PickingKey ->
+                        [ Machine.pickedKey |> Task.map KeyPicked ]
 
-                else
-                    []
+                    Just PickingFont ->
+                        [ Machine.pickedFont |> Task.map FontPicked ]
+
+                    Nothing ->
+                        meant Reason.NotOpen []
         in
         Task.race (Window.events |> Task.map WindowEvents) (file ++ key)
             |> Task.andThen
@@ -444,7 +449,10 @@ waitTurn s =
                                 fileChanged change s |> Task.andThen loop
 
                         KeyPicked picked ->
-                            keyBrought picked { s | picking = False } |> Task.andThen loop
+                            keyBrought picked { s | picking = Nothing } |> Task.andThen loop
+
+                        FontPicked picked ->
+                            fontBrought picked { s | picking = Nothing } |> Task.andThen loop
                 )
 
 
@@ -452,6 +460,13 @@ type Turn
     = WindowEvents Bool
     | FileChanged (Maybe Directory.Change)
     | KeyPicked (Maybe { name : String, text : Maybe Bytes })
+    | FontPicked (Maybe { came : String, name : String })
+
+
+{-| What is being chosen on Android's page for files. -}
+type Picking
+    = PickingKey
+    | PickingFont
 
 
 {-| The window's language: the settings' `[window] language` as the
@@ -791,7 +806,10 @@ effect e s =
                 connect (Config.host "" "") [ "shell" ] (Words.message "message.openedLocal") s
 
         SettingsWindow.BringKey ->
-            Machine.pickKey |> Task.map (\_ -> { s | picking = True })
+            Machine.pickKey |> Task.map (\_ -> { s | picking = Just PickingKey })
+
+        SettingsWindow.BringFont ->
+            Machine.pickFont |> Task.map (\_ -> { s | picking = Just PickingFont })
 
         SettingsWindow.Copy text ->
             -- a box's selection copied (SG20)
@@ -810,6 +828,31 @@ effect e s =
 
                 Nothing ->
                     meant Reason.NotSet Task.succeed s
+
+
+{-| Fonts chosen and kept: the first's family is listed, and is the font from
+now on; or the window's foot says why none was kept (`docs/android.md` AN22). -}
+fontBrought : Maybe { came : String, name : String } -> State -> Task String State
+fontBrought picked s =
+    when picked is
+        Nothing ->
+            -- the page was left with none chosen
+            meant Reason.NotSet Task.succeed s
+
+        Just it ->
+            if it.came == "kept" then
+                Window.fonts
+                    |> Task.andThen
+                        (\fonts ->
+                            let
+                                r =
+                                    SettingsWindow.fontBrought { name = it.name, fonts = fonts } s.window
+                            in
+                            Array.foldl (\e t -> t |> Task.andThen (effect e)) (Task.succeed { s | window = measured s r.model }) r.effects
+                        )
+
+            else
+                Task.succeed { s | window = SettingsWindow.told (SettingsWindow.fontRefused it) s.window }
 
 
 {-| A key's file chosen: kept in `~/.ssh`, by the first of its names that is free

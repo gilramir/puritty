@@ -12,13 +12,14 @@ screen after 120 scrolls and edits is what a whole redraw of it gives, within
 closed, a key brought in with its passphrase remembered, and fingers on a phone's screen. It needs an app built with DEBUG=1, whose files adb may write,
 and it empties the emulator's puritty first. About five minutes, or the longer of its two parts with --only on two emulators.
 """
-import argparse, getpass, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, getpass, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zipfile
 from pathlib import Path
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK = Path(os.environ.get("ANDROID_HOME", Path.home() / "Android/Sdk"))
 APP = "org.puritty.app"
+DRAG = "org.puritty.drag"  # harness/android/drag, which build.sh there makes
 
 # A chord by Linux's key numbers, and the bytes a shell gets.
 KEYS = [("30", b"a"), ("42+30", b"A"), ("2", b"1"), ("42+2", b"!"), ("29+46", b"\x03"), ("29+57", b"\0"), ("15", b"\t"), ("42+15", b"\x1b[Z"),
@@ -98,7 +99,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
-    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean", "touch"], help="one of the parts, which two emulators can run at once")
+    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean", "touch", "fonts", "pastes", "dragged"], help="one of the parts, which two emulators can run at once")
+    ap.add_argument("--apk", default=ROOT / "app/puritty.apk", help="another build, to compare with")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
     work = Path(tempfile.mkdtemp(prefix="pw"))
@@ -152,7 +154,7 @@ def main():
         command(f"touch {work}/{mark}")
         until(work / mark)
 
-    def tap(text):
+    def tap(text, hold=False):
         """A button of Android's own, by its words."""
         end = time.time() + 10
         while time.time() < end:
@@ -160,7 +162,8 @@ def main():
             at = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("cat", "/data/local/tmp/ui.xml"), re.I)
             if at:
                 a, b, c, d = map(int, at.groups())
-                shell("input", "tap", str((a + c) // 2), str((b + d) // 2))
+                x, y = str((a + c) // 2), str((b + d) // 2)
+                shell("input", *(["swipe", x, y, x, y, "900"] if hold else ["tap", x, y]))
                 return True
         return False
 
@@ -293,6 +296,307 @@ def main():
         held("a damaged one is not given", not (work / "third").exists())
         said = [l for l in shell("logcat", "-d").splitlines() if "System.err" in l or "E puritty" in l or "FATAL" in l]
         held("nothing in the log of keys", not said, "\n".join(said[:8]))
+        shell("pm", "clear", APP)
+
+    def dragging(*extras):
+        """The test's other app, in a small window over puritty's, and where that is."""
+        shell("am", "force-stop", DRAG)
+        shell("am", "start", "-W", "--windowingMode", "5", "-n", f"{DRAG}/.Drag", *(f"'{e}'" if n % 2 else e for n, e in enumerate(x for k, v in zip(extras[::2], extras[1::2]) for x in ("--es " + k, v))))
+        time.sleep(1.5)
+
+    def dragged():
+        """Another app's files dragged onto puritty's window, and sent to the host (docs/android.md AN24)."""
+        # A window beside another's, which a tablet has for the asking from its next start on.
+        if shell("settings", "get", "global", "enable_freeform_support").strip() != "1":
+            shell("settings", "put", "global", "enable_freeform_support", "1")
+            subprocess.run([*adb, "reboot"], check=True)
+            time.sleep(5)
+            subprocess.run([*adb, "wait-for-device"], check=True)
+            shell('while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done')
+            time.sleep(10)
+        own, sent_to = "content://org.puritty.drag", work / "sent"
+        sent_to.mkdir()
+
+        def text(name):
+            one = (name + "\n").encode()
+            return (one * (300000 // len(one) + 1))[:300000]
+
+        def drag(*uris, **more):
+            dragging("uris", ",".join(uris), *(x for kv in more.items() for x in kv))
+            wide, high = shot().size
+            shell("uiautomator", "dump", "/data/local/tmp/ui.xml")
+            a, b, c, d = map(int, re.search(r'text="DRAG"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("cat", "/data/local/tmp/ui.xml")).groups())
+            shell("input", "draganddrop", str((a + c) // 2), str((b + d) // 2), str(wide // 8), str(high // 4), "1200")
+
+        def front():
+            shell("am", "force-stop", DRAG)
+            time.sleep(1)
+
+        def arrived(seconds=12):
+            """What came, once nothing more does."""
+            end, was = time.time() + seconds, None
+            while time.time() < end:
+                now = {p.name: p.stat().st_size for p in sent_to.iterdir()}
+                if now and now == was:
+                    break
+                was = now
+                time.sleep(1)
+            got = {p.name: p.read_bytes() for p in sent_to.iterdir()}
+            for p in sent_to.iterdir():
+                p.unlink()
+            return got
+
+        def copies():
+            return shell(f"run-as {APP} sh -c 'find cache/dropped -type f 2>/dev/null || true'").split("\n")[:-1]
+
+        def said(got):
+            return {n: len(b) for n, b in got.items()}
+
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        connect("dragged")
+        shell("logcat", "-c")
+
+        drag(f"{own}/plain/one.txt")
+        front()
+        time.sleep(2)
+        still().save(work / "dragged-picker.png")
+        shell("input", "keyevent", "111")
+        time.sleep(1)
+        held("a folder not known is asked for, and Esc sends nothing", arrived(3) == {})
+
+        (work / "where.sh").write_text(f"printf '\\033]7;file://%s{sent_to}\\033\\\\' $(hostname)\n")
+        command(f"sh {work}/where.sh")
+        time.sleep(1)
+        drag(f"{own}/plain/one.txt", f"{own}/plain/a%20%C3%A9%25.txt", type="text/plain")
+        front()
+        still().save(work / "dragged-asked.png")
+        shell("input", "keyevent", "66")
+        got = arrived()
+        held("two files are sent as they are, by their names", got == {"one.txt": text("one.txt"), "a é%.txt": text("a é%.txt")}, said(got))
+
+        drag(f"{own}/slow/slow.txt", type="application/x-arc-uri-list")
+        time.sleep(7)
+        front()
+        shell("input", "keyevent", "66")
+        got = arrived()
+        held("one that comes slowly is waited for", got == {"slow.txt": text("slow.txt")}, said(got))
+
+        drag(f"{own}/slow/slow.txt")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        shell("input", "keycombination", "113", "59", "48")  # Ctrl+Shift+T
+        time.sleep(8)
+        still().save(work / "dragged-left.png")
+        shell("input", "keyevent", "111")
+        time.sleep(1)
+        shell("input", "keyevent", "66")
+        held("its tab left meanwhile, it is not sent", arrived(4) == {})
+
+        for what, uris in ("one not to be read", [f"{own}/plain/one.txt", f"{own}/none/none.txt"]), ("one that breaks off", [f"{own}/broken/broken.txt"]), ("puritty's own key", [f"file:///data/data/{APP}/files/.ssh/id_ed25519"]):
+            drag(*uris)
+            time.sleep(1)
+            still().save(work / f"dragged-{what.split()[-1]}.png")
+            front()
+            shell("input", "keyevent", "66")
+            got = arrived(4)
+            held(f"{what} sends nothing", got == {}, said(got))
+
+        held("what was copied is in puritty's own cache", len(copies()) >= 4, copies())
+        before = copies()
+        files(True)
+        shell("mkdir", "-p", "/sdcard/Download/puritty-drag/in")
+        for name in "puritty-drag/one.txt", "puritty-drag/in/two.txt":
+            shell(f"echo {name} > /sdcard/Download/{name}")
+        drag("content://com.android.externalstorage.documents/document/primary%3ADownload%2Fpuritty-drag")
+        front()
+        shell("input", "keyevent", "66")
+        time.sleep(4)
+        it = sent_to / "puritty-drag"
+        held("a folder of the device's is sent whole, and not copied first", it.is_dir() and {str(p.relative_to(it)): p.read_text() for p in it.rglob("*.txt")} == {"one.txt": "puritty-drag/one.txt\n", "in/two.txt": "puritty-drag/in/two.txt\n"} and copies() == before, [str(p) for p in sent_to.rglob("*")])
+        shell("rm", "-r", "/sdcard/Download/puritty-drag")
+        files(False)
+        log = shell("logcat", "-d")
+        held("nothing in the log fell over", "FATAL EXCEPTION" not in log)
+        shell("am", "force-stop", DRAG)
+        shell("pm", "clear", APP)
+
+    def pastes():
+        """What another app copied, pasted; and a window closed with a session open (docs/android.md AN23)."""
+        words = "persimmonpie"
+
+        def within(seconds, test):
+            end = time.time() + seconds
+            while time.time() < end:
+                if test():
+                    return True
+                time.sleep(0.3)
+            return bool(test())
+
+        def copied():
+            dragging("copy", words)
+            shell("am", "force-stop", DRAG)
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+            time.sleep(1)
+
+        def clicked(button, times=1):
+            return [("move", -3000, -3000), ("move", 90, 90)] + [("button", button, 1), ("button", button, 0)] * times
+
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        shell("input", "tap", "2100", "241")
+        connect("pastes")
+        for how, events in [("the middle button", clicked(274)), ("Ctrl+Shift+V", [("k", 29, 42, 47)]), ("Shift+Insert", [("k", 42, 110)])]:
+            copied()
+            it = sent("paste-" + how.replace(" ", "-"), "", events)
+            held(f"another app's text is pasted by {how}", it == words.encode(), it)
+        it = sent("paste-right", "", clicked(273))
+        held("and not by the right one", it == b"", it)
+        # what the mouse selects here is the clipboard too; what a finger does is not, or it could paste nothing else
+        (work / "quinces").write_text("quince " * 1500 + "\n")  # wherever the pointer comes to
+        command("clear")
+        command(f"cat {work}/quinces")
+        time.sleep(1)
+        devices(clicked(272, 2))
+        still().save(work / "paste-mouse.png")
+        it = sent("paste-selected", "", clicked(274))
+        held("a word the mouse selected is pasted", it == b"quince", it)
+        copied()
+        command("clear")
+        command(f"cat {work}/quinces")
+        time.sleep(1)
+        shell("input", "swipe", "300", "300", "300", "300", "900")
+        time.sleep(1)
+        still().save(work / "paste-held.png")
+        shell("input", "tap", "1500", "150")
+        time.sleep(1)
+        it = sent("paste-after-finger", "", [("k", 29, 42, 47)])
+        held("one a finger selected takes nothing's place", it == words.encode(), it)
+
+        def closed():
+            shell("am", "stack", "remove", re.search(r"taskId=(\d+): \S*" + re.escape(".Puritty"), shell("am", "stack", "list"))[1])
+
+        def asking():
+            return "End the session?" in shell("dumpsys", "notification", "--noredact").split("Notification List:", 1)[-1].split("mArchive", 1)[0]
+
+        def pid():
+            return subprocess.run([*adb, "shell", "pidof", APP], capture_output=True, text=True).stdout.strip()
+        shell("settings", "put", "global", "background_activity_starts_enabled", "0")
+        session = pid()
+        closed()
+        held("the window not let back, a notification asks", within(6, asking) and pid() == session, pid())
+        time.sleep(1)
+        shot().save(work / "paste-asked.png")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(1.5)
+        held("which goes as the window comes", not asking() and pid() == session)
+        devices([("k", 1)])
+        time.sleep(11)  # for ten seconds after a window of its own Android may let an app open another
+        closed()
+        held("asked again", within(6, asking), "the window came back" if ".Puritty" in shell("dumpsys", "activity", "activities").split("ResumedActivity", 1)[-1][:200] else "")
+        shell("cmd", "statusbar", "expand-notifications")
+        time.sleep(1.5)
+        shot().save(work / "paste-shade.png")
+        tap("End")
+        held("and its End ends the session", within(8, lambda: not pid()) and not asking(), pid())
+        held("with nothing left in Android's list", serviced() == (False, None), serviced())
+        shell("cmd", "statusbar", "collapse")
+        shell("settings", "delete", "global", "background_activity_starts_enabled")
+        shell("pm", "clear", APP)
+
+    def fonts():
+        """Fonts brought in by Android's own page, listed, chosen and drawn (docs/android.md AN22)."""
+        mine = f"puritty-test-{os.getpid()}"
+        have = ROOT / "vendor/wezterm/assets/fonts"
+        with zipfile.ZipFile(work / "zipped.zip", "w") as z:
+            z.write(have / "FiraCode-Regular.ttf", "FiraCode-Regular.ttf")
+        (work / "words.ttf").write_text("not a font, whatever its name says\n")
+        files = {"zipped.zip": work / "zipped.zip", "words.ttf": work / "words.ttf", **{n: have / n for n in ("Roboto-Medium.ttf", "FiraCode-Regular.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf")}}
+        shell("mkdir", "-p", "/sdcard/Download")
+        for name, file in files.items():
+            subprocess.run([*adb, "push", file, f"/sdcard/Download/{mine}-{name}"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def own(*words):
+            return subprocess.run([*adb, "exec-out", "run-as", APP, *words], capture_output=True).stdout
+
+        def family():
+            return re.findall(rb'family = "(.*)"', own("cat", "files/.config/puritty/config.toml"))
+
+        def page():
+            """The last row of the font's list: Android's page for files."""
+            shell("input", "tap", "2100", "241")
+            time.sleep(1)
+            shell("input", "keyevent", *["20"] * 12)
+            time.sleep(0.5)
+            still().save(work / "fonts-list.png")
+            shell("input", "keyevent", "66")
+            time.sleep(1.5)
+
+        def bring(name):
+            page()
+            if not tap(f"{mine}-{name}"):
+                raise SystemExit(f"{name} is not on the page that opened")
+            time.sleep(2)
+            still().save(work / f"font-{name}.png")
+
+        def kept():
+            return own("ls", "files/.local/share/fonts").decode().split()
+
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        shell("input", "keycombination", "113", "55")
+        time.sleep(2)
+        shell("input", "tap", "123", "203")
+        time.sleep(1)
+        for name, why in [("zipped.zip", "a .zip"), ("words.ttf", "a file that is no font"), ("Roboto-Medium.ttf", "a font of uneven widths")]:
+            bring(name)
+            held(f"{why} is not kept", not kept() and not family(), (kept(), family()))
+        bring("FiraCode-Regular.ttf")
+        held("a font is kept as it is", own("cat", f"files/.local/share/fonts/{mine}-FiraCode-Regular.ttf") == files["FiraCode-Regular.ttf"].read_bytes())
+        held("and is the font", family() == [b"Fira Code"], family())
+        page()
+        # several at once: one held, the next tapped, and the page's own button
+        tap(f"{mine}-JetBrainsMono-Regular.ttf", hold=True)
+        time.sleep(1)
+        tap(f"{mine}-JetBrainsMono-Bold.ttf")
+        time.sleep(1)
+        still().save(work / "fonts-chosen.png")
+        tap("Select") or tap("Open")
+        time.sleep(2)
+        still().save(work / "fonts-two.png")
+        held("two at once are both kept", len(kept()) == 3, kept())
+        held("and their family is the font", family() == [b"JetBrains Mono"], family())
+        # drawn: each font's letters are its own, and its own bold is not the regular made bolder
+        shell("input", "keyevent", "111")
+        time.sleep(1)
+
+        def drawn(name, *without):
+            shell("am", "force-stop", APP)
+            for it in without:
+                own("mv", f"files/.local/share/fonts/{mine}-{it}", f"files/.local/share/fonts/.{it}")
+            own("sed", "-i", f's/^family = .*/family = "{name}"/', "files/.config/puritty/config.toml")
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+            time.sleep(3)
+            shell("input", "tap", "2100", "241")
+            connect(f"font-{len(seen)}")
+            command(f"cat {work}/letters -")
+            time.sleep(1.5)
+            picture = still()
+            picture.save(work / f"drawn-{len(seen)}.png")
+            return picture.crop((0, 60, 1200, 110))
+        (work / "letters").write_text("\x1b[2J\x1b[H\x1b[1mBold agR 0123\x1b[0m plain agR 0123\n")
+        seen = []
+        for it in (("JetBrains Mono",), ("JetBrains Mono", "JetBrainsMono-Bold.ttf"), ("Fira Code",), ("monospace",)):
+            seen.append(drawn(*it))
+        held("each is drawn in its own letters, and its own bold", len({p.tobytes() for p in seen}) == 4)
+        said = [l for l in shell("logcat", "-d").splitlines() if "W puritty" in l or "FATAL" in l]
+        held("nothing in the log of fonts", not said, "\n".join(said[:8]))
+        shell(f"rm /sdcard/Download/{mine}-*")
         shell("pm", "clear", APP)
 
     def drops():
@@ -909,7 +1213,12 @@ def main():
         server = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-f", work / "conf", "-E", work / "log"],
                                   # a session of its outlives it, and would hold this test's output open
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run([*adb, "install", "-r", ROOT / "app/puritty.apk"], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*adb, "install", "-r", "-d", args.apk], check=True, stdout=subprocess.DEVNULL)
+        if args.only in (None, "dragged", "pastes"):
+            made = ROOT / ".harness-work/android/puritty-drag-test.apk"
+            if not made.exists():
+                raise SystemExit("harness/android/drag/build.sh makes the app this needs")
+            subprocess.run([*adb, "install", "-r", made], check=True, stdout=subprocess.DEVNULL)
         shell("logcat", "-c")
         shell("pm", "clear", APP)
         if args.only in (None, "keys"):
@@ -920,9 +1229,15 @@ def main():
             drops()
         if args.only in (None, "korean"):
             korean()
+        if args.only in (None, "dragged"):
+            dragged()
+        if args.only in (None, "pastes"):
+            pastes()
+        if args.only in (None, "fonts"):
+            fonts()
         if args.only in (None, "touch"):
             touch()
-        if args.only in ("keys", "windows", "drops", "korean", "touch"):
+        if args.only in ("keys", "windows", "drops", "korean", "touch", "fonts", "pastes", "dragged"):
             sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())

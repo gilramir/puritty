@@ -25,6 +25,7 @@ module Window exposing
     , paste
     , pasteOrImage
     , pasted
+    , pressedByFinger
     , raise
     , resize
     , select
@@ -56,7 +57,7 @@ The loop waits on [`events`](#events) in its race, and after the race
 [`take`](#take)s what came (`docs/phase2-window.md` §12): keys, a new size
 in cells, the focus, a request to close (V36).
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, Grips, grips, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, pressedByFinger, Grips, grips, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -227,6 +228,13 @@ spotExtern : Int -> Int -> Task x Int
 AN20): asked as a session begins, and told by `Fingers` as it changes. -}
 fingers : Task x Bool
 fingers =
+    Task.succeed False
+
+
+{-| Whether the last press was a finger's on the screen, not a mouse's or a
+touchpad's (puritty `docs/android.md` AN23). -}
+pressedByFinger : Task x Bool
+pressedByFinger =
     Task.succeed False
 
 

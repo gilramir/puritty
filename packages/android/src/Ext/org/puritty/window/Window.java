@@ -210,6 +210,10 @@ public final class Window {
   private static volatile boolean fingers;
   /** Whether fingers are what presses the window: said as it changes, and asked as a session begins, which the host list before it is not. */
   public static void fingers(boolean on) { if (on == fingers) return; fingers = on; if (post != null) record(bytes(20, on ? 1 : 0), false); }
+  private static volatile boolean finger;
+  /** What pressed the window last, said at each press. */
+  public static void pressedBy(boolean it) { finger = it; }
+  public static Task pressedByFinger() { return row(() -> finger ? 1 : 0); }
   public static Task byFingers() { return row(() -> fingers ? 1 : 0); }
   /** An end of the selection is under a finger: its motions and its release are the pointer's after this. */
   public static void gripped(boolean last) { held |= 2; record(bytes(21, last ? 1 : 0), false); }
@@ -218,6 +222,24 @@ public final class Window {
   /** A finger drawn across the window: to the next tab, or the one before. */
   public static void swiped(boolean next) { record(bytes(19, next ? 1 : 0), false); }
   public static void pointerLeft() { record(bytes(18), false); }
+
+  /** Another app's files over the window, and gone from it. */
+  public static void draggedOver(int x, int y) {
+    int px, py, width, height;
+    synchronized (QUEUE) {
+      if (frames == null || frames.cell == null) return;
+      px = x - atX; py = y - atY; width = Math.max(0, wide - 2 * padX); height = Math.max(0, high - 2 * padY);
+    }
+    int w = frames.cell.width, h = frames.cell.height;
+    record(bytes(15, px >> 8, px, py >> 8, py, width >> 8, width, height >> 8, height, w >> 8, w, h >> 8, h), true);
+  }
+  public static void dragLeft() { record(bytes(16), false); }
+  private static byte[] droppedList = {};
+  /** They were let go, and are being read: the tab they are for is the one shown now. */
+  public static void dropping() { record(bytes(17, 1), false); }
+  /** Their list, as X11 gives it. */
+  public static void dropped(byte[] list) { synchronized (QUEUE) { droppedList = list; record(bytes(17, 0), false); } }
+  public static Task takeDropped() { return row(() -> { synchronized (QUEUE) { byte[] it = droppedList; droppedList = new byte[0]; return it; } }); }
 
   // WHAT THE PROGRAM ASKS
 
@@ -281,6 +303,7 @@ public final class Window {
     if (post != null) post.send(() -> { Task.Wait w = picking; picking = null; if (w != null) w.succeed(1); });
   }
   public static Task pickKey() { return row(() -> { synchronized (PICK) { key = null; } screen.pickKey(); return 0; }); }
+  public static Task pickFont() { return row(() -> { synchronized (PICK) { key = null; } screen.pickFont(); return 0; }); }
   public static Task keyPicked() {
     return Task.binding(wait -> {
       synchronized (PICK) { if (key != null) { wait.succeed(1); return null; } }
