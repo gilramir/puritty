@@ -821,6 +821,9 @@ def main():
             # one that leaves it only while nothing is before the cursor (AN31): the last letter goes, and the rest is gone on with
             got = sent("ime-asks", "", [("k", 62), *turn, *typed("sk\bsk\n"), *typed("dkssyg\b\b\b\bk\n"), *turn]).decode(errors="replace")
             held("Korean: a letter taken back by a method that asks what is there", got == "ㄴ나\r안\x7fㅏ\r", f"got {got!r}")
+            # the same once a syllable before it is done with (AN32)
+            got = sent("ime-after", "", [*turn, *typed("dkssy\bu\n"), *typed("sodkss\b\bsud\n"), *turn]).decode(errors="replace")
+            held("Korean: a letter taken back after another syllable", got == "안녀\r내안\x7f녕\r", f"got {got!r}")
             command("clear")
             devices([*turn, *typed("gksrmf")])
             still().save(work / "composing.png")

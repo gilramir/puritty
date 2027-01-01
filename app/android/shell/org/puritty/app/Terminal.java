@@ -82,10 +82,11 @@ final class Terminal extends View {
       // A method that lets a key by has finished what it composed, but says so by another way, which the key can overtake.
       String it = composing;
       typed(it);
-      told(0);
       finished = it;
       finishedAt = SystemClock.uptimeMillis();
-    }
+      if (code == KeyEvent.KEYCODE_DEL) at = Math.max(0, at - 1);
+      told();
+    } else if (code == KeyEvent.KEYCODE_DEL && at > 0) { at--; told(); }
     return key(e.getRepeatCount() > 0 ? 2 : 1, code, e) || super.onKeyDown(code, e);
   }
   @Override public boolean onKeyUp(int code, KeyEvent e) { return asText.remove(code) != null || key(0, code, e) || super.onKeyUp(code, e); }
@@ -121,6 +122,7 @@ final class Terminal extends View {
     composing = "";
     Window.composed();
     if (text.isEmpty()) return;
+    at += text.length();
     KeyEvent e = offered;
     if (!composed && e != null && text.length() == 1 && e.getUnicodeChar() == text.charAt(0)) {
       asText.put(e.getKeyCode(), e);
@@ -132,13 +134,17 @@ final class Terminal extends View {
     for (KeyEvent k : made) key(k.getAction() == KeyEvent.ACTION_DOWN ? 1 : 0, k.getKeyCode(), k);
   }
   private String composing = "";
+  /** Where the cursor would be in a field of text that has what was typed: before what is composed. Only how it moves matters. */
+  private int at;
   /**
-   * The method is told how long what is composed is, and that nothing is when a key has finished it, as a field of text tells
-   * it: it would go on with the syllable a Backspace took away (docs/android.md AN30).
+   * The method is told where the cursor is and what of the text is composed, as a field of text tells it after each change: it
+   * would go on with the syllable a Backspace took away. The place has to move with what is committed, since Android does not
+   * pass on the same thing told twice, and ChromeOS's method, not told since a commit, never gets a Backspace (docs/android.md AN30, AN32).
    */
-  private void told(int length) {
-    Trace.say("told that what is composed is " + length);
-    getContext().getSystemService(InputMethodManager.class).updateSelection(this, length, length, length == 0 ? -1 : 0, length == 0 ? -1 : length);
+  private void told() {
+    int end = at + composing.length();
+    Trace.say("told that the cursor is at " + end + " and what is composed is " + composing.length());
+    getContext().getSystemService(InputMethodManager.class).updateSelection(this, end, end, composing.isEmpty() ? -1 : at, composing.isEmpty() ? -1 : end);
   }
   /** What a key finished before its method said so, and when: the same text said just after is not a second one. */
   private String finished = "";
@@ -171,7 +177,7 @@ final class Terminal extends View {
     // A view of no type at all is given keys alone, and nothing is composed for it.
     out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     out.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
-    out.initialSelStart = out.initialSelEnd = 0;
+    out.initialSelStart = out.initialSelEnd = at + composing.length();
     return new BaseInputConnection(this, false) {
       @Override public boolean commitText(CharSequence text, int cursor) {
         Trace.say("commit " + Trace.kind(text) + " at " + cursor + ", live " + live.length() + ", same start " + same(text));
@@ -180,7 +186,7 @@ final class Terminal extends View {
         if (!live.isEmpty()) {
           if (ascii(it)) live(it); else { live(""); typed(it); }
           live = "";
-        } else if (!said(it)) typed(it);
+        } else if (!said(it)) { typed(it); told(); }
         return true;
       }
       @Override public boolean setComposingText(CharSequence text, int cursor) {
@@ -192,11 +198,11 @@ final class Terminal extends View {
         composing = it;
         finished = "";
         if (composing.isEmpty()) Window.composed(); else Window.compose(composing);
-        told(composing.length());
+        told();
         return true;
       }
       /** What is composed stays: the last syllable, when the next key is no letter. */
-      @Override public boolean finishComposingText() { Trace.say("finish, live " + live.length() + ", composing " + composing.length()); live = ""; if (App.started() && !composing.isEmpty()) typed(composing); return true; }
+      @Override public boolean finishComposingText() { Trace.say("finish, live " + live.length() + ", composing " + composing.length()); live = ""; if (App.started() && !composing.isEmpty()) { typed(composing); told(); } return true; }
       /** What is sent is the program's, and can be composed no more. */
       @Override public boolean setComposingRegion(int from, int to) { Trace.say("region " + from + " to " + to); return true; }
       @Override public boolean deleteSurroundingText(int before, int after) {
@@ -208,8 +214,8 @@ final class Terminal extends View {
         return true;
       }
       /**
-       * What a field of text would say it has: what is composed, and nothing else, as the rest is the program's. A method may
-       * keep a Backspace from what composes when nothing is there to delete (docs/android.md AN31).
+       * What a field of text would say it has: what is composed, and nothing else, as the rest is the program's
+       * (docs/android.md AN31).
        */
       @Override public CharSequence getTextBeforeCursor(int length, int flags) {
         String it = composing.substring(Math.max(0, composing.length() - Math.max(0, length)));
@@ -221,12 +227,13 @@ final class Terminal extends View {
       @Override public SurroundingText getSurroundingText(int before, int after, int flags) {
         String it = composing.substring(Math.max(0, composing.length() - Math.max(0, before)));
         Trace.say("asked for " + before + " before and " + after + " after, given " + it.length());
-        return new SurroundingText(it, it.length(), it.length(), composing.length() - it.length());
+        return new SurroundingText(it, it.length(), it.length(), at + composing.length() - it.length());
       }
       @Override public ExtractedText getExtractedText(ExtractedTextRequest of, int flags) {
         Trace.say("asked for all the text, given " + composing.length());
         ExtractedText it = new ExtractedText();
         it.text = composing;
+        it.startOffset = at;
         it.partialStartOffset = it.partialEndOffset = -1;
         it.selectionStart = it.selectionEnd = composing.length();
         return it;
@@ -258,7 +265,7 @@ final class Terminal extends View {
   void letter(char it) {
     if (!App.started()) return;
     boolean had = !live.isEmpty() || !composing.isEmpty();
-    if (!composing.isEmpty()) { typed(composing); told(0); }
+    if (!composing.isEmpty()) { typed(composing); told(); }
     typed(String.valueOf(it));
     if (had) anew();
   }
@@ -313,7 +320,7 @@ final class Terminal extends View {
   private String live = "";
   private static boolean ascii(String it) { for (int i = 0; i < it.length(); i++) if (it.charAt(i) < 32 || it.charAt(i) > 126) return false; return true; }
   private int same(CharSequence it) { int n = 0; while (n < it.length() && n < live.length() && it.charAt(n) == live.charAt(n)) n++; return n; }
-  private void pressed(int code) { key(1, code, new KeyEvent(KeyEvent.ACTION_DOWN, code)); key(0, code, new KeyEvent(KeyEvent.ACTION_UP, code)); }
+  private void pressed(int code) { if (code == KeyEvent.KEYCODE_DEL) at = Math.max(0, at - 1); key(1, code, new KeyEvent(KeyEvent.ACTION_DOWN, code)); key(0, code, new KeyEvent(KeyEvent.ACTION_UP, code)); }
   private void live(String now) {
     int same = 0;
     while (same < now.length() && same < live.length() && now.charAt(same) == live.charAt(same)) same++;

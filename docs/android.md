@@ -1068,3 +1068,22 @@ A trace has each question, and how long the answer was.
 
 **How it is held**: `window.py --only korean`, whose method has a mode that leaves Backspace to the app while nothing is before the cursor. The build before gives
 "나⌫나나" for 나, Backspace, 나 there. On Android 13 and 16. That it mends the Chromebook's is not known until it is tried there.
+
+
+## AN32 · The cursor moves with what is committed (2027-01-01)
+
+With AN31's build 나, Backspace, ㄴ was right on the Chromebook, and 안, 뇨, Backspace, ㄴ gave "뇬". The trace had both: of 43 Backspaces while a syllable
+was composed ChromeOS's method got 20, as letters back, and 23 were let by to puritty at once. One rule has all 43: it gets a Backspace only when Android has passed on
+what is composed (AN30) since something was last committed. puritty said "one letter, from 0 to 1" for each syllable, and Android does not pass on the same thing twice
+(`InputMethodManager.updateSelection`), so after 안 the 뇨 was never told.
+
+**AN31's reason was wrong.** AN30's build, which answered that there was no text, had the three of its Backspaces right that the rule says. The answers stay, since
+they are what a field of text gives, but they are not what mended it.
+
+puritty keeps the place of a cursor now (`Terminal.at`), which moves with what is committed and deleted, and tells it after each, as a field of text does.
+The search box of Android's settings, measured on Android 13 with 안 and ㄴ typed: cursor 1 with nothing composed, then cursor 2 with 1 to 2 composed, which is what puritty says.
+So nothing of this is ChromeOS's alone. Backspace takes the last letter of the syllable, and after the first letter the syllable before it.
+
+**How it is held**: `window.py --only korean`, whose method follows the trace's rule: a letter taken back after another syllable. AN31's build gives "안뇨⌫ㅕ" there. The method
+took "nothing is composed" after a commit as a reason to forget what came next, which no field of text would let it; it heeds only what follows a Backspace now.
+On Android 13 and 16. To be tried on the Chromebook.

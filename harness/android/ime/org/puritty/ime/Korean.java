@@ -14,14 +14,15 @@ import android.view.inputmethod.*;
  * releases before and between. F8 is a Thai letter, and F7 another in its place. F9 is a method's own window used
  * with no key: a while after, two characters are deleted and "xyz" is committed. F6 has Backspace left to the app
  * from then on, as ChromeOS's does (AN30): what is composed is kept until the app says that nothing is. F4 has it left to the
- * app only while the app says there is no text before the cursor (AN31).
+ * app only while the app says there is no text before the cursor (AN31), or
+ * has not told what is composed since something was last committed, as ChromeOS's does by the Chromebook's trace (AN32).
  */
 public final class Korean extends InputMethodService {
   private static final String KEYS = "rRseEfaqQtTdwWczxvgkoiOjpuPhynbml";
   private static final String JAMO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅏㅐㅑㅒㅓㅔㅕㅖㅗㅛㅜㅠㅡㅣ";
   private static final String FIRST = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", MIDDLE = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", LAST = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
   private static final String[] JOINED = {"ㅗㅏㅘ", "ㅗㅐㅙ", "ㅗㅣㅚ", "ㅜㅓㅝ", "ㅜㅔㅞ", "ㅜㅣㅟ", "ㅡㅣㅢ", "ㄱㅅㄳ", "ㄴㅈㄵ", "ㄴㅎㄶ", "ㄹㄱㄺ", "ㄹㅁㄻ", "ㄹㅂㄼ", "ㄹㅅㄽ", "ㄹㅌㄾ", "ㄹㅍㄿ", "ㄹㅎㅀ", "ㅂㅅㅄ"};
-  private boolean korean, leaves, asks;
+  private boolean korean, leaves, asks, heard, left;
   private String typed = "", word = "";
 
   @Override public boolean onEvaluateInputViewShown() { return false; }
@@ -34,40 +35,42 @@ public final class Korean extends InputMethodService {
     int c = e.getUnicodeChar();
     if (code == KeyEvent.KEYCODE_F6) { leaves = true; asks = false; return true; }
     if (code == KeyEvent.KEYCODE_F4) { asks = true; leaves = false; return true; }
-    if (code == KeyEvent.KEYCODE_DEL && (leaves || asks && nothing(to))) return super.onKeyDown(code, e);
+    left = code == KeyEvent.KEYCODE_DEL && leaves;
+    if (code == KeyEvent.KEYCODE_DEL && (leaves || asks && (!heard || nothing(to)))) return super.onKeyDown(code, e);
     if (code == KeyEvent.KEYCODE_DEL && !typed.isEmpty()) { typed = typed.substring(0, typed.length() - 1); to.setComposingText(syllable(typed), 1); return true; }
-    if (code == KeyEvent.KEYCODE_F8) { to.commitText("\u0e01", 1); return true; }
-    if (code == KeyEvent.KEYCODE_F7) { to.deleteSurroundingText(1, 0); to.commitText("\u0e02", 1); return true; }
+    if (code == KeyEvent.KEYCODE_F8) { commit(to, "\u0e01", 1); return true; }
+    if (code == KeyEvent.KEYCODE_F7) { to.deleteSurroundingText(1, 0); commit(to, "\u0e02", 1); return true; }
     if (code == KeyEvent.KEYCODE_F9) {
-      new android.os.Handler(getMainLooper()).postDelayed(() -> { to.deleteSurroundingText(2, 0); to.commitText("xyz", 1); }, 500);
+      new android.os.Handler(getMainLooper()).postDelayed(() -> { to.deleteSurroundingText(2, 0); commit(to, "xyz", 1); }, 500);
       return true;
     }
     if (c < 32 || e.isCtrlPressed() || e.isAltPressed()) { finish(to); return super.onKeyDown(code, e); }
     int at = korean ? KEYS.indexOf(c) : -1;
     if (at < 0 && korean) at = KEYS.indexOf(Character.toLowerCase(c));
     if (at < 0 && !korean) {
-      if (word.equals("teh") && !Character.isLetter(c)) { to.deleteSurroundingText(3, 0); to.commitText("the", 1); }
+      if (word.equals("teh") && !Character.isLetter(c)) { to.deleteSurroundingText(3, 0); commit(to, "the", 1); }
       if (word.equals("hte") && !Character.isLetter(c)) {
         word = "";
         android.os.Handler later = new android.os.Handler(getMainLooper());
         later.postDelayed(() -> to.deleteSurroundingText(3, 0), 80);
-        later.postDelayed(() -> { to.commitText("the", 1); to.commitText(String.valueOf((char) c), 1); }, 200);
+        later.postDelayed(() -> { commit(to, "the", 1); commit(to, String.valueOf((char) c), 1); }, 200);
         return true;
       }
       word = Character.isLetter(c) ? word + (char) c : "";
     }
-    if (at < 0) { finish(to); to.commitText(String.valueOf((char) c), 1); return true; }
+    if (at < 0) { finish(to); commit(to, String.valueOf((char) c), 1); return true; }
     char jamo = JAMO.charAt(at);
     if (syllable(typed + jamo) == null) {
       // A vowel after a last consonant takes it for its own syllable.
       int kept = typed.length() > 1 && vowel(jamo) && !vowel(typed.charAt(typed.length() - 1)) ? typed.length() - 1 : typed.length();
-      to.commitText(syllable(typed.substring(0, kept)), 1);
+      commit(to, syllable(typed.substring(0, kept)), 1);
       typed = typed.substring(kept);
     }
     typed += jamo;
     to.setComposingText(syllable(typed), 1);
     return true;
   }
+  private void commit(InputConnection to, String text, int cursor) { heard = false; to.commitText(text, cursor); }
   /** By each way there is to ask. */
   private static boolean nothing(InputConnection to) {
     CharSequence before = to.getTextBeforeCursor(1, 0);
@@ -77,7 +80,9 @@ public final class Korean extends InputMethodService {
   }
   @Override public void onUpdateSelection(int a, int b, int from, int to, int composedFrom, int composedTo) {
     super.onUpdateSelection(a, b, from, to, composedFrom, composedTo);
-    if (leaves && composedFrom < 0) typed = "";
+    heard = composedFrom >= 0;
+    // After a commit too a field of text says that nothing is composed, and then what is: only what follows a Backspace is heeded.
+    if (left && composedFrom < 0) typed = "";
   }
   @Override public boolean onKeyUp(int code, KeyEvent e) {
     if (getCurrentInputConnection() == null || getCurrentInputEditorInfo().inputType == 0 || e.getUnicodeChar() < 32 || e.isCtrlPressed() || e.isAltPressed()) return super.onKeyUp(code, e);
@@ -86,7 +91,7 @@ public final class Korean extends InputMethodService {
 
   /** As ConfirmCompositionText: what is composed stays, and is no longer composed. */
   private void finish(InputConnection to) {
-    if (!typed.isEmpty()) { if (other = !other) to.finishComposingText(); else to.commitText(syllable(typed), 1); }
+    if (!typed.isEmpty()) { if (other = !other) to.finishComposingText(); else commit(to, syllable(typed), 1); }
     typed = "";
   }
   /** Every other time the text is committed instead, which other methods do. */
