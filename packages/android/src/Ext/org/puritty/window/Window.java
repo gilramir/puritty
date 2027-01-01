@@ -211,6 +211,10 @@ public final class Window {
   /** Whether fingers are what presses the window: said as it changes, and asked as a session begins, which the host list before it is not. */
   public static void fingers(boolean on) { if (on == fingers) return; fingers = on; if (post != null) record(bytes(20, on ? 1 : 0), false); }
   public static Task byFingers() { return row(() -> fingers ? 1 : 0); }
+  /** An end of the selection is under a finger: its motions and its release are the pointer's after this. */
+  public static void gripped(boolean last) { held |= 2; record(bytes(21, last ? 1 : 0), false); }
+  public static int cellWidth() { return frames.cell == null ? 1 : frames.cell.width; }
+  public static int cellHeight() { return frames.cell == null ? 1 : frames.cell.height; }
   /** A finger drawn across the window: to the next tab, or the one before. */
   public static void swiped(boolean next) { record(bytes(19, next ? 1 : 0), false); }
   public static void pointerLeft() { record(bytes(18), false); }
@@ -224,6 +228,12 @@ public final class Window {
     return row(() -> { screen.caret(atX + x * frames.cell.width, atY + y * frames.cell.height, frames.cell.height); return 0; });
   }
   public static Task typing(int on) { return row(() -> { screen.typing(on != 0); return 0; }); }
+  public static Task grips(int shown, int firstX, int firstY, int lastX, int lastY, byte[] name, byte[] uri) {
+    return row(() -> {
+      screen.grips(shown == 0 ? null : new int[] {atX + firstX, firstY < 0 ? -1 : atY + firstY, atX + lastX, lastY < 0 ? -1 : atY + lastY}, text(name), text(uri));
+      return 0;
+    });
+  }
   public static Task sound(int id, int volume) { return row(() -> { if (id >= 0 && id < 2 || volume == 0) return 0; screen.bell(); return 1; }); }
   /** Always as large as Android lets it be, and nothing to change. */
   public static Task maximized(int want) { return row(() -> 1); }

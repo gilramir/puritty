@@ -35,11 +35,12 @@ example to find a file by typing part of its name.
 - **Swipe** to the left for the next tab, to the right for the one before. In
   tmux's control mode it is tmux's next window.
 - **Hold** a finger on a word to select it, and drag for more. A small bar
-  offers Copy, Paste and the menu. In the file view and tmux's map there is no
-  text to select: hold what you want to move, then drag it.
+  offers Copy, Paste and the menu. Drag the round handle at either end to change
+  what is selected; tap elsewhere to let go of it. In the file view and tmux's
+  map there is no text to select: hold what you want to move, then drag it.
 - **Two fingers** apart or together make the text larger or smaller.
 - **Tap** to click, in a program that uses the mouse. With Ctrl from the row, a
-  tap opens a link.
+  tap opens a link; or hold a finger on the link, and choose Open or Copy link.
 - **Questions**, like the one about a host's key, are answered by a tap on
   their words.
 

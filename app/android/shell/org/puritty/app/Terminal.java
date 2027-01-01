@@ -29,6 +29,13 @@ final class Terminal extends View {
       canvas.drawColor(0xFF000000 | Window.around());
       canvas.drawBitmap(drawing.picture(), Window.left(), Window.top(), copy);
     }
+    for (int end = 0; end < 2; end++) {
+      if (!gripShown(end)) continue;
+      float x = ends[2 * end], y = ends[2 * end + 1], r = gripSize(), to = x + gripSide(end) * r;
+      // As Android's own: round, with a corner at the text it is for.
+      canvas.drawCircle(to, y + r, r, grip);
+      canvas.drawRect(Math.min(x, to), y, Math.max(x, to), y + r, grip);
+    }
   }
   @Override public void onWindowFocusChanged(boolean on) {
     super.onWindowFocusChanged(on);
@@ -328,6 +335,8 @@ final class Terminal extends View {
       if (offer != null) offer.finish();
       // Ctrl from the row too: another file chosen, a link opened.
       int with = meta | (row == null ? 0 : row.meta());
+      // With something selected, a tap lets go of it, and the program has the next.
+      if (with == 0 && ends != null) with = KeyEvent.META_SHIFT_ON;
       Window.pointer(0, 1, with, touchX, touchY);
       Window.pointer(1, 1, with, touchX, touchY);
       if (row != null) row.used();
@@ -388,6 +397,73 @@ final class Terminal extends View {
       return true;
     }
   });
+
+  // A SELECTION'S ENDS (docs/android.md AN21)
+
+  private int[] ends;
+  private String linkName = "", link = "";
+  private final Paint grip = new Paint(Paint.ANTI_ALIAS_FLAG);
+  { grip.setColor(0xFF0078D4); }
+  /** The end under a finger, 0 or 1, or -1; and how far the finger is from the middle of the cell it is for. */
+  private int gripping = -1;
+  private float gripX, gripY;
+  private float gripSize() { return 10 * getResources().getDisplayMetrics().density; }
+  private boolean gripShown(int end) { return ends != null && ends[2 * end + 1] >= 0; }
+  /** Which side of its text a handle hangs: outside what is selected, or inside where the window ends. */
+  private int gripSide(int end) {
+    float x = ends[2 * end], wide = 2 * gripSize();
+    return end == 0 ? x < wide ? 1 : -1 : x + wide > getWidth() ? -1 : 1;
+  }
+  void grips(int[] now, String name, String uri) {
+    boolean other = !uri.equals(link);
+    ends = now; linkName = name; link = uri;
+    invalidate();
+    if (other && offer != null) offer.invalidate();
+  }
+  /** The end whose handle is near enough, the nearer of two. */
+  private int gripAt(float x, float y) {
+    int found = -1;
+    float r = gripSize(), least = step();
+    for (int end = 0; end < 2; end++) {
+      if (!gripShown(end)) continue;
+      float far = (float) Math.hypot(x - ends[2 * end] - gripSide(end) * r, y - ends[2 * end + 1] - r);
+      if (far <= least) { least = far; found = end; }
+    }
+    return found;
+  }
+  private float middleX(int end) { return ends[2 * end] + (end == 0 ? 0.5f : -0.5f) * Window.cellWidth(); }
+  private float middleY(int end) { return ends[2 * end + 1] - 0.5f * Window.cellHeight(); }
+  /** A finger on a handle drags that end, the text above the finger staying in sight. Whether this was one's. */
+  private boolean gripped(MotionEvent e, int what) {
+    if (what == MotionEvent.ACTION_DOWN) {
+      gripping = gripAt(e.getX(), e.getY());
+      if (gripping < 0) return false;
+      stop();
+      if (offer != null) offer.finish();
+      gripX = e.getX() - middleX(gripping);
+      gripY = e.getY() - middleY(gripping);
+      Window.gripped(gripping == 1);
+      return true;
+    }
+    if (gripping < 0) return false;
+    int x = Math.round(e.getX() - gripX), y = Math.round(e.getY() - gripY);
+    if (what == MotionEvent.ACTION_MOVE) Window.pointer(2, 0, KeyEvent.META_SHIFT_ON, x, y);
+    if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) {
+      gripping = -1;
+      touchX = x; touchY = y;
+      Window.pointer(1, 1, KeyEvent.META_SHIFT_ON, x, y);
+      if (what == MotionEvent.ACTION_UP) offered();
+    }
+    return true;
+  }
+  /** The link the selection begins on, by the click that opens one, over a program that takes the mouse too. */
+  private void openLink() {
+    if (!gripShown(0)) return;
+    int with = KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, x = Math.round(middleX(0)), y = Math.round(middleY(0));
+    Window.pointer(0, 1, with, x, y);
+    Window.pointer(1, 1, with, x, y);
+  }
+
   // The second of two quick taps is a click as well, and the program's own double click: the detector would keep it.
   { pinch.setQuickScaleEnabled(false); gestures.setOnDoubleTapListener(null); }
   private void touched(MotionEvent e) { touchX = (int) e.getX(); touchY = (int) e.getY(); }
@@ -397,15 +473,26 @@ final class Terminal extends View {
   private void offered() {
     int x = touchX, y = touchY;
     offer = startActionMode(new ActionMode.Callback2() {
-      @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+      @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) { return true; }
+      /** Again when the program has said what the selection is on. */
+      @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+        menu.clear();
+        // The end of a long name is what says whose it is.
+        if (!link.isEmpty()) menu.add(0, 4, 0, "Open " + (linkName.length() > 30 ? "…" + linkName.substring(linkName.length() - 29) : linkName));
         menu.add(0, 1, 1, android.R.string.copy);
         menu.add(0, 2, 2, android.R.string.paste);
-        menu.add(0, 3, 3, "Menu…");
+        if (!link.isEmpty()) menu.add(0, 5, 3, "Copy link");
+        menu.add(0, 3, 4, "Menu…");
         return true;
       }
-      @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
       @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
-        if (item.getItemId() == 1) Window.copySelected(); else if (item.getItemId() == 2) Window.pasteClipboard(); else menu();
+        switch (item.getItemId()) {
+          case 1: Window.copySelected(); break;
+          case 2: Window.pasteClipboard(); break;
+          case 4: openLink(); break;
+          case 5: App.of(getContext()).copy(link); break;
+          default: menu();
+        }
         mode.finish();
         return true;
       }
@@ -428,6 +515,7 @@ final class Terminal extends View {
       else if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) buttons(e.getButtonState(), x, y);
       return true;
     }
+    if (gripped(e, what)) return true;
     if (what == MotionEvent.ACTION_DOWN) selecting = pinching = false;
     if (what == MotionEvent.ACTION_POINTER_DOWN) way = 1;
     pinch.onTouchEvent(e);

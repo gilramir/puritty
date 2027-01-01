@@ -1,4 +1,4 @@
-module Selecting exposing (Mode(..), Selection, extended, highlight, isClick, kept, made, matched, modeOf, pointAt, start)
+module Selecting exposing (Mode(..), Selection, ends, extended, gripped, highlight, isClick, kept, made, matched, modeOf, pointAt, start)
 
 {-| A selection made with the left button (docs/phase3-select.md §14):
 started by a press, a second and third on the same cell one by words and
@@ -107,6 +107,54 @@ extended boundaries at t s =
 
             else
                 { s | anchor = s.first, head = w.end }
+
+
+{-| Where a selection begins and ends, whichever way it was drawn, as rows
+of the screen drawn `back` rows up: above it or below when they are not on
+it. A press that has selected nothing yet has neither. -}
+ends : Int -> Vt.Term -> Selection -> Maybe { first : Vt.Point, last : Vt.Point }
+ends back t s =
+    if isClick s then
+        Nothing
+
+    else
+        let
+            top =
+                Vt.rowsPushed t - back
+
+            on p =
+                { row = p.row - top, col = p.col }
+        in
+        if before s.head s.anchor then
+            Just { first = on s.head, last = on s.anchor }
+
+        else
+            Just { first = on s.anchor, last = on s.head }
+
+
+{-| A selection taken hold of by its last end, or its first, to be dragged
+on by cells: the other end stays (docs/android.md AN21). -}
+gripped : Bool -> Selection -> Selection
+gripped byLast s =
+    let
+        turned =
+            before s.head s.anchor == byLast
+
+        anchor =
+            if turned then
+                s.head
+
+            else
+                s.anchor
+
+        head =
+            if turned then
+                s.anchor
+
+            else
+                s.head
+    in
+    { s | anchor = anchor, head = head, first = anchor, last = anchor, mode = ByCells, moved = True, made = False }
 
 
 {-| A press let go where it began, by cells: a click, which selects nothing. -}

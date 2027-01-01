@@ -3518,6 +3518,25 @@ selecting =
                     in
                     Expect.equal [ at 0 0, at 1 10, at 3 19, at -2 0 ] [ Selecting.pointAt (p -5 -5) 0 t, Selecting.pointAt (p 95 20) 0 t, Selecting.pointAt (p 900 900) 0 t, Selecting.pointAt (p 0 0) 2 t ]
           }
+        , { name = "a selection taken hold of by either end is dragged on from there, and the other end stays (android.md AN21)"
+          , test =
+                \_ ->
+                    let
+                        world t =
+                            Selecting.start Selecting.ByWords bounds (at 0 7) t |> Maybe.map (\s -> (Selecting.made s t).selection)
+
+                        dragged byLast to =
+                            term {} |> (\t -> world t |> Maybe.map (\s -> (Selecting.made (Selecting.extended bounds to t (Selecting.gripped byLast s)) t).text))
+                    in
+                    Expect.equal
+                        { last = Just "world\nsecond", first = Just "lo world", past = Just "hello w", ends = Just { first = at 2 6, last = at 2 10 }, click = Nothing }
+                        { last = dragged True (at 1 5)
+                        , first = dragged False (at 0 3)
+                        , past = dragged True (at 0 0)
+                        , ends = term {} |> (\t -> Maybe.andThen (Selecting.ends 2 t) (world t))
+                        , click = term {} |> (\t -> Selecting.start Selecting.ByCells bounds (at 0 7) t |> Maybe.andThen (Selecting.ends 0 t))
+                        }
+          }
         , { name = "the highlight runs from the earlier end to the later, whichever way the selection was made"
           , test =
                 \_ ->

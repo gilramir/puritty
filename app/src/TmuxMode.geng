@@ -30,6 +30,7 @@ module TmuxMode exposing
     , findStepped
     , focusReport
     , givingUp
+    , gripped
     , hintGone
     , hintShown
     , idle
@@ -62,6 +63,7 @@ module TmuxMode exposing
     , searchedRows
     , searching
     , selectedText
+    , selectionEnds
     , setBackground
     , setBar
     , setCell
@@ -8461,9 +8463,6 @@ linkAt how p s =
                 row =
                     p.y // max 1 p.cellHeight
 
-                covered =
-                    s.menu /= Nothing || s.drag /= Nothing || s.view /= Nothing || s.asking /= Nothing || s.tree /= Nothing || s.listing /= Nothing || s.customizing /= Nothing
-
                 order =
                     placedPanes s cell (Array.reverse (Layout.floating cell) ++ Layout.tiled cell)
 
@@ -8484,7 +8483,7 @@ linkAt how p s =
                         order
                         |> Maybe.map .value
             in
-            if covered then
+            if isCovered s then
                 Nothing
 
             else
@@ -9756,6 +9755,92 @@ selecting how p col row q s =
              else
                 s
             )
+
+
+{-| Whether something of tmux's is over its panes: a menu, a prompt, a tree. -}
+isCovered : State -> Bool
+isCovered s =
+    s.menu /= Nothing || s.drag /= Nothing || s.view /= Nothing || s.asking /= Nothing || s.tree /= Nothing || s.listing /= Nothing || s.customizing /= Nothing
+
+
+{-| Where a pane's selection begins and ends in the window's cells, as
+`Selecting.ends` has a terminal's (docs/android.md AN21); a row of -1 for
+one that is scrolled out of its pane. -}
+selectionEnds : State -> Maybe { first : { row : Int, col : Int }, last : { row : Int, col : Int } }
+selectionEnds s =
+    when { selection = s.selection, layout = s.layout } is
+        { selection = Just sel, layout = Just cell } ->
+            if isCovered s || (sel.mode == 0 && not sel.moved) then
+                Nothing
+
+            else
+                placedPanes s cell (Array.reverse (Layout.floating cell) ++ Layout.tiled cell)
+                    |> Array.findFirst (\q -> q.id == sel.pane)
+                    |> Maybe.andThen
+                        (\found ->
+                            let
+                                q =
+                                    found.value
+
+                                back =
+                                    backOf q.id s
+
+                                on top p =
+                                    let
+                                        row =
+                                            p.row - top
+                                    in
+                                    { row =
+                                        if row < 0 || row >= q.h then
+                                            -1
+
+                                        else
+                                            q.y + row
+                                    , col = q.x + p.col
+                                    }
+                            in
+                            withPane q.id s (\t -> Vt.rowsPushed t - back)
+                                |> Maybe.map
+                                    (\top ->
+                                        if before sel.head sel.anchor then
+                                            { first = on top sel.head, last = on top sel.anchor }
+
+                                        else
+                                            { first = on top sel.anchor, last = on top sel.head }
+                                    )
+                        )
+
+        _ ->
+            Nothing
+
+
+{-| The panes' selection taken hold of by an end, as `Selecting.gripped`. -}
+gripped : Bool -> (taken s : State) -> State
+gripped byLast s =
+    when s.selection is
+        Just sel ->
+            let
+                turned =
+                    before sel.head sel.anchor == byLast
+
+                anchor =
+                    if turned then
+                        sel.head
+
+                    else
+                        sel.anchor
+
+                head =
+                    if turned then
+                        sel.anchor
+
+                    else
+                        sel.head
+            in
+            { s | grab = Just sel.pane, selection = Just { sel | anchor = anchor, head = head, first = anchor, last = anchor, mode = 0, moved = True, made = False } }
+
+        Nothing ->
+            meant Reason.Gone s
 
 
 {-| A selection being dragged, its head at `at`: by cells, at it; by words

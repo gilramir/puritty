@@ -832,6 +832,31 @@ is not sent yet. The touches are now placed on the real screen, and timed from t
 ### Not there yet
 
 - Other keyboards, Gboard and Samsung's, which differ most, and a real device.
-- Handles on a selection's ends, and a long press on a link.
 - tmux's own bar under -CC is one row high.
 - Files dropped on the terminal, and with them the folder picker.
+
+## AN21 · A selection's handles, and a link held (2026-12-31)
+
+**A handle at each end of a selection**, where fingers press the window. At each frame the
+program tells where the ends are (`Window.grips`: `Selecting.ends`, or `TmuxMode.selectionEnds` for a pane's
+under tmux -CC), and the View draws them, over the picture, and knows when a finger is on one. They go for
+what the keyboard goes for, a question or the file view, and an end scrolled out of sight has none. At the window's edge a handle
+hangs on the inside.
+
+A handle dragged is one new event, `Gripped`, by which the selection is turned so that the other end stays
+and goes by cells from there. After it come the pointer's own motions and release, with Shift, so a program that takes
+the mouse is told of none of it. The end goes by the middle of its cell, as far from the finger as it was, so the text
+is in sight above it.
+
+**A tap lets go of the selection**, over a program that takes the mouse too, which has the next tap.
+
+**A finger held on a link** selects the word as before, and the bar offers "Open example.com" and "Copy link"
+too. The link is the one the selection begins on, an OSC 8 one or an address in the text (CL9, CL13). The name is what
+says whose it is (CL14), and a long one is cut at its front. Opening it is the click that opens a link, Ctrl and Shift with it, so
+`[links]` has its say.
+
+**How it is held**: `window.py --only touch`, 50 of 50 on both. In a terminal and under tmux -CC: a word held, each end dragged a word
+further, and what is copied; a tap; and a link held and opened, which Android's log tells of. A unit test turns a selection
+by either end and past the other.
+
+**Not there**: the view does not scroll when a handle is dragged past its edge, as a mouse's drag does not.

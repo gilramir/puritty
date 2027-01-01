@@ -73,6 +73,13 @@ final class App implements Screen {
   /** Kept for a View made after it was told. */
   volatile boolean typing = true;
   @Override public void typing(boolean on) { typing = on; main.post(() -> { Terminal v = view; if (v != null) v.typing(on); }); }
+  private int[] ends;
+  private String linkName = "", link = "";
+  @Override public void grips(int[] now, String name, String uri) {
+    if (java.util.Arrays.equals(now, ends) && uri.equals(link)) return;
+    ends = now; linkName = name; link = uri;
+    main.post(() -> { Terminal v = view; if (v != null) v.grips(now, name, uri); });
+  }
   @Override public void caret(int x, int y, int height) { Terminal v = view; if (v != null) v.post(() -> v.caret(x, y, height)); }
   private ClipboardManager clips() { return context.getSystemService(ClipboardManager.class); }
   @Override public void copy(String text) { main.post(() -> { try { clips().setPrimaryClip(ClipData.newPlainText("puritty", text)); } catch (RuntimeException e) { Log.w("puritty", "not copied", e); } }); }

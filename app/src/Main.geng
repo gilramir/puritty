@@ -6116,6 +6116,18 @@ handleOne ms rest ev m =
         Window.Fingers on ->
             relayout m.session.term.cols { m | fingers = on } |> Task.andThen (\next -> handle ms rest next)
 
+        Window.Gripped byLast ->
+            -- an end of the selection under a finger (docs/android.md AN21):
+            -- what follows is a drag's motions and its release
+            handle ms
+                rest
+                (if TmuxMode.isOn m.session.tmux then
+                    { m | session = { m.session | tmux = TmuxMode.gripped byLast m.session.tmux }, held = Bitwise.or m.held 2, urgent = True }
+
+                 else
+                    { m | session = { m.session | selection = Maybe.map (Selecting.gripped byLast) m.session.selection }, held = Bitwise.or m.held 2, urgent = True }
+                )
+
         Window.Swiped by ->
             swiped (by > 0) m |> Task.andThen (\next -> handle ms rest next)
 
@@ -7785,6 +7797,13 @@ draw ms m0 =
         typed =
             typingWanted m
 
+        grips =
+            if typed then
+                gripsNow m
+
+            else
+                noGrips
+
         -- "Copied" or "Copy blocked" for a moment, over everything (§34)
         flashDrawn =
             when m.flash is
@@ -7981,6 +8000,7 @@ draw ms m0 =
     Window.draw (Bytes.flatten ([ f.list, linkDrawn, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen (\up -> Window.typing typed |> Task.map (\_ -> up))
+        |> Task.andThen (\up -> Window.grips grips |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->
                 (if title /= m.title then
@@ -8185,6 +8205,74 @@ swiped next m =
 
     else
         Task.succeed m
+
+
+noGrips : Window.Grips
+noGrips =
+    { shown = False, firstX = 0, firstY = -1, lastX = 0, lastY = -1, name = "", uri = "" }
+
+
+{-| Where a finger can take hold of the selection, its two ends' lower
+corners, and the link it begins on (docs/android.md AN21). Asked for with
+fingers alone. -}
+gripsNow : Model -> Window.Grips
+gripsNow m =
+    let
+        cw =
+            clamp 1 1000 m.session.term.config.cellWidth
+
+        ch =
+            clamp 1 1000 m.session.term.config.cellHeight
+
+        held =
+            if not m.fingers then
+                Nothing
+
+            else if TmuxMode.isOn m.session.tmux then
+                TmuxMode.selectionEnds m.session.tmux
+
+            else
+                Maybe.andThen (Selecting.ends (viewBack m) m.session.term) m.session.selection
+
+        rows =
+            m.session.term.rows
+
+        foot row =
+            if row < 0 || row >= rows then
+                -1
+
+            else
+                (row + 1) * ch
+    in
+    when held is
+        Just e ->
+            let
+                link =
+                    if foot e.first.row < 0 then
+                        Nothing
+
+                    else
+                        linkUnder { action = 2, button = 0, mods = 0, x = e.first.col * cw + cw // 2, y = e.first.row * ch + ch // 2, width = m.session.term.cols * cw, height = rows * ch, cellWidth = cw, cellHeight = ch } m
+
+                uri =
+                    Maybe.withDefault (meant Reason.OutOfRange "") (Maybe.map .uri link)
+            in
+            { shown = True
+            , firstX = e.first.col * cw
+            , firstY = foot e.first.row
+            , lastX = (e.last.col + 1) * cw
+            , lastY = foot e.last.row
+            , name =
+                if uri == "" then
+                    ""
+
+                else
+                    (LinkHover.parts uri).name
+            , uri = uri
+            }
+
+        Nothing ->
+            meant Reason.NotOpen noGrips
 
 
 {-| Whether there is something to type: the terminal's program, a field, or

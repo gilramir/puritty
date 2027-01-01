@@ -2,6 +2,7 @@ module Window exposing
     ( Cell
     , DragPosition
     , Event(..)
+    , Grips
     , Pointer(..)
     , PointerEvent
     , Selection(..)
@@ -13,6 +14,7 @@ module Window exposing
     , fingers
     , fontUsed
     , fonts
+    , grips
     , identify
     , isMaximized
     , jumpList
@@ -54,7 +56,7 @@ The loop waits on [`events`](#events) in its race, and after the race
 [`take`](#take)s what came (`docs/phase2-window.md` §12): keys, a new size
 in cells, the focus, a request to close (V36).
 
-@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
+@docs Settings, Cell, open, setFont, fonts, raise, menu, systemMenu, jumpList, warning, draw, shot, setTitle, markElevated, attention, setPointer, Pointer, spot, typing, fingers, Grips, grips, zoom, resize, setPadding, motion, select, Selection, paste, pasteOrImage, pasted, dropped, sound, events, take, Event, PointerEvent, DragPosition
 
 -}
 
@@ -226,6 +228,20 @@ AN20): asked as a session begins, and told by `Fingers` as it changes. -}
 fingers : Task x Bool
 fingers =
     Task.succeed False
+
+
+{-| Where a finger can take hold of a selection (puritty `docs/android.md`
+AN21), told at each frame: its first cell's lower left corner and its last
+one's lower right, in pixels from the cells' corner, a `y` of -1 for an end
+that is out of sight; and the link it begins on, whose name and address are
+empty for none. -}
+type alias Grips =
+    { shown : Bool, firstX : Int, firstY : Int, lastX : Int, lastY : Int, name : String, uri : String }
+
+
+grips : Grips -> Task x {}
+grips _ =
+    Task.succeed {}
 
 
 {-| Whether there is something to type into: the terminal, or a field, and not
@@ -617,6 +633,9 @@ type Event
     | Swiped Int
     -- whether fingers are what presses the window, with no real keyboard by it
     | Fingers Bool
+    -- an end of the selection under a finger, the last or the first, which the
+    -- pointer's motions then drag and its release lets go (AN21)
+    | Gripped Bool
     | Note String
 
 

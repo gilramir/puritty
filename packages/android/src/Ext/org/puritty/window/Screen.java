@@ -19,6 +19,11 @@ public interface Screen {
   void caret(int x, int y, int height);
   /** Whether there is something to type into now, which a screen's keyboard is for. */
   void typing(boolean on);
+  /**
+   * Where a finger can take hold of the selection: its first end's x and y and its last one's, a y of -1 for one out of
+   * sight, or null for none; and the link it begins on, "" for none. Told at each frame.
+   */
+  void grips(int[] ends, String name, String link);
   void copy(String text);
   /** The clipboard's text, or null for none. */
   String clipboard();

@@ -611,7 +611,7 @@ def main():
             held("together: smaller", cells()[1] > large[1], f"{large} to {cells()}")
             run("words.sh", "clear; for i in $(seq 12); do echo persimmon persimmon persimmon; done")
             still()
-            shell("input", "swipe", "250", "420", "250", "420", "900")
+            shell("input", "swipe", "150", "420", "150", "420", "900")
             time.sleep(1)
             still().save(work / "phone-selected.png")
             held("a finger held offers to copy", bar(0.17))
@@ -630,6 +630,75 @@ def main():
             held("and is back after it", within(15, shown))
             shell("input", "keycombination", "113", "7")  # the font's size as it was
             time.sleep(1)
+
+            def grips(it):
+                """The middles of a selection's two handles, by their blue, or None."""
+                blue = it.crop((0, 70, 1080, 1370)).convert("RGB")
+                px, seen = blue.load(), []
+                for y in range(0, blue.height, 3):
+                    for x in range(0, blue.width, 3):
+                        if px[x, y] == (0, 0x78, 0xD4):
+                            seen.append((x, y + 70))
+                if not seen:
+                    return None
+                parts = []
+                for at in seen:
+                    near = next((c for c in parts if abs(c[-1][0] - at[0]) < 60 and abs(c[-1][1] - at[1]) < 60), None)
+                    near.append(at) if near else parts.append([at])
+                return [tuple((min(v) + max(v)) // 2 for v in zip(*c)) for c in sorted((c for c in parts if len(c) > 20), key=lambda c: c[0][0])]
+
+            def pasted(name):
+                path = work / f"touch-{name}"
+                command(f"python3 {work}/read.py {path} 00 6")
+                until(path)
+                shell("input", "keycombination", "113", "59", "50")
+                until(f"{path}.over")
+                time.sleep(0.5)
+                return path.read_bytes()
+
+            def handles(where):
+                """A word held, its last end drawn a word further and its first a word back, and copied."""
+                cell = 1080 / cells()[1]
+                run("words.sh", "clear; for i in $(seq 12); do echo persimmon persimmon persimmon; done")
+                still()
+                x = round(cell * 14)  # the second word of three
+                shell("input", "swipe", str(x), "420", str(x), "420", "900")
+                time.sleep(1)
+                both = grips(still()) or []
+                held(f"{where}: a handle at each end of a selection", len(both) == 2, both)
+                if len(both) != 2:
+                    return
+                (ax, ay), (bx, by) = both
+                fingers((bx, by, round(bx + 10 * cell), by))
+                time.sleep(0.5)
+                fingers((ax, ay, round(ax - 10 * cell), ay))
+                time.sleep(0.5)
+                after = still()
+                after.save(work / f"phone-handles-{where.replace(' ', '-')}.png")
+                held(f"{where}: each end is drawn, and its handle is whole at the edge", len(grips(after) or []) == 2 and grips(after)[0][0] >= 20 and bar(0.17), grips(after))
+                it = pasted("handles-" + where.replace(" ", "-"))
+                held(f"{where}: and what is between them copied", it == b"persimmon persimmon persimmon", it)
+
+            handles("a terminal")
+            run("words.sh", "clear; for i in $(seq 12); do echo persimmon persimmon persimmon; done")
+            shell("input", "swipe", "250", "420", "250", "420", "900")
+            time.sleep(1)
+            tapped((800, 900))
+            held("a tap lets go of it, and the handles go", not grips(still()))
+            run("link.sh", "clear; for i in $(seq 12); do echo 'see https://example.com/some/page now'; done")
+            still()
+            shell("logcat", "-c")
+            shell("input", "swipe", "300", "420", "300", "420", "900")
+            time.sleep(1)
+            still().save(work / "phone-link.png")
+            held("a finger held on a link offers to open it", bar(0.15))
+            held("and Android is asked for it", within(8, lambda: re.search(r"START u0.*VIEW.*example\.com", shell("logcat", "-d"))))
+            time.sleep(2)
+            shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+            time.sleep(2)
+            if not shown():
+                tapped((800, 1100))
+                within(15, shown)
             shell("input", "keycombination", "113", "59", "33")
             time.sleep(2)
             shell("input", "keyevent", "111")  # Android's page for all files, not now
@@ -672,6 +741,7 @@ def main():
                 time.sleep(3)
                 shell("input", "keyevent", "66")  # start it: yes
                 time.sleep(3)
+                handles("under tmux -CC")
                 fingers((600, 600, 300, 600))
                 held("under tmux -CC a finger across is its next window", tmux("display", "-p", "-t", "work", "#{window_index}") == ["1"])
                 fingers((300, 600, 600, 600))

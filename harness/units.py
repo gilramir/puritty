@@ -347,8 +347,9 @@ SUITES = [
         # (docs/ssh-client.md SC55)
         # 1060: a narrow window's pages, a question's answers, the file view's sides, a short window's
         # list and pages, and where there is something to type (AN20); 1062: tmux's map and the folder
-        # picker in a narrow window (AN20); 1063: no question holds a tab (docs/tmux.md TM183)
-        1063,
+        # picker in a narrow window (AN20); 1063: no question holds a tab (docs/tmux.md TM183);
+        # 1064: a selection's ends held (AN21)
+        1064,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),
