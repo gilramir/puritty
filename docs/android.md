@@ -979,7 +979,7 @@ An Android 13 Chromebook ("dedede").
 
 - **Our deletions came after what was to follow them**: `BaseInputConnection.sendKeyEvent` has a key wait its turn, and the commits do not. So the
   eight took the end of the new word, not the old one: "notificatio;". They are made at once now, which a screen's keyboard needs too.
-- **A correction is refused.** When a deletion comes while a key is being offered to the method, and the key is not Backspace or Delete, it
+- **A correction is refused** (no longer: AN30). When a deletion comes while a key is being offered to the method, and the key is not Backspace or Delete, it
   and the commit after it are let go by (`Terminal.refusing`, and AN28); what the key types follows. ChromeOS cannot be asked not to (AN26), and does not
   know of Enter: one correction in the trace was of six letters before it and two after, as a word. Korean is composed and not deleted, so it is as it was.
   A method's own window, used with no key, still replaces.
@@ -1031,3 +1031,20 @@ What puritty does then is `docs/ssh-client.md` SC56. A trace (AN26) has each of 
 the clock was set ahead as a sleep leaves it, and a session that answers left alone; the network turned on again, at once, for a session and for a first connection made
 without one. The box and the note with ChromeOS's words were looked at in a build that took the emulator for a Chromebook. Not tried: a real lid, whether ChromeOS's Android has the feature by
 that name on this Chromebook, and whether Android there says its network is gone: a trace will have all three.
+
+
+## AN30 · Corrections left to ChromeOS's setting, and a syllable taken back (2027-01-01)
+
+**Corrections are not refused any more.** AN27 and AN28 told one by guesses: a deletion within 0.3 s of a key, by a real keyboard's device, after ASCII, not after
+Backspace. Two traces had each asked for one more, and a method not met yet could be taken for a correction and lose text. Gilbert: no hacks that are likely to
+fail where nobody has tested. What ChromeOS asks for is done, and in its order, which was the bug of ours in it; the user guide says to turn the
+correction off.
+
+**A syllable taken back came again.** He typed 안 and a wrong 눃, pressed Backspace twice, then a vowel, and had "뇨하". The trace: ChromeOS's method lets Backspace by to the app
+while it composes; puritty ended the syllable and deleted it, and the method, told nothing, went on from 눃. A field of text tells its
+method that nothing is composed any more (`InputMethodManager.updateSelection`), and by Chromium's `arc_ime_service.cc` ChromeOS has a call for just that
+(`OnCancelComposition`). A restart of the input would not do: of the same kind it is ignored there. puritty tells it now, and how long what is composed is before
+that (`Terminal.told`). Backspace takes the whole unfinished syllable, not its last letter, since the method does not act on the key.
+
+**How it is held**: `window.py --only korean`, whose method has a mode that leaves Backspace to the app and keeps its syllable until told: the build before gives
+"뇨하" there as the Chromebook did. That ChromeOS's Android passes on what it is told is not known, as that part is not public; a trace has what was told.

@@ -82,6 +82,7 @@ final class Terminal extends View {
       // A method that lets a key by has finished what it composed, but says so by another way, which the key can overtake.
       String it = composing;
       typed(it);
+      told(0);
       finished = it;
       finishedAt = SystemClock.uptimeMillis();
     }
@@ -98,27 +99,11 @@ final class Terminal extends View {
 
   /** The key an input method has now, before it says what becomes of it; and those it made text of, whose releases are told. */
   private KeyEvent offered;
-  /**
-   * ChromeOS corrects words typed by a real keyboard, and cannot be told not to: at the key after a word it deletes the word, commits
-   * another, then what the key types. It does not know of Enter either, and joins what is on both sides. A shell's words are as typed, so
-   * the first two are let go by (docs/android.md AN27).
-   */
-  private boolean refusing;
-  /** The key pressed last, and when: its own release may come before the method is done with it. */
-  private KeyEvent last;
-  private long lastAt;
-  /** Whether what was committed last is not ASCII: what replaces it is a method's own doing, as of a Thai or Vietnamese letter, and no correction. */
-  private boolean far;
-  private boolean corrects() {
-    // A screen's keyboard gives some letters as keys too, with no device, and its Backspace as a deletion.
-    if (far || last == null || last.getDeviceId() <= 0 || (last.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || last.getKeyCode() == KeyEvent.KEYCODE_DEL || last.getKeyCode() == KeyEvent.KEYCODE_FORWARD_DEL) return false;
-    return offered != null || SystemClock.uptimeMillis() - lastAt < 300;
-  }
   private final java.util.HashMap<Integer, KeyEvent> asText = new java.util.HashMap<>();
   @Override public boolean onKeyPreIme(int code, KeyEvent e) {
     if (KeyEvent.isModifierKey(code)) return false;
     Trace.say("key offered " + seen(code, e));
-    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = last = e; lastAt = SystemClock.uptimeMillis(); refusing = false; return false; }
+    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; return false; }
     // Another key's release, which may come between what the method makes of this one.
     if (offered != null && offered.getKeyCode() == code) offered = null;
     KeyEvent down = asText.get(code);
@@ -136,7 +121,6 @@ final class Terminal extends View {
     composing = "";
     Window.composed();
     if (text.isEmpty()) return;
-    far = !ascii(text);
     KeyEvent e = offered;
     if (!composed && e != null && text.length() == 1 && e.getUnicodeChar() == text.charAt(0)) {
       asText.put(e.getKeyCode(), e);
@@ -148,6 +132,14 @@ final class Terminal extends View {
     for (KeyEvent k : made) key(k.getAction() == KeyEvent.ACTION_DOWN ? 1 : 0, k.getKeyCode(), k);
   }
   private String composing = "";
+  /**
+   * The method is told how long what is composed is, and that nothing is when a key has finished it, as a field of text tells
+   * it: it would go on with the syllable a Backspace took away (docs/android.md AN30).
+   */
+  private void told(int length) {
+    Trace.say("told that what is composed is " + length);
+    getContext().getSystemService(InputMethodManager.class).updateSelection(this, length, length, length == 0 ? -1 : 0, length == 0 ? -1 : length);
+  }
   /** What a key finished before its method said so, and when: the same text said just after is not a second one. */
   private String finished = "";
   private long finishedAt;
@@ -184,7 +176,6 @@ final class Terminal extends View {
       @Override public boolean commitText(CharSequence text, int cursor) {
         Trace.say("commit " + Trace.kind(text) + " at " + cursor + ", live " + live.length() + ", same start " + same(text));
         if (!App.started()) return true;
-        if (refusing) { refusing = false; return true; }
         String it = text.toString();
         if (!live.isEmpty()) {
           if (ascii(it)) live(it); else { live(""); typed(it); }
@@ -201,6 +192,7 @@ final class Terminal extends View {
         composing = it;
         finished = "";
         if (composing.isEmpty()) Window.composed(); else Window.compose(composing);
+        told(composing.length());
         return true;
       }
       /** What is composed stays: the last syllable, when the next key is no letter. */
@@ -210,7 +202,6 @@ final class Terminal extends View {
       @Override public boolean deleteSurroundingText(int before, int after) {
         Trace.say("delete " + before + " before, " + after + " after, live " + live.length());
         if (!App.started()) return true;
-        if (corrects()) { refusing = true; return true; }
         // At once, and not by sendKeyEvent, which has them wait until what is committed next is there, to delete that.
         for (int n = 0; n < Math.min(before, 100); n++) pressed(KeyEvent.KEYCODE_DEL);
         for (int n = 0; n < Math.min(after, 100); n++) pressed(KeyEvent.KEYCODE_FORWARD_DEL);
@@ -243,7 +234,7 @@ final class Terminal extends View {
   void letter(char it) {
     if (!App.started()) return;
     boolean had = !live.isEmpty() || !composing.isEmpty();
-    if (!composing.isEmpty()) typed(composing);
+    if (!composing.isEmpty()) { typed(composing); told(0); }
     typed(String.valueOf(it));
     if (had) anew();
   }

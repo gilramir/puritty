@@ -803,8 +803,8 @@ def main():
             def typed(text):
                 return [("k", 42, at[c.lower()]) if c.isupper() else ("k", at[c]) for c in text]
 
-            for name, keys, want in [("a correction is refused", [*typed("a teh"), ("k", 57), *typed("teh"), ("k", 39)], b"a teh teh;"),
-                                     ("one that comes late, releases between, is refused", [*typed("hte"), ("k", 57), *[("k", 29)] * 5, *typed("hte"), ("k", 57, 29, 42), *[("k", 29)] * 5, ("k", 39)], b"hte hte ;"),
+            for name, keys, want in [("a correction is made as it was asked for", [*typed("a teh"), ("k", 57), *typed("teh"), ("k", 39)], b"a teh\x7f\x7f\x7fthe teh\x7f\x7f\x7fthe;"),
+                                     ("one that comes late, releases between, is too", [*typed("hte"), ("k", 57), *[("k", 29)] * 5, *typed("hte"), ("k", 57, 29, 42), *[("k", 29)] * 5, ("k", 39)], b"hte\x7f\x7f\x7fthe hte\x7f\x7f\x7fthe ;"),
                                      ("a Thai letter is as typed, and replaced with a key", [("k", 66), ("k", 65), ("k", 57)], "ก\x7fข ".encode()),
                                      ("what a method replaces with no key is replaced in its order", [*typed("ab"), ("k", 67), ("k", 29), ("k", 29)], b"ab\x7f\x7fxyz")]:
                 got = sent("ime-" + name.split()[1], "", keys)
@@ -815,6 +815,9 @@ def main():
                                      ("an arrow finishes a syllable", "rkqt<", "값\x1b[D"), ("a last consonant goes on", "ekfrdl", "닭이"), ("two joined, then a vowel", "ekfrk", "달가")]:
                 got = sent("ime-" + name.split()[0] + str(len(text)), "", [*turn, *typed(text), *turn]).decode(errors="replace")
                 held(f"Korean: {name}", got == want, f"got {got!r}, want {want!r}")
+            # a method that leaves Backspace to the app, as ChromeOS's does (AN30): the syllable goes, and is not gone on with
+            got = sent("ime-left", "", [("k", 64), *turn, *typed("dkssyg\b\bk\n"), *turn]).decode(errors="replace")
+            held("Korean: a syllable taken back stays so", got == "안눃\x7f\x7fㅏ\r", f"got {got!r}")
             command("clear")
             devices([*turn, *typed("gksrmf")])
             still().save(work / "composing.png")

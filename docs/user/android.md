@@ -125,5 +125,7 @@ from "Hosts…" in the menu, and there can be four. With `restore = true` under
   the window back instead, choose "Ask in the window…" there, and allow puritty
   on the page that opens, "Display over other apps". puritty draws over none:
   it is how Android lets an app open its window again.
-- **ChromeOS's auto-correction** is refused in puritty: what you type is what
-  the host gets. Korean and other input methods work as they do elsewhere.
+- **ChromeOS's auto-correction** changes words typed in puritty too, and an
+  app cannot refuse it. Turn it off for the physical keyboard, in the settings
+  of each input method, under ChromeOS's settings for inputs. Korean and other
+  input methods work without it.

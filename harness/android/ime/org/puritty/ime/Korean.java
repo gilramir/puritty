@@ -12,14 +12,15 @@ import android.view.inputmethod.*;
  * what is composed is finished. Shift+Space turns it from English to Korean and back. In English "teh" is corrected at the next
  * key, as the Chromebook's trace has it (AN27): deleted, the other word committed, and the key; "hte" the same but late, with the keys'
  * releases before and between. F8 is a Thai letter, and F7 another in its place. F9 is a method's own window used
- * with no key: a while after, two characters are deleted and "xyz" is committed.
+ * with no key: a while after, two characters are deleted and "xyz" is committed. F6 has Backspace left to the app
+ * from then on, as ChromeOS's does (AN30): what is composed is kept until the app says that nothing is.
  */
 public final class Korean extends InputMethodService {
   private static final String KEYS = "rRseEfaqQtTdwWczxvgkoiOjpuPhynbml";
   private static final String JAMO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅏㅐㅑㅒㅓㅔㅕㅖㅗㅛㅜㅠㅡㅣ";
   private static final String FIRST = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", MIDDLE = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", LAST = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
   private static final String[] JOINED = {"ㅗㅏㅘ", "ㅗㅐㅙ", "ㅗㅣㅚ", "ㅜㅓㅝ", "ㅜㅔㅞ", "ㅜㅣㅟ", "ㅡㅣㅢ", "ㄱㅅㄳ", "ㄴㅈㄵ", "ㄴㅎㄶ", "ㄹㄱㄺ", "ㄹㅁㄻ", "ㄹㅂㄼ", "ㄹㅅㄽ", "ㄹㅌㄾ", "ㄹㅍㄿ", "ㄹㅎㅀ", "ㅂㅅㅄ"};
-  private boolean korean;
+  private boolean korean, leaves;
   private String typed = "", word = "";
 
   @Override public boolean onEvaluateInputViewShown() { return false; }
@@ -30,6 +31,8 @@ public final class Korean extends InputMethodService {
     if (to == null || getCurrentInputEditorInfo().inputType == 0 || KeyEvent.isModifierKey(code)) return super.onKeyDown(code, e);
     if (code == KeyEvent.KEYCODE_SPACE && e.isShiftPressed()) { finish(to); korean = !korean; return true; }
     int c = e.getUnicodeChar();
+    if (code == KeyEvent.KEYCODE_F6) { leaves = true; return true; }
+    if (code == KeyEvent.KEYCODE_DEL && leaves) return super.onKeyDown(code, e);
     if (code == KeyEvent.KEYCODE_DEL && !typed.isEmpty()) { typed = typed.substring(0, typed.length() - 1); to.setComposingText(syllable(typed), 1); return true; }
     if (code == KeyEvent.KEYCODE_F8) { to.commitText("\u0e01", 1); return true; }
     if (code == KeyEvent.KEYCODE_F7) { to.deleteSurroundingText(1, 0); to.commitText("\u0e02", 1); return true; }
@@ -62,6 +65,10 @@ public final class Korean extends InputMethodService {
     typed += jamo;
     to.setComposingText(syllable(typed), 1);
     return true;
+  }
+  @Override public void onUpdateSelection(int a, int b, int from, int to, int composedFrom, int composedTo) {
+    super.onUpdateSelection(a, b, from, to, composedFrom, composedTo);
+    if (leaves && composedFrom < 0) typed = "";
   }
   @Override public boolean onKeyUp(int code, KeyEvent e) {
     if (getCurrentInputConnection() == null || getCurrentInputEditorInfo().inputType == 0 || e.getUnicodeChar() < 32 || e.isCtrlPressed() || e.isAltPressed()) return super.onKeyUp(code, e);
