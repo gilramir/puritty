@@ -1495,6 +1495,18 @@ def main():
         still().save(work / "files-up.png")
         up = work / f"{name}-up"
         held("copied from the device", up.exists() and up.read_bytes() == here[::-1], "not there" if not up.exists() else "not the same")
+        # puritty's own folder is the last of the places (docs/android.md AN33): chosen, and a file of it copied to the host
+        shell(f"run-as {APP} sh -c 'cat > files/{name}-own'", input="of its own\n")
+        devices([("k", 29, 25), *[("k", 108)] * 8])
+        still().save(work / "files-places.png")
+        devices([("k", 28)])
+        time.sleep(1.5)
+        shell("input", "text", f"{name}-own")
+        devices([("k", 63), ("k", 28)])
+        time.sleep(2)
+        still().save(work / "files-own-folder.png")
+        mine = work / f"{name}-own"
+        held("copied from puritty's own folder", mine.exists() and mine.read_text() == "of its own\n", "not there" if not mine.exists() else "not the same")
         # A long list's scrollbar is dragged, not the file under it (docs/sftp.md FT70), its pointer let go of over the host's side.
         shell(f"mkdir {there}/{name}-many; cd {there}/{name}-many; for i in $(seq 1000 1999); do : > row$i; done")
         devices([("k", 29, 38)])

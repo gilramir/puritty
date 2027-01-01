@@ -86,6 +86,10 @@ your files on the other. The first time, puritty asks to see the device's
 files, and Android's own page has the switch. On a Chromebook, `Download` is
 the Downloads of its Files app.
 
+puritty's own folder, with its settings and keys, is not seen by other apps. To get
+a file out of it, or put one in, choose **puritty's folder** in the list of
+places: **▾** at the end of the path on your side, or Ctrl+P.
+
 Or [drag files from another app](file-transfer.md), such as the Files app,
 onto the terminal: they are sent to the host. It works for files puritty is
 not allowed to see otherwise, which are copied first, so a large one needs

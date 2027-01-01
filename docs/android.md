@@ -684,7 +684,7 @@ modifiers, its release (kitty's protocol), and puritty's own one-letter answers.
   syllable of a word would have been lost.
 - **A key let by while a syllable is composed finishes it first.** The method says so as well, but by
   another way, and the key can come before: `안녕하세` Enter `요` was what the emulators gave. The same text
-  said within 0.3 s after is not taken twice.
+  said within 0.3 s after is not taken twice (until the next key, not by a clock: AN33).
 - **Where the cursor is** is told to a method that asks, for its list of Chinese characters.
 
 **Tested.** The emulators have no Korean method, so `harness/android/ime` is one, two-set, which gives an
@@ -1086,4 +1086,18 @@ So nothing of this is ChromeOS's alone. Backspace takes the last letter of the s
 
 **How it is held**: `window.py --only korean`, whose method follows the trace's rule: a letter taken back after another syllable. AN31's build gives "안뇨⌫ㅕ" there. The method
 took "nothing is composed" after a commit as a reason to forget what came next, which no field of text would let it; it heeds only what follows a Backspace now.
-On Android 13 and 16. To be tried on the Chromebook.
+On Android 13 and 16. On the Chromebook Korean, Thai and Chinese were typed and right (Gilbert, the same day): its trace has
+17 Backspaces within a syllable, and the method got each.
+
+
+## AN33 · No clock for a syllable said twice, and puritty's folder among the places (2027-01-01)
+
+**The 0.3 s of AN19 is gone, and the rule stays.** A key let by finishes the syllable, and a method that commits the same text for that key is not taken twice. Gilbert asked
+whether puritty does anything unreliable here, and this was the one time it went by. ChromeOS's method never needs it: in the traces no commit came within 0.3 s of such a key.
+Others may: with the rule taken out, the test's method gave "값" twice around an arrow, on Android 13 and 16. So it is kept, and ends at the
+next key pressed, since the text belongs to the key before. A method that says so slowly is heeded now too.
+
+**puritty's own folder is a place** in the file view's list of them, after `Download`, where the shared files are the home (AN15). No other app sees it, and it has
+the settings, the keys and a trace; before, its path had to be typed. `Picker.Places.own`.
+
+**How it is held**: `window.py --only korean`; `--only window`, which chooses the place and copies a file of it to the host; and a unit test of the list.

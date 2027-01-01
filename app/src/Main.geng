@@ -4509,7 +4509,7 @@ chooserOpened files at m =
 
                     else
                         at
-                , places = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = marks, usual = [] }
+                , places = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = marks, usual = [], own = Nothing }
                 }
 
         begun =
@@ -10556,6 +10556,13 @@ filesOpenHosted m =
                             in
                             { home = home
                             , usual = usual
+                            , own =
+                                when given.shared is
+                                    Machine.At _ ->
+                                        Just (FileLocal.homeOf given.vars)
+
+                                    _ ->
+                                        Nothing
                             , at =
                                 if given.shared /= Machine.Own && Array.member downloaded usual then
                                     downloaded
@@ -10582,8 +10589,8 @@ filesOpenHosted m =
                             , lang = speaking m
                             , localAt = local.at
                             , remoteAt = Maybe.withDefault (meant Reason.NotSet (Bytes.fromString "~")) (shellFolder m)
-                            , localPlaces = { shell = Nothing, home = Just local.home, recent = [], bookmarks = [], usual = local.usual }
-                            , remotePlaces = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = hostMarks host m, usual = [] }
+                            , localPlaces = { shell = Nothing, home = Just local.home, recent = [], bookmarks = [], usual = local.usual, own = local.own }
+                            , remotePlaces = { shell = shellFolder m, home = Nothing, recent = Folders.recentOn host.key m.drops.folders, bookmarks = hostMarks host m, usual = [], own = Nothing }
                             }
 
                     hosted =

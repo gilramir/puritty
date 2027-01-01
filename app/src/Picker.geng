@@ -110,6 +110,8 @@ type alias Places =
     -- the computer's usual folders (Desktop, Documents, Downloads), shown
     -- after `/` by their last names: the file view's local pane's (FT55)
     , usual : Array Bytes
+    -- puritty's own folder, where its home is another: Android's (AN33)
+    , own : Maybe Bytes
     }
 
 
@@ -2495,6 +2497,13 @@ placeRows with p =
                    )
                 ++ [ { label = "/", path = Just slash, removable = False, heading = False } ]
                 ++ Array.map (\u -> { label = with.decode (lastPart u), path = Just u, removable = False, heading = False }) p.places.usual
+                ++ (when p.places.own is
+                        Just o ->
+                            [ { label = say p "picker.own", path = Just o, removable = False, heading = False } ]
+
+                        Nothing ->
+                            meant Reason.NotSet []
+                   )
 
         recent =
             if Array.isEmpty p.places.recent then

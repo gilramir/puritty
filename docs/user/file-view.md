@@ -55,7 +55,8 @@ this computer's at your home. On Windows, the drives are folders of `/`:
 
 Each side is the folder picker's list: the path at the top, which you can
 click or type (`/`, `~` or Ctrl+L), and **▾** at its end, or **Ctrl+P**,
-for the places: home, `/`, Desktop, Documents and Downloads here; the
+for the places: home, `/`, Desktop, Documents and Downloads here, and on
+Android puritty's own folder; the
 shell's folder, recent folders and the folder picker's bookmarks on the
 host.
 

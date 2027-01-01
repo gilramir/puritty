@@ -83,7 +83,6 @@ final class Terminal extends View {
       String it = composing;
       typed(it);
       finished = it;
-      finishedAt = SystemClock.uptimeMillis();
       if (code == KeyEvent.KEYCODE_DEL) at = Math.max(0, at - 1);
       told();
     } else if (code == KeyEvent.KEYCODE_DEL && at > 0) { at--; told(); }
@@ -104,7 +103,7 @@ final class Terminal extends View {
   @Override public boolean onKeyPreIme(int code, KeyEvent e) {
     if (KeyEvent.isModifierKey(code)) return false;
     Trace.say("key offered " + seen(code, e));
-    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; return false; }
+    if (e.getAction() == KeyEvent.ACTION_DOWN) { offered = e; finished = ""; return false; }
     // Another key's release, which may come between what the method makes of this one.
     if (offered != null && offered.getKeyCode() == code) offered = null;
     KeyEvent down = asText.get(code);
@@ -146,11 +145,10 @@ final class Terminal extends View {
     Trace.say("told that the cursor is at " + end + " and what is composed is " + composing.length());
     getContext().getSystemService(InputMethodManager.class).updateSelection(this, end, end, composing.isEmpty() ? -1 : at, composing.isEmpty() ? -1 : end);
   }
-  /** What a key finished before its method said so, and when: the same text said just after is not a second one. */
+  /** What a key finished before its method said so: the same text, said before another key is pressed, is not a second one (docs/android.md AN33). */
   private String finished = "";
-  private long finishedAt;
   private boolean said(String text) {
-    boolean same = !finished.isEmpty() && text.equals(finished) && composing.isEmpty() && SystemClock.uptimeMillis() - finishedAt < 300;
+    boolean same = !finished.isEmpty() && text.equals(finished) && composing.isEmpty();
     finished = "";
     return same;
   }

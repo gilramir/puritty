@@ -31,7 +31,7 @@ folderNamed name =
 
 opened : { picker : Picker.Picker, requests : Array Picker.Request }
 opened =
-    Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [], usual = [] } }
+    Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [], usual = [], own = Nothing } }
 
 
 {-| The picker at `/x`, its listing come in two parts: `a`, then `b`. -}
@@ -290,7 +290,7 @@ cases =
                         Picker.layout size
 
                     p0 =
-                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [ Bytes.fromString "/srv/www" ], usual = [] } }).picker
+                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = [ Bytes.fromString "/srv/www" ], usual = [], own = Nothing } }).picker
 
                     tap x y p =
                         Picker.pointer size with { action = 0, button = 1, mods = 0, x = x, y = y, ms = 0 } p
@@ -320,6 +320,47 @@ cases =
                     , column = (escape { size | cols = 100 } open).outcome == Picker.Cancelled
                     }
       }
+    , { name = "puritty's own folder is the last of the usual places, when it is given (android.md AN33)"
+      , test =
+            \_ ->
+                let
+                    size =
+                        { cols = 100, rows = 36, cellWidth = 9, cellHeight = 17 }
+
+                    openedWith own =
+                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Just (Bytes.fromString "/shared"), recent = [], bookmarks = [], usual = [ Bytes.fromString "/shared/Download" ], own = own } }).picker
+
+                    given =
+                        openedWith (Just (Bytes.fromString "/data/files"))
+
+                    l =
+                        Picker.layout size
+
+                    -- each row of the places pressed, and what it asks for
+                    asked p =
+                        Array.range 0 7
+                            |> Array.mapAndFlatten
+                                (\i ->
+                                    let
+                                        at =
+                                            { action = 0, button = 1, mods = 0, x = l.placesX + 40, y = l.bodyY + 5 + i * 20, ms = 0 }
+
+                                        down =
+                                            Picker.pointer size with at p
+                                    in
+                                    asks down.requests ++ asks (Picker.pointer size with { at | action = 1 } down.picker).requests
+                                )
+
+                    shows p =
+                        String.contains "puritty's folder" (Bytes.toStringLossy (Picker.draw size with Picker.utcText "" p).list)
+                in
+                Expect.equal { shown = True, none = False, asks = True, asksNone = False }
+                    { shown = shows given
+                    , none = shows (openedWith Nothing)
+                    , asks = Array.any (String.contains "/data/files") (asked given)
+                    , asksNone = Array.any (String.contains "/data/files") (asked (openedWith Nothing))
+                    }
+      }
     , { name = "the places column scrolls by the wheel and its hidden rows take no click (review PS19)"
       , test =
             \_ ->
@@ -334,7 +375,7 @@ cases =
                         Array.range 0 19 |> Array.map (\i -> Bytes.fromString ("/b" ++ String.padLeft 2 '0' (String.fromInt i)))
 
                     p0 =
-                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = marks, usual = [] } }).picker
+                        (Picker.open { host = "h", lang = Words.English, files = [], at = Bytes.fromString "/x", places = { shell = Nothing, home = Nothing, recent = [], bookmarks = marks, usual = [], own = Nothing } }).picker
 
                     x =
                         l.placesX + 10
