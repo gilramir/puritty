@@ -1413,6 +1413,12 @@ build showed the text pointer (hotspot 9,11), the same image as over the
 terminal, and fails 0 of 2. The new build shows the arrow (hotspot 4,1)
 and passes 2 of 2.
 
+**The ssh screen's questions too (2026-12-31).** Gilbert, on a Chromebook:
+the text pointer stayed over the password's question and its "Remember"
+box. Those questions, and tmux's prompt, are `askedBelow`'s, not
+`dialogUp`'s, and the pointer asked only the latter. It asks both now, and
+`dialogpointer.py` has a third case, a key's passphrase asked.
+
 
 ## 34. "Copied" and "Copy blocked" over the screen (2026-12-16)
 

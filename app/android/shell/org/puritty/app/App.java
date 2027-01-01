@@ -186,8 +186,8 @@ final class App implements Screen {
   @Override public String secret(String name) throws Exception { return Secrets.read(context, name); }
   @Override public void keepSecret(String name, String secret) throws Exception { Secrets.keep(context, name, secret); }
   @Override public boolean forgetSecret(String name) throws Exception { return Secrets.forget(context, name); }
-  @Override public String[] fonts() { return new String[] {"monospace"}; }
-  @Override public String fontUsed(String family) { return Drawing.used(family); }
+  @Override public String[] fonts() { return Fonts.names(); }
+  @Override public String fontUsed(String family) { return Fonts.used(family); }
   @Override public String[] environment() {
     Locale l = Locale.getDefault();
     String home = context.getFilesDir().getPath();

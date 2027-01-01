@@ -283,7 +283,7 @@ look run =
 makes control mode expected (TM108). -}
 typedOutside : String -> (taken run : Run) -> Run
 typedOutside line run =
-    { run | tmux = TmuxMode.typedOutside (Bytes.fromString line) run.tmux }
+    { run | tmux = TmuxMode.typedOutside (Bytes.fromString line) (shellTerm "") run.tmux }
 
 
 row : Int -> { run : Run, rows : Array String } -> String
@@ -3126,7 +3126,7 @@ onVersion version =
                 \_ ->
                     let
                         after typed =
-                            TmuxMode.entryAsked (TmuxMode.read { cols = 80, rows = 25 } FakeTmux.startBytes (TmuxMode.typedOutside (Bytes.fromString typed) (TmuxMode.idle {}))).state
+                            TmuxMode.entryAsked (TmuxMode.read { cols = 80, rows = 25 } FakeTmux.startBytes (TmuxMode.typedOutside (Bytes.fromString typed) (shellTerm "") (TmuxMode.idle {}))).state
                     in
                     Expect.equal
                         [ False, False, True, True, True, True ]
@@ -3139,6 +3139,34 @@ onVersion version =
                             , "tmux -CC"
                             ]
                         )
+          }
+        , { name = "a recalled line that starts tmux -CC is read from the screen at Enter, from where it began to be typed (TM184)"
+          , test =
+                \_ ->
+                    let
+                        -- what the screen holds at the first key, what the
+                        -- shell shows of the line, and whether it is asked
+                        after was shows =
+                            TmuxMode.idle {}
+                                |> TmuxMode.typedOutside (Bytes.fromString "\u{001B}[A") (shellTerm was)
+                                |> TmuxMode.typedOutside (Bytes.fromString "\r") (shellTerm (was ++ shows))
+                                |> TmuxMode.read { cols = 80, rows = 25 } FakeTmux.startBytes
+                                |> (\r -> TmuxMode.entryAsked r.state)
+                    in
+                    Expect.equal
+                        [ False, False, False, False, True, True, True ]
+                        [ after "$ " "tmux -CC attach"
+                        , after "one\r\ntwo\r\nthree\r\nfour\r\n$ " "tmux -CC attach"
+
+                        -- a line that wraps, and a prompt that does
+                        , after "$ " "/usr/local/bin/tmux -L work -CC attach"
+                        , after "a-long-name@a-long-host:~/a/folder$ " "tmux -CC attach"
+                        , after "$ " "ls"
+
+                        -- a file's last words before the prompt are not the line's
+                        , after "tmux -CC $ " "cat file"
+                        , after "tmux -CC and words that wrap the row $ " "cat file"
+                        ]
           }
         , { name = "a command that starts tmux -CC, by name or path, with -CC among its flags (TM108)"
           , test =
@@ -3598,3 +3626,10 @@ failedStart bytes =
             TmuxMode.read { cols = 80, rows = 25 } (Bytes.fromString bytes) (TmuxMode.expectEntry True (TmuxMode.idle {}))
     in
     { said = Bytes.toStringLossy r.outside, asked = r.commands }
+
+
+{-| A shell's screen, 20 columns and 4 rows, with what it has written. -}
+shellTerm : String -> Vt.Term
+shellTerm text =
+    Vt.new { cols = 20, rows = 4, scrollbackBytes = Vt.scrollbackBytesFor { cols = 20, rows = 100 }, pageRows = Vt.defaultPageRows, checksums = False, cellWidth = 9, cellHeight = 17 }
+        |> Vt.feed (Bytes.fromString text)

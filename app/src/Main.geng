@@ -1092,7 +1092,7 @@ sendKey k bytes ms m =
 
     else
         -- the line typed, to know whether it starts `tmux -CC` (TM108)
-        sendPty bytes { m | session = { m.session | tmux = TmuxMode.typedOutside bytes m.session.tmux } }
+        sendPty bytes { m | session = { m.session | tmux = TmuxMode.typedOutside bytes m.session.term m.session.tmux } }
 
 
 sendPty : Bytes -> (taken m : Model) -> Model
@@ -1774,7 +1774,8 @@ program takes the mouse and Shift is not held to take it back, the I-beam
 otherwise, as Alacritty and Ghostty show them. Over what a press would
 drag or click it says so (docs/tmux.md TM38): under tmux control mode the
 lines between panes and a floating pane's edges (`TmuxMode.pointerShape`),
-and the arrow over the tab bar, the scroll bar, a menu and a question. The
+and the arrow over the tab bar, the scroll bar, a menu and a question, the
+ssh screen's and tmux's own (`askedBelow`) too. The
 window is told only when it changes. -}
 pointerShape : (taken m : Model) -> Task Error Model
 pointerShape m =
@@ -1787,7 +1788,7 @@ pointerShape m =
                 Window.TextPointer
 
         shape =
-            if dialogShown m || m.menu /= Nothing then
+            if dialogShown m || askedBelow m /= Nothing || m.menu /= Nothing then
                 Window.ArrowPointer
 
             else

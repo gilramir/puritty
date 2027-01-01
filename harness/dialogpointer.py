@@ -5,14 +5,18 @@ the text pointer; with the rename box up (Ctrl+Shift+R), or the folder
 picker (--try-folder-picker), it must be the arrow, which is a different
 image. Before MB19 the pointer's shape asked a list of dialogs of its own
 that left out the rename box and the picker, and the text pointer stayed.
+So must it be over a question of the built-in ssh client's, here a key's
+passphrase, asked as it logs in to a local sshd.
 
     harness/dialogpointer.py [PURITTY]    (from puritty's devbox, after app/build.sh)
 """
-import ctypes, ctypes.util, hashlib, os, shutil, subprocess, sys, time
+import ctypes, ctypes.util, getpass, hashlib, os, shutil, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pixels
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "packages" / "ssh" / "tests"))
+import sshd  # noqa: E402
 APP = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "app" / "puritty"); DISPLAY = ":79"
 xdo = [l for l in subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "-f", str(ROOT / "harness/ime/imes.nix"), "xdotool"], capture_output=True, text=True, check=True).stdout.split() if not l.endswith("-man")][0] + "/bin/xdotool"
 class Img(ctypes.Structure):
@@ -50,10 +54,20 @@ def picker(wid):
 try:
     text, rename = run([], plain)
     pick = run(["--try-folder-picker"], picker)
+    keys = sshd.user_keys()[0]; sshd.host_keys(); server = sshd.Server([])
+    try:
+        (home / ".ssh").mkdir(); (home / "config" / "puritty").mkdir(exist_ok=True)
+        pub = " ".join((sshd.WORK / "keys" / "ssh_host_ed25519_key.pub").read_text().split()[:2])
+        (home / ".ssh" / "known_hosts").write_text(f"[127.0.0.1]:{server.port} {pub}\n")
+        (home / "config" / "puritty" / "config.toml").write_text(f'[hosts.test]\nhost = "127.0.0.1"\nport = {server.port}\nuser = "{getpass.getuser()}"\nidentity = "{keys["ecdsa521"]}"\nclient = "built-in"\n')
+        env.pop("SSH_AUTH_SOCK", None); env["PURITTY_SHOT"] = str(home / "ssh.ppm")
+        ssh = run(["--host", "test"], picker)
+    finally:
+        server.stop()
 finally:
     xvfb.terminate(); xvfb.wait()
-fails = [f"{what}: the pointer is the terminal's text pointer ({text})" for what, got in [("the rename box", rename), ("the folder picker", pick)] if got == text]
+fails = [f"{what}: the pointer is the terminal's text pointer ({text})" for what, got in [("the rename box", rename), ("the folder picker", pick), ("the ssh question", ssh)] if got == text]
 for f in fails:
     print("FAIL", f)
-print(f"{2 - len(fails)} of 2 dialogs show the arrow (text {text}; rename {rename}; picker {pick})")
+print(f"{3 - len(fails)} of 3 dialogs show the arrow (text {text}; rename {rename}; picker {pick}; ssh {ssh})")
 sys.exit(1 if fails else 0)

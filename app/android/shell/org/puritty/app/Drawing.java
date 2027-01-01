@@ -25,14 +25,10 @@ final class Drawing implements Painter {
 
   Bitmap picture() { return picture; }
 
-  /** How far the text moves the pen. Paint.measureText rounds it up to a whole pixel, which a cell's width cannot be made from. */
-  private static float advance(Paint p, String text) { return p.getRunAdvance(text, 0, text.length(), 0, text.length(), false, text.length()); }
-  private static boolean even(Typeface it) { Paint p = paint(); p.setTypeface(it); p.setTextSize(100); return Math.abs(advance(p, "i") - advance(p, "M")) < 0.05f; }
-  /** The family a name is shown in: Android answers a name it does not have with another font, so one whose letters are not all as wide is not it. */
-  static String used(String family) { return !family.isEmpty() && even(Typeface.create(family, Typeface.NORMAL)) ? family : "monospace"; }
+  private static float advance(Paint p, String text) { return Fonts.advance(p, text); }
 
   @Override public Metrics font(String family, String language, float pixels) {
-    Typeface it = Typeface.create(used(family), Typeface.NORMAL);
+    Typeface it = Fonts.of(family);
     Paint p = fonts[0];
     p.setTypeface(it);
     p.setTextSize(pixels);
@@ -117,7 +113,7 @@ final class Drawing implements Painter {
 
   @Override public void interfaceFont(String family) { interfaceFamily = family; }
   private Paint words(String family, int pixels) {
-    words.setTypeface(named.computeIfAbsent(family == null ? interfaceFamily : family, f -> Typeface.create(f, Typeface.NORMAL)));
+    words.setTypeface(named.computeIfAbsent(family == null ? interfaceFamily : family, Fonts::drawn));
     words.setTextSize(pixels);
     return words;
   }

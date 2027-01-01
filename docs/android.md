@@ -423,7 +423,10 @@ The window's Java names no class of Android's, so Geng needs no `android` runtim
 
 - **Text** is drawn by Android with its own monospace font, at the size nearest the one
   asked whose cells are a whole number of pixels wide. A font asked for by a name whose
-  letters are not all as wide is not used. A character wider than its cells is made
+  letters are not all as wide is not used. The settings offer `monospace` and each font
+  of fixed width among Android's files (`Fonts.java`), by the family's name in it: Android has
+  no list of its families, and until 2026-12-31 only `monospace` was offered. Before Android
+  10 its files are not told, and `serif-monospace` is offered. A character wider than its cells is made
   to fit them.
 - **An inch** is 96 pixels times the display's scale, so 12 points look as on a desktop.
 - **Keys** go by the keyboard's own codes and Android's layout. The search key, volume and

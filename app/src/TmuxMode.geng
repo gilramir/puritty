@@ -151,6 +151,9 @@ type alias State =
     -- `Nothing` when a key that edits it unseen (an arrow, a recalled
     -- line) was typed: on Enter, whether it starts `tmux -CC` (TM108)
     , typedLine : Maybe String
+    -- where the cursor was at that line's first key (`typingFrom`), from
+    -- which an unknown line is read on the screen (TM184)
+    , typedFrom : Maybe { down : Int, col : Int }
     , on : Bool
     -- control mode begun and tmux's reply to the command it was started
     -- with not yet ended: what it has said meanwhile, which is an error
@@ -657,6 +660,7 @@ idle _ =
     , leftWhy = Nothing
     , leaving = False
     , typedLine = Just ""
+    , typedFrom = Nothing
     , on = False
     , starting = Nothing
     , window = -1
@@ -984,30 +988,93 @@ startsTmux line =
 
 {-| A key's bytes typed outside control mode: the line kept, and on Enter
 whether control mode is expected next (TM108). Erasing keys are
-followed; any other control or escape sequence makes the line unknown
-until the next Enter, as a recalled line is. -}
-typedOutside : Bytes -> (taken s : State) -> State
-typedOutside bytes s =
+followed; any other control or escape sequence makes the line unknown, as
+a recalled one is, and then Enter reads it from the screen (TM184):
+from where the cursor was at the line's first key, so that what was there
+before, a prompt or a program's own last words, is no part of it. -}
+typedOutside : Bytes -> Vt.Term -> (taken s : State) -> State
+typedOutside bytes term s =
     if s.on then
         s
 
     else
-        String.foldl typedChar s (Bytes.toStringLossy bytes)
+        let
+            from =
+                when s.typedFrom is
+                    Just f ->
+                        Just f
+
+                    Nothing ->
+                        meant Reason.NotYet (typingFrom term)
+
+            shown =
+                when { typed = s.typedLine, from = from } is
+                    { typed = Nothing, from = Just f } ->
+                        typedOnScreen f term
+
+                    _ ->
+                        ""
+        in
+        String.foldl (\c st -> typedChar shown c st) { s | typedFrom = from } (Bytes.toStringLossy bytes)
 
 
-typedChar : Char -> (taken st : State) -> State
-typedChar c st =
+{-| Where the cursor is in its line: how many rows below the line's first,
+and its column. They stay so as rows scroll, or Ctrl-L clears the screen. -}
+typingFrom : Vt.Term -> Maybe { down : Int, col : Int }
+typingFrom term =
+    let
+        cursor =
+            cursorPoint term
+    in
+    Just
+        { down =
+            when Vt.lineAt cursor term is
+                Just line ->
+                    cursor.row - line.start.row
+
+                Nothing ->
+                    meant Reason.NoMore 0
+        , col = cursor.col
+        }
+
+
+cursorPoint : Vt.Term -> Vt.Point
+cursorPoint term =
+    let
+        cursor =
+            Vt.cursorOf term
+    in
+    { row = Vt.rowsPushed term + cursor.y, col = cursor.x }
+
+
+{-| The cursor's line on the screen, from where it began to be typed. -}
+typedOnScreen : { down : Int, col : Int } -> Vt.Term -> String
+typedOnScreen from term =
+    when Vt.lineAt (cursorPoint term) term is
+        Just line ->
+            Vt.selectionText { row = line.start.row + from.down, col = from.col } line.end term
+
+        Nothing ->
+            meant Reason.NoMore ""
+
+
+typedChar : String -> Char -> (taken st : State) -> State
+typedChar shown c st =
     let
         code =
             Char.toCode c
     in
     if code == 0x0D || code == 0x0A then
-        { st | typedLine = Just "", reader = Control.expect (Maybe.map startsTmux st.typedLine |> Maybe.withDefault (meant Reason.FromOutside False)) st.reader }
+        { st | typedLine = Just "", typedFrom = Nothing, reader = Control.expect (startsTmux (Maybe.withDefault (meant Reason.FromOutside shown) st.typedLine)) st.reader }
 
     else if code == 0x7F || code == 0x08 then
         { st | typedLine = Maybe.map (String.dropLast 1) st.typedLine }
 
-    else if code == 0x15 || code == 0x03 then
+    else if code == 0x03 then
+        -- a prompt of its own comes next
+        { st | typedLine = Just "", typedFrom = Nothing }
+
+    else if code == 0x15 then
         { st | typedLine = Just "" }
 
     else if code < 0x20 then

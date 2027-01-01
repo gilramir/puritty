@@ -6424,3 +6424,27 @@ start tmux, so it cannot give `-u` itself.
 **Tested**: the 56 questions with fields asked again of 2.7, 3.0, 3.2a, 3.4,
 3.6a and 3.8 by `record-tmux.py`; a test that no question puritty asks holds a
 tab; and `harness/tmuxmap.py --no-utf8`, 28 of 28.
+
+
+## TM184 · A recalled `tmux -CC` is read from the screen (2026-12-31)
+
+Gilbert, on a Chromebook: `tmux -CC attach`, prefix d, `tmux -CC attach`
+again, and puritty asked "Start tmux control mode?", though it was started
+there. In a real zsh over ssh the line typed again is not asked about, and
+the one brought back with Up is: TM108 follows what is typed and knows
+nothing of a line after an arrow, and asked on purpose. Recalling the
+attach after a detach is what one does, so that was wrong.
+
+At Enter, a line that is unknown is now read from the screen: the
+cursor's line, with the rows it wraps over, from where the cursor was at
+the line's first key. What was there before is left out, for a file shown
+with no newline at its end could put `tmux -CC` before the prompt. The
+place is kept as rows below the line's first and a column, which scrolling
+and Ctrl-L leave as they are.
+
+**Still asked**: an alias or a script, whose line says nothing of `tmux
+-CC`; a line recalled and entered before the shell has shown it; one
+pasted; and a prompt drawn again at another width.
+
+**Tested**: a unit test of seven screens, two with such a file's words, and
+zsh over ssh on Xvfb, where Up and Enter asked before.

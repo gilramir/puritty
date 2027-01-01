@@ -38,9 +38,9 @@ host = "build.example.com"
 command = "tmux -CC new -A -s main"
 ```
 
-Control mode starts at once when the tab started it: you typed a line
-beginning `tmux -CC`, or the tab's command is one. Otherwise (a line
-brought back from the shell's history, a script that runs `tmux -CC`, or
+Control mode starts at once when the tab started it: you typed
+`tmux -CC`, or brought it back from the shell's history, or the tab's
+command is one. Otherwise (a script or an alias that runs `tmux -CC`, or
 output that only looks like tmux) puritty asks **Start tmux control
 mode?** first: Enter starts it, Esc shows the output as text. A program
 or a file shown in the tab could otherwise take the tab over as tmux

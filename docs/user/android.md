@@ -94,5 +94,7 @@ from "Hosts…" in the menu, and there can be four. With `restore = true` under
   backed up.
 - **Some keys are Android's**: on Android 16, Ctrl+Space never reaches
   puritty.
-- **The font** is Android's own fixed-width one. There is no way to add
-  another yet.
+- **The font** is one of Android's own, and it has few of fixed width:
+  `monospace`, which is Droid Sans Mono, and Cutive Mono, which looks like a
+  typewriter's. There is no way to add another yet, and the fonts of ChromeOS
+  or its Linux are not seen.
