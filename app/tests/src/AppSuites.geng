@@ -3410,7 +3410,18 @@ menu =
             Menu.items config [ Recent.Saved "db", Recent.Quick "me@there" ]
 
         three =
-            Menu.at 0 0 (Array.takeFirst 3 plain)
+            Menu.at { x = 0, y = 0, up = False } (Array.takeFirst 3 plain)
+
+        -- a cell of 10 by 20, each character of the text 7 wide
+        room =
+            { width = 800, height = 480, cellHeight = 20, text = \_ t -> 7 * String.count t }
+
+        boxOf inside open =
+            let
+                b =
+                    Menu.layout inside open
+            in
+            { x = b.x, y = b.y, w = b.w, h = b.h }
 
         picked p =
             when p is
@@ -3435,17 +3446,22 @@ menu =
                             labels (Menu.items defaults [])
 
                         whole =
-                            Menu.at 0 0 plain
+                            Menu.at { x = 0, y = 0, up = False } plain
+
+                        -- the line, after eight rows of 30 under 5 of edge
+                        line =
+                            Array.get 8 (Menu.layout room whole).rows |> Maybe.map (\r -> { top = r.top, high = r.high })
 
                         p =
-                            { x = 15, y = 9 * 20 + 5, button = 1, cellWidth = 10, cellHeight = 20 }
+                            { x = 15, y = 250, button = 1 }
                     in
-                    Expect.equal { none = False, down = "moved to 9", back = "moved to 7", pressed = "moved to 0", drawn = True }
+                    Expect.equal { none = False, down = "moved to 9", back = "moved to 7", pressed = "moved to 0", over = 0, drawn = Just { top = 245, high = 10 } }
                         { none = Array.member "-" none
                         , down = picked (Menu.key 0xFF54 { whole | selected = 7 })
                         , back = picked (Menu.key 0xFF52 { whole | selected = 9 })
-                        , pressed = picked (Menu.press p 80 24 whole)
-                        , drawn = Array.any (\l -> l.row == 9 && String.startsWith "├─" l.text && String.endsWith "─┤" l.text) (Menu.paints whole 80 24)
+                        , pressed = picked (Menu.press room p whole)
+                        , over = (Menu.hovered room p whole).selected
+                        , drawn = line
                         }
           }
         , { name = "a new tab for each shell comes after New tab, none for one shell alone (WS46)"
@@ -3513,14 +3529,34 @@ menu =
                 \_ ->
                     let
                         p x y button =
-                            { x = x, y = y, button = button, cellWidth = 10, cellHeight = 20 }
+                            { x = x, y = y, button = button }
                     in
-                    -- the box at 0,0: its top edge on row 0, the items on rows 1 to 3
+                    -- the box at 0,0: 5 of edge, then the items, 30 each
                     Expect.equal [ "Hosts…", "closed", "closed", "closed" ]
-                        [ picked (Menu.press (p 15 45 1) 80 24 three), picked (Menu.press (p 15 5 1) 80 24 three), picked (Menu.press (p 500 45 1) 80 24 three), picked (Menu.press (p 15 45 3) 80 24 three) ]
+                        [ picked (Menu.press room (p 15 45 1) three), picked (Menu.press room (p 15 2 1) three), picked (Menu.press room (p 500 45 1) three), picked (Menu.press room (p 15 45 3) three) ]
           }
         , { name = "a menu opened near the bottom right is moved up and left to stay on the screen"
-          , test = \_ -> Expect.equal { row = 19, col = 64, width = 16, height = 5 } (Menu.box (Menu.at 23 79 (Array.takeFirst 3 plain)) 80 24)
+          , test = \_ -> Expect.equal { x = 690, y = 380, w = 110, h = 100 } (boxOf room (Menu.at { x = 790, y = 470, up = False } (Array.takeFirst 3 plain)))
+          }
+        , { name = "a menu opened from a button at the window's foot has its own foot there; with more items than fit its rows are a cell high (SG41)"
+          , test =
+                \_ ->
+                    Expect.equal { up = { x = 0, y = 360, w = 110, h = 100 }, low = Array.repeat 8 20 }
+                        { up = boxOf room (Menu.at { x = 0, y = 460, up = True } (Array.takeFirst 3 plain))
+                        , low = Array.takeFirst 8 (Array.map .high (Menu.layout { room | height = 200 } (Menu.at { x = 0, y = 0, up = False } plain)).rows)
+                        }
+          }
+        , { name = "the item under the pointer is marked, and off the menu the mark stays (SG41)"
+          , test =
+                \_ ->
+                    Expect.equal [ 2, 1 ]
+                        [ (Menu.hovered room { x = 15, y = 70 } three).selected, (Menu.hovered room { x = 500, y = 70 } { three | selected = 1 }).selected ]
+          }
+        , { name = "a modifier alone leaves the menu up, as the Ctrl that opened it, held and repeated"
+          , test =
+                \_ ->
+                    Expect.equal [ "moved to 1", "moved to 1", "moved to 1", "closed" ]
+                        (Array.map (\sym -> picked (Menu.key sym { three | selected = 1 })) [ 0xFFE1, 0xFFE3, 0xFE03, 0x61 ])
           }
         ]
 

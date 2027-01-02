@@ -1229,3 +1229,37 @@ its name and lists the others; Ctrl+Z writes it empty and lists it again;
 a file naming two sessions, one with a space, lists neither, reports
 nothing, and gives the names back as the window's text. `scripts/checks.sh`
 holds Main with the change.
+
+## SG41 · puritty's menu in the interface's font (2027-01-01)
+
+*Gilbert, 2027-01-01:* "the pop-up menu is ugly; it uses the monowidth font
+instead of the font we use in settings". The menu puritty draws itself was
+two: over the file view one in pixels with the interface's font (FT58), on
+cells, and everywhere else a box of `│` and `─` painted as the terminal's
+text.
+
+It is one now, wherever it opens (`Menu.layout`, `Menu.draw`):
+
+- in the interface's font and with the colors of the settings window's own
+  lists, its box as wide as its widest item measures;
+- a row a cell and a half high, or less, down to a cell, where the items
+  would not fit the window's height;
+- the item under the pointer marked, as the keys mark one.
+
+Drawn over everything of the terminal's, it is also there under
+`tmux -CC`, where the painted one was not: a frame there is tmux's canvas,
+and Ctrl and the right button opened a menu unseen, which took the next key
+or press. Over ssh's own screen it is seen too, and has the keys.
+
+**A held Ctrl closed it.** Any key but the arrows and Enter closes the menu,
+and a modifier is a key. The Ctrl it was opened with is held still, and a
+system may repeat it (Android does, from half a second on). A modifier alone
+leaves it up.
+
+Windows' is the system's own menu, as before.
+
+**Tested.** The app suite: where the box goes, from above and from its foot,
+the rows when they do not fit, the item under the pointer, a press on an
+item, a line and the edge, the modifiers. `harness/tmuxmap.py`, on Xvfb with
+a real tmux: the menu over the panes with Ctrl held a second, an item marked
+by the pointer, and nothing left after Esc.

@@ -1230,8 +1230,11 @@ onVersion version =
                         opened =
                             look (prefixThen "<" (attached (start version)))
 
+                        -- over its window's tab, four cells in, past the
+                        -- button of puritty's menu (TM185)
                         items =
                             opened.rows
+                                |> Array.map (String.dropFirst 4)
                                 |> Array.keepIf (\r -> String.startsWith "│" r)
                                 |> Array.map (\r -> String.trim (String.slice 1 (String.count r - 1) r))
 
@@ -2225,6 +2228,34 @@ onVersion version =
                             Nothing
                         )
                         clicked
+          }
+        , { name = "the bar begins with the button of puritty's menu, which sends tmux nothing, and has none while a prompt is asked (TM185)"
+          , test =
+                \_ ->
+                    let
+                        seen =
+                            look (attached (start version))
+
+                        at =
+                            TmuxMode.menuButtonAt seen.run.tmux
+
+                        last =
+                            Array.length seen.rows - 1
+
+                        pressed =
+                            TmuxMode.pointer { ms = 1000, held = 1, select = False, boundaries = [], pasteButton = 2 }
+                                { action = 0, button = 1, mods = 0, x = 15, y = last * 20 + 5, width = 800, height = (last + 1) * 20, cellWidth = 10, cellHeight = 20 }
+                                seen.run.tmux
+
+                        asking =
+                            look (prefixThen ":" (attached (start version)))
+                    in
+                    Expect.equal { at = Just { row = last, cols = 3, below = True }, text = Just "   │", sent = [], asked = Nothing }
+                        { at = at
+                        , text = Maybe.map (String.takeFirst 4) (Array.last seen.rows)
+                        , sent = pressed.commands
+                        , asked = TmuxMode.menuButtonAt asking.run.tmux
+                        }
           }
         , { name = "a popup's -T title is given to its floating pane's box on 3.8 (TM82)"
           , test =

@@ -72,6 +72,7 @@ import Hosts
 import ImageFile
 import Int64
 import Keys
+import Lambda
 import LastWindow
 import LinkHover
 import Links
@@ -2790,14 +2791,17 @@ where the platform's menus open then (`Platform.menuOnRelease`, docs/settings.md
 ST40). -}
 isMenuClick : Window.PointerEvent -> Bool
 isMenuClick p =
-    p.button == 2
-        && Bitwise.and p.mods 15 == 2
-        && p.action == (if Platform.menuOnRelease then
-                            1
+    p.button == 2 && Bitwise.and p.mods 15 == 2 && p.action == menuAction
 
-                        else
-                            0
-                       )
+
+{-| The action a menu opens on: the press, 0, or the release, 1. -}
+menuAction : Int
+menuAction =
+    if Platform.menuOnRelease then
+        1
+
+    else
+        0
 
 
 {-| The press of a menu click opened on its release: nothing else. -}
@@ -2971,17 +2975,20 @@ menuDo item m =
 openMenu : Window.PointerEvent -> (taken m : Model) -> Task x Model
 openMenu p m =
     let
+        corner =
+            menuCorner p m |> Maybe.withDefault (meant Reason.NotSet { x = p.x, y = p.y, up = False })
+
         items =
             popupItems m
     in
-    Window.menu { x = p.x, y = p.y, items = Array.map .label items }
+    Window.menu { x = corner.x, y = corner.y, items = Array.map .label items }
         |> Task.map
             (\shown ->
                 if shown then
                     { m | shownItems = items }
 
                 else
-                    { m | menu = Just (Menu.at (p.y // max 1 p.cellHeight) (p.x // max 1 p.cellWidth) items), urgent = True }
+                    { m | menu = Just (Menu.at corner items), urgent = True }
             )
 
 
@@ -3005,6 +3012,127 @@ menuChosen c m =
             meant Reason.OutOfRange Task.succeed m
 
 
+{-| What the menu is laid out in. -}
+menuRoom : Model -> Menu.Room
+menuRoom m =
+    let
+        size =
+            overlaySize m
+    in
+    { width = clamp 1 16384 size.cols * clamp 1 1000 size.cellWidth, height = clamp 1 16384 size.rows * clamp 1 1000 size.cellHeight, cellHeight = size.cellHeight, text = Text.width }
+
+
+{-| The button of the menu on tmux's bar, in pixels, when it is there
+(docs/tmux.md TM185). -}
+menuButton : Model -> Maybe { x : Int, y : Int, w : Int, h : Int, below : Bool }
+menuButton m =
+    let
+        size =
+            overlaySize m
+
+        ch =
+            clamp 1 1000 size.cellHeight
+    in
+    TmuxMode.menuButtonAt m.session.tmux
+        |> Maybe.map (\b -> { x = 0, y = clamp 0 16384 b.row * ch, w = clamp 0 16 b.cols * clamp 1 1000 size.cellWidth, h = ch, below = b.below })
+
+
+{-| Whether the pointer is on the button. -}
+onMenuButton : Maybe { b | x : Int, y : Int, w : Int, h : Int } -> Maybe Window.PointerEvent -> Bool
+onMenuButton button place =
+    when { button = button, place = place } is
+        { button = Just b, place = Just p } ->
+            p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h
+
+        _ ->
+            False
+
+
+{-| Where a click opens the menu: Ctrl and the right button at the pointer,
+and either button on tmux's bar's own (TM185) above it, or below a bar at
+the top; on the press, or on the release where the platform's menus open
+then (`isMenuClick`). Nothing for any other click. -}
+menuCorner : Window.PointerEvent -> Model -> Maybe { x : Int, y : Int, up : Bool }
+menuCorner p m =
+    if isMenuClick p then
+        Just { x = p.x, y = p.y, up = False }
+
+    else if (p.button == 1 || p.button == 2) && p.action == menuAction && TmuxMode.pointerFree m.session.tmux && onMenuButton (menuButton m) (Just p) then
+        menuButton m
+            |> Maybe.map
+                (\b ->
+                    { x = b.x
+                    , y =
+                        if b.below then
+                            b.y
+
+                        else
+                            b.y + b.h
+                    , up = b.below
+                    }
+                )
+
+    else
+        Nothing
+
+
+{-| The pointer's place kept, or that it left the window: an open menu's
+item under it is marked, and a frame drawn when that or the button's light
+changed. -}
+pointed : Maybe Window.PointerEvent -> (taken m : Model) -> Model
+pointed place m =
+    let
+        menu =
+            when { open = m.menu, at = place } is
+                { open = Just open, at = Just p } ->
+                    Just (Menu.hovered (menuRoom m) p open)
+
+                _ ->
+                    m.menu
+
+        button =
+            menuButton m
+
+        changed =
+            Maybe.map .selected menu /= Maybe.map .selected m.menu || onMenuButton button place /= onMenuButton button m.hover
+    in
+    { m | hover = place, menu = menu, urgent = m.urgent || changed }
+
+
+{-| The button drawn: the lambda in the bar's own ink, which its `+` and
+`⊞` have, and lit under the pointer or with the menu open. -}
+menuButtonDrawn : Model -> Bytes
+menuButtonDrawn m =
+    when menuButton m is
+        Just b ->
+            let
+                lit =
+                    m.menu /= Nothing || onMenuButton (Just b) m.hover
+            in
+            Lambda.draw
+                { x = b.x
+                , y = b.y
+                , w = b.w
+                , h = b.h
+                , high = b.h * 3 // 4
+                , color =
+                    if lit then
+                        0xFFFFFF
+
+                    else
+                        0xBCBCBC
+                , back =
+                    if lit then
+                        0x4E4E4E
+
+                    else
+                        0x303030
+                }
+
+        Nothing ->
+            meant Reason.NotOpen Bytes.empty
+
+
 {-| A key while the menu is open (`Menu.key`): the mark moved, an item
 done, or the menu closed. -}
 menuKey : Int -> Menu.Menu -> (taken m : Model) -> Task Error Model
@@ -3016,7 +3144,7 @@ menuKey sym menu m =
 says is done; anywhere else the menu closes. -}
 menuPress : Window.PointerEvent -> Menu.Menu -> (taken m : Model) -> Task Error Model
 menuPress p menu m =
-    menuPicked (Menu.press p m.session.term.cols m.session.term.rows menu) m
+    menuPicked (Menu.press (menuRoom m) p menu) m
 
 
 menuPicked : Menu.Picked -> (taken m : Model) -> Task Error Model
@@ -5321,7 +5449,7 @@ handleOne ms rest ev m =
                         -- review's MB18)
                         owned ms rest { m | toPaste = Maybe.map (pasteFrom m.config) (isPasteKey m.config k) }
 
-                    else if ownScreenUp m then
+                    else if ownScreenUp m && m.menu == Nothing then
                         -- puritty's own screen takes the keys (docs/ssh-client.md SC18)
                         (if k.action /= 0 then
                             sshKey k m
@@ -5650,13 +5778,13 @@ handleOne ms rest ev m =
                 -- a motion with no button held that nothing asked for,
                 -- sent for the pointer's shape alone (TM38); under tmux
                 -- a pane's program may ask (TM61)
-                handle ms rest { m | hover = Just p }
+                handle ms rest (pointed (Just p) m)
 
             else if m.hover /= Just p then
                 -- the pointer's place kept for its shape, and the event
                 -- then taken as before, by itself: `handle` would log it
                 -- a second time (DG7)
-                handleOne ms rest (Window.Pointer p) { m | hover = Just p }
+                handleOne ms rest (Window.Pointer p) (pointed (Just p) m)
 
             else
                 -- the dialog that is up takes the pointer (docs/refine-survey.md RS3)
@@ -5792,8 +5920,13 @@ handleOne ms rest ev m =
                                                     { menu = Just menu, pressed = True } ->
                                                         menuPress p menu m |> Task.andThen (\next -> handle ms rest next)
 
+                                                    { menu = Just _, pressed = False } ->
+                                                        -- a motion has marked the item under it
+                                                        -- (`pointed`); a release is nothing
+                                                        handle ms rest m
+
                                                     _ ->
-                                                        if isMenuClick p then
+                                                        if menuCorner p m /= Nothing then
                                                             openMenu p m |> Task.andThen (\next -> handle ms rest next)
 
                                                         else if isMenuPress p then
@@ -5917,7 +6050,7 @@ handleOne ms rest ev m =
                 handle ms rest m
 
         Window.PointerLeft ->
-            handle ms rest { m | hover = Nothing }
+            handle ms rest (pointed Nothing m)
 
         Window.DragLeft ->
             if Maybe.isJust m.drops.picking || Maybe.isJust m.session.choosing then
@@ -7307,44 +7440,6 @@ noteBarSending p m =
         Nothing
 
 
-{-| The menu drawn in pixels, for over the file view (FT58): the box and
-rows of cells `Menu.box` says. -}
-menuDrawn : { cols : Int, rows : Int, cellWidth : Int, cellHeight : Int } -> Menu.Menu -> Bytes
-menuDrawn size open =
-    let
-        b =
-            Menu.box open (clamp 1 1000 size.cols) (clamp 1 1000 size.rows)
-
-        cw =
-            clamp 1 1000 size.cellWidth
-
-        ch =
-            clamp 1 1000 size.cellHeight
-
-        line i item =
-            let
-                y =
-                    (b.row + 1 + clamp 0 1000 i) * ch
-            in
-            if item.does == Menu.Divides then
-                SettingsGui.box { x = b.col * cw + 1, y = y + ch // 2, w = b.width * cw - 2, h = 1, r = 0, color = SettingsGui.look.line }
-
-            else
-                Bytes.flatten
-                    [ if i == open.selected then
-                        SettingsGui.box { x = b.col * cw + 1, y = y, w = b.width * cw - 2, h = ch, r = 0, color = SettingsGui.look.selection }
-
-                      else
-                        Bytes.empty
-                    , SettingsGui.text { x = (b.col + 3) * cw, y = y + ch * 3 // 4, size = ch * 3 // 4, color = SettingsGui.look.strong, text = item.label }
-                    ]
-    in
-    Bytes.flatten
-        ([ SettingsGui.framed { x = b.col * cw, y = b.row * ch, w = b.width * cw, h = b.height * ch, r = 4, color = SettingsGui.look.field, border = SettingsGui.look.accent } ]
-            ++ Array.indexedMap line open.items
-        )
-
-
 {-| A frame drawn, and the window's title made the program's. -}
 draw : Int -> (taken m0 : Model) -> Task x Model
 draw ms m0 =
@@ -7550,6 +7645,10 @@ draw ms m0 =
         filesWiths =
             filesWith m
 
+        -- and tmux's bar's button, before its canvas is
+        buttonDrawn =
+            menuButtonDrawn m
+
         -- a note of what puritty did (docs/sftp.md FT13)
         noteDrawn =
             when m.note is
@@ -7588,26 +7687,27 @@ draw ms m0 =
                     Nothing ->
                         meant Reason.NotOpen Bytes.empty
 
-        -- over the file view, which covers the terminal (FT58): the note,
-        -- and the menu, drawn where `Menu.press` looks for it
+        -- over the file view, which covers the terminal (FT58): the note
         filesOver =
             if filesShown m || mapUp /= Nothing || findUp /= Nothing then
-                [ noteDrawn
-                , when m.menu is
-                    Just open ->
-                        menuDrawn overlay open
-
-                    Nothing ->
-                        meant Reason.NotOpen Bytes.empty
-                ]
+                [ noteDrawn ]
 
             else
                 []
 
+        -- over everything of the terminal's (docs/settings-gui.md SG41)
+        menuDrawn =
+            when m.menu is
+                Just open ->
+                    Menu.draw (menuRoom m) open
+
+                Nothing ->
+                    meant Reason.NotOpen Bytes.empty
+
         -- every cell drawn while anything is over them, and in the frame
         -- the last of it goes: a scroll's copy would carry it along
         over =
-            boxed || not (Bytes.isEmpty linkDrawn) || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
+            boxed || m.menu /= Nothing || not (Bytes.isEmpty linkDrawn) || not (Bytes.isEmpty bar) || searchDrawn /= Nothing || not (Bytes.isEmpty noteDrawn) || not (Bytes.isEmpty hintDrawn) || not (Bytes.isEmpty flashDrawn)
 
         shadow0 =
             if over || m.overlaid then
@@ -7736,23 +7836,20 @@ draw ms m0 =
                 View.frameWith m.look m.focus preedit View.noHighlight tmux.canvas shadow0
 
             else
-                when { own = own, menu = m.menu } is
-                    { own = Just t } ->
+                when own is
+                    Just t ->
                         View.frameWith m.look m.focus { text = "", feedback = [], caret = 0 } View.noHighlight t shadow0
 
-                    { menu = Just menu } ->
-                        -- the menu painted over a copy of the screen (ST26)
-                        View.frameBack m.look m.focus 0 (Vt.viewPainted (Menu.paints menu m.session.term.cols m.session.term.rows) m.session.term) highlight m.session.term shadow0
+                    Nothing ->
+                        meant Reason.NotOpen
+                            if back > 0 then
+                                View.frameBack m.look m.focus back (Vt.viewAt back m.session.term) highlight m.session.term shadow0
 
-                    _ ->
-                        if back > 0 then
-                            View.frameBack m.look m.focus back (Vt.viewAt back m.session.term) highlight m.session.term shadow0
-
-                        else
-                            View.frameWith m.look m.focus preedit highlight m.session.term shadow0
+                            else
+                                View.frameWith m.look m.focus preedit highlight m.session.term shadow0
     in
     -- the layers over the terminal that are up, in the order they are drawn
-    Window.draw (Bytes.flatten ([ f.list, linkDrawn, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ flashDrawn ]))
+    Window.draw (Bytes.flatten ([ f.list, buttonDrawn, linkDrawn, tabsDrawn, bar, hintDrawn, noteDrawn ] ++ Array.mapAndKeepJust identity [ Maybe.map .list searchDrawn, Maybe.map .list pickerDrawn, Maybe.map .list boxDrawn ] ++ filesOver ++ [ menuDrawn, flashDrawn ]))
         |> Task.andThen (\up -> Window.spot (spotOver { picker = pickerSpot, box = boxDrawn, search = searchDrawn } spot) |> Task.map (\_ -> up))
         |> Task.andThen
             (\up ->

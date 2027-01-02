@@ -340,8 +340,10 @@ SUITES = [
         # which left the count at 1030); 1036: [window] admin_mark and
         # admin_color (docs/windows.md WS47); 1043: the next pane that waits
         # among thousands of windows, on each tmux (TM166), and the search's
-        # windows far down the list (TM167)
-        1043,
+        # windows far down the list (TM167); 1052: the menu laid out in
+        # pixels (docs/settings-gui.md SG41), and its button on tmux's bar,
+        # on each tmux (TM185)
+        1052,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

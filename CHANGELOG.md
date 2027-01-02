@@ -7,6 +7,15 @@ dated previews before and between them are not listed here.
 
 ## Unreleased
 
+**The menu**
+
+- Changed: on Linux the Ctrl+right-click menu is drawn in the settings
+  window's font and colors, and marks the item under the pointer. Windows
+  keeps the system's own menu.
+- New: in `tmux -CC`, a **λ** at the start of the tab bar opens the same
+  menu with a click.
+- Fixed: in `tmux -CC` on Linux, the menu opened but was not drawn.
+
 **Files**
 
 - New: Ctrl+V in the file view or the folder picker takes a full path you
