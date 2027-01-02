@@ -91,9 +91,10 @@ def cfb_entries(data):
 
     def at(n):
         start = (n + 1) * sector
-        if start + sector > len(data):
+        if start >= len(data):
             raise ValueError(f"sector {n} is past the file's end")
-        return data[start:start + sector]
+        # the file's last sector may end where its bytes do, as WiX leaves it
+        return data[start:start + sector].ljust(sector, b"\0")
 
     fat_sectors = [n for n in struct.unpack_from("<109I", data, 0x4C) if n not in (FREE, END_OF_CHAIN)]
     n, seen = first_difat, 0

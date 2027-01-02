@@ -1510,6 +1510,9 @@ and HKLM, Apps, both PATHs):
   and without `\x05MsiDigitalSignatureEx`): accepted; another MSI signed
   so, and the right one with another thumbprint: refused, saying why. An
   exe signed so: still accepted.
+  An MSI whose last sector is cut short where its bytes end, as WiX may
+  leave one, was refused however well it was signed (2026-12-31, found
+  with Geng's MSI): the check reads the rest of that sector as zeros now.
 
 **Then, with beelink1 unlocked and SimplySign logged in** (the same day):
 
