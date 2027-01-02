@@ -320,6 +320,17 @@ cases =
                     , column = (escape { size | cols = 100 } open).outcome == Picker.Cancelled
                     }
       }
+    , { name = "the way to the folders a system lets one list, from those above them (android.md AN34)"
+      , test =
+            \_ ->
+                let
+                    names folder =
+                        Picker.towards (Array.map Bytes.fromString [ "/storage/emulated/0", "/data/user/0/app/files", "/storage/card" ]) (Bytes.fromString folder)
+                            |> Array.map Bytes.toStringLossy
+                in
+                Expect.equal [ [ "storage", "data" ], [ "emulated", "card" ], [ "0" ], [], [], [], [] ]
+                    (Array.map names [ "/", "/storage", "/storage/emulated/", "/storage/emulated/0", "/storage/emulated/0/Download", "/storage/em", "/etc" ])
+      }
     , { name = "puritty's own folder is the last of the usual places, when it is given (android.md AN33)"
       , test =
             \_ ->

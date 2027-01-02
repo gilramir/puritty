@@ -16,7 +16,7 @@ import java.util.List;
  * thread's.
  */
 public class Alive extends Service {
-  static final String MAY = "android.permission.POST_NOTIFICATIONS", CLOSE = "close";
+  static final String MAY = "android.permission.POST_NOTIFICATIONS", CLOSE = "close", TRACE = "trace";
   private static final String OPEN = "sessions", PROGRAMS = "programs", LEFT = "left", END = "end";
   private static final List<Class<?>> KEEPERS = List.of(Alive.class, Alive2.class, Alive3.class, Alive4.class);
   /** This process's window, by its place in App.WINDOWS, or -1 for the settings', which has no sessions. */
@@ -62,18 +62,21 @@ public class Alive extends Service {
     m.createNotificationChannel(new NotificationChannel(LEFT, "Sessions left open by a closed window", NotificationManager.IMPORTANCE_HIGH));
     return m;
   }
-  private static PendingIntent window(Context context, boolean close) {
+  private static PendingIntent window(Context context, boolean close) { return window(context, close ? 1 : 0, close ? CLOSE : null); }
+  private static PendingIntent window(Context context, int request, String asks) {
     Intent open = new Intent(context, App.WINDOWS.get(Math.max(0, window))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    if (close) open.putExtra(CLOSE, true);
-    return PendingIntent.getActivity(context, close ? 1 : 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    if (asks != null) open.putExtra(asks, true);
+    return PendingIntent.getActivity(context, request, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
   }
   /** In a group of its own, or Android folds it with programs' and its button is not seen. */
   private static Notification notification(Context context) {
     manager(context);
-    return new Notification.Builder(context, OPEN).setSmallIcon(R.drawable.lambda).setColor(0xFF1F6B41)
+    Notification.Builder it = new Notification.Builder(context, OPEN).setSmallIcon(R.drawable.lambda).setColor(0xFF1F6B41)
         .setContentTitle(hosts.length == 1 ? "An ssh session is open" : hosts.length + " ssh sessions are open").setContentText(String.join(", ", hosts))
         .setContentIntent(window(context, false)).setOngoing(true).setShowWhen(false).setGroup(OPEN + window)
-        .addAction(new Notification.Action.Builder(null, "Close\u2026", window(context, true)).build()).build();
+        .addAction(new Notification.Action.Builder(null, "Close\u2026", window(context, true)).build());
+    if (Trace.on()) it.addAction(new Notification.Action.Builder(null, "Send trace\u2026", window(context, 4, TRACE)).build());
+    return it.build();
   }
   /** Asks what the closed window would have: whether its sessions are to end. */
   static void ask(Context context) {

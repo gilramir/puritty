@@ -146,9 +146,11 @@ seconds t =
     Time.posixToMillis t // Int64.fromInt 1000
 
 
-{-| A pane's request done. -}
-request : File.Permission -> Bytes -> Picker.Request -> Task x Answer
-request fs home r =
+{-| A pane's request done. A folder above one of `tops` that the system
+refuses to list is the way to them, as `/` on Windows is the drives: Android
+lists none of them for an app (docs/android.md AN34). -}
+request : File.Permission -> { home : Bytes, tops : Array Bytes } -> Picker.Request -> Task x Answer
+request fs { home, tops } r =
     when r.ask is
         List asked ->
             let
@@ -160,6 +162,15 @@ request fs home r =
 
              else
                 listed fs path
+                    |> Task.onError
+                        (\e ->
+                            when Picker.towards tops path is
+                                [] ->
+                                    Task.fail e
+
+                                names ->
+                                    Task.succeed (Array.map (\name -> { name = name, kind = Folder, link = Nothing, size = Nothing, mtime = Nothing }) names)
+                        )
             )
                 |> Task.map (\entries -> Listed { id = r.id, path = path, entries = entries, more = False })
                 |> Task.onError (\e -> Task.succeed (Failed { id = r.id, why = Os.Error.toString e }))

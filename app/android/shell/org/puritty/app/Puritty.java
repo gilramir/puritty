@@ -72,8 +72,9 @@ public class Puritty extends Activity {
   /** A keyboard that says it takes nearly the whole window is over it, or wrong: puritty is not to be left with nothing. */
   private boolean tooTall(int keyboard) { return keyboard > getResources().getDisplayMetrics().heightPixels * 4 / 5; }
   @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); asked(intent); }
-  /** The notification's Close: as the window's close button, which asks. */
+  /** The notification's Close: as the window's close button, which asks. And a trace build's Send trace. */
   private void asked(Intent intent) {
+    if (intent.getBooleanExtra(Alive.TRACE, false)) { intent.removeExtra(Alive.TRACE); app.sendTrace(); }
     if (!intent.getBooleanExtra(Alive.CLOSE, false)) return;
     intent.removeExtra(Alive.CLOSE);
     if (App.started()) Window.close();

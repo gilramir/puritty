@@ -290,6 +290,32 @@ final class App implements Screen {
     }, "dropped").start();
     return true;
   }
+  /** The trace and a picture of the window, sent as files dropped are: to the tab's host, asked first where they go. */
+  void sendTrace() {
+    Activity a = activity; Terminal v = view;
+    if (a == null || v == null || !started || !Trace.on() || dropping) return;
+    Trace.say("the trace is sent");
+    dropping = true;
+    // Once the window is in front and drawn, the notifications gone from over it.
+    main.postDelayed(() -> {
+      android.graphics.Bitmap picture = android.graphics.Bitmap.createBitmap(Math.max(1, a.getWindow().getDecorView().getWidth()), Math.max(1, a.getWindow().getDecorView().getHeight()), android.graphics.Bitmap.Config.ARGB_8888);
+      try { android.view.PixelCopy.request(a.getWindow(), picture, result -> traced(v, result == android.view.PixelCopy.SUCCESS ? picture : null), main); }
+      catch (IllegalArgumentException e) { Log.w("puritty", "no picture of the window", e); traced(v, null); }
+    }, 600);
+  }
+  private void traced(Terminal v, android.graphics.Bitmap picture) {
+    Window.draggedOver(v.getWidth() / 2, v.getHeight() / 2);
+    Window.dropping();
+    new Thread(() -> {
+      byte[] list = {};
+      String not = null;
+      try { list = Dropped.trace(context, picture); }
+      catch (java.io.IOException | RuntimeException e) { Log.w("puritty", "no trace sent", e); not = e.getMessage(); }
+      Window.dropped(list);
+      String why = not;
+      main.post(() -> { dropping = false; if (why != null) android.widget.Toast.makeText(context, "The trace could not be read, " + why, android.widget.Toast.LENGTH_LONG).show(); });
+    }, "trace").start();
+  }
   @Override public String secret(String name) throws Exception { return Secrets.read(context, name); }
   @Override public void keepSecret(String name, String secret) throws Exception { Secrets.keep(context, name, secret); }
   @Override public boolean forgetSecret(String name) throws Exception { return Secrets.forget(context, name); }

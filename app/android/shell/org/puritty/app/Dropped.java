@@ -38,9 +38,30 @@ final class Dropped {
           path = "/" + name;
         }
       }
-      all.append("file://");
-      for (byte b : path.getBytes(StandardCharsets.UTF_8)) all.append(b == '/' ? "/" : String.format("%%%02X", b & 255));
-      all.append("\r\n");
+      line(all, path);
+    }
+    return all.toString().getBytes(StandardCharsets.US_ASCII);
+  }
+  private static void line(StringBuilder all, String path) {
+    all.append("file://");
+    for (byte b : path.getBytes(StandardCharsets.UTF_8)) all.append(b == '/' ? "/" : String.format("%%%02X", b & 255));
+    all.append("\r\n");
+  }
+
+  /** The trace as it is now, and the window's picture when there is one, as files dropped (docs/android.md AN35). Named by the time, so that one sent before is not in the way. */
+  static byte[] trace(Context context, android.graphics.Bitmap picture) throws IOException {
+    tidy(folder(context));
+    File to = new File(folder(context), android.os.Process.myPid() + "-" + ++count);
+    if (!to.mkdirs()) throw new IOException("no folder for a copy");
+    String name = "puritty-trace-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+    StringBuilder all = new StringBuilder();
+    File words = new File(to, name + ".txt");
+    java.nio.file.Files.copy(Trace.file(context).toPath(), words.toPath());
+    line(all, words.getPath());
+    if (picture != null) {
+      File drawn = new File(to, name + ".png");
+      try (OutputStream out = new FileOutputStream(drawn)) { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); }
+      line(all, drawn.getPath());
     }
     return all.toString().getBytes(StandardCharsets.US_ASCII);
   }

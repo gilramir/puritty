@@ -3622,6 +3622,18 @@ menu =
                         , drawn = Array.any (\l -> l.row == 9 && String.startsWith "├─" l.text && String.endsWith "─┤" l.text) (Menu.paints whole 80 24)
                         }
           }
+        , { name = "a modifier alone leaves the menu up, as the Ctrl that opened it, held and repeated (android.md AN35)"
+          , test =
+                \_ ->
+                    Expect.equal { shift = "moved to 1", ctrl = "moved to 1", super = "moved to 1", level3 = "moved to 1", esc = "closed", letter = "closed" }
+                        { shift = picked (Menu.key 0xFFE1 { three | selected = 1 })
+                        , ctrl = picked (Menu.key 0xFFE3 { three | selected = 1 })
+                        , super = picked (Menu.key 0xFFEC { three | selected = 1 })
+                        , level3 = picked (Menu.key 0xFE03 { three | selected = 1 })
+                        , esc = picked (Menu.key 0xFF1B three)
+                        , letter = picked (Menu.key 0x61 three)
+                        }
+          }
         , { name = "a new tab for each shell comes after New tab, none for one shell alone (WS46)"
           , test =
                 \_ ->

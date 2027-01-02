@@ -1101,3 +1101,32 @@ next key pressed, since the text belongs to the key before. A method that says s
 the settings, the keys and a trace; before, its path had to be typed. `Picker.Places.own`.
 
 **How it is held**: `window.py --only korean`; `--only window`, which chooses the place and copies a file of it to the host; and a unit test of the list.
+
+
+## AN34 · Above the folders Android lists (2027-01-01)
+
+Gilbert, in the file view: "list /storage/emulated: No such file or directory", in red. The device's shared files are `/storage/emulated/0`, and `..` there, the
+first part of the path and the places' `/` all led to folders that Android lists for no app: `/`, `/storage`, `/storage/emulated`, `/data` and `/data/user/0`
+are refused on Android 13 and 16.
+
+Such a folder shows the way to the ones puritty can list (`Picker.towards`, `Hosted.tops`): `/` has `data` and `storage`, and `/storage/emulated` has `0`, as `/` on
+Windows has the drives. Only when Android refuses, and only above the shared files and puritty's own folder; anything else refused is said as before. A memory card or a USB disk
+is not among them. A desktop's folders are as they were.
+
+**How it is held**: a unit test of the way, and `window.py --only window`, which goes from `/` by each name to `Download` and copies a file from there.
+
+
+## AN35 · The menu and a held Ctrl; a trace sent (2027-01-01)
+
+**The menu closed by the key that opens it.** Gilbert: Ctrl and the right button brought the menu up at a shell, and over Claude Code only a blink of the pointer. Any key closed the menu,
+a modifier by itself too, and a held Ctrl is repeated, on the Chromebook (13 times in its trace) and in the emulators, from half a second on. A modifier alone
+leaves it up now (`Menu.key`), everywhere puritty draws the menu itself. In the emulators a shell and Claude Code's modes (kitty's keys, focus, every motion of the pointer) did
+the same: up with Ctrl held for 0.3 s, gone with 2 s. So how long Ctrl was held would be the difference he saw; that is inferred.
+
+**Send trace…**, on the notification of an open session, in a build made with `TRACE` alone. Gilbert chose it over adb, which may take a Powerwash to turn off again, and
+which reaches all of Android. It copies the trace, takes a picture of the window, and gives both to the program as files dropped (AN24), so they go to
+the host of the tab shown, by the connection it has: to the shell's folder when that is known, else to the one chosen. Each is named by its time. Nothing is sent by
+itself. A trace has the pointer's buttons now as well, with the modifiers held.
+
+**How it is held**: a unit test of `Menu.key`; `window.py --only menu`, whose Ctrl and button are two devices at once; `--only trace`, with a build
+made by `TRACE=keys DEBUG=1`: both files at the host, twice, the trace whole and the picture the window's; with another build, that it is not offered. On Android 13 and 16.

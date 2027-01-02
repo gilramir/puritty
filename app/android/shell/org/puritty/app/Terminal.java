@@ -338,7 +338,9 @@ final class Terminal extends View {
   private void buttons(int now, int x, int y) {
     for (int b = 0; b < 3; b++) {
       boolean was = (buttons & ANDROID[b]) != 0, is = (now & ANDROID[b]) != 0;
-      if (was != is) Window.pointer(is ? 0 : 1, b + 1, meta, x, y);
+      if (was == is) continue;
+      Trace.say("button " + (b + 1) + (is ? " down" : " up") + " at " + x + "," + y + ", meta " + Integer.toHexString(meta));
+      Window.pointer(is ? 0 : 1, b + 1, meta, x, y);
     }
     buttons = now;
   }

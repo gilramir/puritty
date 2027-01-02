@@ -10424,6 +10424,8 @@ type alias Hosted =
     , toList : Bytes
     , toOps : Bytes
     , home : Bytes
+    -- the folders Android lets puritty list, and none above them (AN34)
+    , tops : Array Bytes
     , nextRef : Int
     , lastRef : Int
     , copy : Maybe { copy : FileCopy.Copy, opened : Bool, toSend : Bytes }
@@ -10602,6 +10604,13 @@ filesOpenHosted m =
                         , toList = listing.send
                         , toOps = working.send
                         , home = local.home
+                        , tops =
+                            when local.own is
+                                Just own ->
+                                    [ local.home, own ]
+
+                                Nothing ->
+                                    meant Reason.NotSet []
                         , nextRef = m.uploads + 3
                         , lastRef = m.uploads + filesRefs
                         , copy = Nothing
@@ -11243,7 +11252,7 @@ viewOut fs withs ms o st =
             Task.succeed (remoteAnswers withs a.answers { view = st.view, hosted = { h | list = a.source, toList = Bytes.flatten [ h.toList, a.send ] }, work = [] })
 
         FileView.ToPane { side = FileView.Local, request } ->
-            FileLocal.request fs h.home request
+            FileLocal.request fs { home = h.home, tops = h.tops } request
                 |> Task.map
                     (\a ->
                         let

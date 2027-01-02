@@ -45,6 +45,7 @@ module Picker exposing
     , refreshed
     , selectedCount
     , sizeText
+    , towards
     , trouble
     , typing
     , utcText
@@ -602,6 +603,37 @@ isUnder home path =
             parts path
     in
     Array.length h <= Array.length p && Array.takeFirst (Array.length h) p == h
+
+
+{-| What a folder is known to hold, as it leads to each of `tops`: the next
+name on the way, each once; none for one that is at or beside them. For a
+system that lets nobody list the folders above its own (docs/android.md AN34). -}
+towards : Array Bytes -> Bytes -> Array Bytes
+towards tops folder =
+    let
+        depth =
+            Array.length (parts folder)
+    in
+    Array.foldl
+        (\top names ->
+            if isUnder folder top then
+                when Array.get depth (parts top) is
+                    Just name ->
+                        if Array.member name names then
+                            names
+
+                        else
+                            Array.pushLast name names
+
+                    Nothing ->
+                        -- the folder is the top itself
+                        meant Reason.NoMore names
+
+            else
+                names
+        )
+        []
+        tops
 
 
 {-| A path as a person reads it, `~` for the home. -}

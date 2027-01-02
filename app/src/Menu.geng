@@ -213,7 +213,7 @@ paints menu cols rows =
 
 {-| A key while the menu is open: Up and Down move the mark, round the
 ends and past a line between items; Enter chooses what it marks; any other key, Esc among them, closes
-it. -}
+it, but not a modifier by itself. -}
 key : Int -> Menu -> Picked
 key sym menu =
     let
@@ -248,6 +248,10 @@ key sym menu =
 
             Nothing ->
                 meant Reason.OutOfRange Closed
+
+    else if (sym >= 0xFFE1 && sym <= 0xFFEE) || sym == 0xFE03 then
+        -- a modifier alone: the Ctrl the menu was opened with is held still, and a system may repeat it
+        Moved menu
 
     else
         Closed

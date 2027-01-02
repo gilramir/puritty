@@ -18,6 +18,9 @@ final class Trace {
   private static boolean asked, keys;
   /** Whether a session is open. */
   static volatile boolean open;
+  /** Whether this is a build that writes one. */
+  static synchronized boolean on() { return to != null; }
+  static File file(Context context) { return new File(context.getFilesDir(), "puritty-trace.txt"); }
   static boolean letters() { return keys && open; }
   static synchronized void open(Context context) {
     if (asked) return;
@@ -26,7 +29,7 @@ final class Trace {
       android.content.pm.PackageInfo it = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
       keys = it.versionName.endsWith("-trace-keys");
       if (!keys && !it.versionName.endsWith("-trace")) return;
-      to = new FileWriter(new File(context.getFilesDir(), "puritty-trace.txt"), true);
+      to = new FileWriter(file(context), true);
       say("opened " + it.versionName + " " + it.versionCode + ", Android " + Build.VERSION.SDK_INT + ", " + Build.MODEL + ", process " + android.os.Process.myPid());
     } catch (IOException | android.content.pm.PackageManager.NameNotFoundException e) { Log.w("puritty", "no trace", e); }
   }

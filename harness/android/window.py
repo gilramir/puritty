@@ -99,7 +99,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--keep", action="store_true", help="keep the pictures")
-    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean", "touch", "fonts", "pastes", "dragged"], help="one of the parts, which two emulators can run at once")
+    ap.add_argument("--only", choices=["window", "keys", "windows", "drops", "korean", "touch", "fonts", "pastes", "dragged", "menu", "trace"], help="one of the parts, which two emulators can run at once")
     ap.add_argument("--apk", default=ROOT / "app/puritty.apk", help="another build, to compare with")
     args = ap.parse_args()
     adb = [str(SDK / "platform-tools/adb"), "-s", args.serial]
@@ -210,6 +210,95 @@ def main():
         devices(events)
         until(f"{got}.over")
         return got.read_bytes()
+
+    def traces():
+        """A trace build's Send trace, by the notification of an open session, and that no other build has it (docs/android.md AN35)."""
+        sent_to = work / "sent"
+        sent_to.mkdir()
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        connect("trace")
+        (work / "where.sh").write_text(f"printf '\\033]7;file://%s{sent_to}\\033\\\\' $(hostname); echo persimmonpie\n")
+        command(f"sh {work}/where.sh")
+        time.sleep(1)
+        records = "-trace" in re.search(r"versionName=(\S+)", shell("dumpsys", "package", APP))[1]
+        offered = '"Send trace' in shell("dumpsys", "notification", "--noredact")
+        held("Send trace is there in a trace build alone", offered == records, f"offered {offered}, a trace build {records}")
+        if not records:
+            return
+        plain = still()
+        for n in 1, 2:
+            shell("cmd", "statusbar", "expand-notifications")
+            time.sleep(1.5)
+            shell("uiautomator", "dump", "/data/local/tmp/ui.xml")
+            seen = shell("cat", "/data/local/tmp/ui.xml")
+            title = re.search(r'text="An ssh session is open"[^>]*bounds="\[\d+,(\d+)\]', seen)
+            arrows = [list(map(int, m)) for m in re.findall(r'content-desc="Expand"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', seen)]
+            if "Send trace" not in seen and title and arrows:
+                a, b, c, d = min(arrows, key=lambda m: abs((m[1] + m[3]) // 2 - int(title[1])))
+                shell("input", "tap", str((a + c) // 2), str((b + d) // 2))
+                time.sleep(1)
+            held(f"its button, {n}", tap("Send trace…"))
+            time.sleep(3)
+            still().save(work / f"trace-asked-{n}.png")
+            shell("input", "keyevent", "66")
+            end = time.time() + 12
+            while time.time() < end and len(list(sent_to.iterdir())) < 2 * n:
+                time.sleep(0.5)
+            time.sleep(1)
+        got = sorted(p.name for p in sent_to.iterdir())
+        held("the trace and a picture come, twice, each by its time", len(got) == 4 and all(re.fullmatch(r"puritty-trace-\d{8}-\d{6}\.(txt|png)", g) for g in got), got)
+        words = [p.read_text() for p in sorted(sent_to.glob("*.txt"))]
+        held("the trace is whole", all("opened 0." in w and "the trace is sent" in w for w in words) and len(words[-1]) > len(words[0]), [len(w) for w in words])
+        pictures = [Image.open(p).convert("RGB") for p in sorted(sent_to.glob("*.png"))]
+        box = (0, 80, plain.width, 300)
+        held("the picture is the window's", pictures != [] and pictures[0].size[0] == plain.width and alike(pictures[0].crop(box), plain.crop(box)), [p.size for p in pictures])
+        for p in sent_to.iterdir():
+            shutil.copy(p, work)
+
+    def menus():
+        """puritty's menu by Ctrl held and the right button, at a shell and over a program that takes the mouse and the keys' details (docs/android.md AN35)."""
+        def made(id, name, conf, steps):
+            """A device whose steps are timed from its making: (seconds to wait, event)."""
+            out = [dict(id=id, command="register", name=name, vid=0x18D1, pid=0x200 + id, bus="usb", configuration=[dict(type=t, data=d) for t, d in conf]),
+                   dict(id=id, command="inject", events=[0, 0, 0]), dict(id=id, command="delay", duration=2000)]
+            for wait, event in steps:
+                out += [dict(id=id, command="delay", duration=max(1, int(wait * 1000))), dict(id=id, command="inject", events=[*event, 0, 0, 0])]
+            out.append(dict(id=id, command="delay", duration=3000))
+            p = subprocess.Popen([*adb, "shell", "uinput", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+            p.stdin.write("\n".join(map(json.dumps, out)) + "\n")
+            p.stdin.flush()
+            return p
+
+        shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
+        shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        shell("am", "start", "-W", "-n", f"{APP}/.Puritty")
+        time.sleep(3)
+        connect("menu")
+        claude = "\x1b[>5u\x1b[>4;2m\x1b[?1004h\x1b[?1002h\x1b[?1003h\x1b[?1006h"
+        for n, (where, modes) in enumerate([("at a shell's", ""), ("over Claude Code's modes", claude)]):
+            for hold in 0.3, 2.0:
+                got = work / f"menu-{n}-{hold}"
+                command(f"python3 {work}/read.py {got} {modes.encode().hex() or "00"} 12")
+                until(got)
+                time.sleep(0.5)
+                was = still()
+                both = [made(1, "puritty menu keys", [(100, [1]), (101, list(range(1, 128)))], [(0, [1, 29, 1]), (hold, [1, 29, 0])]),
+                        made(2, "puritty menu mouse", [(100, [1, 2]), (101, [272, 273, 274]), (102, [0, 1, 6, 8])], [(0, [2, 0, 40, 2, 1, 40]), (0.1, [1, 273, 1]), (0.06, [1, 273, 0])])]
+                time.sleep(2 + hold + 1.2)
+                now = still()
+                now.save(work / f"menu-{n}-{hold}.png")
+                # The menu is a surface; the pointer, which comes as well, is a few hundred pixels.
+                other = sum(1 for v in ImageChops.difference(was, now).convert("L").getdata() if v > 4)
+                held(f"the menu {where}, Ctrl held {hold} s", other > 20000, f"{other} pixels changed")
+                shell("input", "keyevent", "111")
+                for p in both:
+                    p.stdin.close()
+                    p.wait()
+                until(f"{got}.over")
+                time.sleep(1)
 
     def keys():
         """A key brought in by Android's own page, and its passphrase remembered (docs/android.md AN17)."""
@@ -1328,6 +1417,12 @@ def main():
             subprocess.run([*adb, "install", "-r", made], check=True, stdout=subprocess.DEVNULL)
         shell("logcat", "-c")
         shell("pm", "clear", APP)
+        if args.only in (None, "trace"):
+            traces()
+            shell("pm", "clear", APP)
+        if args.only in (None, "menu"):
+            menus()
+            shell("pm", "clear", APP)
         if args.only in (None, "keys"):
             keys()
         if args.only in (None, "windows"):
@@ -1344,7 +1439,7 @@ def main():
             fonts()
         if args.only in (None, "touch"):
             touch()
-        if args.only in ("keys", "windows", "drops", "korean", "touch", "fonts", "pastes", "dragged"):
+        if args.only in ("keys", "windows", "drops", "korean", "touch", "fonts", "pastes", "dragged", "menu", "trace"):
             sys.exit(1 if failures else 0)
         files(False)  # clear leaves what a run cut short had allowed
         shell(f"run-as {APP} sh -c 'mkdir -p files/.ssh && cat > files/.ssh/id_ed25519 && chmod 600 files/.ssh/id_ed25519'", input=(work / "id").read_text())
@@ -1466,6 +1561,7 @@ def main():
         shell("mkdir", "-p", there)
         (work / "push").write_bytes(here[::-1])
         subprocess.run([*adb, "push", work / "push", f"{there}/{name}-up"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shell(f"echo climbed > {there}/{name}-climb")
         plain, session = still(), pid(APP)
         devices([("k", 29, 42, 18)])
         still().save(work / "files-asked.png")
@@ -1507,6 +1603,20 @@ def main():
         still().save(work / "files-own-folder.png")
         mine = work / f"{name}-own"
         held("copied from puritty's own folder", mine.exists() and mine.read_text() == "of its own\n", "not there" if not mine.exists() else "not the same")
+        # No app may list what is above its folders: the way down is there all the same (docs/android.md AN34), from / to a file copied.
+        devices([("k", 29, 38)])
+        command("/")
+        time.sleep(1)
+        still().save(work / "files-top.png")
+        for folder in "storage", "emulated", "0", "Download":
+            command(folder)
+            time.sleep(1)
+        shell("input", "text", f"{name}-climb")
+        devices([("k", 63), ("k", 28)])
+        time.sleep(2)
+        still().save(work / "files-climbed.png")
+        climb = work / f"{name}-climb"
+        held("from / down to a file, through folders Android lists for nobody", climb.exists() and climb.read_text() == "climbed\n", "not there" if not climb.exists() else "not the same")
         # A long list's scrollbar is dragged, not the file under it (docs/sftp.md FT70), its pointer let go of over the host's side.
         shell(f"mkdir {there}/{name}-many; cd {there}/{name}-many; for i in $(seq 1000 1999); do : > row$i; done")
         devices([("k", 29, 38)])
