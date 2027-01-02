@@ -1121,7 +1121,7 @@ is not among them. A desktop's folders are as they were.
 **The menu closed by the key that opens it.** Gilbert: Ctrl and the right button brought the menu up at a shell, and over Claude Code only a blink of the pointer. Any key closed the menu,
 a modifier by itself too, and a held Ctrl is repeated, on the Chromebook (13 times in its trace) and in the emulators, from half a second on. A modifier alone
 leaves it up now (`Menu.key`), everywhere puritty draws the menu itself. In the emulators a shell and Claude Code's modes (kitty's keys, focus, every motion of the pointer) did
-the same: up with Ctrl held for 0.3 s, gone with 2 s. So how long Ctrl was held would be the difference he saw; that is inferred.
+the same: up with Ctrl held for 0.3 s, gone with 2 s. That was a fault, and not the one he saw: AN36.
 
 **Send trace…**, on the notification of an open session, in a build made with `TRACE` alone. Gilbert chose it over adb, which may take a Powerwash to turn off again, and
 which reaches all of Android. It copies the trace, takes a picture of the window, and gives both to the program as files dropped (AN24), so they go to
@@ -1130,3 +1130,13 @@ itself. A trace has the pointer's buttons now as well, with the modifiers held.
 
 **How it is held**: a unit test of `Menu.key`; `window.py --only menu`, whose Ctrl and button are two devices at once; `--only trace`, with a build
 made by `TRACE=keys DEBUG=1`: both files at the host, twice, the trace whole and the picture the window's; with another build, that it is not offered. On Android 13 and 16.
+
+
+## AN36 · The menu over tmux's panes (2027-01-01)
+
+With AN35 the menu still did not come, and the first trace sent said why: every press of Ctrl and the right button reached puritty, and the picture showed Claude Code in a pane
+of `tmux -CC`. There the frame is drawn from tmux's canvas, and the menu was painted over the shell's screen alone. It was open, unseen, and took the next key or press.
+It is painted over the canvas now. The code is `app/src/Main.geng`'s, so it was so wherever puritty draws the menu itself, X11 too; not on Windows, whose menu is its own.
+
+**How it is held**: `window.py --only menu` has a third place, Claude Code's modes in a pane of `tmux -CC`, and sees that Esc leaves nothing of the menu. Without the change it
+fails there, and there alone.

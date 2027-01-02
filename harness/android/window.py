@@ -33,7 +33,7 @@ READ = r'''
 import os,select,sys,termios,tty
 old=termios.tcgetattr(0); tty.setraw(0); os.write(1,b"\x1b[2J\x1b[H"+bytes.fromhex(sys.argv[2])); f=open(sys.argv[1],"wb",0)
 while select.select([0],[],[],float((sys.argv+[3])[3]))[0]: f.write(os.read(0,4096))
-os.write(1,b"\x1b[?1003l\x1b[?1006l\x1b[<u"); termios.tcsetattr(0,0,old); open(sys.argv[1]+".over","w")
+os.write(1,b"\x1b[?1003l\x1b[?1006l\x1b[<u\x1b[?1002l\x1b[?1004l\x1b[>4m"); termios.tcsetattr(0,0,old); open(sys.argv[1]+".over","w")
 '''
 SCROLLS = r'''
 import random,sys,time
@@ -278,7 +278,17 @@ def main():
         time.sleep(3)
         connect("menu")
         claude = "\x1b[>5u\x1b[>4;2m\x1b[?1004h\x1b[?1002h\x1b[?1003h\x1b[?1006h"
-        for n, (where, modes) in enumerate([("at a shell's", ""), ("over Claude Code's modes", claude)]):
+        server = ["tmux", "-L", work.name, "-f", "/dev/null"]
+        plain = {k: v for k, v in os.environ.items() if not k.startswith("TMUX")}
+        for n, (where, modes) in enumerate([("at a shell's", ""), ("over Claude Code's modes", claude), ("over them under tmux -CC", claude)]):
+            if n == 2:
+                # Its panes are drawn another way than a shell (docs/android.md AN36).
+                subprocess.run([*server, "new", "-d", "-s", "work", "sh"], env=plain, check=True)
+                (work / "tmux.sh").write_text(f"LANG=C.UTF-8 exec tmux -L {work.name} -CC attach -t work\n")
+                command(f"sh {work}/tmux.sh")
+                time.sleep(3)
+                shell("input", "keyevent", "66")  # start it: yes
+                time.sleep(3)
             for hold in 0.3, 2.0:
                 got = work / f"menu-{n}-{hold}"
                 command(f"python3 {work}/read.py {got} {modes.encode().hex() or "00"} 12")
@@ -291,14 +301,20 @@ def main():
                 now = still()
                 now.save(work / f"menu-{n}-{hold}.png")
                 # The menu is a surface; the pointer, which comes as well, is a few hundred pixels.
-                other = sum(1 for v in ImageChops.difference(was, now).convert("L").getdata() if v > 4)
-                held(f"the menu {where}, Ctrl held {hold} s", other > 20000, f"{other} pixels changed")
+                def changed(one):
+                    return sum(1 for v in ImageChops.difference(was, one).convert("L").getdata() if v > 4)
+
+                held(f"the menu {where}, Ctrl held {hold} s", changed(now) > 20000, f"{changed(now)} pixels changed")
                 shell("input", "keyevent", "111")
+                time.sleep(1)
+                left = changed(still())
+                held("and Esc leaves nothing of it", left < 6000, f"{left} pixels changed")
                 for p in both:
                     p.stdin.close()
                     p.wait()
                 until(f"{got}.over")
                 time.sleep(1)
+        subprocess.run([*server, "kill-server"], env=plain)
 
     def keys():
         """A key brought in by Android's own page, and its passphrase remembered (docs/android.md AN17)."""
