@@ -185,8 +185,8 @@ own, from tmux 3.8.
 - **The right button**, when tmux's `mouse` option is on, opens tmux's
   menu for the pane, with its items for the word under the pointer; on
   tmux's status line (in tmux's look) a window's or the session's menu.
-  **Ctrl+right-click** opens puritty's own menu, which under `-CC` has
-  **Customize tmux…**.
+  **Ctrl+right-click**, or a click on the **λ** at the start of the tab
+  bar, opens puritty's own menu, which under `-CC` has **Customize tmux…**.
 
 ## Scrollback, selection and paste
 

@@ -1140,3 +1140,6 @@ It is painted over the canvas now. The code is `app/src/Main.geng`'s, so it was 
 
 **How it is held**: `window.py --only menu` has a third place, Claude Code's modes in a pane of `tmux -CC`, and sees that Esc leaves nothing of the menu. Without the change it
 fails there, and there alone.
+
+The menu has since been made one for every place, in the interface's font and over everything (`settings-gui.md` SG41), and has a button on tmux's bar (`tmux.md`
+TM185): what is painted over the canvas here is gone.

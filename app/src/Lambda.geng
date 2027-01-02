@@ -1,0 +1,141 @@
+module Lambda exposing (draw)
+
+{-| puritty's lambda, as its icon has it (`app/icon/puritty-small.svg`), at
+any size (docs/tmux.md TM185): the button of puritty's menu on tmux's bar.
+Drawn here and not as text, since a font may have no lambda and each has
+another. -}
+
+import Bytes exposing (Bytes)
+import Math
+import SettingsGui
+
+
+{-| The strokes, in the icon's units with the lambda's own box at 0,0: the
+long one, its curve at the top as five lines, and the leg. -}
+strokes : Array { ax : Float, ay : Float, bx : Float, by : Float }
+strokes =
+    [ { ax = 15, ay = 20, bx = 25.2, by = 17.2 }
+    , { ax = 25.2, ay = 17.2, bx = 34.8, by = 17.6 }
+    , { ax = 34.8, ay = 17.6, bx = 43, by = 22.2 }
+    , { ax = 43, ay = 22.2, bx = 49, by = 30 }
+    , { ax = 49, ay = 30, bx = 53, by = 40 }
+    , { ax = 53, ay = 40, bx = 107, by = 160 }
+    , { ax = 69, ay = 80, bx = 27, by = 160 }
+    ]
+
+
+{-| Its box in those units, the strokes' width in. -}
+unitsWide : Float
+unitsWide =
+    122
+
+
+unitsHigh : Float
+unitsHigh =
+    175
+
+
+{-| How far a point is from a line between two. -}
+away : Float -> Float -> { ax : Float, ay : Float, bx : Float, by : Float } -> Float
+away x y s =
+    let
+        dx =
+            s.bx - s.ax
+
+        dy =
+            s.by - s.ay
+
+        along =
+            clamp 0 1 (((x - s.ax) * dx + (y - s.ay) * dy) / (dx * dx + dy * dy))
+
+        ex =
+            x - s.ax - along * dx
+
+        ey =
+            y - s.ay - along * dy
+    in
+    Math.sqrt (ex * ex + ey * ey)
+
+
+{-| The lambda `high` pixels high, in the middle of a box filled with
+`back`, its edges smooth: each pixel as much of `color` as the stroke
+covers of it, and those alike beside each other one record. -}
+draw : { x : Int, y : Int, w : Int, h : Int, high : Int, color : Int, back : Int } -> Bytes
+draw b =
+    let
+        high =
+            clamp 6 400 b.high
+
+        scale =
+            toFloat high / unitsHigh
+
+        wide =
+            clamp 1 400 (Math.ceiling (unitsWide * scale))
+
+        left =
+            b.x + (b.w - wide) // 2
+
+        top =
+            b.y + (b.h - high) // 2
+
+        -- at least a pixel and a half, so that a small one stays whole
+        half =
+            max 0.75 (14 * scale)
+
+        -- in sixteenths
+        covered px py =
+            let
+                x =
+                    (toFloat px + 0.5) / scale
+
+                y =
+                    (toFloat py + 0.5) / scale
+
+                near =
+                    Array.foldl (\s least -> min least (away x y s)) 1000 strokes
+            in
+            clamp 0 16 (Math.round (16 * (half - near * scale + 0.5)))
+
+        row py =
+            let
+                ended run =
+                    if run.cover == 0 then
+                        run.out
+
+                    else
+                        Array.pushLast (SettingsGui.box { x = left + run.from, y = top + py, w = run.to - run.from, h = 1, r = 0, color = blend run.cover b.color b.back }) run.out
+            in
+            Array.foldl
+                (\px run ->
+                    let
+                        cover =
+                            covered px py
+                    in
+                    if cover == run.cover then
+                        { run | to = px + 1 }
+
+                    else
+                        { from = px, to = px + 1, cover = cover, out = ended run }
+                )
+                { from = 0, to = 0, cover = 0, out = [] }
+                (Array.range 0 (wide - 1))
+                |> ended
+    in
+    Bytes.flatten ([ SettingsGui.box { x = b.x, y = b.y, w = b.w, h = b.h, r = 0, color = b.back } ] ++ Array.mapAndFlatten row (Array.range 0 (high - 1)))
+
+
+{-| `part` sixteenths of one color over another. -}
+blend : Int -> Int -> Int -> Int
+blend part over below =
+    let
+        channel by =
+            let
+                a =
+                    modBy 256 (over // by)
+
+                c =
+                    modBy 256 (below // by)
+            in
+            clamp 0 255 (c + (a - c) * clamp 0 16 part // 16) * by
+    in
+    channel 65536 + channel 256 + channel 1

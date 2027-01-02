@@ -43,6 +43,7 @@ module TmuxMode exposing
     , mapOpened
     , mapShown
     , mapStepped
+    , menuButtonAt
     , newWindow
     , nextWaiting
     , paint
@@ -51,6 +52,7 @@ module TmuxMode exposing
     , paneScreen
     , paste
     , pointer
+    , pointerFree
     , pointerShape
     , promptBox
     , read
@@ -8841,7 +8843,11 @@ pointerHere how p s0 =
                     -- a tab selects its window; `+` makes one; `◳` a
                     -- floating pane (TM177); `⊞` is the map (TM161)
                     plain
-                        (if hit.window == -2 then
+                        (if hit.window == menuButton then
+                            -- `Main` opens it, before this is asked
+                            { state = s, commands = [] }
+
+                         else if hit.window == -2 then
                             mapOpened s
 
                          else if hit.window == -3 then
@@ -9940,8 +9946,8 @@ extended boundaries at sel s =
 
 
 {-| The tab bar's text and where its tabs are: in puritty's look a tab
-for each window, ` 1:name `, between `│`s, the active one inverse, then
-` + `, cut at the window's width, and which columns each tab and the `+`
+for each window, ` 1:name `, between `│`s, the active one inverse, after
+the button of puritty's menu (TM185) and before ` + `, cut at the window's width, and which columns each tab and the `+`
 cover, `-1` for the `+`; in tmux's look no text, which `tmuxBar` draws,
 and its hits alone. -}
 tabsOf : Int -> Int -> State -> { text : String, active : Array { row : Int, col : Int, text : String }, alerted : Array { row : Int, col : Int, text : String }, busy : Array { row : Int, col : Int, text : String }, hits : Array { from : Int, to : Int, window : Int } }
@@ -9951,6 +9957,40 @@ tabsOf cols row s =
 
     else
         puritySTabs cols row s
+
+
+{-| The bar's first button among its places: puritty's menu (TM185). -}
+menuButton : Int
+menuButton =
+    -4
+
+
+{-| Where the bar has the button of puritty's menu, in cells, for its
+lambda to be drawn: none in tmux's look, which has no buttons, or while a
+prompt is asked on the bar (TM185). -}
+menuButtonAt : State -> Maybe { row : Int, cols : Int, below : Bool }
+menuButtonAt s =
+    if not s.on || s.lookTmux || s.layout == Nothing || s.asking /= Nothing then
+        Nothing
+
+    else
+        Just
+            { row =
+                if s.barTop then
+                    0
+
+                else
+                    max 0 (s.canvas.rows - 1)
+            , cols = 3
+            , below = not s.barTop
+            }
+
+
+{-| Whether nothing of tmux's own has the pointer: no drag, no press held
+in a pane and no menu of tmux's. -}
+pointerFree : State -> Bool
+pointerFree s =
+    s.drag == Nothing && s.grab == Nothing && s.menu == Nothing
 
 
 puritySTabs : Int -> Int -> State -> { text : String, active : Array { row : Int, col : Int, text : String }, alerted : Array { row : Int, col : Int, text : String }, busy : Array { row : Int, col : Int, text : String }, hits : Array { from : Int, to : Int, window : Int } }
@@ -9964,27 +10004,29 @@ puritySTabs cols row s =
                 |> Maybe.withDefault (meant Reason.NotYet "")
 
         labels =
-            Array.map
-                (\t ->
-                    { window = t.id
-                    , marks = marksOf t
-                    , text =
-                        " "
-                            -- a program's state in it (OSC 7501, TM163)
-                            ++ Notices.statusMark (windowAgent t.id s)
-                            ++ String.fromInt t.index
-                            ++ ":"
-                            ++ t.name
-                            ++ (if marksOf t == "" then
-                                    ""
+            -- puritty's menu, its lambda drawn over by `Main` (TM185)
+            [ { window = menuButton, marks = "", text = "   " } ]
+                ++ Array.map
+                    (\t ->
+                        { window = t.id
+                        , marks = marksOf t
+                        , text =
+                            " "
+                                -- a program's state in it (OSC 7501, TM163)
+                                ++ Notices.statusMark (windowAgent t.id s)
+                                ++ String.fromInt t.index
+                                ++ ":"
+                                ++ t.name
+                                ++ (if marksOf t == "" then
+                                        ""
 
-                                else
-                                    " " ++ marksOf t
-                               )
-                            ++ " "
-                    }
-                )
-                s.tabs
+                                    else
+                                        " " ++ marksOf t
+                                   )
+                                ++ " "
+                        }
+                    )
+                    s.tabs
                 ++ [ { window = -1, marks = "", text = " + " } ]
                 -- a floating pane, where tmux has them (3.8's new-pane,
                 -- TM177)

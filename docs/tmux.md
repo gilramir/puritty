@@ -6448,3 +6448,30 @@ pasted; and a prompt drawn again at another width.
 
 **Tested**: a unit test of seven screens, two with such a file's words, and
 zsh over ssh on Xvfb, where Up and Enter asked before.
+
+
+## TM185 · puritty's menu, by a lambda on the bar (2027-01-01)
+
+**Asked (Gilbert, 2027-01-01).** A small lambda left of the windows on the bar
+of `tmux -CC`, that opens the menu Ctrl and the right button do, which is
+easier; drawn rather than taken from the screen's font.
+
+- **The bar begins with it**, three cells and a `│`, in puritty's look. A click
+  with the left or the right button opens the menu with its foot on the bar,
+  or under a bar at the top; another closes it. tmux's own look has no
+  buttons, so none here, as with TM177's.
+- **Drawn** (`Lambda.draw`) from the strokes of the icon at small sizes,
+  `app/icon/puritty-small.svg`, each pixel as much of the ink as the stroke
+  covers of it. A terminal's font may have no λ.
+- **Its ink is the bar's**, the `+`'s and `⊞`'s gray, not the icon's amber
+  (#FFB000): the shown window's tab is #FFAF00, and next to it the two would
+  read as one. Under the pointer, or with the menu open, it is white on a
+  lighter ground.
+- While a prompt of tmux's is asked on the bar it is not there. On Windows the
+  menu opens on the button's release, as Ctrl and the right button's does
+  (`settings.md` ST40).
+
+**Tested.** `TmuxTests`, on each of the six tmuxes: the bar begins with it, a
+press on it sends tmux nothing, and it is gone while a prompt is asked.
+`harness/tmuxmap.py` with tmux 3.8: it is drawn with smooth edges, lit under the
+pointer, and opens and closes the menu, leaving nothing.

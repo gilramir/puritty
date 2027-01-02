@@ -1,4 +1,4 @@
-module Menu exposing (Does(..), Item, Menu, Picked(..), at, box, items, key, paints, popup, press, withShells)
+module Menu exposing (Does(..), Item, Menu, Picked(..), Room, at, draw, hovered, items, key, layout, popup, press, withShells)
 
 {-| puritty's menu (docs/settings.md ST26, docs/settings-gui.md SG19): its
 items, the pop-up's under tmux -CC (docs/tmux.md TM62), the box drawn over
@@ -6,19 +6,33 @@ the screen and what a key or a press on it picks. Pure over the settings,
 the recent connections and the menu; `Main` does what an item says (the
 code review's MA12, docs/tabs.md TB33). -}
 
+import Bytes exposing (Bytes)
 import Config exposing (Config)
 import Reason
 import Recent exposing (Recent)
+import SettingsGui
 import Shells exposing (Shell)
 
 
-{-| A menu over the screen: its items, where its box is, and the item
-marked. -}
+{-| A menu over the screen: its items, the pixel its box has a corner at,
+the lower left one with `up`, else the upper left, and the item marked. -}
 type alias Menu =
     { items : Array Item
-    , row : Int
-    , col : Int
+    , x : Int
+    , y : Int
+    , up : Bool
     , selected : Int
+    }
+
+
+{-| What a menu is laid out in: the window's pixels over its tab bar, a
+cell's height, which its text and rows are sized by, and how wide a text
+is at a size in the interface font (`Text.width`). -}
+type alias Room =
+    { width : Int
+    , height : Int
+    , cellHeight : Int
+    , text : Int -> String -> Int
     }
 
 
@@ -146,74 +160,167 @@ after does item menuItems =
             meant Reason.NotKnown (Array.pushLast item menuItems)
 
 
-{-| The menu opened at a cell, its first item marked. -}
-at : Int -> Int -> Array Item -> Menu
-at row col menuItems =
+{-| The menu opened at a pixel, its first item marked. -}
+at : { x : Int, y : Int, up : Bool } -> Array Item -> Menu
+at corner menuItems =
     { items = menuItems
-    , row = row
-    , col = col
+    , x = corner.x
+    , y = corner.y
+    , up = corner.up
     , selected = 0
     }
 
 
-{-| The menu's box: where it is drawn, kept on the screen. -}
-box : Menu -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> (r : { row : Int, col : Int, width : Int, height : Int } where 0 <= r.row && r.row <= 1000 && 0 <= r.col && r.col <= 1000 && 0 <= r.width && r.width <= 1000 && 0 <= r.height && r.height <= 1000)
-box menu cols rows =
+{-| Where the menu is drawn (docs/settings-gui.md SG41): its box, as wide as
+its widest item, kept in the window; the size of its text; and each item's
+top and height. A row is a cell and a half high, or less, down to a cell,
+where that many would not fit; a line between items takes half a cell. -}
+layout : Room -> Menu -> { x : Int, y : Int, w : Int, h : Int, size : Int, side : Int, rows : Array { item : Item, top : Int, high : Int } }
+layout room menu =
     let
         width =
-            clamp 0 cols (min 1000 (Array.foldl (\i w -> max w (String.count i.label)) 0 menu.items) + 6)
+            clamp 1 16384 room.width
 
         height =
-            clamp 0 rows (min 1000 (Array.length menu.items) + 2)
+            clamp 1 16384 room.height
+
+        ch =
+            clamp 4 300 room.cellHeight
+
+        size =
+            max 8 (ch * 5 // 6)
+
+        pad =
+            max 3 (ch // 4)
+
+        gap =
+            max 3 (ch // 2)
+
+        count =
+            min 1000 (Array.length menu.items)
+
+        lines =
+            min 1000 (Array.length (Array.keepIf (\i -> i.does == Divides) menu.items))
+
+        rowHigh =
+            clamp ch (ch * 3 // 2) ((height - 2 * pad - lines * gap) // max 1 (count - lines))
+
+        widest =
+            Array.foldl (\i most -> max most (clamp 0 16384 (room.text size i.label))) 0 (Array.keepIf (\i -> i.does /= Divides) menu.items)
+
+        w =
+            min width (widest + 2 * ch)
+
+        laid =
+            Array.foldl
+                (\item acc ->
+                    let
+                        high =
+                            if item.does == Divides then
+                                gap
+
+                            else
+                                rowHigh
+                    in
+                    { top = min 1000000 (acc.top + high), rows = Array.pushLast { item = item, top = acc.top, high = high } acc.rows }
+                )
+                { top = pad, rows = [] }
+                menu.items
+
+        h =
+            min height (laid.top + pad)
+
+        corner =
+            clamp -16384 32768 menu.y
+
+        y =
+            clamp 0
+                (height - h)
+                (if menu.up then
+                    corner - h
+
+                 else
+                    corner
+                )
     in
-    { row = clamp 0 rows (min menu.row (rows - height))
-    , col = clamp 0 cols (min menu.col (cols - width))
-    , width = width
-    , height = height
+    { x = clamp 0 (width - w) menu.x
+    , y = y
+    , w = w
+    , h = h
+    , size = size
+    , side = ch
+    , rows = Array.map (\r -> { r | top = y + r.top }) laid.rows
     }
 
 
-{-| The menu as the text painted over the screen: a box, the marked item
-pointed at. -}
-paints : Menu -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> Array { row : Int, col : Int, text : String }
-paints menu cols rows =
+{-| The menu drawn, in the interface's font and the colors of the settings
+window's own lists. -}
+draw : Room -> Menu -> Bytes
+draw room menu =
     let
         b =
-            box menu cols rows
+            layout room menu
 
-        inner =
-            b.width - 2
+        shadow =
+            max 2 (b.side // 6)
 
-        line i item =
-            { row = b.row + 1 + i
-            , col = b.col
-            , text =
-                if item.does == Divides then
-                    "├" ++ String.repeat inner "─" ++ "┤"
+        line i row =
+            if row.item.does == Divides then
+                SettingsGui.box { x = b.x + 1, y = row.top + row.high // 2, w = b.w - 2, h = 1, r = 0, color = SettingsGui.look.fieldLine }
 
-                else
-                    "│"
-                        ++ String.padRight inner
-                            ' '
-                            ((if i == menu.selected then
-                                " ▸ "
+            else
+                Bytes.flatten
+                    [ if i == menu.selected then
+                        SettingsGui.box { x = b.x + 4, y = row.top, w = b.w - 8, h = row.high, r = 4, color = SettingsGui.look.accent }
 
-                              else
-                                "   "
-                             )
-                                ++ item.label
-                            )
-                        ++ "│"
-            }
+                      else
+                        Bytes.empty
+                    , SettingsGui.text { x = b.x + b.side, y = row.top + row.high // 2 + b.size // 3, size = b.size, color = SettingsGui.look.strong, text = row.item.label }
+                    ]
     in
-    [ { row = b.row, col = b.col, text = "┌" ++ String.repeat inner "─" ++ "┐" } ]
-        ++ Array.indexedMap line menu.items
-        ++ [ { row = b.row + b.height - 1, col = b.col, text = "└" ++ String.repeat inner "─" ++ "┘" } ]
+    Bytes.flatten
+        ([ SettingsGui.box { x = b.x + shadow, y = b.y + shadow, w = b.w, h = b.h, r = 6, color = 0x0A0A0A }
+         , SettingsGui.framed { x = b.x, y = b.y, w = b.w, h = b.h, r = 6, color = 0x252526, border = SettingsGui.look.fieldLine }
+         ]
+            ++ Array.indexedMap line b.rows
+        )
+
+
+{-| The item at a pixel, its place among the items; none off the box or on
+its edges. -}
+under : Room -> { p | x : Int, y : Int } -> Menu -> Maybe { index : Int, item : Item }
+under room p menu =
+    let
+        b =
+            layout room menu
+    in
+    if p.x < b.x || p.x >= b.x + b.w then
+        Nothing
+
+    else
+        Array.findFirst (\r -> p.y >= r.top && p.y < r.top + r.high && r.top + r.high <= b.y + b.h) b.rows
+            |> Maybe.map (\found -> { index = found.index, item = found.value.item })
+
+
+{-| The menu with the item under the pointer marked; as it was off them. -}
+hovered : Room -> { p | x : Int, y : Int } -> Menu -> Menu
+hovered room p menu =
+    when under room p menu is
+        Just on ->
+            if on.item.does == Divides then
+                menu
+
+            else
+                { menu | selected = on.index }
+
+        Nothing ->
+            meant Reason.OutOfRange menu
 
 
 {-| A key while the menu is open: Up and Down move the mark, round the
 ends and past a line between items; Enter chooses what it marks; any other key, Esc among them, closes
-it, but not a modifier by itself. -}
+it, but not a modifier by itself: the Ctrl the menu was opened with is held
+still, and a system may repeat it. -}
 key : Int -> Menu -> Picked
 key sym menu =
     let
@@ -250,39 +357,27 @@ key sym menu =
                 meant Reason.OutOfRange Closed
 
     else if (sym >= 0xFFE1 && sym <= 0xFFEE) || sym == 0xFE03 then
-        -- a modifier alone: the Ctrl the menu was opened with is held still, and a system may repeat it
         Moved menu
 
     else
         Closed
 
 
-{-| A press while the menu is open, at a pixel with cells of a size: with
-the left button on an item, that item; on a line between items, nothing;
-anywhere else the menu closes. -}
-press : { p | x : Int, y : Int, button : Int, cellWidth : Int, cellHeight : Int } -> (cols : Int where 1 <= cols && cols <= 1000) -> (rows : Int where 1 <= rows && rows <= 1000) -> Menu -> Picked
-press p cols rows menu =
-    let
-        b =
-            box menu cols rows
+{-| A press while the menu is open, at a pixel: with the left button on an
+item, that item; on a line between items, nothing; anywhere else the menu
+closes. -}
+press : Room -> { p | x : Int, y : Int, button : Int } -> Menu -> Picked
+press room p menu =
+    when under room p menu is
+        Just on ->
+            if p.button /= 1 then
+                Closed
 
-        -- the pointer's cell, kept near the screen so that nothing
-        -- computed from it can wrap
-        cell =
-            { row = clamp -1 2000 (p.y // max 1 p.cellHeight), col = clamp -1 2000 (p.x // max 1 p.cellWidth) }
+            else if on.item.does == Divides then
+                Moved menu
 
-        i =
-            cell.row - b.row - 1
+            else
+                Chosen on.item
 
-        inside =
-            cell.col > b.col && cell.col < b.col + b.width - 1 && i >= 0 && i < Array.length menu.items
-    in
-    if inside && p.button == 1 then
-        if (Array.getProven i menu.items).does == Divides then
-            Moved menu
-
-        else
-            Chosen (Array.getProven i menu.items)
-
-    else
-        Closed
+        Nothing ->
+            meant Reason.OutOfRange Closed
