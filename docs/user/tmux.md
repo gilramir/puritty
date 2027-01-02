@@ -88,8 +88,8 @@ pastes.
   overline, wide characters such as Korean, and emoji, drawn by puritty's
   own terminal for each pane.
 - **Tabs**: the bottom row shows the session's windows, where tmux's
-  status line was. Click one to switch, `+` or **Ctrl+Shift+T** for a new
-  window, **Ctrl+PgUp** and **Ctrl+PgDn** to move between them. A window
+  status line was. Click one to switch, `+` for a new
+  window (**Ctrl+Shift+T** opens a tab of puritty's), **Ctrl+PgUp** and **Ctrl+PgDn** to move between them. A window
   that rang its bell has a red tab with `!`, one with activity `#`. A
   window closes when its programs end; the tab bar has no close button,
   since closing a window ends what runs in it. `tabs = "top"` under

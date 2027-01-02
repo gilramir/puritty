@@ -350,8 +350,8 @@ SUITES = [
         # picker in a narrow window (AN20); 1063: no question holds a tab (docs/tmux.md TM183);
         # 1064: a selection's ends held (AN21); 1070: a recalled tmux -CC, on each of six tmuxes (TM184); 1071: a box cut at the window's edge; 1072: a drop whose tab is left; 1074: no network on Android (SC56); 1075: puritty's own folder among the places (AN33); 1076: the way to them (AN34); 1077: a modifier leaves the menu up (AN35);
         # 1085: the menu laid out in pixels (docs/settings-gui.md SG41), and its button on tmux's bar,
-        # on each tmux (TM185)
-        1085,
+        # on each tmux (TM185); 1097: a pane written to before its size is said, on each tmux (TM186)
+        1097,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

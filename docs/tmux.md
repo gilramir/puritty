@@ -741,8 +741,8 @@ line 200 and the prompt. The core's tests have a scrolled compose and
 
 While control mode is on, puritty's first row is a tab bar: ` 0:editor │
 1:logs │ + │`, the window shown inverse. tmux is told the window is a row
-shorter (`refresh-client -C` with `rows - 1`), and the panes are drawn a
-row down: the layout's panes are moved down where they are read for
+shorter (`refresh-client -C` with `rows - 1`), and the panes - **A click** on a tab is `select-window`; on `+`, `new-window`. Ctrl+Shift+T
+  is `new-window` (puritty's own tab since `tabs.md` TB50), Ctrl+PgUp: the layout's panes are moved down where they are read for
 drawing and for the pointer, and only what tells tmux a place (`move-pane
 -Y`) takes the row off again.
 
@@ -6475,3 +6475,29 @@ easier; drawn rather than taken from the screen's font.
 press on it sends tmux nothing, and it is gone while a prompt is asked.
 `harness/tmuxmap.py` with tmux 3.8: it is drawn with smooth edges, lit under the
 pointer, and opens and closes the menu, leaving nothing.
+
+
+## TM186 · What a new window writes before its size is known (2027-01-01)
+
+Gilbert, on the Chromebook over ssh: a new window of `tmux -CC` had zsh's `%` at
+the left and the prompt at column 80 of 158.
+
+A window's layout is asked for when tmux says it is shown, so what its
+program writes first can be read before the answer. Its terminal was then made
+80 by 24. zsh begins with a mark and blanks to the end of the line, then a
+carriage return and its prompt: 158 columns of it wrapped at 80, the prompt
+went on the second row, and the resize to 158 joined the two rows. A local tmux
+mostly answers first; a slow link does not, and a window made unseen
+(`new-window -d`) never did.
+
+- **The guess is the size puritty asked tmux for** (`wantedSize`), which a window
+  made by this client has.
+- **A guess that was wrong is mended.** Another client may have sized the
+  window. Each guess is kept (`guessed`) until the layout says the pane's size;
+  if it is another, the pane is read again with its history (`recapture`, as
+  after a pause), unless that is asked already.
+
+**Tested.** `TmuxTests`, on each of the six tmuxes: such a prompt is at the left;
+a pane of the size guessed is not read again, one of another is, once.
+`harness/tmuxmap.py` with tmux 3.8: a window made unseen, then shown, which the
+build before draws as Gilbert's picture.

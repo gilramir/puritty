@@ -471,7 +471,7 @@ def select(a, env, tmux, xdo, snap, cli):
 def tabs(a, env, tmux, xdo, snap, cli):
     """tmux's windows as tabs (docs/tmux.md TM18), read back from tmux: a
     click on a tab selects its window, `+` makes one, Ctrl+PgUp goes to the
-    previous, Ctrl+Shift+T makes one, and a rename shows on its tab."""
+    previous, and a rename shows on its tab."""
     cli("new-session", "-d", "-s", "t", "-x", "100", "-y", "29", "-n", "editor")
     cli("send-keys", "-t", "t:0", "echo the first window", "Enter")
     cli("new-window", "-t", "t", "-n", "logs")
@@ -492,13 +492,13 @@ def tabs(a, env, tmux, xdo, snap, cli):
         time.sleep(2)
         check("attached", state(), "active 0:editor, 2 windows")
         snap("tabs-attached")
-        # the tabs are " 0:editor │ 1:logs │ + │", on the bottom row
-        x, y = at(13, TABROW)
+        # the tabs are " λ │ 0:editor │ 1:logs │ + │", on the bottom row
+        x, y = at(17, TABROW)
         xd("mousemove", x, y, "click", "1")
         time.sleep(0.6)
         check("a click on the second tab", state(), "active 1:logs, 2 windows")
         snap("tabs-second")
-        x, y = at(20, TABROW)
+        x, y = at(25, TABROW)
         xd("mousemove", x, y, "click", "1")
         time.sleep(0.8)
         check("a click on +", state(), that("window 2 made and active, 3 windows",
@@ -506,10 +506,6 @@ def tabs(a, env, tmux, xdo, snap, cli):
         xd("key", "ctrl+Prior")
         time.sleep(0.6)
         check("Ctrl+PgUp", state(), "active 1:logs, 3 windows")
-        xd("key", "ctrl+shift+t")
-        time.sleep(0.8)
-        check("Ctrl+Shift+T", state(), that("window 3 made and active, 4 windows",
-                                              lambda v: v.startswith("active 3:") and v.endswith(", 4 windows")))
         cli("rename-window", "-t", "t:1", "renamed")
         time.sleep(0.6)
         snap("tabs-renamed")
