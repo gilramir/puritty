@@ -2,8 +2,8 @@
 """Claude Code's state from inside tmux (docs/tmux.md TM163), on Xvfb with
 a real tmux -CC: assets/claude-code/puritty-status.sh run in a pane as
 Claude Code's hooks run it, with the pane's TMUX_PANE and no terminal of
-its own (setsid, stdin a pipe). Ctrl+Shift+T under -CC makes a tmux
-window, so the last steps show a mark staying on a window not shown.
+its own (setsid, stdin a pipe). A second tmux window is made at the end,
+so the last steps show a mark staying on a window not shown.
 
     harness/tmuxagent.py [TMUX]      (from puritty's devbox, after app/build.sh)
 
@@ -125,7 +125,7 @@ def main():
         save("06-cleared")
         # a new tmux window shown: the mark stays on the one reporting
         hook("UserPromptSubmit")
-        subprocess.run([hosts.XDO, "key", "ctrl+shift+t"], env=env)
+        tm("new-window", "-t", "work:")
         time.sleep(2)
         save("07-other-tab")
         subprocess.run([hosts.XDO, "key", "ctrl+Prior"], env=env)

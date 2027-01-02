@@ -15,6 +15,14 @@ dated previews before and between them are not listed here.
 - New: in `tmux -CC`, a **λ** at the start of the tab bar opens the same
   menu with a click.
 - Fixed: in `tmux -CC` on Linux, the menu opened but was not drawn.
+- Changed: in `tmux -CC`, **New tab** in the menu and Ctrl+Shift+T open a
+  tab of puritty's, as they do elsewhere. A new tmux window is the tab
+  bar's `+`, or tmux's own keys.
+
+**tmux**
+
+- Fixed: in `tmux -CC`, a new window could begin with its shell's prompt in
+  the middle of the line, mostly over a slow connection.
 
 **Files**
 

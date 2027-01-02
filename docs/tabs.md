@@ -240,7 +240,7 @@ colleague's tmux prefix, loses nothing to puritty.
 
 | entry | default | |
 |---|---|---|
-| `new_tab` | Ctrl+Shift+T | tmux's new window in a tab under `tmux -CC` |
+| `new_tab` | Ctrl+Shift+T | puritty's under `tmux -CC` too (TB50) |
 | `close_tab` | Ctrl+Shift+W | |
 | `rename_tab` | Ctrl+Shift+R | |
 | `color_tab` | none | TB9: the tab's menu has it |
@@ -630,7 +630,7 @@ window". It is now the item before New window and does what Ctrl+Shift+T
 does (`new_tab`): a tab of puritty's after the last (`openTab`), or under
 `tmux -CC` tmux's new window (`TmuxMode.newWindow`). Checked under `-CC`
 on Xvfb with tmux 3.8: the menu's third item takes the session from one
-window to two.
+window to two. *Changed by TB50:* it is puritty's under `-CC` too.
 
 
 ## TB14 · The tab order could keep the shown tab's place (survey, 2026-11-13)
@@ -1587,3 +1587,23 @@ kept in 5 trials of 5, with 2 windows and with 3 (`bench/tabs/closeall.py`).
 A new window's lock file is made as `ID.lock.new`, locked, and moved into
 place. Looking at a lock never makes one. `review.md` RV5 asks whether all
 the windows closed at once should come back instead.
+
+
+## TB50 · A new tab is puritty's under `tmux -CC` too (2027-01-01)
+
+Gilbert, 2027-01-01, having tried it for the first time: "i was surprised it
+opened a new tmux pane ... I would have thought \"new tab\" would open a puritty
+tab". TB13 had it do what Ctrl+Shift+T does, which under `-CC` is tmux's new
+window.
+
+It opens a tab of puritty's now, wherever it is chosen; over ssh that is
+another session to the host. The tabs of other shells
+(`windows.md` WS46), left out under `-CC` because "New tab" was tmux's, are
+there too. So does Ctrl+Shift+T (Gilbert, the same day: it "should also always
+open a puritty tab"), whatever chord `new_tab` is. The bar's `+` and tmux's own
+keys make a tmux window; Ctrl+PgUp and Ctrl+PgDn still go between tmux's, and
+Ctrl+Alt+PgUp and Ctrl+Alt+PgDn between puritty's.
+
+**Tested.** `harness/tmuxmap.py`: the item, and the key, under `-CC`, each run
+puritty's program in another tab, and tmux has as many windows as before. The build
+before fails it.

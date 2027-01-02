@@ -342,8 +342,9 @@ SUITES = [
         # among thousands of windows, on each tmux (TM166), and the search's
         # windows far down the list (TM167); 1052: the menu laid out in
         # pixels (docs/settings-gui.md SG41), and its button on tmux's bar,
-        # on each tmux (TM185)
-        1052,
+        # on each tmux (TM185); 1064: a pane written to before its size is
+        # said, on each tmux (TM186)
+        1064,
         [
             Run("node", ["app/tests/run.sh"]),
             Run("linux", ["app/tests/native/run.sh"]),

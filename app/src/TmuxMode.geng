@@ -43,7 +43,6 @@ module TmuxMode exposing
     , mapShown
     , mapStepped
     , menuButtonAt
-    , newWindow
     , nextWaiting
     , paint
     , paneCount
@@ -231,6 +230,9 @@ type alias State =
     -- `settleMs`, which mends the end of a sequence the pause cut and the
     -- continue took for text (docs/tmux-checks.md TK19.6, review RV8)
     , afterPause : Dict Int Int
+    -- the panes whose output came before tmux said where they are, each
+    -- with the size guessed for its terminal (TM186)
+    , guessed : Dict Int { cols : Int, rows : Int }
     -- the tab bar at the window's top, or at its bottom where tmux's
     -- status line was (`[tmux] tabs`, TM22)
     , barTop : Bool
@@ -691,6 +693,7 @@ idle _ =
     , driftNotes = []
     , outputAt = Dict.empty
     , afterPause = Dict.empty
+    , guessed = Dict.empty
     , barTop = False
     , barTopConfig = False
     , keys = Bindings.follow
@@ -2553,18 +2556,20 @@ replied expect ok lines acc =
                 st =
                     Array.foldl replyLine acc.state lines
             in
-            -- the window answered after a binding, and no other asked
-            -- behind it: the keys held go, to the pane now active (TM109)
-            when st.settling is
-                AwaitingWindow _ ->
-                    if Array.any (\a -> a.expect == ForWindow) st.expecting then
+            guessesChecked
+                <|
+                -- the window answered after a binding, and no other asked
+                -- behind it: the keys held go, to the pane now active (TM109)
+                when st.settling is
+                    AwaitingWindow _ ->
+                        if Array.any (\a -> a.expect == ForWindow) st.expecting then
+                            { acc | state = st }
+
+                        else
+                            settleOn (\_ -> Settled) { acc | state = st }
+
+                    _ ->
                         { acc | state = st }
-
-                    else
-                        settleOn (\_ -> Settled) { acc | state = st }
-
-                _ ->
-                    { acc | state = st }
 
         ForTabs ->
             let
@@ -3775,6 +3780,53 @@ recapture pane =
     ]
 
 
+{-| After a layout: each pane whose terminal was made at a guessed size and
+has another now is read again from tmux, since what it wrote before is
+wrapped for the guess (TM186); the shown window's are sure from here on.
+One whose capture is asked already is not asked twice. -}
+guessesChecked : (taken acc : Acc) -> Acc
+guessesChecked acc =
+    if Dict.isEmpty acc.state.guessed then
+        acc
+
+    else
+        let
+            wrong =
+                wrongGuesses acc.state
+
+            placed =
+                layoutIds acc.state.layout
+
+            reading id =
+                Array.any (\a -> a.expect == ForCapture id || isPanesAsk a.expect) acc.state.expecting
+
+            unread =
+                Array.keepIf (\id -> not (reading id)) wrong
+
+            left =
+                Dict.keepIf (\id _ -> not (Array.member id wrong || Array.member id placed)) acc.state.guessed
+
+            st =
+                acc.state
+        in
+        Array.foldl (\id a -> askLine (recapture id) a) { acc | state = { st | guessed = left } } unread
+
+
+{-| The panes whose terminals are another size now than was guessed. -}
+wrongGuesses : State -> Array Int
+wrongGuesses s =
+    Dict.foldl
+        (\id size wrong ->
+            if withPane id s (\t -> { cols = t.cols, rows = t.rows }) == Just size then
+                wrong
+
+            else
+                Array.pushLast id wrong
+        )
+        []
+        s.guessed
+
+
 {-| A line of `panesQuery`'s answer. -}
 paneLine : Bytes -> Maybe { id : Int, info : PaneInfo }
 paneLine bytes =
@@ -4085,17 +4137,17 @@ notice n acc =
                 -- a pane the layout no longer has closed, or moved to
                 -- another window: which, asked (TM110)
                 if Array.any (\i -> not (Array.member i (layoutIds next.layout))) placed then
-                    ask [ { command = panesQuery, expect = ForLiving } ] { acc | state = next }
+                    ask [ { command = panesQuery, expect = ForLiving } ] { acc | state = next } |> guessesChecked
 
                 else
-                    { acc | state = next }
+                    guessesChecked { acc | state = next }
 
             else
                 -- another window's, as a resize sends for each (TK10.10):
                 -- its panes' terminals sized now, so that what their
                 -- programs draw for the new size has room (the code
                 -- review's TA13, TM115)
-                { acc | state = sizeHidden l.visible st }
+                guessesChecked { acc | state = sizeHidden l.visible st }
 
         WindowPaneChanged p ->
             if p.window == st.window then
@@ -4671,7 +4723,18 @@ feedTerm id bytes s =
         s
 
     else
-        { s | ids = Array.pushLast id s.ids, panes = Builder.pushLast (Vt.takeReplies (Vt.feed bytes (blank 80 24))).term s.panes }
+        -- its size not said yet: the one asked for, which a window made
+        -- here has. Another, and what it wrote is wrapped for the wrong
+        -- width (TM186)
+        let
+            size =
+                wantedSize s
+        in
+        { s
+            | ids = Array.pushLast id s.ids
+            , panes = Builder.pushLast (Vt.takeReplies (Vt.feed bytes (blank size.cols size.rows))).term s.panes
+            , guessed = Dict.set id size s.guessed
+        }
 
 
 {-| How many panes have a terminal, which `maxPanes` holds. -}
@@ -13962,6 +14025,7 @@ forgetPanes gone s =
             , ids = stay.ids
             , panes = stay.panes
             , afterPause = Dict.keepIf kept s.afterPause
+            , guessed = Dict.keepIf kept s.guessed
             , info = Dict.keepIf kept s.info
             , nested = Dict.keepIf kept s.nested
             , entryHeld = Dict.keepIf kept s.entryHeld
@@ -14480,26 +14544,16 @@ blindCommands =
     [ "ssh", "mosh", "mosh-client", "telnet", "su", "sudo", "doas", "pkexec", "machinectl", "docker", "podman", "kubectl", "lxc", "incus", "nsenter", "chroot", "et", "sshpass", "autossh" ]
 
 
-{-| A new tab under `-CC`: tmux's new window, as Ctrl+Shift+T makes one,
-for the menu's "New tab". -}
-newWindow : (taken s : State) -> { state : State, commands : Array String }
-newWindow s =
-    sent [ Command.newWindow ] s
-
-
 {-| The keys of the tabs, which `[keys]` names and puritty's window
-matches (`new_tab`, `previous_tab`, `next_tab`; by default Ctrl+Shift+T,
-Ctrl+PgUp, Ctrl+PgDn): a new window, the previous and the next (TM18). A
+matches (`previous_tab`, `next_tab`; by default Ctrl+PgUp, Ctrl+PgDn): the
+previous window and the next (TM18); `new_tab` is puritty's (TB50). A
 key whose entry is empty, or another chord, is not one of them, and goes
 on to tmux (TM171). -}
-tabKey : { newWindow : Bool, previous : Bool, next : Bool } -> (taken s : State) -> { state : State, commands : Array String, used : Bool }
+tabKey : { previous : Bool, next : Bool } -> (taken s : State) -> { state : State, commands : Array String, used : Bool }
 tabKey which s =
     let
         command =
-            if which.newWindow then
-                Just Command.newWindow
-
-            else if which.previous then
+            if which.previous then
                 Just Command.previousWindow
 
             else if which.next then

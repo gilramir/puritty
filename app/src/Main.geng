@@ -2815,18 +2815,7 @@ under -CC (`Menu.popup`). -}
 popupItems : Model -> Array Menu.Item
 popupItems m =
     Menu.popup { tmux = TmuxMode.isOn m.session.tmux, files = filesShown m, hosted = Maybe.isJust m.session.remote.side }
-        -- "New tab" is tmux's window under -CC, so no shells of puritty's
-        -- beside it
-        (menuItems
-            (if TmuxMode.isOn m.session.tmux then
-                []
-
-             else
-                m.shells
-            )
-            m.config
-            m.recents
-        )
+        (menuItems m.shells m.config m.recents)
 
 
 {-| What the pop-up's items depend on beside the settings, in one number:
@@ -2923,19 +2912,8 @@ menuDo item m =
             markLog m
 
         Menu.OpensTab ->
-            -- as Ctrl+Shift+T: a tab of puritty's, or tmux's new window
-            -- under -CC
-            if TmuxMode.isOn m.session.tmux then
-                let
-                    r =
-                        TmuxMode.newWindow m.session.tmux
-                in
-                Task.succeed
-                    (sendCommands r.commands { m | session = { m.session | tmux = r.state }, urgent = True }
-                    )
-
-            else
-                openTab m
+            -- a tab of puritty's, under tmux -CC too (TB50)
+            openTab m
 
         Menu.OpensShell shell ->
             openTabWith { directory = Nothing, name = "", color = HostsColor, kept = Nothing, shell = shell } m
@@ -5553,12 +5531,11 @@ handleOne ms rest ev m =
                                                     -- view (docs/tmux.md TM17, TM18)
                                                     let
                                                         -- by the `[keys]` entries, as without
-                                                        -- tmux: new_tab on a press, the others on
-                                                        -- a repeat too (TM171)
+                                                        -- tmux, on a repeat too (TM171);
+                                                        -- new_tab is puritty's (TB50)
                                                         tabbed =
                                                             TmuxMode.tabKey
-                                                                { newWindow = k.action == 1 && bound m.config.keyNewTab k
-                                                                , previous = k.action /= 0 && bound m.config.keyPreviousTab k
+                                                                { previous = k.action /= 0 && bound m.config.keyPreviousTab k
                                                                 , next = k.action /= 0 && bound m.config.keyNextTab k
                                                                 }
                                                                 m.session.tmux
@@ -7934,7 +7911,7 @@ tabAction k m =
     if k.action /= 1 then
         Nothing
 
-    else if on keys.keyNewTab && not tmuxOn then
+    else if on keys.keyNewTab then
         Just NewTab
 
     else if on keys.keyCloseTab then

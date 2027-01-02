@@ -2775,6 +2775,60 @@ onVersion version =
                     in
                     Expect.equal { shown = Just "100x30", hidden = Just "100x30" } { shown = sizeOf 0, hidden = sizeOf 1 }
           }
+        , { name = "what a new window writes before its size is said is as wide as puritty asked (TM186)"
+          , test =
+                \_ ->
+                    let
+                        first =
+                            attached (start version)
+
+                        wide =
+                            first.world.cols
+
+                        -- zsh's mark, blanks to the line's end, and its prompt over them
+                        prompt =
+                            "%output %1 %" ++ String.repeat (wide - 1) " " ++ "\\015 \\015ready>\u{000D}\n"
+
+                        added =
+                            FakeTmux.addWindow 1 1 first.world
+
+                        shown =
+                            FakeTmux.switchWindow 1 added.world
+
+                        lines notices =
+                            String.join "" (Array.map (\n -> n ++ "\u{000D}\n") notices)
+
+                        made =
+                            settle (deliver (Bytes.fromString (lines added.notices ++ prompt ++ lines shown.notices)) { first | world = shown.world })
+                    in
+                    Expect.equal [ "ready>" ] (Array.keepIf (String.contains "ready>") (look made).rows |> Array.map (String.trimLeft))
+          }
+        , { name = "a pane that is another size than was guessed is read again, once; one that is not, is not (TM186)"
+          , test =
+                \_ ->
+                    let
+                        -- its layout said, so much narrower than asked, after its first output
+                        asks narrower =
+                            let
+                                first =
+                                    attached (start version)
+
+                                added =
+                                    FakeTmux.addWindow 1 1 first.world
+
+                                layout =
+                                    String.fromInt (first.world.cols - narrower) ++ "x" ++ String.fromInt first.world.rows ++ ",0,0,1"
+
+                                change =
+                                    "%layout-change @1 0000," ++ layout ++ " 0000," ++ layout ++ " *\u{000D}\n"
+
+                                run =
+                                    deliver (Bytes.fromString ("%output %1 hello\u{000D}\n" ++ change ++ change)) { first | world = added.world }
+                            in
+                            Array.length (Array.keepIf (String.contains "capture-pane") run.held)
+                    in
+                    Expect.equal { same = 0, other = 1 } { same = asks 0, other = asks 20 }
+          }
         , { name = "a pane's Program Status in a window not shown marks that window, and the window shown counts for the tab (TM163)"
           , test =
                 \_ ->
